@@ -1,0 +1,386 @@
+use super::*;
+use std::os::unix::fs::{PermissionsExt, symlink};
+
+fn fixture() -> (TempDir, PathBuf, PathBuf) {
+    let directory = Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let source = directory.path().join("source.sqlite3");
+    let connection = Connection::open(&source).unwrap();
+    for sql in [
+        include_str!("../../migrations/0001_storage_probe.sql"),
+        include_str!("../../migrations/0002_probe_revision.sql"),
+        include_str!("../../migrations/0003_device_sync.sql"),
+        include_str!("../../migrations/0004_sync_history.sql"),
+    ] {
+        connection.execute_batch(sql).unwrap();
+    }
+    connection
+        .execute_batch(
+            "PRAGMA application_id=1346917698; PRAGMA user_version=4;
+         INSERT INTO _storage_probe (id,value,revision) VALUES (42,'non-sensitive fixture',7);",
+        )
+        .unwrap();
+    connection.close().unwrap();
+    let artifact = directory.path().join("snapshot");
+    create(&source, &artifact).unwrap();
+    (directory, source, artifact)
+}
+
+fn files(path: &Path) -> Vec<(OsString, Vec<u8>)> {
+    let mut files: Vec<_> = fs::read_dir(path)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            (entry.file_name(), fs::read(entry.path()).unwrap())
+        })
+        .collect();
+    files.sort_by(|left, right| left.0.cmp(&right.0));
+    files
+}
+
+fn rewrite_manifest(artifact: &Path, update: impl FnOnce(&mut serde_json::Value)) {
+    let path = artifact.join(MANIFEST);
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    update(&mut manifest);
+    fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+}
+
+fn rehash(artifact: &Path) {
+    let path = artifact.join(SNAPSHOT);
+    let hash = digest(&mut File::open(&path).unwrap()).unwrap();
+    let size = fs::metadata(path).unwrap().len();
+    rewrite_manifest(artifact, |manifest| {
+        manifest["snapshot_sha256"] = serde_json::json!(hash);
+        manifest["snapshot_bytes"] = serde_json::json!(size);
+    });
+}
+
+#[test]
+fn valid_backup_is_read_only_private_and_restorable_with_special_path_characters() {
+    let (directory, source, artifact) = fixture();
+    let before_source = fs::read(&source).unwrap();
+    let before = files(&artifact);
+    check(&artifact).unwrap();
+    assert_eq!(files(&artifact), before);
+    assert_eq!(fs::read(&source).unwrap(), before_source);
+    assert_eq!(
+        fs::metadata(&artifact).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    for name in [SNAPSHOT, MANIFEST] {
+        assert_eq!(
+            fs::metadata(artifact.join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    let special = directory.path().join("space % ? # 中文");
+    restore(&artifact, &special).unwrap();
+    let connection = immutable(&special.join(SNAPSHOT)).unwrap();
+    assert_eq!(
+        connection
+            .query_row(
+                "SELECT revision FROM _storage_probe WHERE id=42",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        7
+    );
+    assert_eq!(validation::database(&connection).unwrap().high, 0);
+    assert_eq!(files(&artifact), before);
+}
+
+#[test]
+fn malformed_and_incompatible_artifacts_are_rejected_without_changes() {
+    for case in [
+        "missing-manifest",
+        "missing-snapshot",
+        "invalid-json",
+        "duplicate-field",
+        "unknown-field",
+        "missing-field",
+        "future-format",
+        "foreign-manifest",
+        "future-manifest-schema",
+        "invalid-time",
+        "bad-digest",
+        "truncated",
+        "corrupt-rehashed",
+        "foreign-database",
+        "future-database",
+        "old-schema",
+        "missing-table",
+        "extra-trigger",
+        "foreign-key",
+        "broken-sequence",
+        "symlink",
+        "invalid-generation",
+        "invalid-backup-id",
+        "invalid-digest",
+        "extra-wal",
+    ] {
+        let (directory, source, artifact) = fixture();
+        let snapshot = artifact.join(SNAPSHOT);
+        match case {
+            "missing-manifest" => fs::remove_file(artifact.join(MANIFEST)).unwrap(),
+            "missing-snapshot" => fs::remove_file(&snapshot).unwrap(),
+            "invalid-json" => fs::write(artifact.join(MANIFEST), b"{broken").unwrap(),
+            "duplicate-field" => {
+                let text = fs::read_to_string(artifact.join(MANIFEST)).unwrap();
+                fs::write(
+                    artifact.join(MANIFEST),
+                    text.replacen('{', "{\"application\":\"personal-hub\",", 1),
+                )
+                .unwrap();
+            }
+            "unknown-field" => rewrite_manifest(&artifact, |value| {
+                value["path"] = serde_json::json!("../../unrelated")
+            }),
+            "missing-field" => rewrite_manifest(&artifact, |value| {
+                value.as_object_mut().unwrap().remove("snapshot_sha256");
+            }),
+            "future-format" => rewrite_manifest(&artifact, |value| {
+                value["backup_format_version"] = serde_json::json!(99)
+            }),
+            "foreign-manifest" => rewrite_manifest(&artifact, |value| {
+                value["application"] = serde_json::json!("another-app")
+            }),
+            "future-manifest-schema" => rewrite_manifest(&artifact, |value| {
+                value["schema_version"] = serde_json::json!(99)
+            }),
+            "invalid-time" => rewrite_manifest(&artifact, |value| {
+                value["created_at_utc"] = serde_json::json!("2026-99-99T00:00:00Z")
+            }),
+            "bad-digest" => rewrite_manifest(&artifact, |value| {
+                value["snapshot_sha256"] = serde_json::json!("0".repeat(64))
+            }),
+            "invalid-generation" => rewrite_manifest(&artifact, |value| {
+                value["sync_generation"] = serde_json::json!("x".repeat(64))
+            }),
+            "invalid-backup-id" => rewrite_manifest(&artifact, |value| {
+                value["backup_id"] = serde_json::json!("bad")
+            }),
+            "invalid-digest" => rewrite_manifest(&artifact, |value| {
+                value["snapshot_sha256"] = serde_json::json!("x".repeat(64))
+            }),
+            "truncated" => OpenOptions::new()
+                .write(true)
+                .open(&snapshot)
+                .unwrap()
+                .set_len(4096)
+                .unwrap(),
+            "corrupt-rehashed" => {
+                fs::write(&snapshot, vec![b'x'; 4096]).unwrap();
+                rehash(&artifact);
+            }
+            "symlink" => {
+                fs::remove_file(&snapshot).unwrap();
+                symlink(&source, &snapshot).unwrap();
+            }
+            "extra-wal" => {
+                fs::write(artifact.join("database.sqlite3-wal"), b"not part of format").unwrap()
+            }
+            sql_case => {
+                let connection = Connection::open(&snapshot).unwrap();
+                connection.execute_batch(match sql_case {
+                    "foreign-database" => "PRAGMA application_id=7;",
+                    "future-database" => "PRAGMA user_version=99;",
+                    "old-schema" => "PRAGMA user_version=3;",
+                    "missing-table" => "DROP TABLE sync_requests;",
+                    "extra-trigger" => "CREATE TRIGGER unknown_change AFTER INSERT ON _storage_probe BEGIN SELECT 1; END;",
+                    "foreign-key" => "PRAGMA foreign_keys=OFF; INSERT INTO sync_changes(record_id,version,deleted,content,device_id) VALUES('missing',1,0,'fixture','missing');",
+                    "broken-sequence" => "INSERT INTO sqlite_sequence(name,seq) VALUES('sync_changes',7);",
+                    _ => panic!("unhandled validation case"),
+                }).unwrap();
+                connection.close().unwrap();
+                rehash(&artifact);
+            }
+        }
+        let before = files(&artifact);
+        let source_before = fs::read(&source).unwrap();
+        assert!(check(&artifact).is_err(), "accepted case: {case}");
+        let target = directory.path().join("rejected-restore");
+        assert!(
+            restore(&artifact, &target).is_err(),
+            "restored case: {case}"
+        );
+        assert!(!target.exists());
+        assert_eq!(files(&artifact), before, "modified artifact case: {case}");
+        assert_eq!(fs::read(&source).unwrap(), source_before);
+        assert!(!directory.path().join("data").exists());
+        assert!(!fs::read_dir(directory.path()).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .as_bytes()
+                .starts_with(PENDING.as_bytes())
+        }));
+    }
+}
+
+#[test]
+fn conflicts_aliases_and_nonexistent_sources_preserve_existing_paths() {
+    let (directory, source, artifact) = fixture();
+    let source_before = fs::read(&source).unwrap();
+    let artifact_before = files(&artifact);
+    assert!(create(&source, &artifact).is_err());
+    assert!(restore(&artifact, &artifact).is_err());
+    assert!(restore(&artifact, &artifact.join("new")).is_err());
+    assert!(restore(&artifact, &source).is_err());
+    let alias = directory.path().join("alias");
+    symlink(&artifact, &alias).unwrap();
+    assert!(restore(&artifact, &alias).is_err());
+    assert!(check(&alias).is_err());
+    let dangling = directory.path().join("dangling");
+    symlink(directory.path().join("absent"), &dangling).unwrap();
+    assert!(create(&source, &dangling).is_err());
+    assert!(restore(&artifact, &dangling).is_err());
+    let new = directory.path().join("new");
+    assert!(create(&directory.path().join("missing.sqlite3"), &new).is_err());
+    assert!(!new.exists());
+    assert!(!directory.path().join("missing.sqlite3").exists());
+    let blocker = directory.path().join("blocker");
+    fs::write(&blocker, b"keep").unwrap();
+    assert!(create(&source, &blocker.join("new")).is_err());
+    assert!(restore(&artifact, &blocker.join("new")).is_err());
+    assert_eq!(fs::read(&blocker).unwrap(), b"keep");
+    let existing_directory = directory.path().join("existing-directory");
+    fs::create_dir(&existing_directory).unwrap();
+    assert!(restore(&artifact, &existing_directory).is_err());
+    assert!(existing_directory.read_dir().unwrap().next().is_none());
+    assert_eq!(fs::read(&source).unwrap(), source_before);
+    assert_eq!(files(&artifact), artifact_before);
+}
+
+#[test]
+fn atomic_publication_refuses_a_target_created_after_preflight() {
+    let directory = Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let target = output_path(&directory.path().join("race")).unwrap();
+    let stage = stage_in(directory.path()).unwrap();
+    let stage_name = stage.path().to_owned();
+    fs::write(stage.path().join("prepared"), b"complete").unwrap();
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("user-file"), b"retained").unwrap();
+    assert!(publish(stage, &target).is_err());
+    assert_eq!(fs::read(target.join("user-file")).unwrap(), b"retained");
+    assert!(!target.join("prepared").exists());
+    assert!(!stage_name.exists());
+}
+
+#[test]
+fn pending_directories_are_never_accepted_as_published_backups() {
+    let (directory, _source, artifact) = fixture();
+    let pending = directory.path().join(format!("{PENDING}interrupted"));
+    fs::rename(&artifact, &pending).unwrap();
+    assert!(check(&pending).is_err());
+    assert!(restore(&pending, &directory.path().join("new")).is_err());
+}
+
+#[test]
+fn inconsistent_records_changes_receipts_and_progress_are_rejected_even_with_recomputed_checksums()
+{
+    for case in [
+        "record",
+        "change",
+        "missing-receipt",
+        "duplicate-receipt",
+        "request",
+        "response",
+        "cursor",
+    ] {
+        let (_directory, _source, artifact) = fixture();
+        let connection = Connection::open(artifact.join(SNAPSHOT)).unwrap();
+        connection.execute_batch(
+            "INSERT INTO devices(id,token_hash,acknowledged_cursor) VALUES('A',zeroblob(32),1);
+             INSERT INTO sync_records VALUES('one',1,0,'fixture');
+             INSERT INTO sync_changes(record_id,version,deleted,content,device_id) VALUES('one',1,0,'fixture','A');",
+        ).unwrap();
+        let request = serde_json::json!({"request_id":"first","record_id":"one","base_version":0,"operation":{"type":"put","content":"fixture"}});
+        let response = serde_json::json!({"record":{"id":"one","version":1,"deleted":false,"content":"fixture"},"sequence":1});
+        connection
+            .execute(
+                "INSERT INTO sync_requests VALUES('A','first',?1,200,?2)",
+                (request.to_string(), response.to_string()),
+            )
+            .unwrap();
+        connection.close().unwrap();
+        rewrite_manifest(&artifact, |value| {
+            value["high_watermark"] = serde_json::json!(1)
+        });
+        rehash(&artifact);
+        check(&artifact).unwrap();
+        let connection = Connection::open(artifact.join(SNAPSHOT)).unwrap();
+        match case {
+            "record" => {
+                connection
+                    .execute("UPDATE sync_records SET content=?1", ["inconsistent"])
+                    .unwrap();
+            }
+            "change" => {
+                connection
+                    .execute("UPDATE sync_changes SET content=?1", ["inconsistent"])
+                    .unwrap();
+            }
+            "missing-receipt" => {
+                connection.execute("DELETE FROM sync_requests", []).unwrap();
+            }
+            "duplicate-receipt" => {
+                let mut request = request.clone();
+                request["request_id"] = serde_json::json!("second");
+                connection
+                    .execute(
+                        "INSERT INTO sync_requests VALUES('A','second',?1,200,?2)",
+                        (request.to_string(), response.to_string()),
+                    )
+                    .unwrap();
+            }
+            "request" => {
+                let mut request = request.clone();
+                request["base_version"] = serde_json::json!(3);
+                connection
+                    .execute(
+                        "UPDATE sync_requests SET request_json=?1",
+                        [request.to_string()],
+                    )
+                    .unwrap();
+            }
+            "response" => {
+                let mut response = response.clone();
+                response["record"]["content"] = serde_json::json!("inconsistent");
+                connection
+                    .execute(
+                        "UPDATE sync_requests SET response_json=?1",
+                        [response.to_string()],
+                    )
+                    .unwrap();
+            }
+            "cursor" => {
+                connection
+                    .execute("UPDATE devices SET acknowledged_cursor=2", [])
+                    .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        connection.close().unwrap();
+        rehash(&artifact);
+        let before = files(&artifact);
+        assert!(
+            check(&artifact).is_err(),
+            "accepted inconsistent transaction: {case}"
+        );
+        assert!(
+            files(&artifact) == before,
+            "validation modified inconsistent backup"
+        );
+    }
+}

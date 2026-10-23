@@ -153,6 +153,7 @@ async fn push(
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
+        sync::check_generation(&headers, &device)?;
         let Json(request) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         sync::push(transaction, device, request)
     })
@@ -166,6 +167,7 @@ async fn pull(
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
+        sync::check_generation(&headers, &device)?;
         let Query(query) = query.map_err(|_| ApiError::bad_request("invalid_query"))?;
         sync::pull(transaction, device, query)
     })
@@ -179,6 +181,7 @@ async fn ack(
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
+        sync::check_generation(&headers, &device)?;
         let Json(request) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         sync::ack(transaction, device, request)
     })

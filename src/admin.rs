@@ -25,7 +25,7 @@ impl Command {
         if arguments.is_empty() {
             return Ok(None);
         }
-        let usage = "usage: personal-hub [device add <device-id> <new-header-file> | device revoke <device-id>]";
+        let usage = "usage: personal-hub [device add <device-id> <new-header-file> | device revoke <device-id> | backup create/check/restore ...]";
         let strings: Vec<_> = arguments.iter().map(|value| value.to_str()).collect();
         let id = strings
             .get(2)
@@ -116,7 +116,8 @@ fn add(connection: &mut Connection, device_id: &str, path: &Path) -> Result<(), 
         .map_err(|_| "cannot persist credential file")?;
     transaction
         .execute(
-            "INSERT INTO devices (id, token_hash) VALUES (?1, ?2)",
+            "INSERT INTO devices (id, token_hash, baseline_required)
+             SELECT ?1, ?2, restored_from_generation IS NOT NULL FROM sync_history WHERE singleton=1",
             (device_id, auth::digest(&token).as_slice()),
         )
         .map_err(|_| "cannot persist device registration")?;

@@ -7,6 +7,33 @@ use crate::{
     http::{ApiError, Reply},
 };
 
+pub const GENERATION_HEADER: &str = "x-personal-hub-generation";
+
+pub fn valid_generation(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+// This runs after authentication and before body/cursor parsing or cache lookup.
+pub fn check_generation(headers: &axum::http::HeaderMap, device: &Device) -> Result<(), ApiError> {
+    let mut values = headers.get_all(GENERATION_HEADER).iter();
+    let value = values
+        .next()
+        .ok_or_else(|| ApiError::bad_request("sync_generation_required"))?;
+    let value = value
+        .to_str()
+        .map_err(|_| ApiError::bad_request("invalid_sync_generation"))?;
+    if values.next().is_some() || !valid_generation(value) {
+        return Err(ApiError::bad_request("invalid_sync_generation"));
+    }
+    if value != device.sync_generation {
+        return Err(ApiError::conflict("sync_generation_mismatch"));
+    }
+    Ok(())
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Push {
@@ -63,6 +90,9 @@ pub fn push(
     device: Device,
     request: Push,
 ) -> Result<Reply, ApiError> {
+    if device.baseline_required {
+        return Err(ApiError::conflict("baseline_required"));
+    }
     if !valid_id(&request.request_id)
         || !valid_id(&request.record_id)
         || request.base_version < 0
@@ -139,17 +169,16 @@ pub fn push(
     Ok(reply)
 }
 
-pub fn pull(
-    transaction: &Transaction<'_>,
-    _device: Device,
-    query: Pull,
-) -> Result<Reply, ApiError> {
+pub fn pull(transaction: &Transaction<'_>, device: Device, query: Pull) -> Result<Reply, ApiError> {
     let high = high_watermark(transaction)?;
     if query.after < 0 || query.after > high {
         return Err(ApiError::bad_request("invalid_cursor"));
     }
     if !(1..=200).contains(&query.limit) {
         return Err(ApiError::bad_request("invalid_page_limit"));
+    }
+    if device.baseline_required && query.after != device.acknowledged_cursor {
+        return Err(ApiError::conflict("baseline_required"));
     }
     let mut statement = transaction.prepare(
         "SELECT sequence, record_id, version, deleted, content, device_id
@@ -168,6 +197,12 @@ pub fn pull(
         .last()
         .and_then(|change| change["sequence"].as_i64())
         .unwrap_or(query.after);
+    if device.baseline_required {
+        transaction.execute(
+            "UPDATE devices SET baseline_seen_cursor=max(baseline_seen_cursor, ?1) WHERE id=?2",
+            (next_cursor, &device.device_id),
+        )?;
+    }
     Ok(Reply::ok(json!({
         "changes": changes, "next_cursor": next_cursor, "has_more": has_more, "high_watermark": high
     })))
@@ -180,8 +215,15 @@ pub fn ack(transaction: &Transaction<'_>, device: Device, request: Ack) -> Resul
     if request.cursor < device.acknowledged_cursor {
         return Err(ApiError::conflict("cursor_regression"));
     }
+    if device.baseline_required
+        && (device.baseline_seen_cursor < 0 || request.cursor > device.baseline_seen_cursor)
+    {
+        return Err(ApiError::conflict("baseline_required"));
+    }
     transaction.execute(
-        "UPDATE devices SET acknowledged_cursor=?1 WHERE id=?2",
+        "UPDATE devices SET acknowledged_cursor=?1,
+         baseline_required=CASE WHEN ?1 >= (SELECT baseline_sequence FROM sync_history WHERE singleton=1) THEN 0 ELSE baseline_required END
+         WHERE id=?2",
         (request.cursor, &device.device_id),
     )?;
     Ok(Reply::ok(json!({"acknowledged_cursor": request.cursor})))

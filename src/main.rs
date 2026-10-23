@@ -1,5 +1,6 @@
 mod admin;
 mod auth;
+mod backup;
 mod config;
 mod http;
 mod storage;
@@ -41,7 +42,17 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
-    let command = admin::Command::parse(std::env::args_os().skip(1).collect())?;
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    // Explicit backup paths bypass configuration and never open the default database.
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "backup")
+    {
+        return backup::run(backup::Command::parse(arguments)?)
+            .await
+            .map_err(Into::into);
+    }
+    let command = admin::Command::parse(arguments)?;
     let config = config::Config::from_env()?;
 
     // Register SIGINT before announcing readiness, including when a shell launches us.

@@ -46,7 +46,7 @@ async fn initializes_an_empty_file_database_and_parent_directories() {
     assert!(path.is_file());
     database
         .call("inspect initialized schema", |connection| {
-            assert_eq!(version(connection), 3);
+            assert_eq!(version(connection), SCHEMA_VERSION);
             assert_eq!(identity(connection), APPLICATION_ID);
             assert!(rows(connection)?.is_empty());
             assert!(
@@ -187,7 +187,7 @@ fn upgrades_real_version_one_and_does_not_repeat_completed_migrations() {
     connection.close().unwrap();
 
     let connection = open_file(&path).unwrap();
-    assert_eq!(version(&connection), 3);
+    assert_eq!(version(&connection), SCHEMA_VERSION);
     assert_eq!(
         rows(&connection).unwrap(),
         vec![(17, "old fixture".to_owned(), 1)]
@@ -198,7 +198,7 @@ fn upgrades_real_version_one_and_does_not_repeat_completed_migrations() {
     connection.close().unwrap();
 
     let connection = open_file(&path).unwrap();
-    assert_eq!(version(&connection), 3);
+    assert_eq!(version(&connection), SCHEMA_VERSION);
     assert_eq!(
         rows(&connection).unwrap(),
         vec![(17, "old fixture".to_owned(), 1)]
@@ -252,7 +252,7 @@ fn failed_migration_rolls_back_all_pending_versions_and_retains_old_data() {
     );
     connection.close().unwrap();
     // The unmodified production migrations can still upgrade the retained database.
-    assert_eq!(version(&open_file(&path).unwrap()), 3);
+    assert_eq!(version(&open_file(&path).unwrap()), SCHEMA_VERSION);
 }
 
 #[test]
@@ -368,7 +368,7 @@ async fn sql_runs_on_a_blocking_worker_and_connection_can_be_closed() {
 }
 
 #[test]
-fn rejects_version_three_with_missing_sync_schema_without_repairing_it() {
+fn rejects_current_version_with_missing_sync_schema_without_repairing_it() {
     let (_directory, path) = fixture();
     let connection = open_file(&path).unwrap();
     connection
@@ -379,7 +379,7 @@ fn rejects_version_three_with_missing_sync_schema_without_repairing_it() {
     assert!(
         open_file(&path)
             .unwrap_err()
-            .contains("schema does not match database version 3")
+            .contains("schema does not match database version 4")
     );
     assert_eq!(fs::read(&path).unwrap(), before);
 }

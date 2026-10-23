@@ -10,7 +10,8 @@ use tokio::task::spawn_blocking;
 use tracing::info;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
-const APPLICATION_ID: i32 = 0x5048_5542;
+pub const APPLICATION_ID: i32 = 0x5048_5542;
+pub const SCHEMA_VERSION: i32 = 4;
 
 #[derive(Clone, Copy)]
 struct Migration {
@@ -19,7 +20,7 @@ struct Migration {
     sql: &'static str,
 }
 
-const MIGRATIONS: [Migration; 3] = [
+const MIGRATIONS: [Migration; 4] = [
     Migration {
         version: 1,
         name: "0001_storage_probe",
@@ -34,6 +35,11 @@ const MIGRATIONS: [Migration; 3] = [
         version: 3,
         name: "0003_device_sync",
         sql: include_str!("../migrations/0003_device_sync.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "0004_sync_history",
+        sql: include_str!("../migrations/0004_sync_history.sql"),
     },
 ];
 
@@ -151,7 +157,7 @@ fn open_file(path: &Path) -> Result<Connection, String> {
     Ok(connection)
 }
 
-fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
+pub fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
     if version > 0 {
         let sql = if version == 1 {
             "SELECT id, value FROM _storage_probe LIMIT 0"
@@ -174,7 +180,41 @@ fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> 
             })?;
         }
     }
+    if version >= 4 {
+        for sql in [
+            "SELECT singleton, generation, restored_from_generation, restored_from_backup, restored_at_utc, baseline_sequence FROM sync_history LIMIT 0",
+            "SELECT baseline_required, baseline_seen_cursor FROM devices LIMIT 0",
+        ] {
+            connection.prepare(sql).map_err(|error| {
+                format!("schema does not match database version {version}: {error}")
+            })?;
+        }
+        let histories: i64 = connection.query_row(
+            "SELECT count(*) FROM sync_history WHERE singleton=1 AND length(generation)=64 AND generation NOT GLOB '*[^0-9a-f]*'",
+            [], |row| row.get(0),
+        ).map_err(|_| "cannot read sync history")?;
+        if histories != 1 {
+            return Err("invalid sync history identity".to_owned());
+        }
+    }
     Ok(())
+}
+
+/// Build the expected schema in memory, never by migrating a backup original.
+pub fn expected_schema() -> rusqlite::Result<Vec<(String, String, String, String)>> {
+    let connection = Connection::open_in_memory()?;
+    for migration in MIGRATIONS {
+        connection.execute_batch(migration.sql)?;
+    }
+    schema_objects(&connection)
+}
+
+pub fn schema_objects(
+    connection: &Connection,
+) -> rusqlite::Result<Vec<(String, String, String, String)>> {
+    connection.prepare(
+        "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name"
+    )?.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?.collect()
 }
 
 fn migrate(connection: &mut Connection, migrations: &[Migration]) -> Result<(), String> {

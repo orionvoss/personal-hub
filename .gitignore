@@ -72,3 +72,8 @@ Thumbs.db
 /docs/03-wsl-template.md
 /docs/04-environment-discovery.md
 /docs/05-environment-setup.md
+
+# Local restore directories and backup manifests (including custom artifact paths).
+/restores/
+.personal-hub-pending-*/
+manifest.json
