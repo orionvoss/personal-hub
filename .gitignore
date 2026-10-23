@@ -1,0 +1,74 @@
+# Rust build output; Cargo.lock is intentionally kept for this binary package.
+/target/
+/dist/
+/release/
+/.tools/
+
+# Local environment, credentials and identity material.
+.env
+.env.*
+!.env.example
+/config.local
+/config.local.*
+/config/local.*
+/config/*.local.*
+/secrets/
+/credentials/
+/.ssh/
+/.aws/
+/.codex/
+/.agents/
+/keys/
+.cargo/credentials
+.cargo/credentials.toml
+.netrc
+*.key
+*.pem
+*.p12
+*.pfx
+*.keystore
+*.jks
+id_rsa*
+id_ed25519*
+github_auth_key*
+
+# Local application data, databases, backups and runtime logs.
+/data/
+/backups/
+/logs/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*-journal
+*-wal
+*-shm
+*.backup
+*.backup.*
+*.bak
+*.bak.*
+*.dump
+*.sql.gz
+*.sqlite*.gz
+*.db*.gz
+*.log
+
+# Original local handoff and Windows download metadata stay on disk.
+/personal-hub-rust-wsl-handoff.zip
+*Zone.Identifier
+
+# Editor and OS scratch files.
+/.idea/
+/.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+# Machine-specific bootstrap documents and raw environment evidence stay local.
+/docs/environment-evidence-*/
+/docs/environment-report-*.md
+/docs/03-wsl-template.md
+/docs/04-environment-discovery.md
+/docs/05-environment-setup.md

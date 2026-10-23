@@ -1,0 +1,2 @@
+# Keep normal source text consistent in Windows/WSL checkouts.
+* text=auto eol=lf
