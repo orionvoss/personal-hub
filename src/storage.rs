@@ -19,7 +19,7 @@ struct Migration {
     sql: &'static str,
 }
 
-const MIGRATIONS: [Migration; 2] = [
+const MIGRATIONS: [Migration; 3] = [
     Migration {
         version: 1,
         name: "0001_storage_probe",
@@ -29,6 +29,11 @@ const MIGRATIONS: [Migration; 2] = [
         version: 2,
         name: "0002_probe_revision",
         sql: include_str!("../migrations/0002_probe_revision.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "0003_device_sync",
+        sql: include_str!("../migrations/0003_device_sync.sql"),
     },
 ];
 
@@ -156,6 +161,18 @@ fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> 
         connection.prepare(sql).map_err(|error| {
             format!("schema does not match database version {version}: {error}")
         })?;
+    }
+    if version >= 3 {
+        for sql in [
+            "SELECT id, token_hash, revoked, acknowledged_cursor FROM devices LIMIT 0",
+            "SELECT id, version, deleted, content FROM sync_records LIMIT 0",
+            "SELECT sequence, record_id, version, deleted, content, device_id FROM sync_changes LIMIT 0",
+            "SELECT device_id, request_id, request_json, response_status, response_json FROM sync_requests LIMIT 0",
+        ] {
+            connection.prepare(sql).map_err(|error| {
+                format!("schema does not match database version {version}: {error}")
+            })?;
+        }
     }
     Ok(())
 }

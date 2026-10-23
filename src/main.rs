@@ -1,8 +1,11 @@
+mod admin;
+mod auth;
 mod config;
 mod http;
 mod storage;
+mod sync;
 
-use std::{error::Error, io, process::ExitCode};
+use std::{error::Error, io, process::ExitCode, sync::Arc};
 
 use tokio::{
     net::TcpListener,
@@ -38,6 +41,7 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
+    let command = admin::Command::parse(std::env::args_os().skip(1).collect())?;
     let config = config::Config::from_env()?;
 
     // Register SIGINT before announcing readiness, including when a shell launches us.
@@ -48,7 +52,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         )
     })?;
 
-    let database = storage::Database::open(config.db_path.clone()).await?;
+    let database = Arc::new(storage::Database::open(config.db_path.clone()).await?);
     let schema_version: i32 = database
         .call("read schema version", |connection| {
             connection.pragma_query_value(None, "user_version", |row| row.get(0))
@@ -56,7 +60,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .await?;
     info!(path = %config.db_path.display(), schema_version, "database ready");
 
-    let result = serve(config.bind, interrupt).await;
+    let result = if let Some(command) = command {
+        admin::run(&database, command).await.map_err(Into::into)
+    } else {
+        serve(config.bind, interrupt, Arc::clone(&database)).await
+    };
+    let database = Arc::try_unwrap(database).map_err(|_| "database still in use after shutdown")?;
     database.close().await?;
     result
 }
@@ -64,6 +73,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
 async fn serve(
     bind: std::net::SocketAddr,
     mut interrupt: tokio::signal::unix::Signal,
+    database: Arc<storage::Database>,
 ) -> Result<(), Box<dyn Error>> {
     let listener = TcpListener::bind(bind).await.map_err(|error| {
         io::Error::new(
@@ -74,7 +84,7 @@ async fn serve(
 
     info!(address = %listener.local_addr()?, "HTTP server listening");
 
-    axum::serve(listener, http::router())
+    axum::serve(listener, http::router(database))
         .with_graceful_shutdown(async move {
             interrupt.recv().await;
             info!("Ctrl+C received; shutting down");

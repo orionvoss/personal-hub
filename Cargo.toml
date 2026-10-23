@@ -3,10 +3,14 @@ name = "personal-hub"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Personal Hub server foundation"
+description = "Personal Hub server, device and sync foundation"
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+getrandom = "0.4"
+serde_json = "1"
+sha2 = "0.11"
+subtle = { version = "2", default-features = false }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
