@@ -24,6 +24,7 @@ use crate::{
 
 pub fn router(database: Arc<Database>) -> Router {
     Router::new()
+        .merge(crate::time::http::routes())
         .route("/health", get(health))
         .route("/devices/me", get(device))
         .route("/sync/push", post(push))
@@ -95,6 +96,12 @@ impl ApiError {
             code,
         }
     }
+    pub fn not_found(code: &'static str) -> Self {
+        Self {
+            status: StatusCode::NOT_FOUND,
+            code,
+        }
+    }
     pub fn internal() -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
@@ -141,7 +148,9 @@ async fn device(
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, |_, device| {
-        Ok(Reply::ok(json!(device)))
+        let mut body = json!(device);
+        body["sync_protocol"] = json!(sync::PROTOCOL);
+        Ok(Reply::ok(body))
     })
     .await
 }

@@ -1,12 +1,12 @@
 # Personal Hub
 
-个人自托管管理系统，采用 Rust 模块化单体方向。最终包含时间、财务、资料、邮件、密码库五个内置领域，计划支持终端完整离线使用及联网同步；需求见[产品范围](docs/01-product-scope.md)。
+个人自托管管理系统，采用 Rust 模块化单体。最终产品包含时间、财务、资料、邮件、密码库五个内置领域，并计划支持各端完整离线使用及联网同步；需求见[产品范围](docs/01-product-scope.md)。
 
-**阶段 4 基本备份恢复已完成并验收（2026-10-23）**：运行中 SQLite 一致性备份、独立校验、新目录恢复、恢复后的设备失效与同步世代、两个模拟终端重建基线。29 项单元测试、15 项真实进程/HTTP 集成测试、严格静态检查及阶段 1/2 进程回归通过。实现、兼容变化和实际证据见[备份恢复报告](docs/12-backup-restore-foundation.md)。
+**时间管理最小待办已完成（2026-10-24）**：经过认证的真实 HTTP 增删改查、完成/取消完成、两终端同步、冲突与幂等、进程重启、在线备份及恢复。当前为 **schema 5、同步协议 2、备份格式 1**；格式 1/schema 4 的阶段 4 旧备份仍可安全检查和恢复升级。实现与验收见[本阶段报告](docs/13-time-todo-foundation.md)。
 
-单个 Cargo package、edition 2024、publish=false、Axum/Tokio、rusqlite bundled SQLite；当前数据库版本 **4**。阻塞文件/摘要/SQL/锁等待使用 spawn_blocking。同步记录仅为无敏感测试载体；尚未实现正式业务、客户端、完整备份平台或加密备份。阶段 0–3 报告保留当时事实。
+单个 Cargo package，edition 2024，publish=false；Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API，阻塞操作使用 spawn_blocking。正式业务目前只有最小待办，没有客户端、日历、日期/提醒、其他四个领域或完整插件运行时。正常启动没有设备或示例记录；sync_records 继续是独立的无敏感测试载体。
 
-## 构建、启动和设备管理
+## 构建、授权与启动
 
 Windows PowerShell，从任意目录执行：
 
@@ -18,7 +18,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh target
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh target/debug/personal-hub
 ~~~
 
-WSL：
+WSL 对应命令：
 
 ~~~bash
 cd /root/Project
@@ -29,42 +29,129 @@ install -d -m 700 credentials
 ./scripts/dev-env.sh target/debug/personal-hub
 ~~~
 
-无参数启动服务器；cargo run --locked 也可使用。所有者通过本机操作系统账户授权/撤销，HTTP 没有登记或发放凭据入口。首次正常启动或 device add 初始化/迁移指定数据库；启动不生成设备或演示数据。
+上述命令用于所有者决定建立的实例；本轮验收只用了独立临时数据库，没有执行默认库初始化。已有设备 ID（含已撤销）或凭据输出路径不可重用。设备凭据独占写入 0600 新文件，数据库仅存摘要；不打印、cat、提交或放入 URL/命令行，不使用 curl -v 或 set -x。HTTP 没有设备登记、所有者初始化或凭据发放入口。全部设备代表同一所有者。
 
-设备凭据只写入独占新建的 0600 请求头文件，数据库仅保存摘要，stdout/stderr 不打印令牌。curl 通过 --header @文件 读取；不要 cat、复制到命令行/URL、使用 curl -v/set -x 或提交 Git。重复 ID（含已撤销 ID）及已有输出路径拒绝覆盖。遗失凭据时撤销旧 ID，再登记新 ID；当前没有自动到期或找回。
+撤销设备：
 
 ~~~powershell
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh target/debug/personal-hub device revoke terminal-b
 ~~~
 
-~~~bash
-./scripts/dev-env.sh target/debug/personal-hub device revoke terminal-b
+撤销提交后，新请求和缓存重试均为 401。遗失凭据时撤销旧 ID，再登记新 ID。自定义数据库时，管理命令和服务必须传入同一 PERSONAL_HUB_DB_PATH。
+
+| 配置/行为 | 当前语义 |
+|---|---|
+| PERSONAL_HUB_BIND 未设置 | 127.0.0.1:3000 |
+| 显式监听 | 数字 IP:端口，IPv6 用 [::1]:3000；端口 0 由 OS 分配 |
+| PERSONAL_HUB_DB_PATH 未设置 | 启动工作目录下 data/personal-hub.sqlite3 |
+| 相对路径、空格 | 按启动目录解析，保留完整路径 |
+| 正常启动 | 验证配置 → 打开/迁移数据库 → 启动 HTTP；重复启动不重跑迁移或更换世代 |
+| 无效配置/打开/监听失败 | 退出 1，不回退；Ctrl+C 正常关闭退出 0 |
+| 配置来源 | 进程环境，不加载 .env |
+| 日志 | 生命周期、路径、版本；不记录待办正文、凭据、认证头或摘要 |
+
+例如自定义运行实例：
+
+~~~powershell
+$dbPath = '/root/Project/data/selected.sqlite3'
+wsl.exe -d Project --cd /root/Project -- env "PERSONAL_HUB_DB_PATH=$dbPath" PERSONAL_HUB_BIND=127.0.0.1:3100 /root/Project/scripts/dev-env.sh target/debug/personal-hub
 ~~~
 
-重复撤销成功，未知 ID 失败；撤销提交后新数据请求及缓存重试均返回 401。设备管理可在服务运行期间使用。所有管理命令与服务必须指向同一 PERSONAL_HUB_DB_PATH；设备管理沿用正常配置解析。
-
-另一个 Windows PowerShell 进程：
+另一新 Windows 进程可验证健康：
 
 ~~~powershell
 wsl.exe -d Project -- curl --noproxy '*' -fsS -i http://127.0.0.1:3000/health
-wsl.exe -d Project -- curl --noproxy '*' --fail-with-body --silent --show-error --header '@/root/Project/credentials/terminal-a.header' http://127.0.0.1:3000/devices/me
 ~~~
 
-WSL：
+GET /health 精确为 HTTP 200、application/json、15 字节 {"status":"ok"}，仅表示进程存活。
+
+## 待办 HTTP 操作
+
+先用本设备的凭据 GET /devices/me，固定返回的 sync_generation；响应也包含 sync_protocol=2、acknowledged_cursor、baseline_required。除 /health、/devices/me 外，所有 /todos 与 /sync/* 请求均需认证及以下两个唯一请求头：
+
+~~~text
+X-Personal-Hub-Generation: <本终端已固定的 sync_generation>
+X-Personal-Hub-Sync-Protocol: 2
+~~~
+
+认证/撤销检查先于世代，世代先于协议、版本、游标和幂等缓存。缺世代头为 400 sync_generation_required；无效/重复为 400 invalid_sync_generation；世代不符为 409 sync_generation_mismatch。协议缺失、非 2 或重复为 409 sync_protocol_upgrade_required。旧客户端必须升级才能读变更、确认或写入，不能忽略待办后假装应用了完整历史。
+
+| 方法、路径 | 严格 JSON 请求体/查询 |
+|---|---|
+| POST /todos | {"request_id":"a-1","id":"todo-1","base_version":0,"title":"示例"} |
+| GET /todos/{id} | 无请求体；不存在或已删除为 404 todo_not_found |
+| GET /todos | status=all（默认）、incomplete、completed；按 ID 的 ASCII/BINARY 升序，不分页 |
+| PUT /todos/{id}/title | {"request_id":"b-1","base_version":1,"title":"修改后"} |
+| PUT /todos/{id}/completion | {"request_id":"a-2","base_version":2,"completed":true}；false 取消完成 |
+| DELETE /todos/{id} | {"request_id":"b-2","base_version":3} |
+
+成功写入统一返回 200，包含 todo 快照和全局 sequence。单项读取返回 {"todo":...}，列表为 {"todos":[...]}。活待办示例：
+
+~~~json
+{"id":"todo-1","version":1,"deleted":false,"title":"示例","completed":false}
+~~~
+
+ID 和 request_id 为 1–64 字节 ASCII 字母、数字、下划线或连字符。标题最多 **1024 个 UTF-8 字节**，拒绝空字符串、Unicode 纯空白和 NUL；不裁剪、不做 Unicode 规范化、不截断。正常创建未完成。字段、重复字段、类型和查询参数严格校验，JSON 请求体上限 32 KiB。
+
+每个新写请求都必须提供服务器当前 base_version；创建只能为 0。相同版本竞争只有一个成功，另一个 409 version_conflict，返回 current；缺失项 current=null。新 request_id 重复设置相同标题/完成目标仍推进一个版本并产生一条变更；同键同内容重试返回首次状态及快照，不再次推进。完成接口设置明确 true/false，重试不会翻转。
+
+待办幂等键为（认证设备，todo 命名空间，request_id），所有待办写接口共用；规范化内容包含 ID、base_version 和操作类型/值。跨接口同键不同含义为 409 idempotency_key_reused；不同设备可独立用同键，旧通用记录有独立命名空间。成功和版本/删除冲突持久缓存；500 后使用原键原内容安全重试。缓存快照可能旧于现状，应继续同步。
+
+删除推进版本，保留 deleted=true、title=null、completed=null 的永久标记。普通列表不显示、单项读取为 404；同步传播该标记。新请求对已删除 ID 一律 409 todo_deleted，不能用旧请求或 base_version=0 复活。历史成功重放只返回当时收据，不改变当前删除状态。
+
+## 两个终端操作与可重复演示
+
+新 Windows 进程可直接执行完整两终端演示，自动授权 A/B、运行真实服务、发送 curl、独立读库并清理：
+
+~~~powershell
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync todos -- --nocapture
+~~~
+
+其中 two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_history 验证 A 新建、B 拉取和编辑/完成、A 拉取及取消完成、B 拉取及删除，含筛选、独立记录与类型隔离。todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_process_restart 验证恢复后的两终端完整基线和继续同步。
+
+手动操作可从另一 Windows 窗口进入 WSL：
+
+~~~powershell
+wsl.exe -d Project --cd /root/Project
+~~~
+
+终端 A（先从 /devices/me 取得公开世代，固定输入，不自动采纳不同历史）：
 
 ~~~bash
-curl --noproxy '*' -fsS -i http://127.0.0.1:3000/health
-curl --noproxy '*' --fail-with-body --silent --show-error \
-  --header @/root/Project/credentials/terminal-a.header http://127.0.0.1:3000/devices/me
+curl --noproxy '*' -fsS --header @credentials/terminal-a.header \
+  http://127.0.0.1:3000/devices/me
+read -r generation
+a() {
+  curl --noproxy '*' --fail-with-body --silent --show-error \
+    --header @credentials/terminal-a.header \
+    --header "X-Personal-Hub-Generation: $generation" \
+    --header 'X-Personal-Hub-Sync-Protocol: 2' "$@"
+}
+a --json '{"request_id":"a-create","id":"example-todo","base_version":0,"title":"example"}' http://127.0.0.1:3000/todos
+a 'http://127.0.0.1:3000/todos?status=incomplete'
 ~~~
 
-/health 保持 HTTP 200、application/json、精确 15 字节 {"status":"ok"}。/devices/me 返回 device_id、acknowledged_cursor、sync_generation、baseline_required，不需要世代头。其余数据接口都需要认证。
+终端 B 单独读取 /devices/me 并固定世代，再拉取、修改：
 
-前台 Ctrl+C 正常关闭并退出 0；配置、数据库或监听失败退出 1，且不宣布 HTTP 就绪。启动先验证配置、打开/迁移数据库，再监听；重复启动保留同步世代。日志记录路径、版本和生命周期，不记录记录正文、凭据或摘要。
+~~~bash
+curl --noproxy '*' -fsS --header @credentials/terminal-b.header \
+  http://127.0.0.1:3000/devices/me
+read -r generation
+b() {
+  curl --noproxy '*' --fail-with-body --silent --show-error \
+    --header @credentials/terminal-b.header \
+    --header "X-Personal-Hub-Generation: $generation" \
+    --header 'X-Personal-Hub-Sync-Protocol: 2' "$@"
+}
+b 'http://127.0.0.1:3000/sync/changes?after=0&limit=100'
+b --request PUT --json '{"request_id":"b-title","base_version":1,"title":"edited"}' http://127.0.0.1:3000/todos/example-todo/title
+~~~
+
+上述版本仅适用于该 ID 第一次创建后的连续示例；实际使用响应中的版本。A 继续用 base_version=2、completed=true 调用 completion，B 用版本 3 和 false 取消完成，A 用版本 4 删除；方法与请求体见上表。每次另一终端增量拉取即可看到变化。
+
+变更为带 entity_type 的 record 或 todo，每条只包含对应类型快照。终端必须处理全部类型并保存删除标记；本地键应为（类型，ID）。从 after=0 起以全局 sequence 升序分页；limit 默认 100，范围 1–200。应用并可靠保存一页后 POST /sync/ack {"cursor":next_cursor}，再用 next_cursor 拉下一页，不能用 high_watermark 跳页。具体请求与基线限制见[协议说明](docs/13-time-todo-foundation.md#同步协议-2-与恢复基线)。这些示例与模拟终端不构成正式离线客户端。
 
 ## 本机备份、校验和恢复
-
-正式入口：
 
 ~~~text
 personal-hub backup create <existing-db> <new-backup-directory>
@@ -72,22 +159,22 @@ personal-hub backup check <backup-directory>
 personal-hub backup restore <backup-directory> <new-restore-directory>
 ~~~
 
-参数均为 WSL/Linux 文件系统路径，相对路径按命令启动目录解析，支持空格。来源必须已经存在，不能是 SQLite URI 或内存库。备份/恢复目标必须明确命名一个尚不存在的目录（末尾不带 /，不用 . 或 ..），父目录须已存在；已有文件、目录、符号链接、悬空链接及来源别名冲突均拒绝。恢复结果为 <new-restore-directory>/database.sqlite3，不自动覆盖、切换或停止现有服务。
+显式使用已有来源及新目标，父目录须存在；支持空格，拒绝已有文件/目录/符号链接、路径别名和覆盖。目标末尾不带 /，不用 . 或 ..。恢复发布 <new-restore-directory>/database.sqlite3，不原地恢复，不自动切换或停止服务。
 
-create 使用 SQLite Backup API，在第一笔成功读取时固定一个完整已提交的快照；时点不保证是命令开始瞬间。包含 WAL 中的已提交状态，不普通复制运行中主文件，也不切换来源的日志模式。DELETE 模式下快照读取期间可能短暂阻塞写入；WAL 模式可继续提交。读锁最多等待 5 秒，Backup API 分步复制上限 30 秒、锁重试期限 5 秒。
+| 格式 1 来源 | create / check | restore |
+|---|---|---|
+| schema 4 | 严格按旧 schema/同步历史检查，不迁移来源或备份 | 在已验证的私有副本升级到 5，再建立新世代 |
+| schema 5 | 检查待办、历史、版本、删除、幂等及原有结构 | 保留完整快照，建立新世代 |
+| 其他/未知版本 | 拒绝 | 拒绝 |
 
-制品目录为 0700，固定的 database.sqlite3 和 manifest.json 为 0600（umask 可进一步收紧）；摘要用于损坏检测，不是加密、签名或来源认证。包含数据库全部状态和必要元信息，**不包含明文凭据文件、SSH、代理、环境文件或其他机器资料**。当前格式版本 1 仅支持本应用 schema 4；v3 库先由正常服务器或设备管理入口升级，备份命令本身不迁移来源。
+SQLite Backup API 固定完整已提交快照，包含未检查点 WAL。快照时点是首笔成功读取，不能声称包括其后新建或修改。目录 0700，database.sqlite3/manifest.json 0600，私有准备并以拒绝覆盖的原子重命名发布。清单摘要用于损坏检测，没有加密/签名；不含明文凭据、SSH、代理或环境资料。
 
-check 和 restore 忽略 PERSONAL_HUB_DB_PATH/PERSONAL_HUB_BIND，不打开默认数据库。检查在私有副本上只读核对清单、长度/SHA-256、标识、完整 schema、SQLite 完整性、外键、版本/日志/幂等/进度一致性；不迁移或修复备份原件。恢复实际使用的正是已验证的私有副本。
+check 不迁移或修改原件；restore 实际使用已校验的那份私有内容。全部备份子命令绕过服务配置，不打开默认库。失败清理本次暂存；强制终止可留下 0700 .personal-hub-pending-*，不作为正式备份接受。重命名后退出前中断或父目录同步失败，完整目标可能已存在，应先检查明确目标，使用新目标重试。
 
-输出先在同父目录的 .personal-hub-pending-* 中准备，校验并同步后用拒绝覆盖的原子重命名发布；退出 0 才表示命令确认成功。普通失败清理本次临时目录；强制终止可留下 0700 隐藏目录，不能被 check 当成正式备份。重命名后、成功退出前中断，或父目录同步失败，可能已存在完整最终制品：先检查指定目标，不覆盖重试。正常进程验收不等于断电/硬件故障可靠性验证。
-
-以下是所有者选定已有来源后的使用示例；每次更换新的目标名。本轮实际验收只使用 /tmp 中独立的临时数据库，没有运行这些针对默认路径的示例。
-
-Windows PowerShell：
+Windows 操作示例（由所有者选择实际已存在来源）：
 
 ~~~powershell
-$sourceDb = '/root/Project/data/personal-hub.sqlite3' # 按实际运行实例选择已有来源
+$sourceDb = '/root/Project/data/personal-hub.sqlite3'
 $backupDir = '/root/Project/backups/manual-001'
 $restoreDir = '/root/Project/restores/recovery-001'
 wsl.exe -d Project --cd /root/Project -- install -d -m 700 backups restores credentials
@@ -100,145 +187,38 @@ wsl.exe -d Project --cd /root/Project -- env "PERSONAL_HUB_DB_PATH=$restoredDb" 
 wsl.exe -d Project --cd /root/Project -- env "PERSONAL_HUB_DB_PATH=$restoredDb" PERSONAL_HUB_BIND=127.0.0.1:3100 /root/Project/scripts/dev-env.sh target/debug/personal-hub
 ~~~
 
-WSL：
+WSL 使用相同 positional 参数和 ./scripts/dev-env.sh；需要自定义库时前置 PERSONAL_HUB_DB_PATH=...。旧备份恢复后待办为空，不自动解释 sync_records 或灌入示例。当前备份保留待办状态/历史；同一备份恢复两次得到独立世代。
 
-~~~bash
-cd /root/Project
-source_db='/root/Project/data/personal-hub.sqlite3' # 按实际运行实例选择已有来源
-backup_dir='/root/Project/backups/manual-001'
-restore_dir='/root/Project/restores/recovery-001'
-install -d -m 700 backups restores credentials
-./scripts/dev-env.sh target/debug/personal-hub backup create "$source_db" "$backup_dir"
-./scripts/dev-env.sh target/debug/personal-hub backup check "$backup_dir"
-./scripts/dev-env.sh target/debug/personal-hub backup restore "$backup_dir" "$restore_dir"
-restored_db="$restore_dir/database.sqlite3"
-PERSONAL_HUB_DB_PATH="$restored_db" ./scripts/dev-env.sh target/debug/personal-hub device add restored-a credentials/restored-a.header
-PERSONAL_HUB_DB_PATH="$restored_db" ./scripts/dev-env.sh target/debug/personal-hub device add restored-b credentials/restored-b.header
-PERSONAL_HUB_DB_PATH="$restored_db" PERSONAL_HUB_BIND=127.0.0.1:3100 ./scripts/dev-env.sh target/debug/personal-hub
-~~~
+恢复一律撤销原设备、清零确认，旧凭据无法读取缓存。用新 ID 授权 A/B，各自从 /devices/me 固定新世代，使用协议 2 从 0 拉取并确认含所有类型及删除标记的基线；即使空历史也要拉空页、确认 0。基线期间不能跳页、盲确认或写入，确认到恢复基线尾部才解除写入限制。不能只给旧队列替换当前世代头后重发。
 
-原备份可重复恢复到另一个新目录，每次产生不同同步世代。恢复后的记录、版本、删除标记、变更序号和旧幂等历史对应备份时点；备份之后的修改无法凭空恢复。恢复旧快照带来的时点回退，与旧终端静默覆盖或复活记录是不同情况。
+## 完整验收与交付边界
 
-## 恢复后的重新授权和同步
-
-正式恢复替换 sync_generation，保留该次来源备份和旧世代信息，撤销全部原设备并将其确认游标清零。原设备 ID 保留，不能重新启用；使用上面的全新设备 ID 和凭据文件。包括备份之后才被撤销的旧凭据，在恢复实例里也一律失效；不能通过旧幂等缓存读取内容。
-
-新设备先访问 /devices/me，明确取得并固定 sync_generation。所有 /sync/push、/sync/changes、/sync/ack 都必须带：
-
-~~~text
-X-Personal-Hub-Generation: <sync_generation>
-~~~
-
-缺失返回 400 sync_generation_required；格式无效/重复头返回 400 invalid_sync_generation；旧世代返回 409 sync_generation_mismatch。认证先于世代检查，世代检查先于游标、版本及幂等缓存。即使 after/cursor/base_version 数值碰巧合法，也不能混用世代。阶段 3 客户端必须更新，不自动猜测、自动切换世代或重发旧队列。
-
-恢复实例中新授权设备的 baseline_required=true、acknowledged_cursor=0。两个终端各自建立**新的本地基线**：
-
-1. 使用本设备的凭据读取 /devices/me，记录其世代；旧本地快照、游标及待重试队列不能直接沿用。
-2. GET /sync/changes?after=0&limit=100，携带世代头。可靠应用/持久保存返回变更（含删除标记）后，POST /sync/ack 确认实际应用的 next_cursor。
-3. 下一页使用已确认的 next_cursor。基线期间服务拒绝跳页及确认尚未投递的进度；响应丢失可重拉尚未确认的页。
-4. 持续到恢复快照尾部并确认，baseline_required 才会解除；空历史也须拉取空页并确认 0。实际终端应继续拉完 has_more 的页。
-5. 此后使用新 request_id 和已拉取的服务器版本提交。冲突保持 409，删除 ID 不复活，同键同内容重试仍幂等。正常进程重启保留世代、凭据、新缓存和进度。
-
-另一个 PowerShell 进程可先读取当前身份（不打印凭据）：
-
-~~~powershell
-$me = wsl.exe -d Project -- curl --noproxy '*' --fail-with-body --silent --show-error --header '@/root/Project/credentials/restored-a.header' http://127.0.0.1:3100/devices/me | ConvertFrom-Json
-$generation = $me.sync_generation
-$page = wsl.exe -d Project -- curl --noproxy '*' --fail-with-body --silent --show-error --header '@/root/Project/credentials/restored-a.header' --header "X-Personal-Hub-Generation: $generation" 'http://127.0.0.1:3100/sync/changes?after=0&limit=100' | ConvertFrom-Json
-# 先在终端可靠应用并保存 $page.changes，再确认；不要只取 high_watermark 跳过页面。
-$cursor = $page.next_cursor
-wsl.exe -d Project -- curl --noproxy '*' --fail-with-body --silent --show-error --header '@/root/Project/credentials/restored-a.header' --header "X-Personal-Hub-Generation: $generation" --json ('{"cursor":' + $cursor + '}') http://127.0.0.1:3100/sync/ack
-~~~
-
-这只是协议操作示例，不构成完整客户端。WSL 可用相同 curl 参数：先调用 /devices/me，明确保存返回的世代到 generation，再逐页拉取和确认。例如：
-
-~~~bash
-curl --noproxy '*' --fail-with-body --silent --show-error \
-  --header @/root/Project/credentials/restored-a.header http://127.0.0.1:3100/devices/me
-# 将本设备 /devices/me 返回的公开 sync_generation 输入到变量，不能自动采纳不同历史。
-read -r generation
-curl --noproxy '*' --fail-with-body --silent --show-error \
-  --header @/root/Project/credentials/restored-a.header \
-  --header "X-Personal-Hub-Generation: $generation" \
-  --output /root/Project/credentials/restored-a-page.json \
-  'http://127.0.0.1:3100/sync/changes?after=0&limit=100'
-# 将页面应用并可靠保存后，把实际 next_cursor 输入到 cursor，再确认。
-read -r cursor
-curl --noproxy '*' --fail-with-body --silent --show-error \
-  --header @/root/Project/credentials/restored-a.header \
-  --header "X-Personal-Hub-Generation: $generation" \
-  --json "{\"cursor\":$cursor}" http://127.0.0.1:3100/sync/ack
-~~~
-
-页面文件属于本地制品，放在 0700 credentials/ 内，不提交或打印记录正文。每个模拟终端独立固定世代及确认进度，完整可重复演示见下一节。
-
-## 两个模拟终端和完整验收
-
-阶段 4 的独立验收从新 Windows 进程运行：
-
-~~~powershell
-wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync backup_restore -- --nocapture
-~~~
-
-WSL：
-
-~~~bash
-cd /root/Project
-./scripts/dev-env.sh cargo test --locked --test device_sync backup_restore -- --nocapture
-~~~
-
-它实际创建服务、备份和两个恢复实例，重新授权 A/B，逐页拉取并确认基线，验证新建、修改、冲突、重试、删除与真实新 PID 重启；还覆盖 WAL 并发快照、旧世代拒绝、I/O/锁失败和中断。仅使用独立临时数据库和无敏感记录，自动清理服务、凭据、备份及侧文件。原阶段 3 演示仍可用 two_terminals_sync_exact_content_conflicts_idempotency_and_tombstones 这一测试名运行；已更新为固定世代的模拟终端。
-
-完整验收（阶段 1–4）：
+Windows：
 
 ~~~powershell
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
+WSL：
+
 ~~~bash
 /root/Project/scripts/check-server.sh
 ~~~
 
-入口执行 cargo fmt --check、cargo clippy --all-targets --locked -- -D warnings、cargo test --locked -- --nocapture、实际构建和进程回归。当前 29 项单元测试和 15 项集成测试全过；CLI/HTTP/独立 SQL 均实际执行，使用现有 sqlite3 CLI、curl、timeout、kill、Bash，不自动安装。
+入口执行 cargo fmt --check、cargo clippy --all-targets --locked -- -D warnings、cargo test --locked、实际构建及进程回归。本阶段实际通过 **29 项单元测试 + 25 项真实进程/HTTP 集成测试**，原 15 项集成测试均保留。
 
-测试覆盖精确健康协议、404/405、监听和路径、配置及打开失败、v1/v2/v3 升级、未知版本拒绝、迁移整体回滚、设备认证与撤销、版本/幂等/删除/分页、备份及恢复。数据库都在自建临时目录，默认路径回归也在临时工作目录；不写项目 data。curl 显式 --noproxy '*'。只停止自身创建的服务，清理全部测试临时文件；被占用的 3000 端口报告错误，不停止其他服务。
+所有验收使用独立临时库、备份和模拟凭据，curl 显式 --noproxy '*'，实际停止并以新 PID 重启；不读取用户实际数据库，不初始化真实所有者，不输出正文或秘密。测试服务、临时库/侧文件/凭据/备份均清理；项目默认 data 未创建。本地验收日志留在被忽略的 logs/。正常进程测试不等于断电或硬件故障证明。
 
-也可单独运行：
+仓库为私有 [orionvoss/personal-hub](https://github.com/orionvoss/personal-hub)，origin=git@github.com:orionvoss/personal-hub.git；只在 WSL /root/Project 使用 Git，任务分支验收后合并同步 main，见[Git 工作流](docs/10-git-workflow.md)。只上传源码、迁移、Cargo.lock、必要脚本和正式文档；数据库、备份/清单、凭据、日志、构建、原 ZIP、阶段 0 报告和机器专用资料留本地。不能只依赖 .gitignore。
 
-~~~powershell
-wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo fmt --check
-wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo clippy --all-targets --locked -- -D warnings
-wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked
-wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo build --locked
-~~~
-
-## 配置、迁移和交付边界
-
-| 配置 | 语义 |
-|---|---|
-| PERSONAL_HUB_DB_PATH 未设置 | 启动工作目录下 data/personal-hub.sqlite3 |
-| 相对路径 / 含空格 | 按进程启动目录解析，保留完整路径 |
-| 已有文件 / 缺失父目录 | 正常启动复用并验证/迁移已有库，自动创建缺失父目录 |
-| 无效数据库配置 | 空白、非 Unicode、NUL、目录、:memory:、file: URI、损坏/不兼容库均失败，不回退 |
-| PERSONAL_HUB_BIND 未设置 | 127.0.0.1:3000 |
-| 显式监听 | 数字 IP:端口；IPv6 用 [::1]:3000；端口 0 自动分配，日志记录地址 |
-| 无效监听 | 空白、主机名、URL、缺端口、越界、非 Unicode 等失败 |
-| 配置来源 | 只读取进程环境，不自动加载 .env |
-| backup 子命令 | 全部使用显式参数，绕过上述服务配置，不打开默认库 |
-
-正常启动追加迁移 4，v3 及更早受支持库保留记录、设备和同步状态；迁移 1、2、3 原样保留。待执行 SQL 和版本推进在一个事务中完成，失败整体回滚；重复启动不重跑，未知版本拒绝。_storage_probe 仍是内部验收表。备份校验不会走启动迁移。
-
-私有仓库：[orionvoss/personal-hub](https://github.com/orionvoss/personal-hub)，origin 为 git@github.com:orionvoss/personal-hub.git。只在 WSL /root/Project 使用 Git；任务分支验收后按[Git 工作流](docs/10-git-workflow.md)同步 main。dev-env.sh 只给子进程补充既有工具路径/代理默认值，不修改全局设置，无需 Windows Rust 或 WSL Codex CLI。
-
-Git 只上传源码、迁移、Cargo.lock、必要脚本及产品/架构/运行/验收文档。data、credentials、backups、restores、备份 manifest.json、数据库/侧文件、隐藏临时制品、target、日志、原 ZIP 及环境资料均留本地并忽略；自定义输出仍须逐项审核 staged，不能仅依靠忽略规则。
+本轮无系统包、工具链、Cargo 依赖或锁文件变化；没有改动代理、SSH、镜像、systemd、网络基础配置、AccountingApp 或 cloud-mail，也不要求安装 WSL Codex CLI。
 
 | 文档 | 用途 |
 |---|---|
-| [AGENTS.md](AGENTS.md) | 环境保护与协作，阶段范围以当前授权为准 |
-| [产品范围](docs/01-product-scope.md) / [架构](docs/02-architecture.md) | 产品方向和模块边界 |
-| [路线图](docs/06-phase-one.md) / [安全边界](docs/07-safety-and-report.md) | 阶段验收和数据保护 |
-| [阶段 1](docs/08-server-foundation.md) / [阶段 2](docs/09-persistence-foundation.md) / [阶段 3](docs/11-device-sync-foundation.md) | 历史报告，保留当时版本/协议和证据 |
-| [阶段 4](docs/12-backup-restore-foundation.md) | 当前备份格式、恢复安全、协议变化与实测 |
-| 本地 docs/03、04、05、environment-report 和原始证据 | 机器专用资料，只留本地 |
+| [AGENTS](AGENTS.md) / [产品范围](docs/01-product-scope.md) / [架构](docs/02-architecture.md) | 协作、范围和模块边界 |
+| [路线图](docs/06-phase-one.md) / [安全边界](docs/07-safety-and-report.md) | 已完成条目及数据保护 |
+| [阶段 1](docs/08-server-foundation.md) / [阶段 2](docs/09-persistence-foundation.md) / [阶段 3](docs/11-device-sync-foundation.md) / [阶段 4](docs/12-backup-restore-foundation.md) | 保留当时事实的历史报告 |
+| [最小待办](docs/13-time-todo-foundation.md) | 当前业务、协议 2、schema 5、备份兼容与实测 |
+| 本地 docs/03、04、05、environment-report 和原始证据 | 环境专用，只留本地 |
 
-下一步为时间领域最小待办，须后续明确实施；本轮没有顺带开发业务、插件运行时或部署平台。
+尚未完成完整时间管理、五领域产品或客户端；列表暂不分页，全部历史与幂等结果保留，暂不压缩或回收。没有 TLS 部署平台、复杂合并、多租户、调度提醒、加密/云备份或断电可靠性验证。

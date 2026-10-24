@@ -1,4 +1,5 @@
 //! Owner-only, local, full SQLite snapshots. All work runs on a blocking worker.
+mod todos;
 mod validation;
 
 use std::{
@@ -335,7 +336,7 @@ fn create(source: &Path, target: &Path) -> Result<(), String> {
         backup_format_version: FORMAT,
         application: APPLICATION.to_owned(),
         sqlite_application_id: storage::APPLICATION_ID,
-        schema_version: storage::SCHEMA_VERSION,
+        schema_version: state.version,
         backup_id: random_id()?,
         created_at_utc: utc_now(&connection)?,
         snapshot_bytes: fs::metadata(&path)
@@ -410,8 +411,8 @@ fn read_manifest(source: &Path) -> Result<Manifest, String> {
     {
         return Err("backup belongs to another application".to_owned());
     }
-    if manifest.schema_version != storage::SCHEMA_VERSION {
-        return Err("unsupported backup schema version; only version 4 is supported".to_owned());
+    if manifest.schema_version != 4 && manifest.schema_version != storage::SCHEMA_VERSION {
+        return Err("unsupported backup schema version; supported versions are 4 and 5".to_owned());
     }
     if !sync::valid_generation(&manifest.backup_id)
         || !sync::valid_generation(&manifest.sync_generation)
@@ -447,7 +448,10 @@ fn validate_files(directory: &Path, manifest: &Manifest) -> Result<(), String> {
         return Err("invalid UTC creation time".to_owned());
     }
     let state = validation::database(&connection)?;
-    if state.generation != manifest.sync_generation || state.high != manifest.high_watermark {
+    if state.version != manifest.schema_version
+        || state.generation != manifest.sync_generation
+        || state.high != manifest.high_watermark
+    {
         return Err("manifest and snapshot history disagree".to_owned());
     }
     connection
@@ -525,6 +529,8 @@ fn restore(source: &Path, target: &Path) -> Result<(), String> {
     connection
         .pragma_update(None, "synchronous", "FULL")
         .context("cannot configure restore durability")?;
+    // Only this verified private restore copy may be upgraded; never the backup.
+    storage::upgrade(&mut connection).context("cannot upgrade private restored database")?;
     let generation = random_id()?;
     let restored_at = utc_now(&connection)?;
     let transaction = connection

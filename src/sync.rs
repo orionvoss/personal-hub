@@ -7,6 +7,9 @@ use crate::{
     http::{ApiError, Reply},
 };
 
+pub const PROTOCOL_HEADER: &str = "x-personal-hub-sync-protocol";
+pub const PROTOCOL: u8 = 2;
+
 pub const GENERATION_HEADER: &str = "x-personal-hub-generation";
 
 pub fn valid_generation(value: &str) -> bool {
@@ -30,6 +33,12 @@ pub fn check_generation(headers: &axum::http::HeaderMap, device: &Device) -> Res
     }
     if value != device.sync_generation {
         return Err(ApiError::conflict("sync_generation_mismatch"));
+    }
+    let mut protocol = headers.get_all(PROTOCOL_HEADER).iter();
+    if protocol.next().and_then(|value| value.to_str().ok()) != Some("2")
+        || protocol.next().is_some()
+    {
+        return Err(ApiError::conflict("sync_protocol_upgrade_required"));
     }
     Ok(())
 }
@@ -181,16 +190,36 @@ pub fn pull(transaction: &Transaction<'_>, device: Device, query: Pull) -> Resul
         return Err(ApiError::conflict("baseline_required"));
     }
     let mut statement = transaction.prepare(
-        "SELECT sequence, record_id, version, deleted, content, device_id
+        "SELECT sequence, record_id, version, deleted, content, device_id, entity_type, todo_id, title, completed
          FROM sync_changes WHERE sequence>?1 ORDER BY sequence ASC LIMIT ?2",
     )?;
-    let mut changes: Vec<Value> = statement.query_map((query.after, query.limit as i64 + 1), |row| {
-        Ok(json!({
-            "sequence": row.get::<_, i64>(0)?,
-            "record": Record { id: row.get(1)?, version: row.get(2)?, deleted: row.get(3)?, content: row.get(4)? },
-            "device_id": row.get::<_, String>(5)?
-        }))
-    })?.collect::<rusqlite::Result<_>>()?;
+    let mut changes: Vec<Value> = statement
+        .query_map((query.after, query.limit as i64 + 1), |row| {
+            let kind: String = row.get(6)?;
+            let mut change = json!({
+                "sequence": row.get::<_, i64>(0)?,
+                "entity_type": kind,
+                "device_id": row.get::<_, String>(5)?,
+            });
+            if kind == "record" {
+                change["record"] = json!(Record {
+                    id: row.get(1)?,
+                    version: row.get(2)?,
+                    deleted: row.get(3)?,
+                    content: row.get(4)?
+                });
+            } else {
+                change["todo"] = json!(crate::time::Todo {
+                    id: row.get(7)?,
+                    version: row.get(2)?,
+                    deleted: row.get(3)?,
+                    title: row.get(8)?,
+                    completed: row.get(9)?
+                });
+            }
+            Ok(change)
+        })?
+        .collect::<rusqlite::Result<_>>()?;
     let has_more = changes.len() > query.limit;
     changes.truncate(query.limit);
     let next_cursor = changes

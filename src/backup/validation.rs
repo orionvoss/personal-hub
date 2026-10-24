@@ -5,11 +5,12 @@ use super::{Context, storage, sync};
 use crate::auth::valid_id;
 
 pub(super) struct State {
+    pub version: i32,
     pub generation: String,
     pub high: i64,
 }
 
-fn no_violations(connection: &Connection, sql: &str) -> Result<(), String> {
+pub(super) fn no_violations(connection: &Connection, sql: &str) -> Result<(), String> {
     let count: i64 = connection
         .query_row(sql, [], |row| row.get(0))
         .context("cannot inspect backup business consistency")?;
@@ -29,13 +30,15 @@ pub(super) fn database(connection: &Connection) -> Result<State, String> {
     if identity != storage::APPLICATION_ID {
         return Err("snapshot belongs to another application".to_owned());
     }
-    if version != storage::SCHEMA_VERSION {
-        return Err("unsupported snapshot schema version; only version 4 is supported".to_owned());
+    if version != 4 && version != storage::SCHEMA_VERSION {
+        return Err(
+            "unsupported snapshot schema version; supported versions are 4 and 5".to_owned(),
+        );
     }
     storage::validate_schema(connection, version)
         .context("snapshot is missing required schema or history")?;
     if storage::schema_objects(connection).context("cannot inspect snapshot schema")?
-        != storage::expected_schema().context("cannot construct supported schema")?
+        != storage::expected_schema(version).context("cannot construct supported schema")?
     {
         return Err("snapshot schema differs from the supported application schema".to_owned());
     }
@@ -106,7 +109,7 @@ pub(super) fn database(connection: &Connection) -> Result<State, String> {
          ON c.record_id=r.id AND c.version=r.version
          WHERE c.sequence IS NULL OR c.deleted IS NOT r.deleted OR c.content IS NOT r.content
          OR r.version != (SELECT max(version) FROM sync_changes WHERE record_id=r.id)",
-        "SELECT count(*) FROM (SELECT record_id FROM sync_changes GROUP BY record_id
+        "SELECT count(*) FROM (SELECT record_id FROM sync_changes WHERE record_id IS NOT NULL GROUP BY record_id
          HAVING min(version)!=1 OR max(version)!=count(*))",
         "SELECT count(*) FROM sync_changes c JOIN sync_records r ON r.id=c.record_id
          WHERE c.deleted=1 AND (c.version=1 OR c.version!=r.version)",
@@ -116,15 +119,29 @@ pub(super) fn database(connection: &Connection) -> Result<State, String> {
         "SELECT abs(coalesce((SELECT seq FROM sqlite_sequence WHERE name='sync_changes'),0)
          - coalesce((SELECT max(sequence) FROM sync_changes),0))",
         "SELECT count(*) FROM sqlite_sequence WHERE name!='sync_changes'",
+        "SELECT count(*) FROM (SELECT name FROM sqlite_sequence GROUP BY name HAVING count(*)!=1)",
     ] {
         no_violations(connection, sql)?;
     }
     validate_cache(connection)?;
+    if version >= 5 {
+        super::todos::validate(connection)?;
+    }
     // Every committed change and its one success receipt belong to the same transaction.
-    no_violations(connection,
+    let receipts = if version == 4 {
         "SELECT count(*) FROM sync_changes c WHERE (SELECT count(*) FROM sync_requests r
-         WHERE r.response_status=200 AND json_extract(r.response_json, '$.sequence')=c.sequence)!=1")?;
-    Ok(State { generation, high })
+         WHERE r.response_status=200 AND json_extract(r.response_json, '$.sequence')=c.sequence)!=1"
+    } else {
+        "SELECT count(*) FROM sync_changes c WHERE
+         (SELECT count(*) FROM sync_requests r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)
+         + (SELECT count(*) FROM todo_requests r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)!=1"
+    };
+    no_violations(connection, receipts)?;
+    Ok(State {
+        version,
+        generation,
+        high,
+    })
 }
 
 fn record_at(connection: &Connection, id: &str, version: i64) -> Result<Value, String> {

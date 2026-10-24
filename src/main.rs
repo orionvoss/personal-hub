@@ -5,6 +5,7 @@ mod config;
 mod http;
 mod storage;
 mod sync;
+mod time;
 
 use std::{error::Error, io, process::ExitCode, sync::Arc};
 

@@ -1,7 +1,7 @@
 //! Phase 4 acceptance uses actual CLI/server processes, HTTP and independent SQL.
 use super::*;
 
-fn backup_command(
+pub(super) fn backup_command(
     fixture: &Fixture,
     action: &str,
     source: &Path,
@@ -15,7 +15,7 @@ fn backup_command(
     command
 }
 
-fn backup_ok(fixture: &Fixture, action: &str, source: &Path, target: Option<&Path>) {
+pub(super) fn backup_ok(fixture: &Fixture, action: &str, source: &Path, target: Option<&Path>) {
     let output = backup_command(fixture, action, source, target)
         .output()
         .unwrap();
@@ -27,13 +27,13 @@ fn backup_ok(fixture: &Fixture, action: &str, source: &Path, target: Option<&Pat
     assert!(!fixture.directory.path().join("data").exists());
 }
 
-fn artifact_bytes(path: &Path) -> Vec<Vec<u8>> {
+pub(super) fn artifact_bytes(path: &Path) -> Vec<Vec<u8>> {
     ["database.sqlite3", "manifest.json"]
         .map(|name| fs::read(path.join(name)).unwrap())
         .to_vec()
 }
 
-fn historical_state(connection: &Connection) -> Vec<Vec<String>> {
+pub(super) fn historical_state(connection: &Connection) -> Vec<Vec<String>> {
     [
         "SELECT json_array(id,value,revision) FROM _storage_probe ORDER BY id",
         "SELECT json_array(id,version,deleted,content) FROM sync_records ORDER BY id",
@@ -49,7 +49,7 @@ fn private_state(connection: &Connection) -> Vec<String> {
         .unwrap().query_map([], |row| row.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
 }
 
-fn read_snapshot(path: &Path) -> Connection {
+pub(super) fn read_snapshot(path: &Path) -> Connection {
     // Generated test paths have no URI metacharacters. Immutable avoids creating side files.
     Connection::open_with_flags(
         format!("file:{}?immutable=1", path.display()),
@@ -58,7 +58,7 @@ fn read_snapshot(path: &Path) -> Connection {
     .unwrap()
 }
 
-fn assert_no_pending(fixture: &Fixture) {
+pub(super) fn assert_no_pending(fixture: &Fixture) {
     assert!(
         !fs::read_dir(fixture.directory.path())
             .unwrap()
@@ -979,7 +979,7 @@ fn version_three_upgrade_retains_all_state_and_version_four_failure_rolls_back()
         .unwrap();
     connection.close().unwrap();
     let mut first = Server::start(&fixture);
-    assert_eq!(fixture.count("PRAGMA user_version"), 4);
+    assert_eq!(fixture.count("PRAGMA user_version"), 5);
     assert!(historical_state(&fixture.connection()) == before);
     assert!(
         fixture

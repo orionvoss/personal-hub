@@ -11,7 +11,7 @@ use tracing::info;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
 pub const APPLICATION_ID: i32 = 0x5048_5542;
-pub const SCHEMA_VERSION: i32 = 4;
+pub const SCHEMA_VERSION: i32 = 5;
 
 #[derive(Clone, Copy)]
 struct Migration {
@@ -20,7 +20,7 @@ struct Migration {
     sql: &'static str,
 }
 
-const MIGRATIONS: [Migration; 4] = [
+const MIGRATIONS: [Migration; 5] = [
     Migration {
         version: 1,
         name: "0001_storage_probe",
@@ -40,6 +40,11 @@ const MIGRATIONS: [Migration; 4] = [
         version: 4,
         name: "0004_sync_history",
         sql: include_str!("../migrations/0004_sync_history.sql"),
+    },
+    Migration {
+        version: 5,
+        name: "0005_time_todos",
+        sql: include_str!("../migrations/0005_time_todos.sql"),
     },
 ];
 
@@ -197,13 +202,27 @@ pub fn validate_schema(connection: &Connection, version: i32) -> Result<(), Stri
             return Err("invalid sync history identity".to_owned());
         }
     }
+    if version >= 5 {
+        for sql in [
+            "SELECT id, version, deleted, title, completed FROM todos LIMIT 0",
+            "SELECT entity_type, todo_id, title, completed FROM sync_changes LIMIT 0",
+            "SELECT device_id, request_id, request_json, response_status, response_json FROM todo_requests LIMIT 0",
+        ] {
+            connection.prepare(sql).map_err(|error| {
+                format!("schema does not match database version {version}: {error}")
+            })?;
+        }
+    }
     Ok(())
 }
 
 /// Build the expected schema in memory, never by migrating a backup original.
-pub fn expected_schema() -> rusqlite::Result<Vec<(String, String, String, String)>> {
+pub fn expected_schema(version: i32) -> rusqlite::Result<Vec<(String, String, String, String)>> {
     let connection = Connection::open_in_memory()?;
-    for migration in MIGRATIONS {
+    for migration in MIGRATIONS
+        .iter()
+        .filter(|migration| migration.version <= version)
+    {
         connection.execute_batch(migration.sql)?;
     }
     schema_objects(&connection)
@@ -215,6 +234,10 @@ pub fn schema_objects(
     connection.prepare(
         "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name"
     )?.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?.collect()
+}
+
+pub fn upgrade(connection: &mut Connection) -> Result<(), String> {
+    migrate(connection, &MIGRATIONS)
 }
 
 fn migrate(connection: &mut Connection, migrations: &[Migration]) -> Result<(), String> {
