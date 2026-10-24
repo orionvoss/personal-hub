@@ -1,6 +1,9 @@
-//! Time owns todo rules and the only authoritative current state: todos.
+//! Time owns separate todo and calendar rules and their authoritative current tables.
 //! sync_changes contains immutable historical snapshots, never a second writable model.
+pub mod dates;
+pub mod events;
 pub mod http;
+pub mod page;
 
 use rusqlite::{OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
@@ -212,3 +215,6 @@ pub fn list(transaction: &Transaction<'_>, query: List) -> Result<Reply, ApiErro
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(Reply::ok(json!({"todos": todos})))
 }
+
+#[cfg(test)]
+mod tests;

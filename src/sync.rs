@@ -8,7 +8,7 @@ use crate::{
 };
 
 pub const PROTOCOL_HEADER: &str = "x-personal-hub-sync-protocol";
-pub const PROTOCOL: u8 = 2;
+pub const PROTOCOL: u8 = 3;
 
 pub const GENERATION_HEADER: &str = "x-personal-hub-generation";
 
@@ -35,7 +35,7 @@ pub fn check_generation(headers: &axum::http::HeaderMap, device: &Device) -> Res
         return Err(ApiError::conflict("sync_generation_mismatch"));
     }
     let mut protocol = headers.get_all(PROTOCOL_HEADER).iter();
-    if protocol.next().and_then(|value| value.to_str().ok()) != Some("2")
+    if protocol.next().and_then(|value| value.to_str().ok()) != Some("3")
         || protocol.next().is_some()
     {
         return Err(ApiError::conflict("sync_protocol_upgrade_required"));
@@ -190,7 +190,7 @@ pub fn pull(transaction: &Transaction<'_>, device: Device, query: Pull) -> Resul
         return Err(ApiError::conflict("baseline_required"));
     }
     let mut statement = transaction.prepare(
-        "SELECT sequence, record_id, version, deleted, content, device_id, entity_type, todo_id, title, completed
+        "SELECT sequence, record_id, version, deleted, content, device_id, entity_type, todo_id, title, completed, event_id, event_data
          FROM sync_changes WHERE sequence>?1 ORDER BY sequence ASC LIMIT ?2",
     )?;
     let mut changes: Vec<Value> = statement
@@ -208,7 +208,7 @@ pub fn pull(transaction: &Transaction<'_>, device: Device, query: Pull) -> Resul
                     deleted: row.get(3)?,
                     content: row.get(4)?
                 });
-            } else {
+            } else if kind == "todo" {
                 change["todo"] = json!(crate::time::Todo {
                     id: row.get(7)?,
                     version: row.get(2)?,
@@ -216,6 +216,27 @@ pub fn pull(transaction: &Transaction<'_>, device: Device, query: Pull) -> Resul
                     title: row.get(8)?,
                     completed: row.get(9)?
                 });
+            } else if kind == "event" {
+                let data: Option<String> = row.get(11)?;
+                let data = data
+                    .map(|s| {
+                        serde_json::from_str(&s).map_err(|e| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                11,
+                                rusqlite::types::Type::Text,
+                                Box::new(e),
+                            )
+                        })
+                    })
+                    .transpose()?;
+                change["event"] = json!(crate::time::events::Event {
+                    id: row.get(10)?,
+                    version: row.get(2)?,
+                    deleted: row.get(3)?,
+                    data
+                });
+            } else {
+                return Err(rusqlite::Error::InvalidQuery);
             }
             Ok(change)
         })?

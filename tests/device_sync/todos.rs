@@ -49,13 +49,13 @@ fn drop_todo(f: &Fixture, s: &Server, h: &Path, id: &str, body: &Value) -> Respo
 // Each simulated terminal pins a generation via /devices/me, retains all typed
 // snapshots including tombstones, applies pages before ack, and never changes
 // generation or resubmits an old queue on a mismatch.
-struct Terminal {
-    header: PathBuf,
-    cursor: i64,
-    state: HashMap<(String, String), Value>,
+pub(super) struct Terminal {
+    pub(super) header: PathBuf,
+    pub(super) cursor: i64,
+    pub(super) state: HashMap<(String, String), Value>,
 }
 impl Terminal {
-    fn new(f: &Fixture, s: &Server, header: PathBuf) -> Self {
+    pub(super) fn new(f: &Fixture, s: &Server, header: PathBuf) -> Self {
         let me = todo(f, s, &header, "GET", "/devices/me", None);
         assert_eq!(me.status, 200);
         f.generations.lock().unwrap().insert(
@@ -68,14 +68,14 @@ impl Terminal {
             state: HashMap::new(),
         }
     }
-    fn sync(&mut self, f: &Fixture, s: &Server) {
+    pub(super) fn sync(&mut self, f: &Fixture, s: &Server) {
         loop {
             let page = pull(f, s, &self.header, self.cursor, 2);
             assert_eq!(page.status, 200);
             for event in page.body["changes"].as_array().unwrap() {
                 let kind = event["entity_type"].as_str().unwrap();
                 assert!(
-                    matches!(kind, "todo" | "record"),
+                    matches!(kind, "todo" | "record" | "event"),
                     "unsupported business event"
                 );
                 let snapshot = &event[kind];
@@ -102,7 +102,7 @@ impl Terminal {
             }
         }
     }
-    fn item(&self, kind: &str, id: &str) -> &Value {
+    pub(super) fn item(&self, kind: &str, id: &str) -> &Value {
         &self.state[&(kind.to_owned(), id.to_owned())]
     }
 }
@@ -422,7 +422,7 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
             .body["error"],
             "sync_generation_mismatch"
         );
-        for protocol in [None, Some("1"), Some("3"), Some("bad")] {
+        for protocol in [None, Some("1"), Some("2"), Some("bad")] {
             let r = request_headers(
                 &f,
                 &s.address,
@@ -660,7 +660,7 @@ fn actual_sql_failure_rolls_back_todo_state_history_receipts_and_sequence_then_s
     );
 }
 
-fn todo_history(connection: &Connection) -> Vec<Vec<String>> {
+pub(super) fn todo_history(connection: &Connection) -> Vec<Vec<String>> {
     let mut history = historical_state(connection);
     for sql in [
         "SELECT json_array(id,version,deleted,title,completed) FROM todos ORDER BY id",
@@ -1193,7 +1193,7 @@ fn legacy_canonical(body: &Value) -> String {
     )
 }
 
-fn seed_v4(f: &Fixture) -> PathBuf {
+pub(super) fn seed_v4(f: &Fixture) -> PathBuf {
     seed_v2(f);
     let c = f.connection();
     c.execute_batch(include_str!("../../migrations/0003_device_sync.sql"))
@@ -1301,7 +1301,7 @@ fn phase_four_backup_is_checked_without_mutation_and_restored_upgraded_into_new_
     backup_ok(&second, "restore", &artifact, Some(&target2));
     second.db = target2.join("database.sqlite3");
     for f in [&restored, &second] {
-        assert_eq!(f.count("PRAGMA user_version"), 5);
+        assert_eq!(f.count("PRAGMA user_version"), 6);
         assert_eq!(f.count("SELECT count(*) FROM todos"), 0);
         assert_eq!(f.count("SELECT count(*) FROM todo_requests"), 0);
         assert!(historical_state(&f.connection()) == historical);
@@ -1421,11 +1421,11 @@ fn migration_five_failure_after_rebuilding_change_log_rolls_back_entire_v4_datab
         .execute_batch("DROP TABLE todo_requests")
         .unwrap();
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 5);
+    assert_eq!(f.count("PRAGMA user_version"), 6);
     s.stop();
 }
 
-fn rehash_artifact(artifact: &Path) {
+pub(super) fn rehash_artifact(artifact: &Path) {
     let bytes = fs::read(artifact.join("database.sqlite3")).unwrap();
     let hash: String = Sha256::digest(&bytes)
         .iter()

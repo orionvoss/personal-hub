@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>日历 · Personal Hub</title><link rel="stylesheet" href="/assets/calendar.css"><script defer src="/assets/calendar.js"></script></head>
+<body>
+<header class="app-header"><a class="brand" href="/calendar"><span class="brand-mark">P</span><span>Personal Hub<small>你的时间，从容安排</small></span></a><span class="local-badge">本机工作空间</span></header>
+<main>
+<section class="intro"><div><p class="eyebrow">TIME / 时间</p><h1>日历</h1><p class="muted">为重要的事，留出时间。</p></div><button id="new-event" class="primary" data-write disabled>＋ 新建事件</button></section>
+<section class="auth-panel" aria-label="设备连接"><div><strong id="connection-label">连接你的设备</strong><p id="connection-help">选择本机 device add 生成的凭据文件。仅在此页面内存使用，关闭或退出即清除。</p></div><div class="auth-actions"><label class="file-button">选择凭据文件<input id="credential-file" type="file" aria-label="选择设备凭据文件"></label><button id="logout" hidden>退出连接</button><button id="baseline" hidden>重建恢复基线</button></div></section>
+<div id="status" class="status" role="status" aria-live="polite">尚未连接。日历和待办将在连接后加载。</div>
+<div id="retry-panel" class="retry-panel" hidden><span>上次保存结果尚未确认。保留了原请求，请先重试。</span><button id="retry">重试原请求</button></div>
+<section class="calendar-shell" aria-label="日历">
+<div class="calendar-toolbar"><div class="period-nav"><button id="previous" aria-label="上一周期">‹</button><button id="today">今天</button><button id="next" aria-label="下一周期">›</button><h2 id="period-title"></h2></div><div class="toolbar-right"><label class="sr-only" for="selected-date">选择日期</label><input id="selected-date" type="date" min="1900-01-01" max="9998-12-31"><div class="view-toggle" aria-label="日历视图"><button id="month-view" aria-pressed="true">月</button><button id="week-view" aria-pressed="false">周</button></div></div></div>
+<div class="zone-bar"><label for="display-zone">显示时区</label><input id="display-zone" list="zones" value="Asia/Hong_Kong" spellcheck="false"><button id="apply-zone">应用时区</button><span>全天事件保持原日期</span><button id="refresh" class="link-button">刷新数据</button></div>
+<datalist id="zones"><option value="Asia/Hong_Kong"><option value="Asia/Shanghai"><option value="UTC"><option value="America/New_York"><option value="Europe/London"><option value="Asia/Tokyo"><option value="Australia/Sydney"><option value="Pacific/Auckland"></datalist>
+<div class="calendar-layout"><div class="calendar-scroll" tabindex="0" aria-label="可横向滚动的日历视图"><div id="calendar-grid"></div></div><aside class="agenda"><div class="agenda-heading"><p class="eyebrow">AGENDA / 日议程</p><h2 id="agenda-title"></h2><p id="agenda-count" class="muted"></p></div><div id="agenda-list"></div></aside></div>
+</section>
+<section class="todo-panel" aria-labelledby="todo-heading"><div class="section-heading"><div><p class="eyebrow">TO DO / 待办</p><h2 id="todo-heading">把想做的事记下来</h2></div><span class="muted">独立清单 · 不归属任何日期</span></div><form id="todo-create"><label class="sr-only" for="todo-new-title">新待办标题</label><input id="todo-new-title" placeholder="添加一项待办…" required><button class="primary" data-write disabled>添加待办</button></form><div id="todo-list"><p class="empty">连接设备后查看待办。</p></div></section>
+<footer>Personal Hub · 单次事件，无重复与提醒 · 数据保存在当前服务</footer>
+</main>
+<dialog id="event-dialog" aria-labelledby="event-dialog-title"><form id="event-form"><div class="dialog-heading"><div><p class="eyebrow">CALENDAR EVENT</p><h2 id="event-dialog-title">新建事件</h2></div><button type="button" id="close-dialog" aria-label="关闭事件窗口">×</button></div><p id="event-version" class="muted"></p>
+<label for="event-title">标题</label><input id="event-title" required autocomplete="off"><div class="form-row"><div><label for="event-kind">事件类型</label><select id="event-kind"><option value="timed">定时事件</option><option value="all_day">全天事件</option></select></div><div id="event-zone-field"><label for="event-zone">事件时区</label><input id="event-zone" list="zones" spellcheck="false"></div></div>
+<div id="timed-fields"><div class="form-row"><div><label for="event-start">开始时间</label><input id="event-start" type="datetime-local" step="1"><select id="start-choice" aria-label="开始时间歧义偏移选择" hidden></select></div><div><label for="event-end">结束时间</label><input id="event-end" type="datetime-local" step="1"><select id="end-choice" aria-label="结束时间歧义偏移选择" hidden></select></div></div><p class="field-help">按事件时区输入。遇到夏令时歧义需选择偏移；不存在的时间会拒绝。未改动的时间保留原精度。</p></div>
+<div id="all-day-fields" hidden><div class="form-row"><div><label for="event-start-date">开始日期（包含）</label><input id="event-start-date" type="date"></div><div><label for="event-last-date">结束日期（包含）</label><input id="event-last-date" type="date"></div></div><p class="field-help">单日事件选择相同日期。保存时自动将最后一天的次日作为 API 排他结束日期。</p></div>
+<label for="event-location">地点（可选，最多 1024 UTF-8 字节）</label><input id="event-location"><label for="event-description">描述（可选，最多 8192 UTF-8 字节）</label><textarea id="event-description" rows="3"></textarea><p class="field-help">标题最多 1024 UTF-8 字节；文字原样保存。</p>
+<p id="form-error" class="form-error" role="alert"></p><button id="retry-event" type="button" hidden>重试此原请求</button><button id="reload-event" type="button" hidden>载入最新版本（替换当前表单）</button>
+<div class="dialog-actions"><button id="delete-event" type="button" class="danger" data-write hidden>删除事件</button><span class="spacer"></span><button id="cancel-event" type="button">取消</button><button id="save-event" class="primary" data-write>保存事件</button></div>
+</form></dialog>
+</body></html>

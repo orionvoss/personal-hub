@@ -1,4 +1,5 @@
 //! Owner-only, local, full SQLite snapshots. All work runs on a blocking worker.
+mod events;
 mod todos;
 mod validation;
 
@@ -411,8 +412,10 @@ fn read_manifest(source: &Path) -> Result<Manifest, String> {
     {
         return Err("backup belongs to another application".to_owned());
     }
-    if manifest.schema_version != 4 && manifest.schema_version != storage::SCHEMA_VERSION {
-        return Err("unsupported backup schema version; supported versions are 4 and 5".to_owned());
+    if !(4..=storage::SCHEMA_VERSION).contains(&manifest.schema_version) {
+        return Err(
+            "unsupported backup schema version; supported versions are 4, 5 and 6".to_owned(),
+        );
     }
     if !sync::valid_generation(&manifest.backup_id)
         || !sync::valid_generation(&manifest.sync_generation)

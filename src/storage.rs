@@ -11,7 +11,7 @@ use tracing::info;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
 pub const APPLICATION_ID: i32 = 0x5048_5542;
-pub const SCHEMA_VERSION: i32 = 5;
+pub const SCHEMA_VERSION: i32 = 6;
 
 #[derive(Clone, Copy)]
 struct Migration {
@@ -20,7 +20,7 @@ struct Migration {
     sql: &'static str,
 }
 
-const MIGRATIONS: [Migration; 5] = [
+const MIGRATIONS: [Migration; 6] = [
     Migration {
         version: 1,
         name: "0001_storage_probe",
@@ -45,6 +45,11 @@ const MIGRATIONS: [Migration; 5] = [
         version: 5,
         name: "0005_time_todos",
         sql: include_str!("../migrations/0005_time_todos.sql"),
+    },
+    Migration {
+        version: 6,
+        name: "0006_calendar_events",
+        sql: include_str!("../migrations/0006_calendar_events.sql"),
     },
 ];
 
@@ -207,6 +212,17 @@ pub fn validate_schema(connection: &Connection, version: i32) -> Result<(), Stri
             "SELECT id, version, deleted, title, completed FROM todos LIMIT 0",
             "SELECT entity_type, todo_id, title, completed FROM sync_changes LIMIT 0",
             "SELECT device_id, request_id, request_json, response_status, response_json FROM todo_requests LIMIT 0",
+        ] {
+            connection.prepare(sql).map_err(|error| {
+                format!("schema does not match database version {version}: {error}")
+            })?;
+        }
+    }
+    if version >= 6 {
+        for sql in [
+            "SELECT id,version,deleted,data FROM events LIMIT 0",
+            "SELECT event_id,event_data FROM sync_changes LIMIT 0",
+            "SELECT device_id,request_id,request_json,response_status,response_json FROM event_requests LIMIT 0",
         ] {
             connection.prepare(sql).map_err(|error| {
                 format!("schema does not match database version {version}: {error}")

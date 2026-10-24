@@ -25,6 +25,8 @@ use crate::{
 pub fn router(database: Arc<Database>) -> Router {
     Router::new()
         .merge(crate::time::http::routes())
+        .merge(crate::time::events::http::routes())
+        .merge(crate::time::page::routes())
         .route("/health", get(health))
         .route("/devices/me", get(device))
         .route("/sync/push", post(push))

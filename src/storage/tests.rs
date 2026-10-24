@@ -379,7 +379,7 @@ fn rejects_current_version_with_missing_sync_schema_without_repairing_it() {
     assert!(
         open_file(&path)
             .unwrap_err()
-            .contains("schema does not match database version 5")
+            .contains("schema does not match database version 6")
     );
     assert_eq!(fs::read(&path).unwrap(), before);
 }
