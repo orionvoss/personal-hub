@@ -1,0 +1,92 @@
+use rusqlite::Connection;
+
+// "PHUB": local file-format marker, not an authentication or encryption boundary.
+pub(crate) const APPLICATION_ID: i32 = 0x5048_5542;
+pub(crate) const SCHEMA_VERSION: i32 = 6;
+
+pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
+    if version > 0 {
+        let sql = if version == 1 {
+            "SELECT id, value FROM _storage_probe LIMIT 0"
+        } else {
+            "SELECT id, value, revision FROM _storage_probe LIMIT 0"
+        };
+        connection.prepare(sql).map_err(|error| {
+            format!("schema does not match database version {version}: {error}")
+        })?;
+    }
+    if version >= 3 {
+        for sql in [
+            "SELECT id, token_hash, revoked, acknowledged_cursor FROM devices LIMIT 0",
+            "SELECT id, version, deleted, content FROM sync_records LIMIT 0",
+            "SELECT sequence, record_id, version, deleted, content, device_id FROM sync_changes LIMIT 0",
+            "SELECT device_id, request_id, request_json, response_status, response_json FROM sync_requests LIMIT 0",
+        ] {
+            connection.prepare(sql).map_err(|error| {
+                format!("schema does not match database version {version}: {error}")
+            })?;
+        }
+    }
+    if version >= 4 {
+        for sql in [
+            "SELECT singleton, generation, restored_from_generation, restored_from_backup, restored_at_utc, baseline_sequence FROM sync_history LIMIT 0",
+            "SELECT baseline_required, baseline_seen_cursor FROM devices LIMIT 0",
+        ] {
+            connection.prepare(sql).map_err(|error| {
+                format!("schema does not match database version {version}: {error}")
+            })?;
+        }
+        let histories: i64 = connection.query_row(
+            "SELECT count(*) FROM sync_history WHERE singleton=1 AND length(generation)=64 AND generation NOT GLOB '*[^0-9a-f]*'",
+            [], |row| row.get(0),
+        ).map_err(|_| "cannot read sync history")?;
+        if histories != 1 {
+            return Err("invalid sync history identity".to_owned());
+        }
+    }
+    if version >= 5 {
+        for sql in [
+            "SELECT id, version, deleted, title, completed FROM todos LIMIT 0",
+            "SELECT entity_type, todo_id, title, completed FROM sync_changes LIMIT 0",
+            "SELECT device_id, request_id, request_json, response_status, response_json FROM todo_requests LIMIT 0",
+        ] {
+            connection.prepare(sql).map_err(|error| {
+                format!("schema does not match database version {version}: {error}")
+            })?;
+        }
+    }
+    if version >= 6 {
+        for sql in [
+            "SELECT id,version,deleted,data FROM events LIMIT 0",
+            "SELECT event_id,event_data FROM sync_changes LIMIT 0",
+            "SELECT device_id,request_id,request_json,response_status,response_json FROM event_requests LIMIT 0",
+        ] {
+            connection.prepare(sql).map_err(|error| {
+                format!("schema does not match database version {version}: {error}")
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Build the expected schema in memory, never by migrating a backup original.
+pub(crate) fn expected_schema(
+    version: i32,
+) -> rusqlite::Result<Vec<(String, String, String, String)>> {
+    let connection = Connection::open_in_memory()?;
+    for migration in super::migrations::MIGRATIONS
+        .iter()
+        .filter(|migration| migration.version <= version)
+    {
+        connection.execute_batch(migration.sql)?;
+    }
+    schema_objects(&connection)
+}
+
+pub(crate) fn schema_objects(
+    connection: &Connection,
+) -> rusqlite::Result<Vec<(String, String, String, String)>> {
+    connection.prepare(
+        "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name"
+    )?.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?.collect()
+}

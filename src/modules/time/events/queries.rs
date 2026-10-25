@@ -1,0 +1,69 @@
+use super::{
+    model::{Event, Range},
+    rules::RANGE_MAX_DAYS,
+};
+use crate::{
+    core::{
+        http::{ApiError, Reply},
+        identity::valid_id,
+    },
+    modules::time::dates,
+};
+use rusqlite::{OptionalExtension, Row, Transaction};
+use serde_json::json;
+
+impl Event {
+    pub(crate) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        let encoded: Option<String> = row.get(3)?;
+        let data = encoded
+            .map(|s| {
+                serde_json::from_str(&s).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        3,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })
+            })
+            .transpose()?;
+        Ok(Self {
+            id: row.get(0)?,
+            version: row.get(1)?,
+            deleted: row.get(2)?,
+            data,
+        })
+    }
+}
+pub(super) fn read(tx: &Transaction<'_>, id: &str) -> Result<Reply, ApiError> {
+    if !valid_id(id) {
+        return Err(ApiError::bad_request("invalid_event_id"));
+    }
+    let event = tx
+        .query_row(
+            "SELECT id,version,deleted,data FROM events WHERE id=?1 AND deleted=0",
+            [id],
+            Event::from_row,
+        )
+        .optional()?
+        .ok_or_else(|| ApiError::not_found("event_not_found"))?;
+    Ok(Reply::ok(json!({"event":event})))
+}
+pub(super) fn list(tx: &Transaction<'_>, range: Range) -> Result<Reply, ApiError> {
+    let start = dates::date(&range.start_date).map_err(ApiError::bad_request)?;
+    let end = dates::date(&range.end_date).map_err(ApiError::bad_request)?;
+    if !(1..=RANGE_MAX_DAYS).contains(&(end - start).num_days()) {
+        return Err(ApiError::bad_request("invalid_date_range"));
+    }
+    let tz = dates::zone(&range.time_zone).map_err(ApiError::bad_request)?;
+    let from = dates::midnight(start, tz).map_err(ApiError::bad_request)?;
+    let until = dates::midnight(end, tz).map_err(ApiError::bad_request)?;
+    let events=tx.prepare("SELECT id,version,deleted,data FROM events WHERE deleted=0 AND (
+        (json_extract(data,'$.time.type')='timed' AND json_extract(data,'$.time.start_at')<?2 AND json_extract(data,'$.time.end_at')>?1)
+        OR (json_extract(data,'$.time.type')='all_day' AND json_extract(data,'$.time.start_date')<?4 AND json_extract(data,'$.time.end_date')>?3))
+        ORDER BY CASE json_extract(data,'$.time.type') WHEN 'all_day' THEN 0 ELSE 1 END,
+        coalesce(json_extract(data,'$.time.start_date'),json_extract(data,'$.time.start_at')) COLLATE BINARY,id COLLATE BINARY")?
+        .query_map((&from,&until,&range.start_date,&range.end_date),Event::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Reply::ok(
+        json!({"events":events,"start_date":range.start_date,"end_date":range.end_date,"time_zone":range.time_zone}),
+    ))
+}

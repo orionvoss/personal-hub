@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Repeatable phase 1-6 acceptance, including calendar and time todos. Every service/database lives under our /tmp directory.
+# Repeatable phase 1-6 and source-layout acceptance. Every service/database lives under our /tmp directory.
 set -euo pipefail
 
 if (( $# != 0 )); then
@@ -112,6 +112,26 @@ check_health() {
     printf 'PASS health: %s; %s; exact 15-byte {"status":"ok"}; 404/405\n' "$address" "$actual"
 }
 
+check_page_assets() {
+    local route source expected actual actual_hash source_hash
+    for route in / /calendar /assets/calendar.css /assets/calendar.js; do
+        case "$route" in
+            /|/calendar) source=calendar.html; expected='text/html; charset=utf-8' ;;
+            /assets/calendar.css) source=calendar.css; expected='text/css; charset=utf-8' ;;
+            /assets/calendar.js) source=calendar.js; expected='text/javascript; charset=utf-8' ;;
+        esac
+        actual=$(curl --noproxy '*' --fail --silent --show-error --max-time 3 \
+            --output "$check_dir/page-asset" --write-out '%{http_code} %{content_type}' \
+            "http://$address$route") || fail "page resource request failed: $route"
+        actual_hash=$(sha256sum -- "$check_dir/page-asset")
+        source_hash=$(sha256sum -- "$project_root/web/$source")
+        [[ "$actual" == "200 $expected" ]] || fail "unexpected page resource metadata: $route"
+        [[ "${actual_hash%% *}" == "${source_hash%% *}" ]] \
+            || fail "embedded page resource differs from source: $route"
+    done
+    printf 'PASS page resources: /, /calendar, CSS and JavaScript match web/ checksums with correct content types\n'
+}
+
 stop_server() {
     local attempt status
     kill -INT "$server_pid"
@@ -167,6 +187,7 @@ grep -Fq -- "path=$default_db schema_version=6" "$log" || fail "missing resolved
 sql_expect "$default_db" 'PRAGMA user_version; SELECT count(*) FROM _storage_probe; SELECT count(*) FROM todos; SELECT count(*) FROM events;' $'6\n0\n0\n0'
 printf 'PASS initialization: schema=6; internal probe, todos and events are empty; DB ready before HTTP\n'
 check_health
+check_page_assets
 expect_failure "$address" "cannot bind HTTP listener to $address: Address already in use" "$default_db"
 check_health
 printf 'PASS occupied port: exit=1 with address/OS context; original server remains healthy\n'

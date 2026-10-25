@@ -1,0 +1,51 @@
+//! Read-only historical projections; domain rules remain in time.
+use super::model::Record;
+use rusqlite::Row;
+use serde_json::{Value, json};
+
+pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Value> {
+    let kind: String = row.get(6)?;
+    let mut change = json!({
+        "sequence": row.get::<_, i64>(0)?,
+        "entity_type": kind,
+        "device_id": row.get::<_, String>(5)?,
+    });
+    if kind == "record" {
+        change["record"] = json!(Record {
+            id: row.get(1)?,
+            version: row.get(2)?,
+            deleted: row.get(3)?,
+            content: row.get(4)?
+        });
+    } else if kind == "todo" {
+        change["todo"] = json!(crate::modules::time::todos::Todo {
+            id: row.get(7)?,
+            version: row.get(2)?,
+            deleted: row.get(3)?,
+            title: row.get(8)?,
+            completed: row.get(9)?
+        });
+    } else if kind == "event" {
+        let data: Option<String> = row.get(11)?;
+        let data = data
+            .map(|s| {
+                serde_json::from_str(&s).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        11,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })
+            })
+            .transpose()?;
+        change["event"] = json!(crate::modules::time::events::Event {
+            id: row.get(10)?,
+            version: row.get(2)?,
+            deleted: row.get(3)?,
+            data
+        });
+    } else {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(change)
+}

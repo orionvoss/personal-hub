@@ -6,6 +6,31 @@ Rust 模块化单体的个人自托管管理系统。最终包含时间、财务
 
 沿用单个 Cargo package、Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。页面是当前服务的本机在线入口，不是完整离线客户端。没有新增其他领域、重复规则、提醒、插件运行时或外部部署平台。正常启动没有示例事件、待办或设备；sync_records 仍是独立测试载体。
 
+## 当前源码结构
+
+2026-10-25 完成职责拆分，业务行为保持日历阶段基线。src 根目录只保留入口和三个目录：
+
+~~~text
+src/
+  main.rs              # Tokio 入口
+  app/                 # 命令分流、生命周期、全局路由
+  core/
+    config.rs          # 环境配置与纯解析
+    identity/          # 设备、凭据、本机管理、认证事务
+    storage/           # 连接/阻塞工作线程、迁移、schema 检查
+    sync/              # 协议、旧记录写入、统一变更/确认、快照适配
+    backup/            # 命令、清单、快照、安全文件、校验、恢复
+    http/              # 公共响应与固定错误
+  modules/time/
+    todos/             # 待办模型、规则、查询、写入、HTTP
+    events/            # 事件模型、规则、查询、写入、HTTP
+    dates.rs           # 日期、时间点、IANA/DST
+    text.rs            # 时间领域共用标题规则
+    page.rs            # 本机页面与静态资源入口
+~~~
+
+单元测试随对应模块归位；web/、migrations/ 和 tests/ 原样保留。core/sync/snapshots.rs 与 core/backup/validation/{todos,events}.rs 是明确的领域适配点，复用时间领域模型和规则。详细文件职责、旧新映射、事务边界及本轮验收见[源码组织报告](docs/15-source-organization.md)。
+
 ## 从新 Windows/WSL 进程开始
 
 Windows PowerShell，从任意目录执行：
@@ -180,7 +205,7 @@ wsl.exe -d Project --cd /root/Project -- env "PERSONAL_HUB_DB_PATH=$restoredDb" 
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-执行 fmt、严格 Clippy、cargo test --locked、实际构建和阶段 1–6 进程回归；当前 **33 单元 + 37 真实进程/HTTP 测试**全部通过，阶段 1–5 的 25 项集成测试保留。浏览器实测覆盖月/周/日议程、事件/待办完整操作、改期/重叠、时区/DST、输入/冲突/失败重试、390 像素布局/键盘、退出/撤销、恢复基线与恢复后新建。
+2026-10-25 源码整理后完整入口通过 fmt、严格 Clippy、cargo test --locked、实际构建和阶段 1–6 进程回归；**33 单元 + 37 真实进程/HTTP 测试**全部保留并运行通过，0 failed/ignored。新增核对 /、/calendar、CSS/JavaScript 的状态、Content-Type 和嵌入内容校验和。本轮真实浏览器针对性冒烟通过临时凭据连接、月/周/日议程、事件创建/编辑改期、待办创建/完成/改标题和刷新；日历阶段的完整时区/DST、错误重试、窄窗口和恢复页面证据保留在[阶段 6 报告](docs/14-calendar-core.md)，不将历史结果冒充本轮重测。
 
 独立浏览器演示夹具（3307 端口，仅临时数据，Ctrl+C 自动停止并清理）：
 
@@ -192,7 +217,7 @@ wsl.exe -d Project -- /root/Project/scripts/calendar-browser-fixture.sh
 
 测试不读取真实库、不初始化真实所有者；curl 显式 --noproxy '*'，无业务正文或秘密日志。测试服务/临时库/备份/凭据已清理，默认 data 未创建。正常进程、SQL 和 I/O 测试不等于断电/硬件故障证明。
 
-依赖只新增 chrono/chrono-tz 及其 5 项必要传递依赖，原锁定版本不变；无系统包、工具链、全局 Git、代理、SSH、镜像、systemd、网络设置或其他项目变更。页面没有运行时 CDN、第三方脚本、Service Worker、离线队列或持久浏览器存储。
+本轮结构整理未改变 Cargo.toml、Cargo.lock 或迁移 1–6；沿用日历阶段的 chrono/chrono-tz 及现有锁定依赖。无系统包、工具链、全局 Git、代理、SSH、镜像、systemd、网络设置或其他项目变更。页面没有运行时 CDN、第三方脚本、Service Worker、离线队列或持久浏览器存储。
 
 私有仓库：[orionvoss/personal-hub](https://github.com/orionvoss/personal-hub)，正常开发/验收/同步见[Git 工作流](docs/10-git-workflow.md)。只上传源码、页面资源、迁移、锁文件、必要脚本和正式文档。
 
@@ -202,6 +227,7 @@ wsl.exe -d Project -- /root/Project/scripts/calendar-browser-fixture.sh
 | [路线图](docs/06-phase-one.md) / [安全边界](docs/07-safety-and-report.md) | 已完成范围及数据保护 |
 | [阶段 1](docs/08-server-foundation.md) / [阶段 2](docs/09-persistence-foundation.md) / [阶段 3](docs/11-device-sync-foundation.md) / [阶段 4](docs/12-backup-restore-foundation.md) / [阶段 5](docs/13-time-todo-foundation.md) | 保留当时事实的历史报告；旧协议/schema 描述不作为当前常量 |
 | [日历核心](docs/14-calendar-core.md) | 当前 API、时间语义、协议 3、schema 6、旧备份及实测 |
+| [源码组织](docs/15-source-organization.md) | 当前目录、职责、依赖方向、旧新映射及结构整理验证 |
 | 本地 docs/03、04、05、environment-report 和原始证据 | 环境专用，仅本地保留 |
 
 当前边界：单所有者/节点/服务，SQLite 串行事务，全部历史与收据保留；不分页、不压缩。完整离线终端、其他领域、重复/提醒、自动合并、外部日历服务和通用平台留待后续。
