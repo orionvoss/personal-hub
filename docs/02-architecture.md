@@ -2,79 +2,74 @@
 
 ## 当前实现
 
-Personal Hub 是 Rust 模块化单体：单个 Cargo package、一个主要服务进程，按应用组装、公共底座和内置业务领域组织。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking，schema 6、同步协议 3、备份格式 1。
+Personal Hub 是单个 Cargo package、一个主要进程的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 7、同步协议 4、备份格式 1**；没有新增或升级依赖。
 
-2026-10-25 仅整理源码职责，没有新增业务、依赖、迁移或插件机制。目前实际实现的业务只有时间领域中的独立待办和单次日历事件；未实现的领域没有空目录。完整目录与旧新映射见[源码组织报告](15-source-organization.md)。
+时间领域已交付独立待办、单次日历和基础重复系列及单次例外。2026-10-25 的源码整理仍是历史基线，旧新目录映射保留在[源码组织报告](15-source-organization.md)；本阶段具体合同和实测见[重复事件报告](16-recurring-events.md)。
 
 ~~~text
 src/
   main.rs
-  app/
-    cli.rs                  # 无参数、device、backup 的分流
-    runtime.rs              # 日志、配置/DB 生命周期、监听、SIGINT/退出
-    routes.rs               # 路由组合、全局请求体限制、健康检查
-    routes/tests.rs
+  app/                     # 命令分流、生命周期、路由组装
   core/
-    config.rs               # 环境配置、纯解析；测试在 config/tests.rs
-    identity/               # 身份模型、凭据、本机登记/撤销、认证事务、HTTP
-    storage/                # 连接工作线程、原子迁移、schema 结构检查、测试
-    http/                   # Reply、ApiError、缓存和认证错误响应头
-    sync/                   # 协议门禁、旧记录写入、统一历史/确认、快照适配、HTTP
-    backup/                 # 本机命令、清单、快照、安全文件发布、验证、恢复、测试
-      validation/           # schema/历史总检查和 record/todo/event 收据适配
-  modules/
-    time/
-      todos/                # model、rules、queries、commands、http
-      events/               # model、rules、queries、commands、http、tests
-      dates.rs              # 严格日期、UTC 时间点、IANA/DST 与范围边界
-      dates/tests.rs
-      text.rs               # 待办与事件共用的既有标题规则
-      page.rs               # 页面和静态资源 HTTP 适配
-migrations/                 # 1–6 原样嵌入
-web/                        # 原生 HTML/CSS/JavaScript，保持原位
-tests/                      # 真实进程、curl、独立 SQL 验收，原样保留
+    config.rs              # 配置与纯解析
+    identity/              # 设备、凭据、本机授权、认证事务、HTTP
+    storage/               # 连接、阻塞线程、原子迁移、schema 检查
+    http/                  # 固定错误、Reply、缓存与认证响应头
+    sync/                  # 协议门禁、record 写入、统一历史/确认、领域快照适配
+    backup/                # 命令、清单、快照、安全文件、校验和恢复
+      validation/          # record/todo/event/series 的具体一致性适配
+  modules/time/
+    todos/                 # 独立待办
+    events/                # 原单次事件；范围查询组合重复投影
+    recurrence/            # model、rules、schedule、queries、commands、http、tests
+    dates.rs               # 严格日期、UTC、IANA/DST、查询边界
+    text.rs                # 原有共用标题规则
+    page.rs                # 同服务页面和静态资源
+migrations/                # 保留 1–6，追加 7
+web/                       # 原生 HTML/CSS/JavaScript
+tests/device_sync/         # 真实进程、HTTP、独立 SQL、备份恢复验收
 ~~~
 
-所有 mod.rs 只声明模块、说明边界并进行必要导出。实现文件默认私有，按调用需要使用 pub(super)、限定祖先可见性或 pub(crate)；没有根目录兼容别名、重复实现或转发服务层。
+mod.rs 仅声明模块与必要导出。没有多 package workspace、通用实体平台、trait 注册表、空业务模块、插件运行时或额外服务。
 
-## 依赖方向
+## 数据权威和依赖方向
 
-- main → app；app 只选择命令、管理服务生命周期、组合公共与时间 HTTP 路由。
-- 时间领域的 HTTP 适配 → 公共认证事务与世代/协议门禁 → 本领域查询或写入。规则读取本领域模型；查询负责行解码与检索；写入负责既有 SQL、历史和幂等收据，不开启第二个事务。
-- 配置、公共 HTTP、存储连接/迁移及认证核心不读取时间业务模型。存储仅嵌入既有 SQL 和检查已知版本结构。
-- 两处具体整合依赖明确保留：core/sync/snapshots.rs 读取 Todo/Event 历史快照；core/backup/validation/{todos,events}.rs 复用相同模型及 valid/apply/normalize 规则核对历史。其他同步/备份文件不复制时间规则。身份 HTTP 仅从同步协议常量补充 /devices/me 元数据。
-- 时间领域不依赖备份实现或同步快照适配器；core/sync 的 records.rs 继续只写过渡 sync_records，不能修改 todos/events。
+todos、events 分别保持原待办和单次事件权威；新增 calendar_series 保存整个重复聚合的当前权威。一个系列包含默认事件、规则和按原位置排序的独立 Exception 记录。实例键为（系列 ID，零基 position）；显示 ID 为 s:<系列 ID>:<position>。未修改实例按规则重建；单次修改/取消必须保存权威例外，查询投影本身不能写入或同步成另一套权威。
 
-这是当前三类历史的有限适配，不引入通用实体平台、trait 注册表、动态插件或消息总线。
+每个例外保存完整单次 EventData 或永久取消状态。改期保留 position，查询独立检查所有改期例外的实际区间，排除原位置。整组删除为父系列永久 tombstone，隐藏全部子实例，包括移至远处的例外。历史快照和旧收据保留删除前内容。
 
-## 数据权威与时间语义
+app 只组装。时间 HTTP 进入公共认证事务和世代/协议门禁，再调用领域规则、查询或写入。rules 不执行 SQL，commands 不新开事务；schedule 负责直接日期算术、时区和窗口定位，queries 负责行解码、展开及投影。
 
-todos 是待办唯一权威；events 是事件唯一权威，data 是严格校验与规范化的 EventData。事件时间为 UTC 明确时间点加 IANA 事件时区，或独立的半开公历日期区间。事件范围索引由 SQLite 根据权威行派生，没有第二张可独立写入的日历模型。
+公共身份、配置、HTTP 和存储连接不读取时间业务模型。core/sync/snapshots.rs 与 core/backup/validation/{todos,events,recurrence}.rs 是显式的有限适配：复用领域快照、校验与状态转换，不复制规则。旧 /sync/push 仍只写 sync_records。
 
-dates.rs 不使用服务器本地时区，保留明确偏移、纳秒精度、DST 缺口拒绝/歧义候选、日期半开区间与查询边界规则。查询包含全部重叠事件并确定排序；完整替换在一个事务内原子切换事件类型。text.rs 只承接已有共用标题政策，不修改原文。
+## 时间和整组编辑合同
 
-sync_changes 是不可独立修改的历史快照；todo_requests/event_requests 分别保存领域持久幂等结果。sync_records 仍是独立协议测试载体，_storage_probe 仍仅为内部持久化验收表。正常启动不生成设备或示例数据。
+原单次事件类型和语义保持：明确偏移时间点规范到 UTC 纳秒，IANA 用于本地输入与显示；缺口拒绝，歧义由页面明确选偏移；全天为独立半开日期区间。
 
-## 门禁、事务与历史兼容
+重复开始按系列事件时区的本地日期/时刻推导，持续时间为起始两个时间点的精确经过时长；全天按日期天数延续。未来缺口跳过该位置并计次，折叠取较早时间点；起始本身保持调用者明确选择的时间点。月末/闰日取目标月最后一天，不累积漂移。起始计次，取消不补次，until 包含系列本地开始日期。服务器不使用 OS 本地时区。
 
-HTTP 数据请求在 spawn_blocking 内获得 SQLite 连接锁和 BEGIN IMMEDIATE，然后认证/检查撤销 → 世代 → 协议 → 解析/基线/版本/游标/缓存，操作成功后提交；错误整体回滚。世代门禁和协议门禁的内部顺序原样保留。
+无例外时整组可改规则和时间，同一 ordinal 仍对应同一身份；缩短结束条件可隐藏尾部位置。存在任何单次修改或取消后，规则及完整 time 均锁定，整组只能改标题/描述/地点；原例外完整保留，不随默认字段再次合并。无法安全保留的变更以持久业务冲突拒绝。
 
-一次领域写入的状态、版本、统一变更日志、成功/冲突收据与序号仍在同一认证事务中提交。rules.rs 不执行 SQL；commands.rs 不拆分事务，不允许永久删除标记复活。设备发放/撤销继续各自原子提交；凭据文件与登记失败清理由 provision.rs 共同维护。
+范围查询按实际区间重叠，全天先、实际开始其次、完整 ID BINARY 最后排序。窗口 1–366 天，最多 1000 活系列、10000 合并结果、50000 候选/例外检查；超限明确失败。每系列二分定位后有限展开，不从极早起点逐日扫描。
 
-record/todo/event 共用全局序号、确认和恢复基线；协议 3 要求处理全部类型与删除标记。原类型的 Serde 属性、字段顺序、枚举标签、可选字段表达、规范化请求、历史快照与收据形状保留，避免旧请求和旧备份失去持久语义。
+## 认证、事务、版本与持久历史
 
-## 备份与恢复
+每个数据请求在 spawn_blocking 内获取连接锁并 BEGIN IMMEDIATE，顺序为认证/撤销 → 世代 → 协议 → 解析/基线 → 幂等/版本/游标。状态、版本、全局历史、成功/冲突收据与 sqlite_sequence 同事务提交或回滚。
 
-core/backup 只供所有者本机命令使用。SQLite Backup API 在固定的一致读事务内包含已提交 WAL 状态；目录 0700、文件 0600，私有准备和 NOREPLACE 安全发布保留。
+系列和单次操作共用系列 version 与 series_requests 命名空间。任意单次写都推进系列版本，因此整组删除与单次编辑不能部分提交或互相静默覆盖。其他类型的版本和幂等命名空间独立。旧 record/todo/event 持久类型、字段顺序、枚举标签、null 和历史成功/冲突含义均保持。
 
-格式 1 严格接受 schema 4/5/6，以对应迁移前缀建立预期结构并核对历史/收据；check 不迁移或修改原件。restore 使用实际验证的同一私有副本升级，生成新世代并撤销全部旧设备，发布至新路径。新设备从零拉取并确认覆盖全部类型/删除标记的基线；正常重启保持原历史身份。
+协议 4 要求客户端处理 record/todo/event/series 四种权威快照和删除标记，四类共用全局 sequence、游标、确认和恢复基线；协议 3 及更早明确拒绝，不能确认遗漏系列的流。series 快照包含完整规则与所有例外，终端无需服务器提前查询某窗口即可重建未来实例。
 
-## 页面和未来领域
+## 迁移、备份与恢复
 
-同一二进制通过 modules/time/page.rs 和 web/ 提供本机在线月/周/日议程及独立待办区。页面只调用正式 API，凭据仅在内存；没有额外前端服务器、运行时 CDN、浏览器持久凭据或离线队列。本轮只调整嵌入路径，没有修改页面代码或技术栈。
+迁移 7 增加 calendar_series、series_requests，原子重建统一 sync_changes 以容纳 series_id/series_data，并逐行保留旧全局序号和数据。迁移 1–6 不变；全部待执行版本与 user_version 整体提交，失败整体回滚。
 
-最终产品仍以[产品范围](01-product-scope.md)为准。财务、资料、邮件、密码库应各自维护权威来源；未来日历可查询或关联财务摘要，不能复制真实交易。跨领域读取与写入边界应明确，但没有授权前不预建其他领域、插件运行时、多 crate workspace 或外部基础设施。
+格式 1 严格支持 schema 4/5/6/7，按对应迁移前缀建立精确预期结构。保留完整性、外键、历史、序号及旧业务检查；新增系列规则/例外、每次转换和成功/冲突收据一致性校验。旧原件只读，只有已验证的同一私有恢复副本可升级。
 
-## 验证与阅读入口
+SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准备、NOREPLACE 发布和新路径恢复保持。恢复生成新世代，撤销全部旧设备，新设备从零确认全类型基线；正常重启不换世代。
 
-正式入口为 scripts/check-server.sh：fmt、严格 Clippy、全部单元/进程/HTTP 测试、构建与真实启动回归。新增页面资源状态/类型/内容校验和核对；本轮真实浏览器冒烟和清理见[源码组织报告](15-source-organization.md)。[日历核心](14-calendar-core.md)及更早阶段报告保留当时的实现位置与实测事实，当前文件位置以本文、README 和源码组织报告为准。
+## 页面、验收与后续入口
+
+页面仍由当前二进制内置，凭据仅在页面内存，同源正式接口，无离线队列、Service Worker、框架或运行时 CDN。月/周/议程展示重复标识，表单明确选择单次或整组；范围加载期间锁定写入，失败回到原范围。版本冲突保留输入，网络/500 保留冻结原请求以重试。
+
+正式验收入口 scripts/check-server.sh；本阶段实际自动化、真实浏览器及清理证据见[重复事件报告](16-recurring-events.md)。阶段 0–6 和源码整理报告保留当时路径与结果，不改写为本阶段事实。最终五领域方向见[产品范围](01-product-scope.md)，本轮未推进提醒、其他领域、完整离线客户端或平台扩展。

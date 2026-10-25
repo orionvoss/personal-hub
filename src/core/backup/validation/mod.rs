@@ -2,5 +2,6 @@
 mod database;
 mod events;
 mod records;
+mod recurrence;
 mod todos;
 pub(super) use database::database;

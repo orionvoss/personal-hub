@@ -30,7 +30,7 @@ pub(super) fn pull(
         return Err(ApiError::conflict("baseline_required"));
     }
     let mut statement = transaction.prepare(
-        "SELECT sequence, record_id, version, deleted, content, device_id, entity_type, todo_id, title, completed, event_id, event_data
+        "SELECT sequence, record_id, version, deleted, content, device_id, entity_type, todo_id, title, completed, event_id, event_data, series_id, series_data
          FROM sync_changes WHERE sequence>?1 ORDER BY sequence ASC LIMIT ?2",
     )?;
     let mut changes: Vec<Value> = statement

@@ -121,12 +121,14 @@ impl Fixture {
     fn snapshot(&self) -> Vec<Vec<String>> {
         [
             "SELECT json_array(id, version, deleted, content) FROM sync_records ORDER BY id",
-            "SELECT json_array(sequence, record_id, version, deleted, content, device_id, entity_type, todo_id, title, completed, event_id, event_data) FROM sync_changes ORDER BY sequence",
+            "SELECT json_array(sequence, record_id, version, deleted, content, device_id, entity_type, todo_id, title, completed, event_id, event_data, series_id, series_data) FROM sync_changes ORDER BY sequence",
             "SELECT json_array(device_id, request_id, request_json, response_status, response_json) FROM sync_requests ORDER BY device_id, request_id",
             "SELECT json_array(id, revoked, acknowledged_cursor, length(token_hash), baseline_required, baseline_seen_cursor) FROM devices ORDER BY id",
             "SELECT json_array(name, seq) FROM sqlite_sequence ORDER BY name",
             "SELECT json_array(generation, restored_from_generation, restored_from_backup, restored_at_utc, baseline_sequence) FROM sync_history",
             "SELECT json_array(id,version,deleted,data) FROM events ORDER BY id",
+            "SELECT json_array(id,version,deleted,data) FROM calendar_series ORDER BY id",
+            "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM series_requests ORDER BY device_id,request_id",
             "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM event_requests ORDER BY device_id,request_id",
             "SELECT json_array(id,version,deleted,title,completed) FROM todos ORDER BY id",
             "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM todo_requests ORDER BY device_id,request_id",
@@ -268,6 +270,7 @@ fn request_text(
     let generation = if path.starts_with("/sync/")
         || path.starts_with("/todos")
         || path.starts_with("/events")
+        || path.starts_with("/event-series")
         || path.starts_with("/calendar/")
     {
         header.and_then(|header| {
@@ -313,7 +316,7 @@ fn request_text_generation(
         method,
         path,
         body,
-        (generation, Some("3")),
+        (generation, Some("4")),
     )
 }
 
@@ -457,7 +460,7 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
     assert_eq!(me.status, 200);
     assert_eq!(
         me.body,
-        json!({"device_id": "A", "acknowledged_cursor": 0, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": 3})
+        json!({"device_id": "A", "acknowledged_cursor": 0, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": 4})
     );
     assert!(
         fs::read(&a).unwrap() != fs::read(&b).unwrap(),
@@ -1039,7 +1042,7 @@ fn actual_new_server_process_retains_credentials_revocations_tombstones_cache_an
     );
     assert_eq!(
         me.body,
-        json!({"device_id": "A", "acknowledged_cursor": 4, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": 3})
+        json!({"device_id": "A", "acknowledged_cursor": 4, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": 4})
     );
     assert_eq!(
         request(
@@ -1135,7 +1138,7 @@ fn version_two_upgrade_and_mid_migration_failure_are_checked_in_real_processes()
     let fixture = Fixture::new();
     seed_v2(&fixture);
     let mut first = Server::start(&fixture);
-    assert_eq!(fixture.count("PRAGMA user_version"), 6);
+    assert_eq!(fixture.count("PRAGMA user_version"), 7);
     assert_eq!(
         fixture.rows("SELECT json_array(id, value, revision) FROM _storage_probe"),
         vec!["[17,\"old fixture\",7]"]
@@ -1268,3 +1271,6 @@ mod todos;
 
 #[path = "device_sync/events.rs"]
 mod events;
+
+#[path = "device_sync/recurrence.rs"]
+mod recurrence;

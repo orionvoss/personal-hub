@@ -61,8 +61,37 @@ pub(super) fn list(tx: &Transaction<'_>, range: Range) -> Result<Reply, ApiError
         (json_extract(data,'$.time.type')='timed' AND json_extract(data,'$.time.start_at')<?2 AND json_extract(data,'$.time.end_at')>?1)
         OR (json_extract(data,'$.time.type')='all_day' AND json_extract(data,'$.time.start_date')<?4 AND json_extract(data,'$.time.end_date')>?3))
         ORDER BY CASE json_extract(data,'$.time.type') WHEN 'all_day' THEN 0 ELSE 1 END,
-        coalesce(json_extract(data,'$.time.start_date'),json_extract(data,'$.time.start_at')) COLLATE BINARY,id COLLATE BINARY")?
+        coalesce(json_extract(data,'$.time.start_date'),json_extract(data,'$.time.start_at')) COLLATE BINARY,id COLLATE BINARY LIMIT 10001")?
         .query_map((&from,&until,&range.start_date,&range.end_date),Event::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut events: Vec<serde_json::Value> = events
+        .into_iter()
+        .map(|e| serde_json::to_value(e).map_err(|_| ApiError::internal()))
+        .collect::<Result<_, _>>()?;
+    events.extend(super::super::recurrence::instances(
+        tx,
+        &range.start_date,
+        &range.end_date,
+        &from,
+        &until,
+    )?);
+    if events.len() > 10_000 {
+        return Err(ApiError::bad_request("recurrence_query_limit"));
+    }
+    events.sort_by(|a, b| {
+        let key = |v: &serde_json::Value| {
+            let t = &v["data"]["time"];
+            (
+                if t["type"] == "all_day" { 0 } else { 1 },
+                t["start_date"]
+                    .as_str()
+                    .or(t["start_at"].as_str())
+                    .unwrap_or("")
+                    .to_owned(),
+                v["id"].as_str().unwrap_or("").to_owned(),
+            )
+        };
+        key(a).cmp(&key(b))
+    });
     Ok(Reply::ok(
         json!({"events":events,"start_date":range.start_date,"end_date":range.end_date,"time_zone":range.time_zone}),
     ))

@@ -44,6 +44,25 @@ pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Value> {
             deleted: row.get(3)?,
             data
         });
+    } else if kind == "series" {
+        let encoded: Option<String> = row.get(13)?;
+        let data = encoded
+            .map(|s| {
+                serde_json::from_str(&s).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        13,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })
+            })
+            .transpose()?;
+        change["series"] = json!(crate::modules::time::recurrence::Series {
+            id: row.get(12)?,
+            version: row.get(2)?,
+            deleted: row.get(3)?,
+            data
+        });
     } else {
         return Err(rusqlite::Error::InvalidQuery);
     }

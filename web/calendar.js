@@ -10,6 +10,20 @@
     constructor(code, status = 0) { super(code); this.code = code; this.status = status; }
   }
   const messages = {
+    series_deleted:"整个系列已删除，请刷新日历；旧请求不能恢复它。",
+    series_not_found:"系列不存在或已删除，请刷新日历。",
+    instance_not_found:"这个发生位置不存在或已取消，请刷新日历。",
+    instance_cancelled:"这一次已取消，不能再次修改或恢复。",
+    series_schedule_locked:"已有单次例外，整组只能改标题、描述和地点；规则与时间不能变更。所有单次状态仍保留。",
+    invalid_recurrence_interval:"重复间隔必须为 1–1000 的整数。",
+    invalid_recurrence_weekdays:"每周至少选择一个发生日；其他频率不接受星期组合。",
+    recurrence_start_weekday_required:"每周发生日必须包含起始日期的星期。",
+    invalid_recurrence_count:"总次数必须为 1–1000000 的整数，包含起始实例。",
+    invalid_recurrence_until:"结束日期不能早于系列起始本地日期。",
+    invalid_recurrence_duration:"重复事件持续时间须大于 0 且不超过 366 天。",
+    recurrence_query_limit:"查询超过 1000 个活系列、10000 个结果或 50000 个展开位置的上限。未返回不完整结果；请缩小范围或减少活系列。",
+    recurrence_exception_limit:"系列单次状态已达 256 条或总数据 256 KiB 上限，未保存。",
+    recurrence_out_of_range:"重复实例超出公历 0001–9999 年的可表示范围，请调整查询或系列。",
     unauthorized:"设备凭据已失效或被撤销。请由所有者在本机重新授权，再选择新的凭据文件。",
     sync_generation_mismatch:"服务历史已变化。已退出连接；请使用恢复后新授权的设备，明确重建基线。旧请求不会重发。",
     sync_protocol_upgrade_required:"页面与服务同步协议不兼容。请重新加载最新页面后连接。",
@@ -59,6 +73,12 @@
   function lock() {
     document.querySelectorAll("[data-write]").forEach(n => { n.disabled = !session || session.baseline || busy || preparing || !!pending; });
     $("event-form").querySelectorAll("input,select,textarea").forEach(n => { n.disabled = !!pending || busy || preparing; });
+    const scheduleLocked = editing?.scope === "series" && editing.exceptions?.length > 0;
+    for (const id of ["event-kind","event-zone","event-start","event-end","event-start-date","event-last-date","repeat-interval","repeat-ending","repeat-count","repeat-until"])
+      $(id).disabled = !!pending || busy || preparing || scheduleLocked;
+    document.querySelectorAll('[name="repeat-weekday"]').forEach(n => {n.disabled = !!pending || busy || preparing || scheduleLocked;});
+    $("event-repeat").disabled = !!pending || busy || preparing || !!editing && (editing.scope !== "series" || scheduleLocked);
+    $("edit-scope").disabled = !!pending || busy || preparing;
     $("retry-panel").hidden = !pending;
     $("retry").disabled = busy || !session;
     $("retry-event").hidden = !pending;
@@ -82,7 +102,7 @@
     const headers = {Authorization:own.authorization};
     if (!discovery) {
       headers["X-Personal-Hub-Generation"] = own.generation;
-      headers["X-Personal-Hub-Sync-Protocol"] = "3";
+      headers["X-Personal-Hub-Sync-Protocol"] = "4";
     }
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let response;
@@ -115,7 +135,7 @@
     session = own;
     try {
       const me = await api("/devices/me","GET",undefined,own,true);
-      if (me.sync_protocol !== 3) throw new ApiFailure("sync_protocol_upgrade_required");
+      if (me.sync_protocol !== 4) throw new ApiFailure("sync_protocol_upgrade_required");
       safeInteger(me.acknowledged_cursor);
       own.generation = me.sync_generation; own.baseline = me.baseline_required;
       $("credential-file").value = ""; $("logout").hidden = false;
@@ -196,11 +216,12 @@
     if (t.type === "all_day") button.classList.add("all-day");
     if (t.type === "timed" && parts(t.start_at).date !== parts(t.end_at).date) button.classList.add("cross-day");
     if (agenda) {
-      button.append(node("p",timeLabel(event,true),"event-time"),node("strong",event.data.title));
+      button.append(node("p",timeLabel(event,true),"event-time"),node("strong",(event.series_id ? "↻ " : "")+event.data.title));
       if (event.data.location) button.append(node("small",event.data.location));
       if (event.data.description) button.append(node("small",event.data.description));
-    } else button.textContent = timeLabel(event)+" · "+event.data.title;
-    button.addEventListener("click",() => { openEvent(event.id).catch(showError); });
+      if (event.series_id) button.append(node("small",ruleSummary(event.rule)+(event.exception ? " · 已改单次" : "")));
+    } else button.textContent = (event.series_id ? "↻ " : "")+timeLabel(event)+" · "+event.data.title;
+    button.addEventListener("click",() => { openEvent(event).catch(showError); });
     return button;
   }
   function dateButton(day) {
@@ -285,10 +306,60 @@
       if (session !== item.own) return;
       if (e.status >= 400 && e.status < 500) {
         pending = null;
-        if (e.code === "version_conflict" && editing && item.path.startsWith("/events/")) $("reload-event").hidden = false;
+        if (e.code === "version_conflict" && editing && (item.path.startsWith("/events/") || item.path.startsWith("/event-series/"))) $("reload-event").hidden = false;
       }
       busy = false; lock(); showError(e);
     }
+  }
+  function currentRule() {
+    const ending = $("repeat-ending").value;
+    return {frequency:$("event-repeat").value,interval:Number($("repeat-interval").value),
+      weekdays:$("event-repeat").value === "weekly" ? [...document.querySelectorAll('[name="repeat-weekday"]:checked')].map(n=>Number(n.value)) : [],
+      ending:ending === "count" ? {type:"count",count:Number($("repeat-count").value)} :
+        ending === "until" ? {type:"until",date:$("repeat-until").value} : {type:"never"}};
+  }
+  function ruleSummary(rule) {
+    if (!rule) return "单次事件";
+    const unit = {daily:"天",weekly:"周",monthly:"月",yearly:"年"}[rule.frequency];
+    let text = "每 "+rule.interval+" "+unit;
+    if (rule.frequency === "weekly") text += " · "+rule.weekdays.map(d=>"周"+weekdays[d-1]).join("、");
+    if (rule.ending.type === "count") text += " · 共 "+rule.ending.count+" 次（含起始）";
+    else if (rule.ending.type === "until") text += " · 至 "+rule.ending.date+"（包含）";
+    else text += " · 不结束";
+    return text;
+  }
+  function recurrenceChanged() {
+    const repeat = $("event-repeat").value !== "none", once = editing?.series_id && editing.scope !== "series";
+    $("repeat-configuration").hidden = !repeat || once;
+    $("repeat-weekdays").hidden = $("event-repeat").value !== "weekly";
+    $("repeat-count-field").hidden = $("repeat-ending").value !== "count";
+    $("repeat-until-field").hidden = $("repeat-ending").value !== "until";
+    $("repeat-policy").hidden = !repeat;
+    if (!editing) $("event-version").textContent = repeat ? "创建重复系列 · 允许与其他事件重叠" : "创建单次事件 · 允许与其他事件重叠";
+    $("repeat-summary").textContent = repeat ? ruleSummary(once ? editing.rule : currentRule()) : "单次事件";
+    for (const id of ["repeat-interval","repeat-count","repeat-until"]) {
+      $(id).required = repeat && !once && (id === "repeat-interval" || (id === "repeat-count" && $("repeat-ending").value === "count") || (id === "repeat-until" && $("repeat-ending").value === "until"));
+    }
+  }
+  async function changeScope() {
+    if (!editing?.series_id || pending || preparing || busy || !$("event-dialog").open) return;
+    const original = editing, own = session, ticket = ++editSerial, priorLabel = $("event-version").textContent;
+    preparing = true; lock(); $("event-version").textContent = "正在载入所选操作范围…";
+    try {
+      if ($("edit-scope").value === "series") {
+        const result = await api("/event-series/"+original.series_id);
+        if (own !== session || ticket !== editSerial || !$("event-dialog").open) return;
+        safeInteger(result.series.version);
+        openForm({...original,version:result.series.version,data:result.series.data.event,rule:result.series.data.rule,exceptions:result.series.data.exceptions,scope:"series"});
+      } else await openEvent(original);
+    } catch (error) {
+      if (session === own && $("event-dialog").open) {$("edit-scope").value = original.scope || "instance"; $("event-version").textContent = priorLabel;}
+      throw error;
+    } finally { if (session === own) {preparing = false; lock();} }
+  }
+  function writePath(event) {
+    if (!event?.series_id) return event ? "/events/"+event.id : "/events";
+    return "/event-series/"+event.series_id+(event.scope === "series" ? "" : "/instances/"+event.position);
   }
   function kindChanged() {
     const all = $("event-kind").value === "all_day";
@@ -301,9 +372,23 @@
     editSerial++; editing = event; deleteArmed = false; choices.clear(); originalLocal = null;
     $("event-form").reset(); $("form-error").textContent = ""; $("reload-event").hidden = true;
     $("start-choice").hidden = true; $("end-choice").hidden = true;
-    $("event-dialog-title").textContent = event ? "事件详情与编辑" : "新建事件";
+    $("scope-field").hidden = !event?.series_id;
+    $("edit-scope").value = event?.scope || "instance";
+    $("event-repeat").value = event?.rule?.frequency || "none";
+    $("event-repeat").options[0].disabled = !!event?.series_id;
+    $("repeat-interval").value = event?.rule?.interval || 1;
+    $("repeat-ending").value = event?.rule?.ending.type || "never";
+    $("repeat-count").value = event?.rule?.ending.count || 10;
+    $("repeat-until").value = event?.rule?.ending.date || selected;
+    document.querySelectorAll('[name="repeat-weekday"]').forEach(n=>{n.checked = event?.rule?.weekdays.includes(Number(n.value)) || false;});
+    if (!event) { const weekday = (calendarDate(selected).getUTCDay()+6)%7+1; document.querySelector('[name="repeat-weekday"][value="'+weekday+'"]').checked = true; }
+    $("schedule-lock").hidden = !(event?.scope === "series" && event.exceptions?.length > 0);
+    $("event-dialog-title").textContent = event?.series_id ? (event.scope === "series" ? "编辑整个系列" : "仅编辑这一次") : event ? "事件详情与编辑" : "新建事件";
     $("event-version").textContent = event ? "服务器版本 "+event.version+" · 修改日期和时间即可移动日程" : "创建单次事件 · 允许与其他事件重叠";
-    $("delete-event").hidden = !event; $("delete-event").textContent = "删除事件";
+    $("delete-event").hidden = !event;
+    $("delete-event").textContent = event?.series_id ? (event.scope === "series" ? "删除整个系列" : "取消这一次") : "删除事件";
+    $("save-event").textContent = event?.series_id ? (event.scope === "series" ? "保存整个系列" : "保存这一次") : "保存事件";
+    if (event?.series_id) $("event-version").textContent = "系列版本 "+event.version+" · 原发生位置 "+event.position+"（"+event.nominal_date+"） · "+(event.scope === "series" ? "影响所有默认实例，保留单次例外" : "只影响这一次，改期仍保留原身份");
     $("event-title").value = event?.data.title || "";
     $("event-location").value = event?.data.location || ""; $("event-description").value = event?.data.description || "";
     const t = event?.data.time;
@@ -314,13 +399,17 @@
     $("event-start").value = t?.type === "timed" ? localInput(t.start_at,t.time_zone) : selected+"T09:00:00";
     $("event-end").value = t?.type === "timed" ? localInput(t.end_at,t.time_zone) : selected+"T10:00:00";
     if (t?.type === "timed") originalLocal = {start:$("event-start").value,end:$("event-end").value,zone:t.time_zone,time:t};
-    kindChanged(); lock();
+    kindChanged(); recurrenceChanged(); lock();
     if (!$("event-dialog").open) $("event-dialog").showModal();
     $("event-title").focus();
   }
-  async function openEvent(id) {
+  async function openEvent(target) {
     if (pending) throw new Error("请先重试上次保存，再打开其他事件。");
-    const result = await api("/events/"+id); safeInteger(result.event.version); openForm(result.event);
+    const own = session, ticket = ++editSerial;
+    const path = target?.series_id ? "/event-series/"+target.series_id+"/instances/"+target.position : "/events/"+(typeof target === "string" ? target : target.id);
+    const result = await api(path), event = result.instance || result.event;
+    if (own !== session || ticket !== editSerial) return;
+    safeInteger(event.version); openForm(event);
   }
   async function resolveField(which) {
     const local = $("event-"+which).value, tz = $("event-zone").value;
@@ -353,11 +442,15 @@
       }
       const data = {title:$("event-title").value,description:$("event-description").value || null,location:$("event-location").value || null,time};
       const body = {request_id:uid(),base_version:editing?.version || 0,data};
-      if (!editing) body.id = "e-"+uid();
+      let path = writePath(editing), method = editing ? "PUT" : "POST";
+      if (!editing) {
+        const repeated = $("event-repeat").value !== "none";
+        body.id = (repeated ? "s-" : "e-")+uid();
+        if (repeated) {path = "/event-series"; body.rule = currentRule();}
+      } else if (editing.scope === "series") body.rule = currentRule();
       if (session !== own || ticket !== editSerial || !$("event-dialog").open) throw new ApiFailure("cancelled");
-      const ownId = editing?.id;
       preparing = false;
-      await commit(ownId ? "/events/"+ownId : "/events",ownId ? "PUT" : "POST",body,async () => {
+      await commit(path,method,body,async () => {
         $("event-dialog").close(); return refresh();
       });
     } catch (error) {showError(error);} finally { preparing = false; lock(); }
@@ -383,7 +476,7 @@
       while (true) {
         const page = await api("/sync/changes?after="+cursor+"&limit=200","GET",undefined,own);
         for (const change of page.changes) {
-          if (!["record","todo","event"].includes(change.entity_type)) throw new ApiFailure("sync_protocol_upgrade_required");
+          if (!["record","todo","event","series"].includes(change.entity_type)) throw new ApiFailure("sync_protocol_upgrade_required");
           safeInteger(change.sequence); safeInteger(change[change.entity_type].version);
           own.state.set(change.entity_type+":"+change[change.entity_type].id,change[change.entity_type]);
         }
@@ -415,11 +508,14 @@
   on("new-event","click",() => openForm()); on("event-kind","change",kindChanged);
   on("event-form","submit",saveEvent);
   for (const id of ["close-dialog","cancel-event"]) on(id,"click",() => { editSerial++; $("event-dialog").close(); });
-  on("reload-event","click",() => openEvent(editing.id));
+  on("reload-event","click",() => editing?.scope === "series" ? changeScope() : openEvent(editing));
+  on("edit-scope","change",changeScope);
+  for (const id of ["event-repeat","repeat-interval","repeat-ending","repeat-count","repeat-until"]) on(id,"change",recurrenceChanged);
+  document.querySelectorAll('[name="repeat-weekday"]').forEach(n => n.addEventListener("change",recurrenceChanged));
   on("delete-event","click",async () => {
     if (!editing) return;
-    if (!deleteArmed) {deleteArmed = true; $("delete-event").textContent = "确认永久删除"; return;}
-    await commit("/events/"+editing.id,"DELETE",{request_id:uid(),base_version:editing.version},async () => {
+    if (!deleteArmed) {deleteArmed = true; $("delete-event").textContent = editing.series_id ? (editing.scope === "series" ? "确认删除全部（包括单次例外）" : "确认只取消这一次") : "确认永久删除"; return;}
+    await commit(writePath(editing),"DELETE",{request_id:uid(),base_version:editing.version},async () => {
       $("event-dialog").close(); return refresh();
     });
   });
