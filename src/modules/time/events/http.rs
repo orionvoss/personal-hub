@@ -9,7 +9,7 @@ use crate::modules::time::dates;
 use axum::{
     Json, Router,
     extract::{
-        Path, Query, State,
+        Path, Query, RawQuery, State,
         rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     http::HeaderMap,
@@ -131,11 +131,14 @@ async fn read(
 async fn list(
     State(db): State<Arc<Database>>,
     headers: HeaderMap,
+    RawQuery(raw): RawQuery,
     query: Result<Query<Range>, QueryRejection>,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        crate::modules::time::search::validate_query(raw.as_deref())
+            .map_err(ApiError::bad_request)?;
         let Query(r) = query.map_err(|_| ApiError::bad_request("invalid_query"))?;
         super::list(tx, r)
     })

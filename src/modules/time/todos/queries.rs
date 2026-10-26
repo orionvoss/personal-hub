@@ -4,7 +4,7 @@ use crate::{
         http::{ApiError, Reply},
         identity::valid_id,
     },
-    modules::time::dates,
+    modules::time::{dates, search::Search},
 };
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
@@ -203,15 +203,17 @@ pub(crate) fn range(
     from: &str,
     until: &str,
     time_zone: &str,
+    search: &Search,
 ) -> Result<Vec<Todo>, ApiError> {
     let todos = tx
         .prepare(
             "SELECT id,version,deleted,title,completed,deadline,plan FROM todos WHERE deleted=0 AND (
             (json_extract(deadline,'$.date')>=?1 AND json_extract(deadline,'$.date')<?2)
             OR (json_extract(deadline,'$.at')>=?3 AND json_extract(deadline,'$.at')<?4))
+            AND instr(lower(title),?5)>0
          ORDER BY id COLLATE BINARY LIMIT 10001",
         )?
-        .query_map((start, end, from, until), Todo::from_row)?
+        .query_map((start, end, from, until, search.text()), Todo::from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut todos = bounded(todos)?;
     sort(
@@ -226,11 +228,13 @@ pub(crate) fn plan_range(
     tx: &Transaction<'_>,
     from: &str,
     until: &str,
+    search: &Search,
 ) -> Result<Vec<Todo>, ApiError> {
     let todos = tx.prepare(
         "SELECT id,version,deleted,title,completed,deadline,plan FROM todos
          WHERE deleted=0 AND json_extract(plan,'$.start_at')<?2 AND json_extract(plan,'$.end_at')>?1
+         AND instr(lower(title),?3)>0
          ORDER BY json_extract(plan,'$.start_at') COLLATE BINARY, json_extract(plan,'$.end_at') COLLATE BINARY, id COLLATE BINARY LIMIT 10001"
-    )?.query_map((from, until), Todo::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    )?.query_map((from, until, search.text()), Todo::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     bounded(todos)
 }

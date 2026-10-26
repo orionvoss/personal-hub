@@ -388,7 +388,7 @@ fn rejects_current_version_with_missing_sync_schema_without_repairing_it() {
     assert!(
         open_file(&path)
             .unwrap_err()
-            .contains("schema does not match database version 9")
+            .contains("schema does not match database version 10")
     );
     assert_eq!(fs::read(&path).unwrap(), before);
 }
@@ -416,7 +416,7 @@ fn deadline_migration_failure_rolls_back_all_pending_four_through_eight() {
     assert!(fs::read(&path).unwrap() == before);
     assert_eq!(super::schema::schema_objects(&connection).unwrap(), schema);
     migrate(&mut connection, &MIGRATIONS).unwrap();
-    assert_eq!(version(&connection), 9);
+    assert_eq!(version(&connection), 10);
     assert_eq!(
         connection
             .query_row("SELECT revision FROM _storage_probe WHERE id=17", [], |r| r
@@ -446,5 +446,28 @@ fn planning_migration_failure_rolls_back_every_pending_version_four_through_nine
     assert_eq!(super::schema::schema_objects(&connection).unwrap(), schema);
     assert!(fs::read(&path).unwrap() == before);
     migrate(&mut connection, &MIGRATIONS).unwrap();
-    assert_eq!(version(&connection), 9);
+    assert_eq!(version(&connection), 10);
+}
+
+#[test]
+fn restoration_marker_failure_rolls_back_all_pending_versions_and_preserves_nine_bytes() {
+    for from in 4..=9 {
+        let (_directory, path) = fixture();
+        let mut connection = old_database(&path);
+        migrate(&mut connection, &MIGRATIONS[..from]).unwrap();
+        let before = fs::read(&path).unwrap();
+        let schema = super::schema::schema_objects(&connection).unwrap();
+        let mut failing = MIGRATIONS;
+        failing[9].sql = "SELECT 1; CREATE TABLE todos(conflict TEXT);";
+        assert!(
+            migrate(&mut connection, &failing)
+                .unwrap_err()
+                .contains("0010_restore_instance")
+        );
+        assert_eq!(version(&connection), from as i32);
+        assert_eq!(super::schema::schema_objects(&connection).unwrap(), schema);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        migrate(&mut connection, &MIGRATIONS).unwrap();
+        assert_eq!(version(&connection), 10);
+    }
 }

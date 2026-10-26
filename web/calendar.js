@@ -5,10 +5,12 @@
   let session = null, pending = null, busy = false, preparing = false, serial = 0, loadSerial = 0, editSerial = 0;
   let zone = "Asia/Hong_Kong", view = "month", events = [], calendarTodos = [], calendarPlans = [], todos = [], loaded = false, loading = false, reference = null;
   let todoEdit = null, todoOriginal = null, todoChoice = null, todoDeleteArmed = false;
-  let planOriginal = null, planInputZone = null;
+  let planOriginal = null, planInputZone = null, deadlineInputZone = null;
   const planChoices = new Map();
   let editing = null, originalLocal = null, deleteArmed = false;
   const choices = new Map();
+  let calendarFilter = {categories:"events,todo_plans,todo_deadlines",q:""};
+  let seriesSelection = null, seriesQuery = "", seriesNext = "", seriesMore = false, seriesIndex = 0, seriesCursors = [""], seriesSerial = 0;
   class ApiFailure extends Error {
     constructor(code, status = 0) { super(code); this.code = code; this.status = status; }
   }
@@ -19,7 +21,12 @@
     series_deleted:"整个系列已删除，请刷新日历；旧请求不能恢复它。",
     series_not_found:"系列不存在或已删除，请刷新日历。",
     instance_not_found:"这个发生位置不存在或已取消，请刷新日历。",
-    instance_cancelled:"这一次已取消，不能再次修改或恢复。",
+    instance_cancelled:"这一次已取消，不能直接修改；可从重复系列管理恢复原安排。",
+    exception_not_found:"该位置没有例外可恢复；另一终端可能已经恢复。请载入最新系列与例外。",
+    invalid_keyword:"关键词最多 256 UTF-8 字节，不能包含 NUL。",
+    invalid_categories:"日历类别无效或重复。",
+    invalid_series_cursor:"系列列表游标无效，请重新查找。",
+    invalid_series_page_limit:"系列列表每页须为 1–100 项。",
     series_schedule_locked:"已有单次例外，整组只能改标题、描述和地点；规则与时间不能变更。所有单次状态仍保留。",
     invalid_recurrence_interval:"重复间隔必须为 1–1000 的整数。",
     invalid_recurrence_weekdays:"每周至少选择一个发生日；其他频率不接受星期组合。",
@@ -65,6 +72,7 @@
     notice(message(e), true);
     if ($("event-dialog").open) $("form-error").textContent = message(e);
     if ($("todo-dialog").open) $("todo-error").textContent = message(e);
+    if ($("series-dialog").open) $("series-error").textContent = message(e);
   }
   function on(id, type, action) {
     $(id).addEventListener(type, e => {
@@ -92,7 +100,14 @@
     $("retry-event").hidden = !pending;
     $("retry-event").disabled = busy || !session;
     $("baseline").hidden = !session || !session.baseline;
-    $("baseline").disabled = busy;
+    $("baseline").disabled = busy || preparing || loading || !!pending;
+    for (const id of ["manage-series","apply-filter","clear-keyword","calendar-keyword","category-events","category-plans","category-deadlines","find-series","clear-series","series-keyword","reload-series"])
+      $(id).disabled = !session || loading || busy || preparing || !!pending;
+    document.querySelectorAll("[data-series-entry]").forEach(n=>{n.disabled = !session || loading || busy || preparing || !!pending;});
+    $("series-previous").disabled = !session || loading || busy || preparing || !!pending || seriesIndex === 0;
+    $("series-next").disabled = !session || loading || busy || preparing || !!pending || !seriesMore;
+    $("retry-series").hidden = !pending;
+    $("retry-series").disabled = busy || !session;
     $("todo-form").querySelectorAll("input,select").forEach(n => { n.disabled = !!pending || busy || preparing || loading; });
     $("todo-completed").disabled = !todoEdit || !!pending || busy || preparing || loading;
     $("retry-todo").hidden = !pending;
@@ -100,11 +115,12 @@
     for (const id of ["previous","next","today","selected-date","month-view","week-view","apply-zone","todo-status","todo-due","todo-plan-filter","refresh"]) $(id).disabled = loading || busy || preparing;
   }
   function disconnect(text = "已退出连接。内存凭据、当前数据和未确认请求已清除。") {
-    serial++; loadSerial++; editSerial++; preparing = false;
+    serial++; loadSerial++; editSerial++; seriesSerial++; preparing = false;
+    seriesSelection = null; $("series-list").replaceChildren(); $("series-exceptions").replaceChildren(); $("series-detail").hidden = true; $("series-dialog").close();
     if (session) session.controller.abort();
     session = null; pending = null; events = []; calendarTodos = []; calendarPlans = []; todos = []; reference = null; loaded = false; loading = false; busy = false;
     todoEdit = null; todoOriginal = null; todoChoice = null;
-    planOriginal = null; planInputZone = null; planChoices.clear();
+    planOriginal = null; planInputZone = null; deadlineInputZone = null; planChoices.clear();
     editing = null; originalLocal = null; choices.clear();
     $("credential-file").value = ""; $("logout").hidden = true;
     $("connection-label").textContent = "连接你的设备";
@@ -205,7 +221,7 @@
     const [start,end] = range();
     try {
       const [calendar,list] = await Promise.all([
-        api("/events?"+new URLSearchParams({start_date:start,end_date:end,time_zone:zone})),
+        api("/events?"+new URLSearchParams({start_date:start,end_date:end,time_zone:zone,...calendarFilter})),
         api("/todos?"+new URLSearchParams({status:$("todo-status").value,due:$("todo-due").value,plan:$("todo-plan-filter").value,time_zone:zone}))
       ]);
       if (ticket !== loadSerial) return false;
@@ -261,6 +277,7 @@
   }
   function render() {
     partCache.clear();
+    calendarFilterLabel();
     const [start,end] = range();
     $("selected-date").value = selected;
     $("period-title").textContent = view === "month" ? Number(selected.slice(0,4))+" 年 "+Number(selected.slice(5,7))+" 月" : start+" — "+addDays(end,-1);
@@ -417,6 +434,7 @@
     $("todo-kind").value = d?.type || "none";
     $("todo-date").value = d?.type === "date" ? d.date : selected;
     $("todo-zone").value = d?.type === "instant" ? d.time_zone : zone;
+    deadlineInputZone = $("todo-zone").value;
     $("todo-local").value = d?.type === "instant" ? localInput(d.at,d.time_zone) : selected+"T17:00:00";
     if (d?.type === "instant") todoOriginal = {local:$("todo-local").value,zone:d.time_zone,deadline:structuredClone(d)};
     const p = todo?.plan;
@@ -447,6 +465,7 @@
     const kind = $("todo-kind").value;
     if (kind === "none") return null;
     if (kind === "date") return {type:"date",date:$("todo-date").value};
+    deadlineZoneChanged();
     const local = $("todo-local").value, tz = $("todo-zone").value, select = $("todo-choice");
     if (todoOriginal && local === todoOriginal.local && tz === todoOriginal.zone) return structuredClone(todoOriginal.deadline);
     const key = local+"|"+tz;
@@ -491,11 +510,12 @@
       const result = await api(item.path,item.method,item.body,item.own);
       if (result.sequence !== undefined) safeInteger(result.sequence);
       pending = null; busy = false; lock();
-      const refreshed = await item.success(result); notice(refreshed === false ? "已保存，但重新加载失败。请点击刷新数据。" : "已保存。", refreshed === false);
+      const refreshed = await item.success(result); notice(typeof refreshed === "string" ? refreshed : refreshed === false ? "已保存，但重新加载失败。请点击刷新数据。" : "已保存。", refreshed === false);
     } catch (e) {
       if (session !== item.own) return;
       if (e.status >= 400 && e.status < 500) {
         pending = null;
+        if ($("series-dialog").open && ["version_conflict","exception_not_found"].includes(e.code)) $("series-error").textContent = message(e)+" 请点击载入最新系列与例外。";
         if (e.code === "version_conflict" && editing && (item.path.startsWith("/events/") || item.path.startsWith("/event-series/"))) $("reload-event").hidden = false;
         if (e.code === "version_conflict" && todoEdit && item.path.startsWith("/todos/")) $("reload-todo").hidden = false;
       }
@@ -563,7 +583,7 @@
     editSerial++; editing = event; deleteArmed = false; choices.clear(); originalLocal = null;
     $("event-form").reset(); $("form-error").textContent = ""; $("reload-event").hidden = true;
     $("start-choice").hidden = true; $("end-choice").hidden = true;
-    $("scope-field").hidden = !event?.series_id;
+    $("scope-field").hidden = !event?.series_id || event.position === undefined;
     $("edit-scope").value = event?.scope || "instance";
     $("event-repeat").value = event?.rule?.frequency || "none";
     $("event-repeat").options[0].disabled = !!event?.series_id;
@@ -579,7 +599,7 @@
     $("delete-event").hidden = !event;
     $("delete-event").textContent = event?.series_id ? (event.scope === "series" ? "删除整个系列" : "取消这一次") : "删除事件";
     $("save-event").textContent = event?.series_id ? (event.scope === "series" ? "保存整个系列" : "保存这一次") : "保存事件";
-    if (event?.series_id) $("event-version").textContent = "系列版本 "+event.version+" · 原发生位置 "+event.position+"（"+event.nominal_date+"） · "+(event.scope === "series" ? "影响所有默认实例，保留单次例外" : "只影响这一次，改期仍保留原身份");
+    if (event?.series_id) $("event-version").textContent = "系列 "+event.series_id+" · 版本 "+event.version+" · "+(event.scope === "series" ? "影响所有默认实例，保留单次例外" : "原发生位置 "+event.position+"（"+event.nominal_date+"） · 只影响这一次，改期仍保留原身份");
     $("event-title").value = event?.data.title || "";
     $("event-location").value = event?.data.location || ""; $("event-description").value = event?.data.description || "";
     const t = event?.data.time;
@@ -602,6 +622,32 @@
     if (own !== session || ticket !== editSerial) return;
     safeInteger(event.version); openForm(event);
   }
+
+  function eventZoneChanged() {
+    const tz = $("event-zone").value;
+    try {new Intl.DateTimeFormat("en",{timeZone:tz}).format();} catch(_){throw new ApiFailure("unknown_time_zone");}
+    if (!originalLocal || originalLocal.zone === tz) return;
+    for (const which of ["start","end"]) {
+      if (originalLocal[which] !== null && $("event-"+which).value === originalLocal[which]) {
+        $("event-"+which).value = localInput(originalLocal.time[which+"_at"],tz);
+        originalLocal[which] = $("event-"+which).value;
+      }
+      choices.delete(which); $(which+"-choice").hidden = true; $(which+"-choice").replaceChildren();
+    }
+    originalLocal.zone = tz;
+  }
+  function deadlineZoneChanged() {
+    const tz = $("todo-zone").value;
+    if(tz === deadlineInputZone) return;
+    try {new Intl.DateTimeFormat("en",{timeZone:tz}).format();} catch(_){throw new ApiFailure("unknown_time_zone");}
+    if (todoOriginal && $("todo-local").value === todoOriginal.local) {
+      $("todo-local").value = localInput(todoOriginal.deadline.at,tz);
+      todoOriginal.local = $("todo-local").value; todoOriginal.zone = tz;
+      todoOriginal.deadline.time_zone = tz;
+    }
+    deadlineInputZone = tz;
+    todoChoice = null; $("todo-choice").hidden = true; $("todo-choice").replaceChildren();
+  }
   async function resolveField(which) {
     const local = $("event-"+which).value, tz = $("event-zone").value;
     if (originalLocal && local === originalLocal[which] && tz === originalLocal.zone) return originalLocal.time[which+"_at"];
@@ -623,6 +669,7 @@
     $("form-error").textContent = "";
     try {
       let time;
+      if ($("event-kind").value === "timed") eventZoneChanged();
       if ($("event-kind").value === "all_day") {
         const start = $("event-start-date").value, last = $("event-last-date").value;
         if (!start || !last || last < start) throw new ApiFailure("invalid_event_interval");
@@ -683,6 +730,121 @@
       await refresh(); notice("恢复基线已重建，可继续保存新的日程。");
     } catch (e) {showError(e);} finally {busy = false; lock();}
   }
+
+  // Match the server White_Space property; JS trim also strips BOM, which Rust preserves.
+  const queryText = value => value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu,"");
+  function calendarFilterLabel() {
+    const names = {events:"事件（含重复）",todo_plans:"待办计划",todo_deadlines:"待办截止"};
+    const [start,end] = range();
+    const kinds = calendarFilter.categories === "none" ? "未选择类别" : calendarFilter.categories.split(",").map(k=>names[k]).join("、");
+    $("calendar-filter-state").textContent = "日历筛选："+start+" 至 "+addDays(end,-1)+" · "+kinds+" · "+(queryText(calendarFilter.q) ? "关键词「"+queryText(calendarFilter.q)+"」" : "未限定关键词")+" · "+zone;
+    $("calendar-empty").hidden = !loaded || events.length+calendarPlans.length+calendarTodos.length !== 0;
+  }
+  async function applyCalendarFilter(e) {
+    e?.preventDefault();
+    if (pending || busy || preparing || loading) return;
+    const categories = [["category-events","events"],["category-plans","todo_plans"],["category-deadlines","todo_deadlines"]].filter(([id])=>$(id).checked).map(([,name])=>name);
+    calendarFilter = {categories:categories.join(",") || "none",q:$("calendar-keyword").value};
+    calendarFilterLabel(); if(session) await refresh();
+  }
+  async function seriesPage(cursor = "") {
+    if (!session || pending || busy || preparing || loading) throw new Error("请先完成或重试当前操作。");
+    const own = session, ticket = ++seriesSerial;
+    preparing = true; lock(); $("series-error").textContent = "";
+    try {
+      const query = new URLSearchParams({limit:"25",q:seriesQuery});
+      if(cursor) query.set("after",cursor);
+      const result = await api("/event-series?"+query);
+      if(own !== session || ticket !== seriesSerial || !$("series-dialog").open) return;
+      const list = $("series-list"); list.replaceChildren();
+      for(const summary of result.series) {
+        safeInteger(summary.version);
+        const card = node("div",undefined,"series-card"), button = node("button",summary.title);
+        card.dataset.seriesId = summary.id;
+        button.type = "button"; button.dataset.seriesEntry = "";
+        button.addEventListener("click",()=>loadSeries(summary.id).catch(showError));
+        card.append(button,node("p","系列 "+summary.id+" · "+ruleSummary(summary.rule)+" · "+summary.exception_count+" 条例外","field-help"));
+        list.append(card);
+      }
+      if(!result.series.length) list.append(node("p","没有符合查找条件的活系列。","empty"));
+      seriesNext = result.next_after; seriesMore = result.has_more;
+      $("series-page-label").textContent = "第 "+(seriesIndex+1)+" 页 · "+result.series.length+" 个活系列"+(seriesMore ? " · 还有下一页" : " · 已到末页")+" · "+(queryText(seriesQuery) ? "查找「"+queryText(seriesQuery)+"」" : "全部活系列")+"；各页为读取时快照，其他终端改动后可重新查找。";
+    } finally {if(own === session){preparing=false;lock();}}
+  }
+  async function manageSeries() {
+    if(!session || pending || busy || preparing || loading) throw new Error("请先完成或重试当前操作。");
+    seriesSelection = null; seriesIndex = 0; seriesCursors = [""];
+    $("series-detail").hidden = true;
+    $("series-dialog").showModal(); $("series-heading").focus();
+    await seriesPage();
+  }
+
+  function managedTimeLabel(time) {
+    if(time.type === "all_day") return time.start_date+" 至 "+addDays(time.end_date,-1)+"（全天，日期包含）";
+    const a=parts(time.start_at,time.time_zone), b=parts(time.end_at,time.time_zone);
+    return a.date+" "+a.time+" "+a.offset+" → "+b.date+" "+b.time+" "+b.offset+" · "+time.time_zone;
+  }
+  async function loadSeries(id) {
+    if(!session || pending || busy || preparing || loading) throw new Error("请先完成或重试当前操作。");
+    const own = session, ticket = ++seriesSerial;
+    preparing = true; lock(); $("series-error").textContent = "";
+    try {
+      const result = await api("/event-series/"+id+"/exceptions");
+      if(own !== session || ticket !== seriesSerial || !$("series-dialog").open) return;
+      safeInteger(result.series.version); seriesSelection = result.series;
+      const data = seriesSelection.data;
+      const summaryCard = [...document.querySelectorAll(".series-card")].find(card=>card.dataset.seriesId === id);
+      if(summaryCard) {summaryCard.querySelector("button").textContent=data.event.title;summaryCard.querySelector(".field-help").textContent="系列 "+id+" · "+ruleSummary(data.rule)+" · "+data.exceptions.length+" 条例外";}
+      $("series-detail").hidden = false;
+      $("series-detail-title").textContent = data.event.title+" · 系列 "+id+" · 版本 "+seriesSelection.version;
+      $("series-rule").textContent = ruleSummary(data.rule)+" · "+data.exceptions.length+" 条例外"+(data.exceptions.length ? " · 整组时间与规则锁定" : " · 无例外，可编辑整组时间与规则");
+      $("series-default").textContent = "默认安排："+managedTimeLabel(data.event.time)+(data.event.location ? " · 地点："+data.event.location : "")+(data.event.description ? " · 描述："+data.event.description : "");
+      const list = $("series-exceptions"); list.replaceChildren();
+      for(const exception of data.exceptions) {
+        const position = result.positions.find(p=>p.position === exception.position);
+        const card = node("div",undefined,"exception-card");
+        card.append(node("strong","原发生位置 "+exception.position+" · "+position.nominal_date));
+        card.append(node("p",position.default_time ? "原安排："+managedTimeLabel(position.default_time) : "默认规则在该位置没有实例（DST 缺口）。","field-help"));
+        card.append(node("p",exception.cancelled ? "当前：已取消" : "当前："+exception.data.title+" · "+managedTimeLabel(exception.data.time),"field-help"));
+        if(!exception.cancelled) {if(exception.data.location) card.append(node("p","地点："+exception.data.location,"field-help")); if(exception.data.description) card.append(node("p","描述："+exception.data.description,"field-help"));}
+        const button = node("button","恢复该次原安排");
+        button.type = "button"; button.dataset.write = "";
+        let armed = false;
+        button.addEventListener("click",async()=>{
+          if(!session || session.baseline || pending || busy || preparing || loading) return;
+          if(!armed){armed=true;button.textContent="确认恢复位置 "+exception.position+"（撤销这条例外）";return;}
+          try {
+            await commit("/event-series/"+id+"/instances/"+exception.position+"/restore","POST",
+              {request_id:uid(),base_version:seriesSelection.version},async()=>{
+                const ok = await refresh();
+                if(session && $("series-dialog").open) await loadSeries(id);
+                return ok === false ? false : position.default_time ? "已恢复该次原安排，稳定身份保持。" : "已撤销该次例外；默认规则在该位置没有实例（DST 缺口），未制造新实例。";
+              });
+          } catch(error){showError(error);}
+        });
+        card.append(button); list.append(card);
+      }
+      if(!data.exceptions.length) list.append(node("p","当前没有单次例外。","empty"));
+      $("series-detail-title").focus();
+    } finally {if(own === session){preparing=false;lock();}}
+  }
+  function editManagedSeries() {
+    if(!seriesSelection || !session || session.baseline || pending || busy || preparing || loading) return;
+    const s = seriesSelection;
+    $("series-dialog").close();
+    openForm({id:s.id,series_id:s.id,version:s.version,scope:"series",data:s.data.event,rule:s.data.rule,exceptions:s.data.exceptions});
+  }
+  on("calendar-filter","submit",applyCalendarFilter);
+  on("clear-keyword","click",async()=>{$("calendar-keyword").value="";await applyCalendarFilter();});
+  on("manage-series","click",manageSeries);
+  on("series-search","submit",async e=>{e.preventDefault();seriesQuery=$("series-keyword").value;seriesIndex=0;seriesCursors=[""];seriesSelection=null;$("series-detail").hidden=true;await seriesPage();});
+  on("clear-series","click",async()=>{$("series-keyword").value="";seriesQuery="";seriesIndex=0;seriesCursors=[""];await seriesPage();});
+  on("series-next","click",async()=>{if(seriesMore){seriesCursors[++seriesIndex]=seriesNext;await seriesPage(seriesNext);}});
+  on("series-previous","click",async()=>{if(seriesIndex>0) await seriesPage(seriesCursors[--seriesIndex]);});
+  on("reload-series","click",()=>seriesSelection && loadSeries(seriesSelection.id));
+  on("edit-series","click",editManagedSeries); on("retry-series","click",sendPending);
+  for(const id of ["close-series","return-calendar"]) on(id,"click",()=>{seriesSerial++;$("series-dialog").close();});
+  $("series-dialog").addEventListener("cancel",()=>{seriesSerial++;});
   on("credential-file","change",connect);
   on("logout","click",() => disconnect());
   on("baseline","click",rebuild); on("retry","click",sendPending); on("retry-event","click",sendPending);
@@ -698,6 +860,11 @@
     zone = candidate; reference = null; render(); lock(); if(session) await refresh();
   });
   on("new-event","click",() => openForm()); on("event-kind","change",kindChanged);
+  on("event-zone","change",eventZoneChanged);
+  for (const which of ["start","end"]) on("event-"+which,"input",()=>{
+    if(originalLocal) originalLocal[which] = null;
+    choices.delete(which); $(which+"-choice").hidden = true; $(which+"-choice").replaceChildren();
+  });
   on("event-form","submit",saveEvent);
   for (const id of ["close-dialog","cancel-event"]) on(id,"click",() => { editSerial++; $("event-dialog").close(); });
   on("reload-event","click",() => editing?.scope === "series" ? changeScope() : openEvent(editing));
@@ -719,7 +886,8 @@
     if (planOriginal) planOriginal[which] = null;
     clearPlanChoice(which);
   });
-  for (const id of ["todo-local","todo-zone"]) on(id,"input",() => {todoChoice = null; $("todo-choice").hidden = true; $("todo-choice").replaceChildren();});
+  on("todo-zone","change",deadlineZoneChanged);
+  on("todo-local","input",()=>{todoOriginal=null;todoChoice=null;$("todo-choice").hidden=true;$("todo-choice").replaceChildren();});
   on("retry-todo","click",sendPending); on("reload-todo","click",() => openTodo(todoEdit.id));
   for (const id of ["close-todo","cancel-todo"]) on(id,"click",() => {editSerial++; $("todo-dialog").close();});
   for (const id of ["todo-status","todo-due","todo-plan-filter"]) on(id,"change",refresh);
@@ -731,7 +899,7 @@
     });
   });
   $("todo-dialog").addEventListener("cancel",() => {editSerial++;});
-  const canRefresh = () => session?.generation && !pending && !busy && !preparing && !loading && !$("event-dialog").open && !$("todo-dialog").open && document.visibilityState === "visible";
+  const canRefresh = () => session?.generation && !pending && !busy && !preparing && !loading && !$("event-dialog").open && !$("todo-dialog").open && !$("series-dialog").open && document.visibilityState === "visible";
   setInterval(() => {if (canRefresh()) refresh();},60000);
   document.addEventListener("visibilitychange",() => {if (canRefresh()) refresh();});
   window.addEventListener("focus",() => {if (canRefresh()) refresh();});

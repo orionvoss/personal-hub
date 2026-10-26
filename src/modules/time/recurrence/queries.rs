@@ -7,7 +7,7 @@ use crate::{
         http::{ApiError, Reply},
         identity::valid_id,
     },
-    modules::time::{dates, events::EventTime},
+    modules::time::{dates, events::EventTime, search::Search},
 };
 use chrono::{DateTime, Datelike, Duration, Utc};
 use rusqlite::{OptionalExtension, Row, Transaction};
@@ -127,6 +127,7 @@ pub(in crate::modules::time) fn instances(
     end: &str,
     from: &str,
     until: &str,
+    search: &Search,
 ) -> Result<Vec<Value>, ApiError> {
     let count: i64 = tx.query_row(
         "SELECT count(*) FROM (SELECT 1 FROM calendar_series WHERE deleted=0 LIMIT 1001)",
@@ -189,6 +190,7 @@ pub(in crate::modules::time) fn instances(
                     end,
                     from,
                     until,
+                    search,
                 )?;
             }
             position += 1;
@@ -207,6 +209,7 @@ pub(in crate::modules::time) fn instances(
                     end,
                     from,
                     until,
+                    search,
                 )?;
             }
         }
@@ -220,12 +223,81 @@ fn push_visible(
     end: &str,
     from: &str,
     until: &str,
+    search: &Search,
 ) -> Result<(), ApiError> {
-    if let Some(instance) = instance.filter(|e| overlaps(&e.data, start, end, from, until)) {
+    if let Some(instance) =
+        instance.filter(|e| overlaps(&e.data, start, end, from, until) && search.event(&e.data))
+    {
         if result.len() >= RESULT_LIMIT {
             return Err(ApiError::bad_request("recurrence_query_limit"));
         }
         result.push(serde_json::to_value(instance).map_err(|_| ApiError::internal())?);
     }
     Ok(())
+}
+
+pub(super) fn list(tx: &Transaction<'_>, query: super::model::List) -> Result<Reply, ApiError> {
+    let after = query.after.as_deref().unwrap_or("");
+    if query.after.is_some() && !valid_id(after) {
+        return Err(ApiError::bad_request("invalid_series_cursor"));
+    }
+    let limit = query.limit.unwrap_or(25);
+    if !(1..=100).contains(&limit) {
+        return Err(ApiError::bad_request("invalid_series_page_limit"));
+    }
+    let search = Search::new(query.q.as_deref()).map_err(ApiError::bad_request)?;
+    // Page lightweight summaries, never download all complete aggregates.
+    // ID seek pagination and filtering are independent of the visible window.
+    let mut statement = tx.prepare(
+        "SELECT id,version,json_extract(data,'$.event'),
+        json_extract(data,'$.rule'),json_array_length(data,'$.exceptions')
+        FROM calendar_series WHERE deleted=0 AND id>?1 COLLATE BINARY
+        AND (instr(lower(id),?2)>0 OR instr(lower(json_extract(data,'$.event.title')),?2)>0
+          OR instr(lower(coalesce(json_extract(data,'$.event.description'),'')),?2)>0
+          OR instr(lower(coalesce(json_extract(data,'$.event.location'),'')),?2)>0)
+        ORDER BY id COLLATE BINARY LIMIT ?3",
+    )?;
+    let mut rows = statement.query((after, search.text(), i64::from(limit) + 1))?;
+    let mut summaries = Vec::new();
+    while let Some(row) = rows.next()? {
+        let event: crate::modules::time::events::EventData =
+            serde_json::from_str(&row.get::<_, String>(2)?).map_err(|_| ApiError::internal())?;
+        let rule: super::model::Rule =
+            serde_json::from_str(&row.get::<_, String>(3)?).map_err(|_| ApiError::internal())?;
+        summaries.push(json!({"id":row.get::<_,String>(0)?,"version":row.get::<_,i64>(1)?,
+            "title":event.title,"time":event.time,"rule":rule,"exception_count":row.get::<_,u32>(4)?}));
+    }
+    let has_more = summaries.len() > usize::from(limit);
+    summaries.truncate(usize::from(limit));
+    let next_after = summaries
+        .last()
+        .map(|v| v["id"].clone())
+        .unwrap_or_else(|| json!(after));
+    Ok(Reply::ok(
+        json!({"series":summaries,"next_after":next_after,"has_more":has_more}),
+    ))
+}
+
+pub(super) fn exceptions(tx: &Transaction<'_>, id: &str) -> Result<Reply, ApiError> {
+    let series = find(tx, id)?
+        .filter(|s| !s.deleted)
+        .ok_or_else(|| ApiError::not_found("series_not_found"))?;
+    let data = series.data.as_ref().ok_or_else(ApiError::internal)?;
+    let schedule = Schedule::new(&data.event, &data.rule).map_err(|_| ApiError::internal())?;
+    let mut positions = Vec::new();
+    for exception in &data.exceptions {
+        let nominal = schedule
+            .nominal(exception.position)
+            .ok_or_else(ApiError::internal)?;
+        let default = schedule
+            .event(exception.position)
+            .map_err(ApiError::bad_request)?;
+        positions.push(
+            json!({"position":exception.position,"nominal_date":nominal.to_string(),
+            "default_time":default.map(|e| e.time)}),
+        );
+    }
+    // Existing aggregate limit (256 exceptions / 256 KiB), plus bounded original
+    // position/time metadata. None means that the default slot is a DST gap.
+    Ok(Reply::ok(json!({"series":series,"positions":positions})))
 }

@@ -305,3 +305,92 @@ fn exception_count_and_aggregate_bytes_have_explicit_transactional_limits() {
     }
     assert!(limit_at > 1 && limit_at < 256 && current.valid());
 }
+
+#[test]
+fn restoration_is_explicit_keeps_other_exceptions_and_legacy_canonical_bytes() {
+    let old: Mutation = serde_json::from_value(
+        json!({"request_id":"cancel","series_id":"one","base_version":1,
+        "operation":{"type":"cancel_instance","position":0}}),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_string(&old).unwrap(),
+        r#"{"request_id":"cancel","series_id":"one","base_version":1,"operation":{"type":"cancel_instance","position":0}}"#
+    );
+    let create = Mutation {
+        request_id: "create".into(),
+        series_id: "one".into(),
+        base_version: 0,
+        operation: Operation::Create {
+            event: day("2026-10-25", "2026-10-26"),
+            rule: rule(Frequency::Daily, 1, Ending::Count { count: 3 }),
+        },
+    };
+    let initial = create.apply(None).unwrap();
+    let cancelled = old.apply(Some(&initial)).unwrap();
+    let request = Mutation {
+        request_id: "restore".into(),
+        series_id: "one".into(),
+        base_version: 2,
+        operation: Operation::RestoreInstance { position: 0 },
+    };
+    let restored = request.apply(Some(&cancelled)).unwrap();
+    assert_eq!(restored.id, initial.id);
+    assert_eq!(restored.version, 3);
+    assert!(restored.data == initial.data);
+    let duplicate = Mutation {
+        base_version: 3,
+        ..request.clone()
+    };
+    assert!(duplicate.apply(Some(&restored)) == Err("exception_not_found"));
+    assert!(request.apply(Some(&restored)) == Err("version_conflict"));
+    let gone = Mutation {
+        operation: Operation::Delete {},
+        base_version: 3,
+        ..request.clone()
+    }
+    .apply(Some(&restored))
+    .unwrap();
+    assert!(request.apply(Some(&gone)) == Err("series_deleted"));
+    assert_eq!(
+        serde_json::to_string(&request).unwrap(),
+        r#"{"request_id":"restore","series_id":"one","base_version":2,"operation":{"type":"restore_instance","position":0}}"#
+    );
+}
+#[test]
+fn restore_a_valid_exception_at_a_default_dst_gap_removes_it_without_inventing_an_instance() {
+    let event:EventData=serde_json::from_value(json!({"title":"gap",
+        "time":{"type":"timed","start_at":"2026-03-07T07:30:00.123456789Z","end_at":"2026-03-07T08:30:00.123456789Z","time_zone":"America/New_York"}})).unwrap();
+    let r = rule(Frequency::Daily, 1, Ending::Count { count: 3 });
+    let current = Series {
+        id: "gap".into(),
+        version: 2,
+        deleted: false,
+        data: Some(SeriesData {
+            event: event.clone(),
+            rule: r.clone(),
+            exceptions: vec![Exception {
+                position: 1,
+                cancelled: false,
+                data: Some(event.clone()),
+            }],
+        }),
+    };
+    assert!(current.valid());
+    let request = Mutation {
+        request_id: "restore".into(),
+        series_id: "gap".into(),
+        base_version: 2,
+        operation: Operation::RestoreInstance { position: 1 },
+    };
+    let next = request.apply(Some(&current)).unwrap();
+    assert!(next.data.as_ref().unwrap().exceptions.is_empty());
+    assert!(
+        Schedule::new(&event, &r)
+            .unwrap()
+            .event(1)
+            .unwrap()
+            .is_none()
+    );
+    assert!(next.valid());
+}

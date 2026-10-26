@@ -72,6 +72,9 @@ impl Series {
     }
 }
 impl Mutation {
+    pub(crate) fn is_restore(&self) -> bool {
+        matches!(self.operation, Operation::RestoreInstance { .. })
+    }
     pub(crate) fn normalize(&mut self) -> Result<(), &'static str> {
         if !valid_id(&self.request_id) || !valid_id(&self.series_id) || self.base_version < 0 {
             return Err("invalid_series_mutation");
@@ -90,7 +93,9 @@ impl Mutation {
                 }
                 data.normalize()?;
             }
-            Operation::CancelInstance { position } if *position >= MAX_POSITION => {
+            Operation::CancelInstance { position } | Operation::RestoreInstance { position }
+                if *position >= MAX_POSITION =>
+            {
                 return Err("invalid_instance_position");
             }
             _ => {}
@@ -138,6 +143,14 @@ impl Mutation {
             Operation::Delete {} => {
                 next.deleted = true;
                 next.data = None;
+            }
+            Operation::RestoreInstance { position } => {
+                let data = next.data.as_mut().ok_or("version_conflict")?;
+                let index = data
+                    .exceptions
+                    .binary_search_by_key(position, |ex| ex.position)
+                    .map_err(|_| "exception_not_found")?;
+                data.exceptions.remove(index);
             }
             Operation::ReplaceInstance { position, .. }
             | Operation::CancelInstance { position } => {

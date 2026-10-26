@@ -200,6 +200,8 @@ def profile(binary, plan_helper, name, args):
             "event_window": "SELECT id FROM events WHERE deleted=0 AND ((json_extract(data,'$.time.type')='timed' AND json_extract(data,'$.time.start_at')<'2026-11-01T00:00:00.000000000Z' AND json_extract(data,'$.time.end_at')>'2026-10-01T00:00:00.000000000Z') OR (json_extract(data,'$.time.type')='all_day' AND json_extract(data,'$.time.start_date')<'2026-11-01' AND json_extract(data,'$.time.end_date')>'2026-10-01'))",
         }
         queries["plan_today"] = "SELECT id FROM todos WHERE deleted=0 AND json_extract(plan,'$.start_at')<'2026-10-27T00:00:00.000000000Z' AND json_extract(plan,'$.end_at')>'2026-10-26T00:00:00.000000000Z' ORDER BY json_extract(plan,'$.start_at') COLLATE BINARY,json_extract(plan,'$.end_at') COLLATE BINARY,id COLLATE BINARY LIMIT 10001"
+        queries["series_page"] = "SELECT id,version,json_extract(data,'$.event'),json_extract(data,'$.rule'),json_array_length(data,'$.exceptions') FROM calendar_series WHERE deleted=0 AND id>'' COLLATE BINARY AND (instr(lower(id),'synthetic')>0 OR instr(lower(json_extract(data,'$.event.title')),'synthetic')>0 OR instr(lower(coalesce(json_extract(data,'$.event.description'),'')),'synthetic')>0 OR instr(lower(coalesce(json_extract(data,'$.event.location'),'')),'synthetic')>0) ORDER BY id COLLATE BINARY LIMIT 26"
+        queries["event_keyword"] = queries["event_window"] + " AND (instr(lower(json_extract(data,'$.title')),'synthetic')>0 OR instr(lower(coalesce(json_extract(data,'$.description'),'')),'synthetic')>0 OR instr(lower(coalesce(json_extract(data,'$.location'),'')),'synthetic')>0)"
         queries["legacy_receipt_coverage"] = "SELECT count(*) FROM sync_changes c WHERE " + " + ".join("(SELECT count(*) FROM " + table + " r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)" for table in ("sync_requests", "todo_requests", "event_requests", "series_requests")) + "!=1"
         plan_result = subprocess.run([str(plan_helper), str(db)], input=encode(queries), text=True, capture_output=True, check=True)
         inspection = json.loads(plan_result.stdout)
@@ -258,6 +260,19 @@ def profile(binary, plan_helper, name, args):
                 "todo_overdue": "/todos?due=overdue&time_zone=UTC",
                 "sync_incremental_200": f"/sync/changes?after={max(0, high-200)}&limit=200",
             }
+            paths.update({
+                "calendar_events_only": paths["calendar_month"] + "&categories=events",
+                "calendar_plans_only": paths["calendar_month"] + "&categories=todo_plans",
+                "calendar_deadlines_only": paths["calendar_month"] + "&categories=todo_deadlines",
+                "calendar_two_roles": paths["calendar_month"] + "&categories=todo_plans,todo_deadlines",
+                "calendar_keyword_common": paths["calendar_month"] + "&q=SYnthetic",
+                "calendar_keyword_empty": paths["calendar_month"] + "&q=no-such-literal",
+                "calendar_plan_keyword": paths["calendar_month"] + "&categories=todo_plans&q=synthetic",
+                "series_first_page": "/event-series?limit=25",
+                "series_keyword": "/event-series?limit=25&q=SYnthetic",
+                "series_keyword_empty": "/event-series?limit=25&q=no-such-series",
+                "series_exceptions": "/event-series/s-000000/exceptions",
+            })
             metrics = {}
             result_counts = {}
             references = {}
@@ -268,6 +283,8 @@ def profile(binary, plan_helper, name, args):
                 if "reference" in response:
                     references[label] = response["reference"]
                 result_counts[label] = (len(response["events"]) + len(response["todos"]) + len(response["todo_plans"]) if "events" in response
+                                        else len(response["series"]) if isinstance(response.get("series"), list)
+                                        else len(response["series"]["data"]["exceptions"]) if "series" in response
                                         else len(response.get("todos", response.get("changes", []))))
                 metrics[label] = {"first_ms": round(first, 3), "warm": measure(lambda p=path: api(p), args.samples)}
             def baseline():
@@ -278,6 +295,14 @@ def profile(binary, plan_helper, name, args):
                     if not page["has_more"]:
                         return
             metrics["sync_full_baseline"] = measure(baseline, args.baseline_samples)
+            def series_pages():
+                after = ""
+                while True:
+                    page = api("/event-series?limit=100" + ("&after=" + after if after else ""))
+                    if not page["has_more"]:
+                        return
+                    after = page["next_after"]
+            metrics["series_all_summaries"] = measure(series_pages, args.baseline_samples)
             api("/todos", "POST", {"request_id": "writer", "id": "writer", "base_version": 0, "title": "synthetic"})
             version = 1
             def write():
@@ -302,6 +327,29 @@ def profile(binary, plan_helper, name, args):
                         label, elapsed = future.result()
                         latencies[label].append(elapsed)
             metrics["concurrent_4"] = {label: stats(values) for label, values in latencies.items()}
+            # A second representative mix includes actual restore writes.
+            # Cancel outside the measured round, then restore the same stable slot.
+            api("/event-series", "POST", {"request_id":"restore-writer","id":"restore-writer","base_version":0,
+                "data":event(DAY), "rule":{"frequency":"daily","interval":1,"weekdays":[],
+                    "ending":{"type":"count","count":1}}})
+            series_version = 1
+            management = {key: [] for key in ("category_keyword", "series_page", "sync_read", "restore_write")}
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                for round_ in range(args.samples):
+                    api("/event-series/restore-writer/instances/0", "DELETE",
+                        {"request_id":f"cancel-{round_}","base_version":series_version})
+                    series_version += 1
+                    jobs = [
+                        ("category_keyword", lambda: api(paths["calendar_plan_keyword"])),
+                        ("series_page", lambda: api(paths["series_first_page"])),
+                        ("sync_read", lambda: api(paths["sync_incremental_200"])),
+                        ("restore_write", lambda: api("/event-series/restore-writer/instances/0/restore","POST",
+                            {"request_id":f"restore-{round_}","base_version":series_version}))]
+                    for future in [pool.submit(timed, job) for job in jobs]:
+                        label, elapsed = future.result()
+                        management[label].append(elapsed)
+                    series_version += 1
+            metrics["concurrent_management_4"] = {label:stats(values) for label,values in management.items()}
             creates, checks = [], []
             for i in range(args.backup_samples):
                 target = root / f"backup-{i}"

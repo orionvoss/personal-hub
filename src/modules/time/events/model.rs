@@ -50,4 +50,6 @@ pub(crate) struct Range {
     pub(crate) start_date: String,
     pub(crate) end_date: String,
     pub(crate) time_zone: String,
+    pub(crate) categories: Option<String>,
+    pub(crate) q: Option<String>,
 }

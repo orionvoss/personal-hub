@@ -138,7 +138,7 @@ fn deadlines_schema_seven_readonly_backup_private_restore_and_exact_old_receipts
         let dest = r.directory.path().join(format!("restore-{n}"));
         backup_ok(&r, "restore", &artifact, Some(&dest));
         r.db = dest.join("database.sqlite3");
-        assert_eq!(r.count("PRAGMA user_version"), 9);
+        assert_eq!(r.count("PRAGMA user_version"), 10);
         assert_eq!(
             r.count("SELECT count(*) FROM todos WHERE deadline IS NOT NULL"),
             0
@@ -175,7 +175,7 @@ fn deadlines_schema_seven_readonly_backup_private_restore_and_exact_old_receipts
         assert_no_pending(&r);
     }
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 9);
+    assert_eq!(f.count("PRAGMA user_version"), 10);
     let old_create =
         json!({"request_id":"old-create","id":"legacy-todo","base_version":0,"title":"legacy"});
     let old_conflict = json!({"request_id":"old-conflict","base_version":0,"title":"stale"});

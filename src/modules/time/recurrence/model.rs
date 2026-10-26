@@ -63,6 +63,7 @@ pub(crate) enum Operation {
     Delete {},
     ReplaceInstance { position: u32, data: EventData },
     CancelInstance { position: u32 },
+    RestoreInstance { position: u32 },
 }
 #[derive(Serialize)]
 pub(super) struct Instance {
@@ -75,4 +76,12 @@ pub(super) struct Instance {
     pub(super) nominal_date: String,
     pub(super) exception: bool,
     pub(super) rule: Rule,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct List {
+    pub(super) after: Option<String>,
+    pub(super) limit: Option<u16>,
+    pub(super) q: Option<String>,
 }

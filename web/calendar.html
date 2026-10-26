@@ -12,11 +12,16 @@
 <div class="calendar-toolbar"><div class="period-nav"><button id="previous" aria-label="上一周期">‹</button><button id="today">今天</button><button id="next" aria-label="下一周期">›</button><h2 id="period-title"></h2></div><div class="toolbar-right"><label class="sr-only" for="selected-date">选择日期</label><input id="selected-date" type="date" min="1900-01-01" max="9998-12-31"><div class="view-toggle" aria-label="日历视图"><button id="month-view" aria-pressed="true">月</button><button id="week-view" aria-pressed="false">周</button></div></div></div>
 <div class="zone-bar"><label for="display-zone">显示时区</label><input id="display-zone" list="zones" value="Asia/Hong_Kong" spellcheck="false"><button id="apply-zone">应用时区</button><span>全天事件与日期型截止保持原日期</span><button id="refresh" class="link-button">刷新数据</button></div>
 <datalist id="zones"><option value="Asia/Hong_Kong"><option value="Asia/Shanghai"><option value="UTC"><option value="America/New_York"><option value="Europe/London"><option value="Asia/Tokyo"><option value="Australia/Sydney"><option value="Pacific/Auckland"></datalist>
+<form id="calendar-filter" class="calendar-filter" aria-label="日历范围筛选">
+<fieldset><legend>日历信息类别（可组合）</legend><label><input id="category-events" type="checkbox" checked>事件（含重复实例）</label><label><input id="category-plans" type="checkbox" checked>待办计划</label><label><input id="category-deadlines" type="checkbox" checked>待办截止</label></fieldset>
+<div class="search-row"><label for="calendar-keyword">当前范围关键词</label><input id="calendar-keyword" type="search" maxlength="256" placeholder="事件文字或待办标题"><button id="apply-filter">应用筛选</button><button id="clear-keyword" type="button">清除查找</button><button id="manage-series" type="button">管理重复系列</button></div>
+<p class="field-help">事件查标题、描述、地点；待办查标题。字面子串，ASCII 大小写不敏感，其他 Unicode 原样匹配；忽略查询首尾空白，内部空白保留，最多 256 UTF-8 字节。由服务端查询完整范围。</p>
+<p id="calendar-filter-state" class="field-help" aria-live="polite"></p><p id="calendar-empty" class="empty" hidden>当前范围和筛选没有结果。可调整日期、类别或清除查找。</p></form>
 <div class="calendar-layout"><div class="calendar-scroll" tabindex="0" aria-label="可横向滚动的日历视图"><div id="calendar-grid"></div></div><aside class="agenda"><div class="agenda-heading"><p class="eyebrow">AGENDA / 日议程</p><h2 id="agenda-title"></h2><p id="agenda-count" class="muted"></p></div><div id="agenda-list"></div></aside></div>
 </section>
 <section class="todo-panel" aria-labelledby="todo-heading"><div class="section-heading"><div><p class="eyebrow">TO DO / 待办</p><h2 id="todo-heading">把想做的事记下来</h2></div><button id="new-todo" class="primary" data-write disabled>＋ 新建待办</button></div>
 <div class="todo-filters"><label for="todo-status">完成状态</label><select id="todo-status"><option value="all">全部状态</option><option value="incomplete">未完成</option><option value="completed">已完成</option></select><label for="todo-due">截止分类</label><select id="todo-due"><option value="all">全部截止状态</option><option value="today">今日到期（含今日已逾期）</option><option value="overdue">逾期（仅未完成）</option><option value="future">未来到期（今天之后）</option><option value="none">无截止信息</option></select><label for="todo-plan-filter">计划安排</label><select id="todo-plan-filter"><option value="all">全部计划状态</option><option value="today">今日计划（含已结束）</option><option value="none">未安排</option></select></div>
-<p class="field-help">截止日期包含当天，以显示时区判断今天；具体时间到点即逾期。完成后保留截止信息和日历位置。计划是准备执行的区间，与截止和完成独立。今日计划按实际重叠判断；过去计划仍为已安排。日历展示全部计划与截止，不受清单筛选影响。</p>
+<p class="field-help">截止日期包含当天，以显示时区判断今天；具体时间到点即逾期。完成后保留截止信息和日历位置。计划是准备执行的区间，与截止和完成独立。今日计划按实际重叠判断；过去计划仍为已安排。本清单筛选只作用于待办清单，与日历的范围、类别和关键词互相独立。</p>
 <p id="todo-reference" class="field-help">连接后取得服务器分类依据。每分钟、返回页面或手动刷新时更新；编辑期间保留当前依据。</p><div id="todo-list"><p class="empty">连接设备后查看待办。</p></div></section>
 <footer>Personal Hub · 单次与基础重复事件 · 数据保存在当前服务</footer>
 </main>
@@ -50,4 +55,13 @@
 <button id="retry-todo" type="button" hidden>重试此原请求</button><button id="reload-todo" type="button" hidden>载入最新版本（替换当前表单）</button>
 <div class="dialog-actions"><button id="delete-todo" type="button" class="danger" data-write hidden>删除待办</button><span class="spacer"></span><button id="cancel-todo" type="button">取消</button><button id="save-todo" class="primary" data-write>保存待办</button></div>
 </form></dialog>
+<dialog id="series-dialog" aria-labelledby="series-heading">
+<div class="dialog-heading"><div><p class="eyebrow">RECURRING SERIES</p><h2 id="series-heading" tabindex="-1">重复系列管理</h2></div><button id="close-series" type="button" aria-label="返回日历">×</button></div>
+<p class="field-help">独立于日历范围、类别和查找；包含窗口内没有可见实例或已全部取消的活系列。列表每页 25 项，不下载所有完整系列。系列查找匹配 ID 和默认标题、描述、地点。</p>
+<form id="series-search"><label for="series-keyword">查找活系列</label><div class="search-row"><input id="series-keyword" type="search" maxlength="256"><button id="find-series">查找系列</button><button id="clear-series" type="button">清除系列查找</button></div></form>
+<p id="series-page-label" class="field-help" aria-live="polite"></p><div id="series-list"></div><div class="search-row"><button id="series-previous" type="button">上一页系列</button><button id="series-next" type="button">下一页系列</button></div>
+<section id="series-detail" hidden aria-labelledby="series-detail-title"><h3 id="series-detail-title" tabindex="-1"></h3><p id="series-rule" class="field-help"></p><p id="series-default" class="field-help"></p><button id="edit-series" type="button" data-write>编辑整个系列</button><button id="reload-series" type="button">载入最新系列与例外</button>
+<h3>单次修改、改期与取消</h3><p class="field-help">原发生位置按系列时区标识，改期仍保持同一身份。恢复会撤销该位置的例外，采用当前系列默认内容。若默认规则遇 DST 缺口，则合法地没有实例；其他例外仍保留并继续锁定整组时间与规则。</p><div id="series-exceptions"></div></section>
+<p id="series-error" class="form-error" role="alert"></p><button id="retry-series" type="button" hidden>重试此原请求</button><div class="dialog-actions"><button id="return-calendar" type="button">返回日历</button></div>
+</dialog>
 </body></html>

@@ -387,7 +387,7 @@ fn planning_schema_eight_originals_readonly_restore_exact_old_receipts_and_old_d
         let dest = restored.directory.path().join(format!("restore-{i}"));
         backup_ok(&restored, "restore", &artifact, Some(&dest));
         restored.db = dest.join("database.sqlite3");
-        assert_eq!(restored.count("PRAGMA user_version"), 9);
+        assert_eq!(restored.count("PRAGMA user_version"), 10);
         assert_eq!(
             restored.count("SELECT count(*) FROM todos WHERE plan IS NOT NULL"),
             0
@@ -419,7 +419,7 @@ fn planning_schema_eight_originals_readonly_restore_exact_old_receipts_and_old_d
         assert_no_pending(&restored);
     }
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 9);
+    assert_eq!(f.count("PRAGMA user_version"), 10);
     let old = json!({"request_id":"old-details","base_version":4,"title":"details","deadline":{"type":"date","date":"2026-10-26"},"completed":false});
     let stale = json!({"request_id":"old-conflict","base_version":4,"title":"stale","deadline":null,"completed":true});
     let success = call(&f, &s, &a, "PUT", "/todos/live", Some(&old));

@@ -15,8 +15,8 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{
-        Path, State,
-        rejection::{JsonRejection, PathRejection},
+        Path, Query, RawQuery, State,
+        rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     http::HeaderMap,
     routing::get,
@@ -55,7 +55,12 @@ struct ReplaceInstance {
 }
 pub(crate) fn routes() -> Router<Arc<Database>> {
     Router::new()
-        .route("/event-series", axum::routing::post(create))
+        .route("/event-series", get(list).post(create))
+        .route("/event-series/{id}/exceptions", get(exceptions))
+        .route(
+            "/event-series/{id}/instances/{position}/restore",
+            axum::routing::post(restore_instance),
+        )
         .route("/event-series/{id}", get(read).put(replace).delete(delete))
         .route(
             "/event-series/{id}/instances/{position}",
@@ -215,6 +220,69 @@ async fn cancel_instance(
                 series_id: id,
                 base_version: r.base_version,
                 operation: Operation::CancelInstance { position },
+            },
+        )
+    })
+    .await
+}
+
+async fn list(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    RawQuery(raw): RawQuery,
+    query: Result<Query<super::model::List>, QueryRejection>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        sync::check_generation(&headers, &device)?;
+        crate::modules::time::search::validate_query(raw.as_deref())
+            .map_err(ApiError::bad_request)?;
+        let Query(query) = query.map_err(|_| ApiError::bad_request("invalid_query"))?;
+        queries::list(tx, query)
+    })
+    .await
+}
+async fn exceptions(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    id: Result<Path<String>, PathRejection>,
+    RawQuery(raw): RawQuery,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        sync::check_generation(&headers, &device)?;
+        if raw.as_deref().is_some_and(|query| !query.is_empty()) {
+            return Err(ApiError::bad_request("invalid_query"));
+        }
+        let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_series_id"))?;
+        queries::exceptions(tx, &id)
+    })
+    .await
+}
+async fn restore_instance(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    path: Result<Path<(String, u32)>, PathRejection>,
+    RawQuery(raw): RawQuery,
+    body: Result<Json<Delete>, JsonRejection>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        sync::check_generation(&headers, &device)?;
+        if raw.as_deref().is_some_and(|query| !query.is_empty()) {
+            return Err(ApiError::bad_request("invalid_query"));
+        }
+        let Path((id, position)) =
+            path.map_err(|_| ApiError::bad_request("invalid_instance_position"))?;
+        let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
+        mutate(
+            tx,
+            device,
+            Mutation {
+                request_id: r.request_id,
+                series_id: id,
+                base_version: r.base_version,
+                operation: Operation::RestoreInstance { position },
             },
         )
     })

@@ -2,9 +2,9 @@
 
 ## 当前实现
 
-Personal Hub 是单个 Cargo package、一个主要进程的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 9、同步协议 6、备份格式 1**；没有新增或升级 Cargo 依赖。
+Personal Hub 是单个 Cargo package、一个主要进程的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 10、同步协议 6、备份格式 1**；没有新增或升级 Cargo 依赖。
 
-时间领域已交付带独立计划与截止信息的待办、单次日历和基础重复系列及单次例外。2026-10-25 的源码整理仍是历史基线，旧新目录映射保留在[源码组织报告](15-source-organization.md)；本阶段计划、历史兼容、性能和实测见[待办计划报告](18-todo-planning.md)，截止历史保留在[阶段 8 报告](17-todo-deadlines.md)，重复业务原合同保留在[阶段 7 报告](16-recurring-events.md)。
+时间领域已交付带独立计划与截止信息的待办、单次日历和基础重复系列及单次例外。2026-10-25 的源码整理仍是历史基线，旧新目录映射保留在[源码组织报告](15-source-organization.md)；当前日历完成边界、查询/恢复合同、兼容、性能和实测见[日历完成报告](19-calendar-completion.md)，阶段 9 保留在[待办计划报告](18-todo-planning.md)，截止历史保留在[阶段 8 报告](17-todo-deadlines.md)，重复业务原合同保留在[阶段 7 报告](16-recurring-events.md)。
 
 ~~~text
 src/
@@ -25,7 +25,7 @@ src/
     dates.rs               # 严格日期、UTC、IANA/DST、查询边界
     text.rs                # 原有共用标题规则
     page.rs                # 同服务页面和静态资源
-migrations/                # 保留 1–8，追加 9
+migrations/                # 保留 1–9，追加 10
 web/                       # 原生 HTML/CSS/JavaScript
 tests/device_sync/         # 真实进程、HTTP、独立 SQL、备份恢复验收
 ~~~
@@ -36,7 +36,7 @@ mod.rs 仅声明模块与必要导出。没有多 package workspace、通用实�
 
 todos、events 分别保持原待办和单次事件权威；新增 calendar_series 保存整个重复聚合的当前权威。一个系列包含默认事件、规则和按原位置排序的独立 Exception 记录。实例键为（系列 ID，零基 position）；显示 ID 为 s:<系列 ID>:<position>。未修改实例按规则重建；单次修改/取消必须保存权威例外，查询投影本身不能写入或同步成另一套权威。
 
-每个例外保存完整单次 EventData 或永久取消状态。改期保留 position，查询独立检查所有改期例外的实际区间，排除原位置。整组删除为父系列永久 tombstone，隐藏全部子实例，包括移至远处的例外。历史快照和旧收据保留删除前内容。
+每个例外保存完整单次 EventData 或显式取消状态（可通过新增恢复操作撤销该位置例外）。改期保留 position，查询独立检查所有改期例外的实际区间，排除原位置。整组删除为父系列永久 tombstone，隐藏全部子实例，包括移至远处的例外。历史快照和旧收据保留删除前内容。
 
 待办截止保存在 todos.deadline，不在 events/calendar_series 建第二份数据。日期型是公历日期；时间点型是规范 UTC 纳秒和输入/编辑用 IANA 元数据。修改截止、标题、完成和删除共享同一 todo version、todo_requests 与全局历史。GET /events 保留原 events 数组，保留 todos 截止数组，新增 todo_plans 计划数组；其中直接返回同一 todo 快照，没有投影 ID、投影版本或独立收据。todos.plan 保存一个可空定时区间（UTC 纳秒起止与 IANA 编辑元数据），不写 events/calendar_series。计划、截止和 completed 分别维护，共用同一待办版本和事务。
 
@@ -50,23 +50,23 @@ app 只组装。时间 HTTP 进入公共认证事务和世代/协议门禁，再
 
 重复开始按系列事件时区的本地日期/时刻推导，持续时间为起始两个时间点的精确经过时长；全天按日期天数延续。未来缺口跳过该位置并计次，折叠取较早时间点；起始本身保持调用者明确选择的时间点。月末/闰日取目标月最后一天，不累积漂移。起始计次，取消不补次，until 包含系列本地开始日期。服务器不使用 OS 本地时区。
 
-无例外时整组可改规则和时间，同一 ordinal 仍对应同一身份；缩短结束条件可隐藏尾部位置。存在任何单次修改或取消后，规则及完整 time 均锁定，整组只能改标题/描述/地点；原例外完整保留，不随默认字段再次合并。无法安全保留的变更以持久业务冲突拒绝。
+无例外时整组可改规则和时间，同一 ordinal 仍对应同一身份；缩短结束条件可隐藏尾部位置。存在任何单次修改或取消后，规则及完整 time 均锁定，整组只能改标题/描述/地点；原例外完整保留，不随默认字段再次合并。无法安全保留的变更以持久业务冲突拒绝。恢复只移除明确 position 的例外；其他例外仍锁定时间和规则，全部例外移除后才解除锁。父系列永久删除不参与恢复。
 
-范围查询按实际区间重叠，全天先、实际开始其次、完整 ID BINARY 最后排序。窗口 1–366 天，最多 1000 活系列、10000 合并结果、50000 候选/例外检查；超限明确失败。每系列二分定位后有限展开，不从极早起点逐日扫描。
+范围查询按实际区间重叠，全天先、实际开始其次、完整 ID BINARY 最后排序。窗口 1–366 天，已选事件时最多 1000 活系列、50000 候选/例外检查；所选类别匹配结果最多 10000 合并项，超限整体失败。未选事件不读取/展开系列；关键词无匹配不免除实际展开的预算。每系列二分定位后有限展开，不从极早起点逐日扫描。
 
 ## 认证、事务、版本与持久历史
 
 每个数据请求在 spawn_blocking 内获取连接锁并 BEGIN IMMEDIATE，顺序为认证/撤销 → 世代 → 协议 → 解析/基线 → 幂等/版本/游标。状态、版本、全局历史、成功/冲突收据与 sqlite_sequence 同事务提交或回滚。
 
-系列和单次操作共用系列 version 与 series_requests 命名空间。任意单次写都推进系列版本，因此整组删除与单次编辑不能部分提交或互相静默覆盖。其他类型的版本和幂等命名空间独立。旧 record/event/series 类型不改；todo 旧操作保留字段顺序和标签，截止阶段的 create_with_deadline/set_deadline/set_details 原样保留；计划使用 create_with_plan/set_plan/set_planned_details。旧 SetDetails 保留已有计划，新 /details 接口才显式设置或清除计划。Todo 的缺省计划与截止只以“省略字段”表达，禁止重序列化为新增 null；旧成功/冲突直接重放存储响应，验证时与对应历史版本对照。
+系列和单次操作共用系列 version 与 series_requests 命名空间。任意单次写都推进系列版本，因此整组删除与单次编辑不能部分提交或互相静默覆盖。其他类型的版本和幂等命名空间独立。旧 record/event 及 series 操作的持久形状不改，series 新增独立 restore_instance；todo 旧操作保留字段顺序和标签，截止阶段的 create_with_deadline/set_deadline/set_details 原样保留；计划使用 create_with_plan/set_plan/set_planned_details。旧 SetDetails 保留已有计划，新 /details 接口才显式设置或清除计划。Todo 的缺省计划与截止只以“省略字段”表达，禁止重序列化为新增 null；旧成功/冲突直接重放存储响应，验证时与对应历史版本对照。
 
-协议 6 要求客户端理解完整 todo 计划和截止语义及 record/todo/event/series 四种权威快照和删除标记，四类共用全局 sequence、游标、确认和恢复基线；协议 5 及更早明确拒绝，不能忽略计划字段后确认流。series 快照包含完整规则与所有例外，终端无需服务器提前查询某窗口即可重建未来实例。
+协议 6 要求客户端理解完整 todo 计划和截止语义及 record/todo/event/series 四种权威快照和删除标记，四类共用全局 sequence、游标、确认和恢复基线；协议 5 及更早明确拒绝，不能忽略计划字段后确认流。series 快照包含完整规则与所有例外，终端无需服务器提前查询某窗口即可重建未来实例。恢复通过同一完整快照的例外数组移除表达，不新增同步类型、字段或操作日志，协议 6 终端已能准确替换权威；因此不升级协议。类别/关键词/窗口仅用于查询，绝不限制统一同步。
 
 ## 迁移、备份与恢复
 
-迁移 7 增加 calendar_series、series_requests，原子重建统一 sync_changes 以容纳 series_id/series_data，并逐行保留旧全局序号和数据。随后迁移 8 仅给 todos 和 sync_changes 追加可空 deadline 列及结构约束；迁移 9 再追加可空 plan 及活待办 JSON 约束。迁移 1–8、旧行/原请求/原收据字节不变。全部待执行版本与 user_version 整体提交，失败整体回滚。
+迁移 7 增加 calendar_series、series_requests，原子重建统一 sync_changes 以容纳 series_id/series_data，并逐行保留旧全局序号和数据。随后迁移 8 仅给 todos 和 sync_changes 追加可空 deadline 列及结构约束；迁移 9 再追加可空 plan 及活待办 JSON 约束。迁移 10 不改 SQL 布局，只用版本标记划定新 restore_instance 持久操作边界；迁移 1–9、旧行/原请求/原收据字节不变。全部待执行版本与 user_version 整体提交，失败整体回滚。
 
-格式 1 严格支持 schema 4/5/6/7/8/9，按对应迁移前缀建立精确预期结构。保留完整性、外键、历史、序号及旧业务检查；按版本检查系列规则/例外、待办截止与计划、每次转换和成功/冲突收据一致性。截止/计划 JSON 本身须是规范类型化编码，当前状态与末历史完全一致；旧 schema 只允许原待办操作。全局成功收据覆盖检查已按实测改为一次 UNION ALL、GROUP BY 与 EXCEPT，保留全部逐领域校验，避免按每条历史重复扫描收据。旧原件只读，只有已验证的同一私有恢复副本可升级。
+格式 1 严格支持 schema 4/5/6/7/8/9/10，按对应迁移前缀建立精确预期结构。保留完整性、外键、历史、序号及旧业务检查；按版本检查系列规则/例外、待办截止与计划、每次转换和成功/冲突收据一致性。截止/计划 JSON 本身须是规范类型化编码，当前状态与末历史完全一致；旧 schema 只允许对应版本待办操作；schema 7–9 明确拒绝 restore_instance，schema 10 才允许并以实际历史前态验证。不能仅扩大枚举而让旧版本误收新请求。全局成功收据覆盖检查已按实测改为一次 UNION ALL、GROUP BY 与 EXCEPT，保留全部逐领域校验，避免按每条历史重复扫描收据。旧原件只读，只有已验证的同一私有恢复副本可升级。
 
 SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准备、NOREPLACE 发布和新路径恢复保持。恢复生成新世代，撤销全部旧设备，新设备从零确认全类型基线；正常重启不换世代。
 
@@ -74,7 +74,7 @@ SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准
 
 页面仍由当前二进制内置，凭据仅在页面内存，同源正式接口，无离线队列、Service Worker、框架或运行时 CDN。月/周/议程将事件、待办计划和截止分组展示，待办表单同时保存标题/计划/截止/完成；重复表单仍明确选择单次或整组；范围加载期间锁定写入，失败回到原范围。版本冲突保留输入，网络/500 保留冻结原请求以重试。
 
-正式验收入口 scripts/check-server.sh；本阶段实际自动化、真实浏览器、性能及清理证据见[待办计划报告](18-todo-planning.md)。阶段 0–6 和源码整理报告保留当时路径与结果，不改写为本阶段事实。最终五领域方向见[产品范围](01-product-scope.md)，本轮未推进提醒、其他领域、完整离线客户端或平台扩展。
+正式验收入口 scripts/check-server.sh；本阶段实际自动化、真实浏览器、性能及清理证据见[日历完成报告](19-calendar-completion.md)。阶段 0–6 和源码整理报告保留当时路径与结果，不改写为本阶段事实。最终五领域方向见[产品范围](01-product-scope.md)，提醒与系统通知由最终客户端软件执行；当前服务器不实现调度器、后台通知、推送或通知平台。服务端日历基础已完成，结束本轮日历开发；整个时间领域及其他领域没有因此全部完成。下一核心领域为财务，先只读对照 AccountingApp 再定范围，本轮未提前实现。
 
 
 ## 截止分类、显示和资源边界
@@ -94,3 +94,11 @@ SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准
 plan=all/today/none 与 status/due 使用 AND；时间维度需明确 IANA 时区，截止与计划共享一次采样的 as_of/today/time_zone。今日计划包括跨午夜与今天已结束的区间，按开始 UTC、结束 UTC、ID BINARY 升序；其他筛选保留原排序。原纯日期判断不强制解析午夜。
 
 页面各端点独立保存原 UTC/本地输入映射和歧义选择；改一个端点只使该端点失效，元数据修改与显示时区不重新解释已确定时间点。500/网络失败冻结完整原请求体、请求键、世代与版本；结果未确认时禁止其他写入。实测发现页面重复构造 Intl 格式化器的卡顿后，仅复用格式化器并缓存单次 render 的展示结果；每次 render 清空缓存，不缓存权威、查询或同步状态，未改变数据库和事务。
+
+## 范围查找与有界系列管理
+
+GET /events 在原 Range 增加只读 categories/q：所选类别与范围及关键词 AND 组合。Search 统一 Rust 与 SQLite 的 ASCII 折叠、字面子串和 Unicode 首尾空白规则，原权威文字不变；单次/待办 SQL 在 LIMIT 前过滤，重复实例在实际重叠、完整例外覆盖后按最终 EventData 匹配。省略新参数保持原响应数组/排序，无静默截断。categories=none 是明确空选择，未知/重复参数、无效百分号或 UTF-8、原始查询串超过 2048 字节均在门禁后拒绝。
+
+GET /event-series 使用 ID BINARY seek 分页（默认 25、最多 100），只返回 ID/version/title/time/rule/exception_count，不展开重复，也不下载所有完整聚合。q 查询 ID 和默认文字，与日历范围完全独立；has_more/next_after 只表示当前读取页，重新查找可取得并发新增于旧游标之前的项目。GET /event-series/{id}/exceptions 按原聚合 256 KiB/256 例外边界返回权威和有限原位置元数据，default_time=null 表示默认 DST 缺口。
+
+POST /event-series/{id}/instances/{position}/restore 走原 mutate 和 series_requests。成功移除该位置例外并 version+1/历史+1；不存在例外以持久 exception_not_found 拒绝，不制造新权威。旧版本/并发、父删除、同键异义、真实 SQL 失败和重放沿用同一合同。页面系列列表与详情在读取最新状态后同步例外数；默认/原/当前时间明确标注公历日期或各自 IANA 编辑时区。
