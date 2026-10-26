@@ -1,4 +1,4 @@
-//! Schema-5 business checks; schema-4 validation remains unchanged.
+//! Todo history/receipt checks with explicit schema-5 through schema-9 adapters.
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 
@@ -15,9 +15,10 @@ fn at(connection: &Connection, id: &str, version: i64, schema: i32) -> Result<To
     connection
         .query_row(
             &format!(
-                "SELECT todo_id,version,deleted,title,completed,{} FROM sync_changes
+                "SELECT todo_id,version,deleted,title,completed,{},{} FROM sync_changes
          WHERE entity_type='todo' AND todo_id=?1 AND version=?2",
-                if schema >= 8 { "deadline" } else { "NULL" }
+                if schema >= 8 { "deadline" } else { "NULL" },
+                if schema >= 9 { "plan" } else { "NULL" }
             ),
             (id, version),
             Todo::from_row,
@@ -46,18 +47,28 @@ pub(super) fn validate(connection: &Connection, schema: i32) -> Result<(), Strin
             "SELECT count(*) FROM todos t JOIN sync_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.deadline IS NOT t.deadline",
         )?;
     }
+    if schema >= 9 {
+        no_violations(
+            connection,
+            "SELECT count(*) FROM todos t JOIN sync_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.plan IS NOT t.plan",
+        )?;
+    }
     // Rust Unicode whitespace validation is deliberately the same as the HTTP rule.
     // SQLite trim() alone does not recognize all Unicode whitespace characters.
     let mut statement = connection.prepare(
-        &format!("SELECT todo_id,version,deleted,title,completed,{} FROM sync_changes WHERE entity_type='todo'", if schema >= 8 { "deadline" } else { "NULL" })
+        &format!("SELECT todo_id,version,deleted,title,completed,{},{} FROM sync_changes WHERE entity_type='todo'", if schema >= 8 { "deadline" } else { "NULL" }, if schema >= 9 { "plan" } else { "NULL" })
     ).context("cannot inspect todo history")?;
     let todos = statement
         .query_map([], |row| {
-            Ok((Todo::from_row(row)?, row.get::<_, Option<String>>(5)?))
+            Ok((
+                Todo::from_row(row)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
         })
         .context("cannot read todo history")?;
     for todo in todos {
-        let (todo, encoded) = todo.context("invalid todo snapshot")?;
+        let (todo, encoded, encoded_plan) = todo.context("invalid todo snapshot")?;
         if todo.deadline.as_ref().is_some_and(|d| !d.valid())
             || todo
                 .deadline
@@ -69,10 +80,24 @@ pub(super) fn validate(connection: &Connection, schema: i32) -> Result<(), Strin
         {
             return Err("invalid canonical todo deadline".to_owned());
         }
+        if todo.plan.as_ref().is_some_and(|p| !p.valid())
+            || todo
+                .plan
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .context("invalid plan encoding")?
+                != encoded_plan
+        {
+            return Err("invalid canonical todo plan".to_owned());
+        }
         if !valid_id(&todo.id)
             || todo.version < 1
             || if todo.deleted {
-                todo.title.is_some() || todo.completed.is_some() || todo.deadline.is_some()
+                todo.title.is_some()
+                    || todo.completed.is_some()
+                    || todo.deadline.is_some()
+                    || todo.plan.is_some()
             } else {
                 !todo.title.as_deref().is_some_and(valid_title) || todo.completed.is_none()
             }
@@ -102,6 +127,7 @@ fn validate_cache(connection: &Connection, schema: i32) -> Result<(), String> {
             || request.request_id != key
             || !request.valid()
             || (schema < 8 && !request.legacy())
+            || (schema < 9 && request.planning())
             || serde_json::to_string(&request).context("cannot normalize todo request")?
                 != canonical
         {

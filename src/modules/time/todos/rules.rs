@@ -1,4 +1,4 @@
-use super::model::{Deadline, Mutation, Operation, Todo};
+use super::model::{Deadline, Mutation, Operation, Plan, Todo};
 use crate::{
     core::identity::valid_id,
     modules::time::{dates, text::valid_title},
@@ -23,7 +23,30 @@ impl Deadline {
     }
 }
 
+impl Plan {
+    pub(crate) fn normalize(&mut self) -> Result<(), &'static str> {
+        dates::timed_interval(&mut self.start_at, &mut self.end_at, &self.time_zone).map_err(|e| {
+            if e == "invalid_event_interval" {
+                "invalid_plan_interval"
+            } else {
+                e
+            }
+        })
+    }
+    pub(crate) fn valid(&self) -> bool {
+        let mut copy = self.clone();
+        copy.normalize().is_ok() && copy == *self
+    }
+}
 impl Mutation {
+    pub(crate) fn planning(&self) -> bool {
+        matches!(
+            self.operation,
+            Operation::CreateWithPlan { .. }
+                | Operation::SetPlan { .. }
+                | Operation::SetPlannedDetails { .. }
+        )
+    }
     pub(crate) fn legacy(&self) -> bool {
         matches!(
             self.operation,
@@ -49,6 +72,40 @@ impl Mutation {
                     return Err("invalid_todo_mutation");
                 }
                 deadline.normalize()?;
+                Some(title)
+            }
+            Operation::CreateWithPlan {
+                title,
+                deadline,
+                plan,
+            } => {
+                if self.base_version != 0 {
+                    return Err("invalid_todo_mutation");
+                }
+                plan.normalize()?;
+                if let Some(deadline) = deadline {
+                    deadline.normalize()?;
+                }
+                Some(title)
+            }
+            Operation::SetPlan { plan } => {
+                if let Some(plan) = plan {
+                    plan.normalize()?;
+                }
+                None
+            }
+            Operation::SetPlannedDetails {
+                title,
+                deadline,
+                plan,
+                ..
+            } => {
+                if let Some(plan) = plan {
+                    plan.normalize()?;
+                }
+                if let Some(deadline) = deadline {
+                    deadline.normalize()?;
+                }
                 Some(title)
             }
             Operation::SetTitle { title } => Some(title),
@@ -86,7 +143,9 @@ impl Mutation {
         }
         let create = matches!(
             self.operation,
-            Operation::Create { .. } | Operation::CreateWithDeadline { .. }
+            Operation::Create { .. }
+                | Operation::CreateWithDeadline { .. }
+                | Operation::CreateWithPlan { .. }
         );
         if current.map_or(0, |todo| todo.version) != self.base_version
             || (current.is_none() && !create)
@@ -105,6 +164,7 @@ impl Mutation {
             title: current.and_then(|t| t.title.clone()),
             completed: Some(current.and_then(|t| t.completed).unwrap_or(false)),
             deadline: current.and_then(|t| t.deadline.clone()),
+            plan: current.and_then(|t| t.plan.clone()),
         };
         match &self.operation {
             Operation::Create { title } | Operation::SetTitle { title } => {
@@ -113,6 +173,27 @@ impl Mutation {
             Operation::CreateWithDeadline { title, deadline } => {
                 todo.title = Some(title.clone());
                 todo.deadline = Some(deadline.clone());
+            }
+            Operation::CreateWithPlan {
+                title,
+                deadline,
+                plan,
+            } => {
+                todo.title = Some(title.clone());
+                todo.deadline = deadline.clone();
+                todo.plan = Some(plan.clone());
+            }
+            Operation::SetPlan { plan } => todo.plan = plan.clone(),
+            Operation::SetPlannedDetails {
+                title,
+                deadline,
+                completed,
+                plan,
+            } => {
+                todo.title = Some(title.clone());
+                todo.deadline = deadline.clone();
+                todo.completed = Some(*completed);
+                todo.plan = plan.clone();
             }
             Operation::SetDetails {
                 title,
@@ -130,6 +211,7 @@ impl Mutation {
                 todo.title = None;
                 todo.completed = None;
                 todo.deadline = None;
+                todo.plan = None;
             }
         }
         Ok(todo)

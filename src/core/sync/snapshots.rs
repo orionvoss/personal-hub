@@ -33,6 +33,16 @@ pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Value> {
                         Box::new(e),
                     )
                 }))
+                .transpose()?,
+            plan: row
+                .get::<_, Option<String>>(15)?
+                .map(|s| serde_json::from_str(&s).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        15,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                }))
                 .transpose()?
         });
     } else if kind == "event" {

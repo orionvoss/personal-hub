@@ -530,7 +530,15 @@ fn recurrence_strict_input_gates_and_explicit_result_and_series_limits() {
             .body["error"],
             "sync_generation_mismatch"
         );
-        for protocol in [None, Some("1"), Some("2"), Some("3"), Some("4"), Some("6")] {
+        for protocol in [
+            None,
+            Some("1"),
+            Some("2"),
+            Some("3"),
+            Some("4"),
+            Some("5"),
+            Some("7"),
+        ] {
             assert_eq!(
                 request_headers(
                     &f,

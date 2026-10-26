@@ -32,7 +32,7 @@ pub(super) fn mutate(
     }
     let current = transaction
         .query_row(
-            "SELECT id, version, deleted, title, completed, deadline FROM todos WHERE id=?1",
+            "SELECT id, version, deleted, title, completed, deadline, plan FROM todos WHERE id=?1",
             [&request.todo_id],
             Todo::from_row,
         )
@@ -45,14 +45,20 @@ pub(super) fn mutate(
                 .map(serde_json::to_string)
                 .transpose()
                 .map_err(|_| ApiError::internal())?;
+            let plan = todo
+                .plan
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|_| ApiError::internal())?;
             transaction.execute(
-                "INSERT INTO todos(id,version,deleted,title,completed,deadline) VALUES(?1,?2,?3,?4,?5,?6)
-                 ON CONFLICT(id) DO UPDATE SET version=excluded.version, deleted=excluded.deleted, title=excluded.title, completed=excluded.completed, deadline=excluded.deadline",
-                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed, &deadline),
+                "INSERT INTO todos(id,version,deleted,title,completed,deadline,plan) VALUES(?1,?2,?3,?4,?5,?6,?7)
+                 ON CONFLICT(id) DO UPDATE SET version=excluded.version, deleted=excluded.deleted, title=excluded.title, completed=excluded.completed, deadline=excluded.deadline, plan=excluded.plan",
+                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed, &deadline, &plan),
             )?;
             transaction.execute(
-                "INSERT INTO sync_changes(entity_type,todo_id,version,deleted,title,completed,device_id,deadline) VALUES('todo',?1,?2,?3,?4,?5,?6,?7)",
-                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed, &device.device_id, &deadline),
+                "INSERT INTO sync_changes(entity_type,todo_id,version,deleted,title,completed,device_id,deadline,plan) VALUES('todo',?1,?2,?3,?4,?5,?6,?7,?8)",
+                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed, &device.device_id, &deadline, &plan),
             )?;
             Reply::ok(json!({"todo": todo, "sequence": transaction.last_insert_rowid()}))
         }

@@ -5,9 +5,9 @@ mod model;
 mod queries;
 mod rules;
 use commands::mutate;
-pub(crate) use model::{Deadline, Mutation, Todo};
+pub(crate) use model::{Deadline, Mutation, Plan, Todo};
 use model::{List, Operation};
-pub(crate) use queries::range;
+pub(crate) use queries::{plan_range, range};
 #[cfg(test)]
 mod tests;
 use queries::{list, read};

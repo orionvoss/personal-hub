@@ -70,7 +70,8 @@ pub(super) fn read_manifest(source: &Path) -> Result<Manifest, String> {
     }
     if !(4..=storage::SCHEMA_VERSION).contains(&manifest.schema_version) {
         return Err(
-            "unsupported backup schema version; supported versions are 4, 5, 6, 7 and 8".to_owned(),
+            "unsupported backup schema version; supported versions are 4, 5, 6, 7, 8 and 9"
+                .to_owned(),
         );
     }
     if !sync::valid_generation(&manifest.backup_id)

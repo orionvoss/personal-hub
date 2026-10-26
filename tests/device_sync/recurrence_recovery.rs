@@ -461,7 +461,7 @@ fn recurrence_schema_six_backup_and_old_canonical_requests_and_receipts_remain_s
         let dest = restored.directory.path().join(format!("restore-{n}"));
         backup_ok(&restored, "restore", &artifact, Some(&dest));
         restored.db = dest.join("database.sqlite3");
-        assert_eq!(restored.count("PRAGMA user_version"), 8);
+        assert_eq!(restored.count("PRAGMA user_version"), 9);
         assert_eq!(restored.count("SELECT count(*) FROM calendar_series"), 0);
         assert_eq!(
             restored.rows(
@@ -484,7 +484,7 @@ fn recurrence_schema_six_backup_and_old_canonical_requests_and_receipts_remain_s
         assert_no_pending(&restored);
     }
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 8);
+    assert_eq!(f.count("PRAGMA user_version"), 9);
     let body = json!({"request_id":"legacy-event-create","id":"legacy-event","base_version":0,"data":data("2026-10-25","2026-10-26")});
     let mut body = body;
     body["data"]["title"] = json!("legacy event");

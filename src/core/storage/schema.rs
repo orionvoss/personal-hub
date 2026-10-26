@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
 pub(crate) const APPLICATION_ID: i32 = 0x5048_5542;
-pub(crate) const SCHEMA_VERSION: i32 = 8;
+pub(crate) const SCHEMA_VERSION: i32 = 9;
 
 pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
     if version > 0 {
@@ -81,6 +81,16 @@ pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(
         for sql in [
             "SELECT deadline FROM todos LIMIT 0",
             "SELECT deadline FROM sync_changes LIMIT 0",
+        ] {
+            connection
+                .prepare(sql)
+                .map_err(|e| format!("schema does not match database version {version}: {e}"))?;
+        }
+    }
+    if version >= 9 {
+        for sql in [
+            "SELECT plan FROM todos LIMIT 0",
+            "SELECT plan FROM sync_changes LIMIT 0",
         ] {
             connection
                 .prepare(sql)

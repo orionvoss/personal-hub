@@ -12,6 +12,17 @@ pub(crate) struct Todo {
     // replayed from their stored response, never reconstructed from authority.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) deadline: Option<Deadline>,
+    // Absence preserves all schema 5-8 snapshot and receipt shapes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) plan: Option<Plan>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Plan {
+    pub(crate) start_at: String,
+    pub(crate) end_at: String,
+    pub(crate) time_zone: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -56,6 +67,20 @@ pub(crate) enum Operation {
         deadline: Option<Deadline>,
         completed: bool,
     },
+    CreateWithPlan {
+        title: String,
+        deadline: Option<Deadline>,
+        plan: Plan,
+    },
+    SetPlan {
+        plan: Option<Plan>,
+    },
+    SetPlannedDetails {
+        title: String,
+        deadline: Option<Deadline>,
+        completed: bool,
+        plan: Option<Plan>,
+    },
 }
 
 #[derive(Default, Deserialize)]
@@ -82,6 +107,7 @@ pub(crate) struct List {
     #[serde(default)]
     pub(crate) status: Status,
     pub(crate) due: Option<Due>,
+    pub(crate) plan: Option<PlanFilter>,
     pub(crate) time_zone: Option<String>,
 }
 
@@ -92,5 +118,13 @@ pub(crate) enum Due {
     Today,
     Overdue,
     Future,
+    None,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PlanFilter {
+    All,
+    Today,
     None,
 }

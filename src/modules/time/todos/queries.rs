@@ -1,4 +1,4 @@
-use super::model::{Deadline, Due, List, Todo};
+use super::model::{Deadline, Due, List, PlanFilter, Todo};
 use crate::{
     core::{
         http::{ApiError, Reply},
@@ -34,6 +34,18 @@ impl Todo {
             title: row.get(3)?,
             completed: row.get(4)?,
             deadline,
+            plan: row
+                .get::<_, Option<String>>(6)?
+                .map(|s| {
+                    serde_json::from_str(&s).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            6,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })
+                })
+                .transpose()?,
         })
     }
 }
@@ -43,7 +55,7 @@ pub(super) fn read(tx: &Transaction<'_>, id: &str) -> Result<Reply, ApiError> {
         return Err(ApiError::bad_request("invalid_todo_id"));
     }
     let todo = tx.query_row(
-        "SELECT id,version,deleted,title,completed,deadline FROM todos WHERE id=?1 AND deleted=0",
+        "SELECT id,version,deleted,title,completed,deadline,plan FROM todos WHERE id=?1 AND deleted=0",
         [id], Todo::from_row,
     ).optional()?.ok_or_else(|| ApiError::not_found("todo_not_found"))?;
     Ok(Reply::ok(json!({"todo": todo})))
@@ -88,12 +100,12 @@ pub(super) fn list_at(
     as_of: DateTime<Utc>,
 ) -> Result<Reply, ApiError> {
     let Some(zone) = query.time_zone else {
-        if query.due.is_some() {
+        if query.due.is_some() || query.plan.is_some() {
             return Err(ApiError::bad_request("time_zone_required"));
         }
         // Retain the old status-only ID ordering and response shape.
         let todos = tx.prepare(
-            "SELECT id,version,deleted,title,completed,deadline FROM todos
+            "SELECT id,version,deleted,title,completed,deadline,plan FROM todos
              WHERE deleted=0 AND (?1 IS NULL OR completed=?1) ORDER BY id COLLATE BINARY LIMIT 10001"
         )?.query_map([query.status.completed()], Todo::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
         return Ok(Reply::ok(json!({"todos": bounded(todos)?})));
@@ -108,7 +120,8 @@ pub(super) fn list_at(
         "SELECT EXISTS(SELECT 1 FROM todos WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND json_extract(deadline,'$.type')='instant')",
         [query.status.completed()], |row| row.get::<_, bool>(0),
     )?;
-    let (from, until) = if has_instants {
+    let planned_today = matches!(query.plan, Some(PlanFilter::Today));
+    let (from, until) = if has_instants || planned_today {
         let tomorrow = today
             .succ_opt()
             .filter(|d| d.to_string().len() == 10)
@@ -133,8 +146,15 @@ pub(super) fn list_at(
             "(completed=0 AND (json_extract(deadline,'$.date')<?2 OR json_extract(deadline,'$.at')<=?3))"
         }
     };
-    let sql = format!("SELECT id,version,deleted,title,completed,deadline FROM todos
-        WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND ({predicate}) ORDER BY id COLLATE BINARY LIMIT 10001");
+    let plan_predicate = match query.plan.unwrap_or(PlanFilter::All) {
+        PlanFilter::All => "1",
+        PlanFilter::None => "plan IS NULL",
+        PlanFilter::Today => {
+            "(json_extract(plan,'$.start_at')<?5 AND json_extract(plan,'$.end_at')>?4)"
+        }
+    };
+    let sql = format!("SELECT id,version,deleted,title,completed,deadline,plan FROM todos
+        WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND ({predicate}) AND ({plan_predicate}) ORDER BY id COLLATE BINARY LIMIT 10001");
     let mut statement = tx.prepare(&sql)?;
     // Predicates use different numbered parameters; bind each name only when present.
     for (name, value) in [
@@ -162,7 +182,14 @@ pub(super) fn list_at(
             .mapped(Todo::from_row)
             .collect::<rusqlite::Result<Vec<_>>>()?,
     )?;
-    sort(&mut todos, tz);
+    if planned_today {
+        todos.sort_by_cached_key(|todo| {
+            let plan = todo.plan.as_ref().expect("plan predicate");
+            (plan.start_at.clone(), plan.end_at.clone(), todo.id.clone())
+        });
+    } else {
+        sort(&mut todos, tz);
+    }
     Ok(Reply::ok(json!({
         "todos": todos,
         "reference": {"as_of": dates::utc(as_of), "today": today.to_string(), "time_zone": zone}
@@ -179,7 +206,7 @@ pub(crate) fn range(
 ) -> Result<Vec<Todo>, ApiError> {
     let todos = tx
         .prepare(
-            "SELECT id,version,deleted,title,completed,deadline FROM todos WHERE deleted=0 AND (
+            "SELECT id,version,deleted,title,completed,deadline,plan FROM todos WHERE deleted=0 AND (
             (json_extract(deadline,'$.date')>=?1 AND json_extract(deadline,'$.date')<?2)
             OR (json_extract(deadline,'$.at')>=?3 AND json_extract(deadline,'$.at')<?4))
          ORDER BY id COLLATE BINARY LIMIT 10001",
@@ -192,4 +219,18 @@ pub(crate) fn range(
         dates::zone(time_zone).map_err(ApiError::bad_request)?,
     );
     Ok(todos)
+}
+
+// One interval projection per todo, even when it covers several displayed days.
+pub(crate) fn plan_range(
+    tx: &Transaction<'_>,
+    from: &str,
+    until: &str,
+) -> Result<Vec<Todo>, ApiError> {
+    let todos = tx.prepare(
+        "SELECT id,version,deleted,title,completed,deadline,plan FROM todos
+         WHERE deleted=0 AND json_extract(plan,'$.start_at')<?2 AND json_extract(plan,'$.end_at')>?1
+         ORDER BY json_extract(plan,'$.start_at') COLLATE BINARY, json_extract(plan,'$.end_at') COLLATE BINARY, id COLLATE BINARY LIMIT 10001"
+    )?.query_map((from, until), Todo::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    bounded(todos)
 }

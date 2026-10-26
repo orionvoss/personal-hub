@@ -487,7 +487,15 @@ fn calendar_strict_values_utf8_fields_and_auth_generation_protocol_precedence() 
             .body["error"],
             "sync_generation_mismatch"
         );
-        for protocol in [None, Some("2"), Some("1"), Some("3"), Some("4"), Some("6")] {
+        for protocol in [
+            None,
+            Some("2"),
+            Some("1"),
+            Some("3"),
+            Some("4"),
+            Some("5"),
+            Some("7"),
+        ] {
             assert_eq!(
                 request_headers(
                     &f,
@@ -671,7 +679,7 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
                 "--silent",
                 "--show-error",
                 "--max-time",
-                "5",
+                "6",
                 "--dump-header",
             ])
             .arg(headers.path())

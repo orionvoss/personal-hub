@@ -3,8 +3,10 @@
   const $ = id => document.getElementById(id);
   const weekdays = ["一","二","三","四","五","六","日"];
   let session = null, pending = null, busy = false, preparing = false, serial = 0, loadSerial = 0, editSerial = 0;
-  let zone = "Asia/Hong_Kong", view = "month", events = [], calendarTodos = [], todos = [], loaded = false, loading = false, reference = null;
+  let zone = "Asia/Hong_Kong", view = "month", events = [], calendarTodos = [], calendarPlans = [], todos = [], loaded = false, loading = false, reference = null;
   let todoEdit = null, todoOriginal = null, todoChoice = null, todoDeleteArmed = false;
+  let planOriginal = null, planInputZone = null;
+  const planChoices = new Map();
   let editing = null, originalLocal = null, deleteArmed = false;
   const choices = new Map();
   class ApiFailure extends Error {
@@ -12,8 +14,8 @@
   }
   const messages = {
     todo_query_limit:"待办结果超过 10000 项，未返回部分清单。请按完成状态或截止分类缩小结果。",
-    calendar_query_limit:"日历事件与到期待办合计超过 10000 项，未返回部分结果。请缩小日期范围。",
-    time_zone_required:"截止分类需要明确的 IANA 显示时区。",
+    calendar_query_limit:"日历事件、待办计划与待办截止合计超过 10000 项，未返回部分结果。请缩小日期范围。",
+    time_zone_required:"计划和截止分类需要明确的 IANA 显示时区。",
     series_deleted:"整个系列已删除，请刷新日历；旧请求不能恢复它。",
     series_not_found:"系列不存在或已删除，请刷新日历。",
     instance_not_found:"这个发生位置不存在或已取消，请刷新日历。",
@@ -39,6 +41,7 @@
     idempotency_key_reused:"请求标识已被用于不同内容，请重新打开表单。",
     invalid_event_title:"标题不能为空或纯空白，且最多 1024 UTF-8 字节。",
     invalid_event_text:"描述最多 8192、地点最多 1024 UTF-8 字节，不能包含 NUL。",
+    invalid_plan_interval:"计划结束必须按实际 UTC 时间晚于开始。",
     invalid_event_interval:"结束必须晚于开始。全天结束日期不能早于开始日期。",
     invalid_date:"日期无效，请检查年月日。",
     invalid_instant:"时间必须是带明确偏移的有效时间点。",
@@ -94,13 +97,14 @@
     $("todo-completed").disabled = !todoEdit || !!pending || busy || preparing || loading;
     $("retry-todo").hidden = !pending;
     $("retry-todo").disabled = busy || !session;
-    for (const id of ["previous","next","today","selected-date","month-view","week-view","apply-zone","todo-status","todo-due","refresh"]) $(id).disabled = loading || busy || preparing;
+    for (const id of ["previous","next","today","selected-date","month-view","week-view","apply-zone","todo-status","todo-due","todo-plan-filter","refresh"]) $(id).disabled = loading || busy || preparing;
   }
   function disconnect(text = "已退出连接。内存凭据、当前数据和未确认请求已清除。") {
     serial++; loadSerial++; editSerial++; preparing = false;
     if (session) session.controller.abort();
-    session = null; pending = null; events = []; calendarTodos = []; todos = []; reference = null; loaded = false; loading = false; busy = false;
+    session = null; pending = null; events = []; calendarTodos = []; calendarPlans = []; todos = []; reference = null; loaded = false; loading = false; busy = false;
     todoEdit = null; todoOriginal = null; todoChoice = null;
+    planOriginal = null; planInputZone = null; planChoices.clear();
     editing = null; originalLocal = null; choices.clear();
     $("credential-file").value = ""; $("logout").hidden = true;
     $("connection-label").textContent = "连接你的设备";
@@ -113,7 +117,7 @@
     const headers = {Authorization:own.authorization};
     if (!discovery) {
       headers["X-Personal-Hub-Generation"] = own.generation;
-      headers["X-Personal-Hub-Sync-Protocol"] = "5";
+      headers["X-Personal-Hub-Sync-Protocol"] = "6";
     }
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let response;
@@ -146,7 +150,7 @@
     session = own;
     try {
       const me = await api("/devices/me","GET",undefined,own,true);
-      if (me.sync_protocol !== 5) throw new ApiFailure("sync_protocol_upgrade_required");
+      if (me.sync_protocol !== 6) throw new ApiFailure("sync_protocol_upgrade_required");
       safeInteger(me.acknowledged_cursor);
       own.generation = me.sync_generation; own.baseline = me.baseline_required;
       $("credential-file").value = ""; $("logout").hidden = false;
@@ -167,10 +171,20 @@
   }
   function iso(d) { return d.toISOString().slice(0,10); }
   function addDays(value, days) { const d = calendarDate(value); d.setUTCDate(d.getUTCDate() + days); return iso(d); }
+  // Reuse ICU formatting and per-render projections. No authority or query cache.
+  let formatter = null, formatterZone = null;
+  const partCache = new Map();
   function parts(instant, tz = zone) {
-    const format = new Intl.DateTimeFormat("en-CA", {timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
-    const p = Object.fromEntries(format.formatToParts(new Date(instant)).map(p => [p.type,p.value]));
-    return {date:p.year.padStart(4,"0")+"-"+p.month+"-"+p.day,time:p.hour+":"+p.minute+":"+p.second};
+    const key = tz+"|"+instant;
+    if (partCache.has(key)) return partCache.get(key);
+    if (formatterZone !== tz) {
+      formatter = new Intl.DateTimeFormat("en-CA", {timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23",timeZoneName:"shortOffset"});
+      formatterZone = tz;
+    }
+    const p = Object.fromEntries(formatter.formatToParts(new Date(instant)).map(p => [p.type,p.value]));
+    const result = {date:p.year.padStart(4,"0")+"-"+p.month+"-"+p.day,time:p.hour+":"+p.minute+":"+p.second,offset:p.timeZoneName};
+    partCache.set(key,result);
+    return result;
   }
   function todayDate() { return reference?.today || parts(new Date().toISOString()).date; }
   let selected = todayDate();
@@ -192,31 +206,33 @@
     try {
       const [calendar,list] = await Promise.all([
         api("/events?"+new URLSearchParams({start_date:start,end_date:end,time_zone:zone})),
-        api("/todos?"+new URLSearchParams({status:$("todo-status").value,due:$("todo-due").value,time_zone:zone}))
+        api("/todos?"+new URLSearchParams({status:$("todo-status").value,due:$("todo-due").value,plan:$("todo-plan-filter").value,time_zone:zone}))
       ]);
       if (ticket !== loadSerial) return false;
-      calendar.events.forEach(e => safeInteger(e.version)); list.todos.forEach(validateTodo); calendar.todos.forEach(validateTodo);
-      events = calendar.events; calendarTodos = calendar.todos; todos = list.todos; reference = list.reference; loaded = true; render(); lock();
-      notice(session.baseline ? "查看已就绪；保存前请明确重建恢复基线。" : "已更新 · "+events.length+" 个可见事件 · "+calendarTodos.length+" 项日历待办 · "+todos.length+" 项筛选待办");
+      calendar.events.forEach(e => safeInteger(e.version)); list.todos.forEach(validateTodo); calendar.todos.forEach(validateTodo); calendar.todo_plans.forEach(validateTodo);
+      events = calendar.events; calendarTodos = calendar.todos; calendarPlans = calendar.todo_plans; todos = list.todos; reference = list.reference; loaded = true; render(); lock();
+      notice(session.baseline ? "查看已就绪；保存前请明确重建恢复基线。" : "已更新 · "+events.length+" 个可见事件 · "+calendarTodos.length+" 项待办截止 · "+calendarPlans.length+" 项待办计划 · "+todos.length+" 项筛选待办");
       return true;
     } catch (e) {
-      if (ticket === loadSerial) { events = []; calendarTodos = []; todos = []; loaded = false; render(); showError(e); }
+      if (ticket === loadSerial) { events = []; calendarTodos = []; calendarPlans = []; todos = []; loaded = false; render(); showError(e); }
       return false;
     } finally { if (ticket === loadSerial) {loading = false; lock();} }
   }
-  function dayEvents(day) {
-    return events.filter(e => {
-      const t = e.data.time;
+  function coversDay(t, day) {
       if (t.type === "all_day") return t.start_date <= day && t.end_date > day;
       const start = parts(t.start_at), end = parts(t.end_at);
       const zero = end.time === "00:00:00" && !/[1-9]/.test(t.end_at.split(".")[1]?.slice(0,-1) || "");
       return start.date <= day && end.date >= day && !(end.date === day && zero);
-    });
+  }
+  function dayPlans(day) { return calendarPlans.filter(t => coversDay(t.plan,day)); }
+  function dayEvents(day) {
+    return events.filter(e => coversDay(e.data.time, day));
   }
   function timeLabel(e, full = false) {
     const t = e.data.time;
     if (t.type === "all_day") return t.end_date === addDays(t.start_date,1) ? "全天" : "全天 · "+t.start_date+" 至 "+addDays(t.end_date,-1);
     const a = parts(t.start_at), b = parts(t.end_at);
+    if (a.offset !== b.offset) return a.date+" "+a.time.slice(0,5)+" "+a.offset+" → "+b.date+" "+b.time.slice(0,5)+" "+b.offset;
     if (a.date !== b.date || full) return a.date+" "+a.time.slice(0,5)+" → "+b.date+" "+b.time.slice(0,5);
     return a.time.slice(0,5)+"–"+b.time.slice(0,5);
   }
@@ -244,6 +260,7 @@
     return button;
   }
   function render() {
+    partCache.clear();
     const [start,end] = range();
     $("selected-date").value = selected;
     $("period-title").textContent = view === "month" ? Number(selected.slice(0,4))+" 年 "+Number(selected.slice(5,7))+" 月" : start+" — "+addDays(end,-1);
@@ -265,6 +282,9 @@
         list.forEach(e => cell.append(eventButton(e)));
         if (list.length === 0) cell.append(node("p","—","empty"));
       }
+      const plans = dayPlans(day);
+      if (view === "week") cell.append(node("p","待办计划 · 执行区间","week-section-label"));
+      plans.forEach(t => cell.append(planButton(t)));
       const dueItems = calendarTodos.filter(t => todoDay(t) === day);
       if (view === "week") cell.append(node("p","到期待办 · 截止点","week-section-label"));
       dueItems.forEach(t => cell.append(todoButton(t)));
@@ -273,15 +293,21 @@
     $("agenda-title").textContent = Number(selected.slice(5,7))+" 月 "+Number(selected.slice(8))+" 日";
     const agenda = $("agenda-list"); agenda.replaceChildren();
     const dayList = dayEvents(selected);
+    const selectedPlans = dayPlans(selected);
     const dayTodos = calendarTodos.filter(t => todoDay(t) === selected);
-    $("agenda-count").textContent = loaded ? dayList.length+" 个事件 · "+dayTodos.length+" 项到期待办 · "+zone : "连接后加载";
+    $("agenda-count").textContent = loaded ? dayList.length+" 个事件 · "+dayTodos.length+" 项待办截止 · "+selectedPlans.length+" 项待办计划 · "+zone : "连接后加载";
     dayList.forEach(e => agenda.append(eventButton(e,true)));
+    if (selectedPlans.length) {
+      agenda.append(node("p","待办计划 · 执行区间","week-section-label"));
+      selectedPlans.forEach(t => agenda.append(planButton(t,true)));
+    }
     if (dayTodos.length) { agenda.append(node("p","到期待办 · 截止点","week-section-label")); dayTodos.forEach(t => agenda.append(todoButton(t,true))); }
-    if (dayList.length + dayTodos.length === 0) agenda.append(node("p",loaded ? "这一天还没有安排，留点空白也很好。" : "连接设备后查看日程。","empty"));
+    if (dayList.length + dayTodos.length + selectedPlans.length === 0) agenda.append(node("p",loaded ? "这一天还没有安排，留点空白也很好。" : "连接设备后查看日程。","empty"));
     renderTodos();
   }
   function validateTodo(todo) {
     safeInteger(todo.version);
+    if (todo.plan && (typeof todo.plan.start_at !== "string" || typeof todo.plan.end_at !== "string" || typeof todo.plan.time_zone !== "string")) throw new ApiFailure("sync_protocol_upgrade_required");
     if (todo.deadline && !["date","instant"].includes(todo.deadline.type)) throw new ApiFailure("sync_protocol_upgrade_required");
   }
   function todoDay(todo) {
@@ -293,12 +319,24 @@
     if (!d) return "无截止信息";
     return d.type === "date" ? "截止 "+d.date+"（包含当天）" : "截止 "+parts(d.at).date+" "+parts(d.at).time+" · "+zone;
   }
+  function planLabel(todo) {
+    return todo.plan ? "计划 "+timeLabel({data:{time:todo.plan}},true)+" · "+zone : "未安排";
+  }
+  function planButton(todo, agenda = false) {
+    const button = node("button",undefined,(agenda ? "agenda-card" : "event-chip")+" todo-plan-chip"+(todo.completed ? " completed" : ""));
+    button.type = "button";
+    const state = todo.completed ? "☑ 已完成" : "☐ 未完成";
+    if (agenda) button.append(node("p","待办"+planLabel(todo),"event-time"),node("strong",state+" · "+todo.title));
+    else button.textContent = "待办计划 · "+state+" · "+timeLabel({data:{time:todo.plan}})+" · "+todo.title;
+    button.addEventListener("click",() => openTodo(todo.id).catch(showError));
+    return button;
+  }
   function todoButton(todo, agenda = false) {
     const button = node("button",undefined,(agenda ? "agenda-card" : "event-chip")+" todo-chip"+(todo.completed ? " completed" : ""));
     button.type = "button";
     const state = todo.completed ? "☑ 已完成" : "☐ 待办";
-    if (agenda) button.append(node("p",deadlineLabel(todo),"event-time"),node("strong",state+" · "+todo.title));
-    else button.textContent = state+" · "+(todo.deadline.type === "instant" ? parts(todo.deadline.at).time.slice(0,5)+" 截止 · " : "")+todo.title;
+    if (agenda) button.append(node("p","待办"+deadlineLabel(todo),"event-time"),node("strong",state+" · "+todo.title));
+    else button.textContent = "待办截止 · "+state+" · "+(todo.deadline.type === "instant" ? parts(todo.deadline.at).time.slice(0,5)+" 截止 · " : "")+todo.title;
     button.addEventListener("click",() => openTodo(todo.id).catch(showError));
     return button;
   }
@@ -309,7 +347,7 @@
     todos.forEach(todo => {
       const row = node("div",undefined,"todo-row"+(todo.completed?" completed":""));
       const button = node("button",undefined,"todo-open"); button.type = "button";
-      button.append(node("strong",(todo.completed ? "☑ 已完成 · " : "☐ 待办 · ")+todo.title),node("small",deadlineLabel(todo)+" · 打开编辑"));
+      button.append(node("strong",(todo.completed ? "☑ 已完成 · " : "☐ 待办 · ")+todo.title),node("small",planLabel(todo)+" · "+deadlineLabel(todo)+" · 打开编辑"));
       button.addEventListener("click",() => openTodo(todo.id).catch(showError));
       row.append(button); list.append(row);
     });
@@ -321,11 +359,58 @@
     $("todo-date").required = kind === "date";
     $("todo-local").required = $("todo-zone").required = kind === "instant";
   }
+  function planKindChanged() {
+    const timed = $("todo-plan-kind").value === "timed";
+    $("todo-plan-fields").hidden = !timed;
+    for (const id of ["todo-plan-start","todo-plan-end","todo-plan-zone"]) $(id).required = timed;
+  }
+  function clearPlanChoice(which) {
+    planChoices.delete(which);
+    $("plan-"+which+"-choice").replaceChildren();
+    $("plan-"+which+"-choice").hidden = true;
+  }
+  function planZoneChanged() {
+    const tz = $("todo-plan-zone").value;
+    if (tz === planInputZone) return;
+    try {new Intl.DateTimeFormat("en",{timeZone:tz}).format();}
+    catch (_) {throw new ApiFailure("unknown_time_zone");}
+    for (const which of ["start","end"]) {
+      const original = planOriginal?.[which];
+      // Editing metadata preserves determined, untouched endpoints, including nanos.
+      if (original && $("todo-plan-"+which).value === original.local) {
+        $("todo-plan-"+which).value = localInput(original.at,tz);
+        original.local = $("todo-plan-"+which).value; original.zone = tz;
+      }
+      clearPlanChoice(which);
+    }
+    planInputZone = tz;
+  }
+  async function planEndpoint(which) {
+    const local = $("todo-plan-"+which).value, tz = $("todo-plan-zone").value;
+    const original = planOriginal?.[which], select = $("plan-"+which+"-choice");
+    if (original && local === original.local) return original.at;
+    const key = local+"|"+tz;
+    if (planChoices.get(which) === key && select.value) return select.value;
+    const result = await api("/calendar/resolve-time","POST",{local,time_zone:tz});
+    if (result.candidates.length === 1) {select.hidden = true; return result.candidates[0].instant;}
+    if (planChoices.get(which) !== key) {
+      select.replaceChildren(new Option("请选择明确偏移…",""));
+      result.candidates.forEach((c,i) => select.append(new Option((i ? "较晚一次 · " : "较早一次 · ")+c.offset_time,c.instant)));
+      planChoices.set(which,key); select.hidden = false;
+    }
+    throw new Error("计划"+(which === "start" ? "开始" : "结束")+"时间存在夏令时歧义，请分别明确选择偏移，再保存。");
+  }
+  async function todoPlan() {
+    if ($("todo-plan-kind").value === "none") return null;
+    planZoneChanged();
+    const start_at = await planEndpoint("start"), end_at = await planEndpoint("end");
+    return {start_at,end_at,time_zone:$("todo-plan-zone").value};
+  }
   function openTodoForm(todo = null) {
     editSerial++; todoEdit = todo; todoOriginal = null; todoChoice = null; todoDeleteArmed = false;
     $("todo-form").reset(); $("todo-error").textContent = ""; $("reload-todo").hidden = true; $("todo-choice").hidden = true;
     $("todo-dialog-title").textContent = todo ? "待办详情与编辑" : "新建待办";
-    $("todo-version").textContent = todo ? "待办 "+todo.id+" · 服务器版本 "+todo.version : "标题与截止信息原子创建";
+    $("todo-version").textContent = todo ? "待办 "+todo.id+" · 服务器版本 "+todo.version : "标题、计划与截止原子创建";
     $("todo-title").value = todo?.title || ""; $("todo-completed").checked = todo?.completed || false;
     $("delete-todo").hidden = !todo; $("delete-todo").textContent = "删除待办";
     const d = todo?.deadline;
@@ -334,7 +419,17 @@
     $("todo-zone").value = d?.type === "instant" ? d.time_zone : zone;
     $("todo-local").value = d?.type === "instant" ? localInput(d.at,d.time_zone) : selected+"T17:00:00";
     if (d?.type === "instant") todoOriginal = {local:$("todo-local").value,zone:d.time_zone,deadline:structuredClone(d)};
-    todoKindChanged(); lock();
+    const p = todo?.plan;
+    planOriginal = null; planChoices.clear();
+    $("todo-plan-kind").value = p ? "timed" : "none";
+    $("todo-plan-zone").value = p?.time_zone || zone;
+    planInputZone = $("todo-plan-zone").value;
+    for (const which of ["start","end"]) {
+      $("todo-plan-"+which).value = p ? localInput(p[which+"_at"],p.time_zone) : selected+(which === "start" ? "T09:00:00" : "T10:00:00");
+      clearPlanChoice(which);
+    }
+    if (p) planOriginal = Object.fromEntries(["start","end"].map(which => [which,{local:$("todo-plan-"+which).value,zone:p.time_zone,at:p[which+"_at"]}]));
+    todoKindChanged(); planKindChanged(); lock();
     if (!$("todo-dialog").open) $("todo-dialog").showModal();
     $("todo-title").focus();
   }
@@ -371,13 +466,13 @@
     const own = session, ticket = editSerial;
     preparing = true; lock(); $("todo-error").textContent = "";
     try {
-      const deadline = await todoDeadline();
-      const body = {request_id:uid(),base_version:todoEdit?.version || 0,title:$("todo-title").value,deadline};
+      const deadline = await todoDeadline(), plan = await todoPlan();
+      const body = {request_id:uid(),base_version:todoEdit?.version || 0,title:$("todo-title").value,deadline,plan};
       if (todoEdit) body.completed = $("todo-completed").checked;
       else body.id = "t-"+uid();
       if (own !== session || ticket !== editSerial || !$("todo-dialog").open) throw new ApiFailure("cancelled");
       preparing = false;
-      await commit(todoEdit ? "/todos/"+todoEdit.id : "/todos",todoEdit ? "PUT" : "POST",body,async () => {
+      await commit(todoEdit ? "/todos/"+todoEdit.id+"/details" : "/todos",todoEdit ? "PUT" : "POST",body,async () => {
         $("todo-dialog").close(); return refresh();
       });
     } catch (error) {showError(error);} finally {preparing = false; lock();}
@@ -618,9 +713,16 @@
   });
   on("new-todo","click",() => openTodoForm());
   on("todo-form","submit",saveTodo); on("todo-kind","change",todoKindChanged);
+  on("todo-plan-kind","change",planKindChanged);
+  on("todo-plan-zone","change",planZoneChanged);
+  for (const which of ["start","end"]) on("todo-plan-"+which,"input",() => {
+    if (planOriginal) planOriginal[which] = null;
+    clearPlanChoice(which);
+  });
+  for (const id of ["todo-local","todo-zone"]) on(id,"input",() => {todoChoice = null; $("todo-choice").hidden = true; $("todo-choice").replaceChildren();});
   on("retry-todo","click",sendPending); on("reload-todo","click",() => openTodo(todoEdit.id));
   for (const id of ["close-todo","cancel-todo"]) on(id,"click",() => {editSerial++; $("todo-dialog").close();});
-  for (const id of ["todo-status","todo-due"]) on(id,"change",refresh);
+  for (const id of ["todo-status","todo-due","todo-plan-filter"]) on(id,"change",refresh);
   on("delete-todo","click",async () => {
     if (!todoEdit) return;
     if (!todoDeleteArmed) {todoDeleteArmed = true; $("delete-todo").textContent = "确认永久删除"; return;}
@@ -629,9 +731,10 @@
     });
   });
   $("todo-dialog").addEventListener("cancel",() => {editSerial++;});
-  const canRefresh = () => session && !pending && !busy && !preparing && !loading && !$("event-dialog").open && !$("todo-dialog").open && document.visibilityState === "visible";
+  const canRefresh = () => session?.generation && !pending && !busy && !preparing && !loading && !$("event-dialog").open && !$("todo-dialog").open && document.visibilityState === "visible";
   setInterval(() => {if (canRefresh()) refresh();},60000);
   document.addEventListener("visibilitychange",() => {if (canRefresh()) refresh();});
+  window.addEventListener("focus",() => {if (canRefresh()) refresh();});
   $("event-dialog").addEventListener("cancel",() => { editSerial++; });
   window.addEventListener("pagehide",() => disconnect());
   render(); lock();

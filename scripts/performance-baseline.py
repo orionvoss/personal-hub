@@ -93,33 +93,47 @@ def seed(db, profile):
                     {"series_id": id_, "series_data": encode(aggregate)})
     for i in range(todos):
         id_ = f"t-{i:06}"
-        day = DAY + dt.timedelta(days=i % 31)
-        deadline = None if i % 3 == 0 else (
-            {"type": "date", "date": day.isoformat()} if i % 3 == 1 else
-            {"type": "instant", "at": day.isoformat() + "T12:00:00.123456789Z", "time_zone": "UTC"})
+        day = DAY + dt.timedelta(days=i % 31 + (31 if i % 3 == 0 else 0))
+        due_day = day - dt.timedelta(days=1) if i % 8 == 3 else day
+        deadline = None if i % 4 < 2 else (
+            {"type": "date", "date": due_day.isoformat()} if i % 2 == 0 else
+            {"type": "instant", "at": due_day.isoformat() + "T12:00:00.123456789Z", "time_zone": "UTC"})
+        plan = None if i % 4 in (0, 2) else {
+            "start_at": day.isoformat() + "T09:00:00.123456789Z",
+            "end_at": day.isoformat() + "T10:00:00.987654321Z", "time_zone": "UTC"}
         for version in (1, 2):
             key = f"{id_}-{version}"
             deleted = version == 2 and i % 20 == 0
             completed = version == 2 and i % 5 == 0
-            current = None if deleted else deadline
+            current = None if deleted or (version == 2 and i % 16 == 2) else deadline
+            planned = None if deleted or (version == 2 and i % 16 == 3) else plan
             title = None if deleted else "synthetic"
             done = None if deleted else completed
             if version == 1:
-                operation = {"type": "create", "title": title} if deadline is None else {
-                    "type": "create_with_deadline", "title": title, "deadline": deadline}
+                if plan is not None:
+                    operation = {"type": "create_with_plan", "title": title, "deadline": deadline, "plan": plan}
+                elif deadline is not None:
+                    operation = {"type": "create_with_deadline", "title": title, "deadline": deadline}
+                else:
+                    operation = {"type": "create", "title": title}
             elif deleted:
                 operation = {"type": "delete"}
             else:
-                operation = {"type": "set_details", "title": title, "deadline": deadline, "completed": completed}
+                operation = {"type": "set_planned_details", "title": title, "deadline": current,
+                             "completed": completed, "plan": planned}
             snapshot = {"id": id_, "version": version, "deleted": deleted, "title": title, "completed": done}
             if current is not None:
                 snapshot["deadline"] = current
-            c.execute("INSERT INTO todos VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,deleted=excluded.deleted,title=excluded.title,completed=excluded.completed,deadline=excluded.deadline",
-                      (id_, version, deleted, title, done, None if current is None else encode(current)))
+            if planned is not None:
+                snapshot["plan"] = planned
+            c.execute("INSERT INTO todos VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,deleted=excluded.deleted,title=excluded.title,completed=excluded.completed,deadline=excluded.deadline,plan=excluded.plan",
+                      (id_, version, deleted, title, done, None if current is None else encode(current),
+                       None if planned is None else encode(planned)))
             mutation = {"request_id": key, "todo_id": id_, "base_version": version - 1, "operation": operation}
             receipt("todo_requests", key, mutation, "todo", snapshot,
                     {"todo_id": id_, "title": title, "completed": done,
-                     "deadline": None if current is None else encode(current)})
+                     "deadline": None if current is None else encode(current),
+                     "plan": None if planned is None else encode(planned)})
     c.commit()
     c.close()
 
@@ -130,6 +144,14 @@ def counts(db):
               ("events", "calendar_series", "todos", "sync_records", "sync_changes")}
     result["live_todos"] = c.execute("SELECT count(*) FROM todos WHERE deleted=0").fetchone()[0]
     result["exceptions"] = c.execute("SELECT coalesce(sum(json_array_length(data,'$.exceptions')),0) FROM calendar_series WHERE deleted=0").fetchone()[0]
+    result["todo_states"] = {label: c.execute("SELECT count(*) FROM todos WHERE deleted=0 AND " + predicate).fetchone()[0]
+                            for label, predicate in {
+                                "neither": "plan IS NULL AND deadline IS NULL",
+                                "plan_only": "plan IS NOT NULL AND deadline IS NULL",
+                                "deadline_only": "plan IS NULL AND deadline IS NOT NULL",
+                                "both": "plan IS NOT NULL AND deadline IS NOT NULL",
+                                "completed": "completed=1",
+                            }.items()}
     result["journal_mode"] = c.execute("PRAGMA journal_mode").fetchone()[0]
     c.close()
     return result
@@ -177,13 +199,14 @@ def profile(binary, plan_helper, name, args):
             "receipt_coverage": "WITH receipts AS (SELECT json_extract(response_json,'$.sequence') AS sequence FROM sync_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM todo_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM event_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM series_requests WHERE response_status=200) SELECT count(*) FROM (SELECT sequence FROM sync_changes EXCEPT SELECT sequence FROM receipts GROUP BY sequence HAVING count(*)=1)",
             "event_window": "SELECT id FROM events WHERE deleted=0 AND ((json_extract(data,'$.time.type')='timed' AND json_extract(data,'$.time.start_at')<'2026-11-01T00:00:00.000000000Z' AND json_extract(data,'$.time.end_at')>'2026-10-01T00:00:00.000000000Z') OR (json_extract(data,'$.time.type')='all_day' AND json_extract(data,'$.time.start_date')<'2026-11-01' AND json_extract(data,'$.time.end_date')>'2026-10-01'))",
         }
+        queries["plan_today"] = "SELECT id FROM todos WHERE deleted=0 AND json_extract(plan,'$.start_at')<'2026-10-27T00:00:00.000000000Z' AND json_extract(plan,'$.end_at')>'2026-10-26T00:00:00.000000000Z' ORDER BY json_extract(plan,'$.start_at') COLLATE BINARY,json_extract(plan,'$.end_at') COLLATE BINARY,id COLLATE BINARY LIMIT 10001"
         queries["legacy_receipt_coverage"] = "SELECT count(*) FROM sync_changes c WHERE " + " + ".join("(SELECT count(*) FROM " + table + " r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)" for table in ("sync_requests", "todo_requests", "event_requests", "series_requests")) + "!=1"
         plan_result = subprocess.run([str(plan_helper), str(db)], input=encode(queries), text=True, capture_output=True, check=True)
         inspection = json.loads(plan_result.stdout)
         plans = inspection["plans"]
         c.close()
         headers = {"Authorization": header.read_text().strip().split(": ", 1)[1],
-                   "X-Personal-Hub-Generation": generation, "X-Personal-Hub-Sync-Protocol": "5"}
+                   "X-Personal-Hub-Generation": generation, "X-Personal-Hub-Sync-Protocol": "6"}
         log = open(root / "server.log", "w+")
         process = subprocess.Popen([str(binary)], env=env, cwd=root, stdout=subprocess.DEVNULL, stderr=log)
         try:
@@ -202,6 +225,12 @@ def profile(binary, plan_helper, name, args):
             if not address:
                 raise RuntimeError("isolated server startup timeout")
             host, port = address.rsplit(":", 1)
+
+            if args.serve_browser:
+                print(f"Isolated browser fixture: {root}; credential perf.header; http://{address}/calendar", flush=True)
+                while process.poll() is None:
+                    time.sleep(.25)
+                return None
 
             def api(path, method="GET", body=None):
                 connection = http.client.HTTPConnection(host, int(port), timeout=300)
@@ -222,6 +251,10 @@ def profile(binary, plan_helper, name, args):
                 "calendar_month": "/events?start_date=2026-10-01&end_date=2026-11-01&time_zone=UTC",
                 "calendar_week": "/events?start_date=2026-10-19&end_date=2026-10-26&time_zone=America%2FNew_York",
                 "todo_today": "/todos?due=today&status=incomplete&time_zone=UTC",
+                "plan_today": "/todos?plan=today&time_zone=UTC",
+                "plan_unplanned": "/todos?plan=none&time_zone=UTC",
+                "plan_today_overdue": "/todos?plan=today&due=overdue&status=incomplete&time_zone=UTC",
+                "plan_today_no_due_completed": "/todos?plan=today&due=none&status=completed&time_zone=UTC",
                 "todo_overdue": "/todos?due=overdue&time_zone=UTC",
                 "sync_incremental_200": f"/sync/changes?after={max(0, high-200)}&limit=200",
             }
@@ -234,7 +267,7 @@ def profile(binary, plan_helper, name, args):
                 first = (time.perf_counter() - begin) * 1000
                 if "reference" in response:
                     references[label] = response["reference"]
-                result_counts[label] = (len(response["events"]) + len(response["todos"]) if "events" in response
+                result_counts[label] = (len(response["events"]) + len(response["todos"]) + len(response["todo_plans"]) if "events" in response
                                         else len(response.get("todos", response.get("changes", []))))
                 metrics[label] = {"first_ms": round(first, 3), "warm": measure(lambda p=path: api(p), args.samples)}
             def baseline():
@@ -249,15 +282,17 @@ def profile(binary, plan_helper, name, args):
             version = 1
             def write():
                 nonlocal version
-                api("/todos/writer/deadline", "PUT", {"request_id": f"writer-{version}",
-                    "base_version": version, "deadline": {"type": "date", "date": "2026-10-26"}})
+                api("/todos/writer/plan", "PUT", {"request_id": f"writer-{version}",
+                    "base_version": version, "plan": {
+                        "start_at": "2026-10-26T09:00:00.000000000Z",
+                        "end_at": "2026-10-26T10:00:00.000000000Z", "time_zone": "UTC"}})
                 version += 1
-            latencies = {key: [] for key in ("month_read", "todo_read", "sync_read", "deadline_write")}
+            latencies = {key: [] for key in ("month_read", "todo_read", "sync_read", "plan_write")}
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 for _ in range(args.samples):
                     jobs = [("month_read", lambda: api(paths["calendar_month"])),
-                            ("todo_read", lambda: api(paths["todo_today"])),
-                            ("sync_read", lambda: api(paths["sync_incremental_200"])), ("deadline_write", write)]
+                            ("todo_read", lambda: api(paths["plan_today_overdue"])),
+                            ("sync_read", lambda: api(paths["sync_incremental_200"])), ("plan_write", write)]
                     def timed(job):
                         label, action = job
                         start = time.perf_counter()
@@ -314,6 +349,8 @@ def build_plan_helper(output):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--serve-browser", choices=PROFILES,
+                   help="serve one identical synthetic profile until interrupted; all fixtures still cleaned")
     p.add_argument("--binary", type=Path, default=ROOT / "target/release/personal-hub")
     p.add_argument("--profiles", nargs="+", choices=PROFILES, default=list(PROFILES))
     p.add_argument("--samples", type=int, default=25)
@@ -331,10 +368,11 @@ def main():
               "profiles": []}
     with tempfile.TemporaryDirectory(prefix="personal-hub-performance-helper-") as helper_dir:
         plan_helper = build_plan_helper(Path(helper_dir) / "query-plan")
-        for name in args.profiles:
+        for name in ([args.serve_browser] if args.serve_browser else args.profiles):
             print("Measuring synthetic profile: " + name, file=sys.stderr, flush=True)
             output["profiles"].append(profile(binary, plan_helper, name, args))
-        print(json.dumps(output, ensure_ascii=False, indent=2))
+        if not args.serve_browser:
+            print(json.dumps(output, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

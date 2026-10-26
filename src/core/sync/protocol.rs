@@ -1,7 +1,7 @@
 use crate::core::{http::ApiError, identity::Device};
 
 const PROTOCOL_HEADER: &str = "x-personal-hub-sync-protocol";
-pub(crate) const PROTOCOL: u8 = 5;
+pub(crate) const PROTOCOL: u8 = 6;
 
 const GENERATION_HEADER: &str = "x-personal-hub-generation";
 
@@ -31,7 +31,7 @@ pub(crate) fn check_generation(
         return Err(ApiError::conflict("sync_generation_mismatch"));
     }
     let mut protocol = headers.get_all(PROTOCOL_HEADER).iter();
-    if protocol.next().and_then(|value| value.to_str().ok()) != Some("5")
+    if protocol.next().and_then(|value| value.to_str().ok()) != Some("6")
         || protocol.next().is_some()
     {
         return Err(ApiError::conflict("sync_protocol_upgrade_required"));

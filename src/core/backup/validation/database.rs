@@ -30,7 +30,7 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
     }
     if !(4..=storage::SCHEMA_VERSION).contains(&version) {
         return Err(
-            "unsupported snapshot schema version; supported versions are 4, 5, 6, 7 and 8"
+            "unsupported snapshot schema version; supported versions are 4, 5, 6, 7, 8 and 9"
                 .to_owned(),
         );
     }

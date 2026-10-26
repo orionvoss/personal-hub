@@ -101,6 +101,22 @@ pub(crate) fn resolve(request: &Resolve) -> Result<Vec<Candidate>, &'static str>
     candidates.sort_by(|a, b| a.instant.cmp(&b.instant));
     Ok(candidates)
 }
+// The same UTC interval contract for single events and todo plans; no recurrence limits.
+pub(crate) fn timed_interval(
+    start_at: &mut String,
+    end_at: &mut String,
+    time_zone: &str,
+) -> Result<(), &'static str> {
+    zone(time_zone)?;
+    let start = instant(start_at)?;
+    let end = instant(end_at)?;
+    if end <= start {
+        return Err("invalid_event_interval");
+    }
+    *start_at = utc(start);
+    *end_at = utc(end);
+    Ok(())
+}
 pub(crate) fn midnight(day: NaiveDate, tz: Tz) -> Result<String, &'static str> {
     let time = tz
         .from_local_datetime(&day.and_hms_opt(0, 0, 0).ok_or("invalid_date")?)

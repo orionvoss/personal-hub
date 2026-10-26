@@ -15,14 +15,7 @@ impl EventTime {
                 end_at,
                 time_zone,
             } => {
-                dates::zone(time_zone)?;
-                let start = dates::instant(start_at)?;
-                let end = dates::instant(end_at)?;
-                if end <= start {
-                    return Err("invalid_event_interval");
-                }
-                *start_at = dates::utc(start);
-                *end_at = dates::utc(end);
+                dates::timed_interval(start_at, end_at, time_zone)?;
             }
             Self::AllDay {
                 start_date,

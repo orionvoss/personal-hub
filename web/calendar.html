@@ -15,8 +15,8 @@
 <div class="calendar-layout"><div class="calendar-scroll" tabindex="0" aria-label="可横向滚动的日历视图"><div id="calendar-grid"></div></div><aside class="agenda"><div class="agenda-heading"><p class="eyebrow">AGENDA / 日议程</p><h2 id="agenda-title"></h2><p id="agenda-count" class="muted"></p></div><div id="agenda-list"></div></aside></div>
 </section>
 <section class="todo-panel" aria-labelledby="todo-heading"><div class="section-heading"><div><p class="eyebrow">TO DO / 待办</p><h2 id="todo-heading">把想做的事记下来</h2></div><button id="new-todo" class="primary" data-write disabled>＋ 新建待办</button></div>
-<div class="todo-filters"><label for="todo-status">完成状态</label><select id="todo-status"><option value="all">全部状态</option><option value="incomplete">未完成</option><option value="completed">已完成</option></select><label for="todo-due">截止分类</label><select id="todo-due"><option value="all">全部截止状态</option><option value="today">今日到期（含今日已逾期）</option><option value="overdue">逾期（仅未完成）</option><option value="future">未来到期（今天之后）</option><option value="none">无截止信息</option></select></div>
-<p class="field-help">截止日期包含当天，以显示时区判断今天；具体时间到点即逾期。完成后保留截止信息和日历位置。日历展示全部到期待办，不受清单筛选影响。</p>
+<div class="todo-filters"><label for="todo-status">完成状态</label><select id="todo-status"><option value="all">全部状态</option><option value="incomplete">未完成</option><option value="completed">已完成</option></select><label for="todo-due">截止分类</label><select id="todo-due"><option value="all">全部截止状态</option><option value="today">今日到期（含今日已逾期）</option><option value="overdue">逾期（仅未完成）</option><option value="future">未来到期（今天之后）</option><option value="none">无截止信息</option></select><label for="todo-plan-filter">计划安排</label><select id="todo-plan-filter"><option value="all">全部计划状态</option><option value="today">今日计划（含已结束）</option><option value="none">未安排</option></select></div>
+<p class="field-help">截止日期包含当天，以显示时区判断今天；具体时间到点即逾期。完成后保留截止信息和日历位置。计划是准备执行的区间，与截止和完成独立。今日计划按实际重叠判断；过去计划仍为已安排。日历展示全部计划与截止，不受清单筛选影响。</p>
 <p id="todo-reference" class="field-help">连接后取得服务器分类依据。每分钟、返回页面或手动刷新时更新；编辑期间保留当前依据。</p><div id="todo-list"><p class="empty">连接设备后查看待办。</p></div></section>
 <footer>Personal Hub · 单次与基础重复事件 · 数据保存在当前服务</footer>
 </main>
@@ -36,13 +36,17 @@
 </form></dialog>
 
 <dialog id="todo-dialog" aria-labelledby="todo-dialog-title"><form id="todo-form">
-<div class="dialog-heading"><div><p class="eyebrow">TO DO / 截止</p><h2 id="todo-dialog-title">新建待办</h2></div><button type="button" id="close-todo" aria-label="关闭待办窗口">×</button></div>
+<div class="dialog-heading"><div><p class="eyebrow">TO DO / 计划与截止</p><h2 id="todo-dialog-title">新建待办</h2></div><button type="button" id="close-todo" aria-label="关闭待办窗口">×</button></div>
 <p id="todo-version" class="muted"></p><label for="todo-title">标题</label><input id="todo-title" required autocomplete="off">
 <label class="completion-field"><input id="todo-completed" type="checkbox"> 已完成</label>
+<label for="todo-plan-kind">计划执行区间</label><select id="todo-plan-kind"><option value="none">未安排 / 清除计划</option><option value="timed">安排一个定时区间</option></select>
+<div id="todo-plan-fields" hidden><label for="todo-plan-zone">计划输入与编辑时区（IANA）</label><input id="todo-plan-zone" list="zones" spellcheck="false">
+<div class="form-row"><div><label for="todo-plan-start">计划开始时间</label><input id="todo-plan-start" type="datetime-local" step="1"><select id="plan-start-choice" aria-label="计划开始时间歧义偏移选择" hidden></select></div><div><label for="todo-plan-end">计划结束时间</label><input id="todo-plan-end" type="datetime-local" step="1"><select id="plan-end-choice" aria-label="计划结束时间歧义偏移选择" hidden></select></div></div>
+<p class="field-help">开始和结束分别选择 DST 偏移，按实际 UTC 顺序校验。可跨日、与其他安排重叠或晚于截止；未改动端点保留纳秒。</p></div>
 <label for="todo-kind">截止信息</label><select id="todo-kind"><option value="none">不设置</option><option value="date">仅日期（包含当天）</option><option value="instant">具体时间（到点即逾期）</option></select>
 <div id="todo-date-fields" hidden><label for="todo-date">截止日期</label><input id="todo-date" type="date"></div>
 <div id="todo-instant-fields" hidden><div class="form-row"><div><label for="todo-local">截止时间</label><input id="todo-local" type="datetime-local" step="1"><select id="todo-choice" aria-label="截止时间歧义偏移选择" hidden></select></div><div><label for="todo-zone">输入与编辑时区（IANA）</label><input id="todo-zone" list="zones" spellcheck="false"></div></div><p class="field-help">缺口时间拒绝；折叠须明确选择偏移。未改动的时间保留纳秒精度。切换日历显示时区不改变已保存的截止瞬间。</p></div>
-<p class="field-help">截止是最晚日期或一个时间点，不表示执行时段或完成时间。标题、截止与完成状态一次保存。</p><p id="todo-error" class="form-error" role="alert"></p>
+<p class="field-help">截止是最晚日期或一个时间点，不表示执行时段或完成时间。标题、计划、截止与完成状态一次保存。清除计划保留截止；清除截止保留计划。</p><p id="todo-error" class="form-error" role="alert"></p>
 <button id="retry-todo" type="button" hidden>重试此原请求</button><button id="reload-todo" type="button" hidden>载入最新版本（替换当前表单）</button>
 <div class="dialog-actions"><button id="delete-todo" type="button" class="danger" data-write hidden>删除待办</button><span class="spacer"></span><button id="cancel-todo" type="button">取消</button><button id="save-todo" class="primary" data-write>保存待办</button></div>
 </form></dialog>
