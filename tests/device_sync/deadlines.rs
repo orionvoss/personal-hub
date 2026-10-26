@@ -1,19 +1,6 @@
 //! Deadline acceptance: normal processes, HTTP, independent SQL and strict backups.
-use super::{
-    backup_restore::{artifact_bytes, assert_no_pending, backup_command, backup_ok, read_snapshot},
-    todos::{Terminal, rehash_artifact, seed_v4},
-    *,
-};
-fn call(
-    f: &Fixture,
-    s: &Server,
-    h: &Path,
-    method: &str,
-    path: &str,
-    body: Option<&Value>,
-) -> Response {
-    request(f, &s.address, Some(h), method, path, body)
-}
+use super::*;
+use crate::support::calendar_range as query;
 fn date(day: &str) -> Value {
     json!({"type":"date","date":day})
 }
@@ -25,16 +12,6 @@ fn create(key: &str, id: &str, deadline: Value) -> Value {
 }
 fn change(key: &str, version: i64, deadline: Value) -> Value {
     json!({"request_id":key,"base_version":version,"deadline":deadline})
-}
-fn query(f: &Fixture, s: &Server, h: &Path, start: &str, end: &str, zone: &str) -> Response {
-    call(
-        f,
-        s,
-        h,
-        "GET",
-        &format!("/events?start_date={start}&end_date={end}&time_zone={zone}"),
-        None,
-    )
 }
 fn todo_ids(r: &Response) -> Vec<String> {
     r.body["todos"]

@@ -1,0 +1,31 @@
+//! Shared integration-test support. No production fault hooks or alternate server.
+pub(crate) use std::{
+    collections::HashMap,
+    fs::{self, File, OpenOptions},
+    io::Write,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    process::{Child, Command, Output, Stdio},
+    sync::Mutex,
+    thread,
+    time::{Duration, Instant},
+};
+
+pub(crate) use rusqlite::Connection;
+pub(crate) use serde_json::{Value, json};
+pub(crate) use sha2::{Digest, Sha256};
+pub(crate) use tempfile::{NamedTempFile, TempDir};
+
+pub(crate) const BINARY: &str = env!("CARGO_BIN_EXE_personal-hub");
+mod backup;
+mod history;
+mod http;
+mod legacy;
+mod process;
+mod sync;
+pub(crate) use backup::*;
+pub(crate) use history::*;
+pub(crate) use http::*;
+pub(crate) use legacy::*;
+pub(crate) use process::{Fixture, Server};
+pub(crate) use sync::*;

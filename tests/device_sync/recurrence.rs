@@ -1,9 +1,6 @@
 //! Recurrence acceptance uses real processes, HTTP and independent SQL only.
-use super::{
-    backup_restore::{artifact_bytes, assert_no_pending, backup_command, backup_ok, read_snapshot},
-    todos::Terminal,
-    *,
-};
+use super::*;
+use crate::support::calendar_range as query;
 fn data(start: &str, end: &str) -> Value {
     json!({"title":"recurrence fixture","description":null,"location":null,"time":{"type":"all_day","start_date":start,"end_date":end}})
 }
@@ -28,28 +25,8 @@ fn instance(key: &str, version: i64, event: Value) -> Value {
 fn remove(key: &str, version: i64) -> Value {
     json!({"request_id":key,"base_version":version})
 }
-fn call(
-    f: &Fixture,
-    s: &Server,
-    h: &Path,
-    method: &str,
-    path: &str,
-    body: Option<&Value>,
-) -> Response {
-    request(f, &s.address, Some(h), method, path, body)
-}
 fn post(f: &Fixture, s: &Server, h: &Path, body: &Value) -> Response {
     call(f, s, h, "POST", "/event-series", Some(body))
-}
-fn query(f: &Fixture, s: &Server, h: &Path, start: &str, end: &str, zone: &str) -> Response {
-    call(
-        f,
-        s,
-        h,
-        "GET",
-        &format!("/events?start_date={start}&end_date={end}&time_zone={zone}"),
-        None,
-    )
 }
 fn positions(r: &Response) -> Vec<u64> {
     r.body["events"]

@@ -1,74 +1,9 @@
 //! Phase 4 acceptance uses actual CLI/server processes, HTTP and independent SQL.
 use super::*;
 
-pub(super) fn backup_command(
-    fixture: &Fixture,
-    action: &str,
-    source: &Path,
-    target: Option<&Path>,
-) -> Command {
-    let mut command = fixture.command();
-    command.args(["backup", action]).arg(source);
-    if let Some(target) = target {
-        command.arg(target);
-    }
-    command
-}
-
-pub(super) fn backup_ok(fixture: &Fixture, action: &str, source: &Path, target: Option<&Path>) {
-    let output = backup_command(fixture, action, source, target)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "backup command failed: {action}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(!fixture.directory.path().join("data").exists());
-}
-
-pub(super) fn artifact_bytes(path: &Path) -> Vec<Vec<u8>> {
-    ["database.sqlite3", "manifest.json"]
-        .map(|name| fs::read(path.join(name)).unwrap())
-        .to_vec()
-}
-
-pub(super) fn historical_state(connection: &Connection) -> Vec<Vec<String>> {
-    [
-        "SELECT json_array(id,value,revision) FROM _storage_probe ORDER BY id",
-        "SELECT json_array(id,version,deleted,content) FROM sync_records ORDER BY id",
-        "SELECT json_array(sequence,record_id,version,deleted,content,device_id) FROM sync_changes ORDER BY sequence",
-        "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM sync_requests ORDER BY device_id,request_id",
-        "SELECT json_array(name,seq) FROM sqlite_sequence ORDER BY name",
-    ].iter().map(|sql| connection.prepare(sql).unwrap().query_map([], |row| row.get(0))
-        .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()).collect()
-}
-
 fn private_state(connection: &Connection) -> Vec<String> {
     connection.prepare("SELECT json_array(id,hex(token_hash),revoked,acknowledged_cursor,baseline_required,baseline_seen_cursor) FROM devices ORDER BY id")
         .unwrap().query_map([], |row| row.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
-}
-
-pub(super) fn read_snapshot(path: &Path) -> Connection {
-    // Generated test paths have no URI metacharacters. Immutable avoids creating side files.
-    Connection::open_with_flags(
-        format!("file:{}?immutable=1", path.display()),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    )
-    .unwrap()
-}
-
-pub(super) fn assert_no_pending(fixture: &Fixture) {
-    assert!(
-        !fs::read_dir(fixture.directory.path())
-            .unwrap()
-            .any(|entry| entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".personal-hub-pending-"))
-    );
-    assert!(!fixture.directory.path().join("data").exists());
 }
 
 fn seeded() -> (Fixture, Server, [PathBuf; 4]) {
@@ -256,10 +191,7 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
     let destination = restored.directory.path().join("restored instance");
     backup_ok(&restored, "restore", &artifact, Some(&destination));
     restored.db = destination.join("database.sqlite3");
-    let mut second = Fixture::new();
-    let second_destination = second.directory.path().join("second instance");
-    backup_ok(&second, "restore", &artifact, Some(&second_destination));
-    second.db = second_destination.join("database.sqlite3");
+    let second = restore_fixture(&artifact, "second instance");
     assert!(
         historical_state(&restored.connection()) == history,
         "restore changed historical data"
@@ -910,10 +842,7 @@ fn restored_empty_history_requires_an_explicit_empty_pull_and_ack_before_writes(
     let old = fixture.add("old");
     let artifact = fixture.directory.path().join("empty-history");
     backup_ok(&fixture, "create", &fixture.db, Some(&artifact));
-    let mut restored = Fixture::new();
-    let destination = restored.directory.path().join("restored");
-    backup_ok(&restored, "restore", &artifact, Some(&destination));
-    restored.db = destination.join("database.sqlite3");
+    let restored = restore_fixture(&artifact, "restored");
     let mut server = Server::start(&restored);
     assert_eq!(
         request(

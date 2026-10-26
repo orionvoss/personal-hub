@@ -1,12 +1,15 @@
 use super::*;
 fn history(c: &Connection) -> Vec<Vec<String>> {
-    [
-        "SELECT json_array(id,version,deleted,title,completed,deadline) FROM todos ORDER BY id",
-        "SELECT json_array(sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline) FROM sync_changes ORDER BY sequence",
-        "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM todo_requests ORDER BY device_id,request_id",
-        "SELECT json_array(id,version,deleted,data) FROM events ORDER BY id",
-        "SELECT json_array(id,version,deleted,data) FROM calendar_series ORDER BY id",
-    ].iter().map(|sql| c.prepare(sql).unwrap().query_map([],|r|r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()).collect()
+    sql_snapshot(
+        c,
+        &[
+            "SELECT json_array(id,version,deleted,title,completed,deadline) FROM todos ORDER BY id",
+            "SELECT json_array(sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline) FROM sync_changes ORDER BY sequence",
+            "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM todo_requests ORDER BY device_id,request_id",
+            "SELECT json_array(id,version,deleted,data) FROM events ORDER BY id",
+            "SELECT json_array(id,version,deleted,data) FROM calendar_series ORDER BY id",
+        ],
+    )
 }
 fn seed_seven(f: &Fixture) -> PathBuf {
     let a = seed_v4(f);
@@ -134,10 +137,7 @@ fn deadlines_schema_seven_readonly_backup_private_restore_and_exact_old_receipts
     assert!(fs::read(&f.db).unwrap() == before);
     assert_eq!(f.count("PRAGMA user_version"), 7);
     for n in 0..2 {
-        let mut r = Fixture::new();
-        let dest = r.directory.path().join(format!("restore-{n}"));
-        backup_ok(&r, "restore", &artifact, Some(&dest));
-        r.db = dest.join("database.sqlite3");
+        let r = restore_fixture(&artifact, &format!("restore-{n}"));
         assert_eq!(r.count("PRAGMA user_version"), 10);
         assert_eq!(
             r.count("SELECT count(*) FROM todos WHERE deadline IS NOT NULL"),
@@ -372,9 +372,7 @@ fn deadlines_strict_backup_rejects_state_history_requests_and_receipt_corruption
     for (i, sql) in cases.iter().enumerate() {
         let bad = f.directory.path().join(format!("bad-{i}"));
         fs::create_dir(&bad).unwrap();
-        for name in ["database.sqlite3", "manifest.json"] {
-            fs::copy(source.join(name), bad.join(name)).unwrap();
-        }
+        copy_artifact_files(&source, &bad);
         let c = Connection::open(bad.join("database.sqlite3")).unwrap();
         c.execute_batch("PRAGMA foreign_keys=OFF; PRAGMA ignore_check_constraints=ON")
             .unwrap();
@@ -551,10 +549,7 @@ fn deadlines_wal_backup_restore_mixed_baselines_and_normal_new_process_replay() 
     );
     wal.execute_batch("ROLLBACK").unwrap();
     let old = f.generation();
-    let mut restored = Fixture::new();
-    let dest = restored.directory.path().join("restored");
-    backup_ok(&restored, "restore", &artifact, Some(&dest));
-    restored.db = dest.join("database.sqlite3");
+    let restored = restore_fixture(&artifact, "restored");
     assert_ne!(restored.generation(), old);
     assert!(history(&restored.connection()) == expected);
     let ra = restored.add("new-A");

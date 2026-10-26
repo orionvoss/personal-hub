@@ -1,4 +1,3 @@
-use super::super::todos::{rehash_artifact, seed_v4, todo_history};
 use super::*;
 fn history(c: &Connection) -> Vec<Vec<String>> {
     let mut result = todo_history(c);
@@ -7,14 +6,7 @@ fn history(c: &Connection) -> Vec<Vec<String>> {
         "SELECT json_array(sequence,entity_type,event_id,event_data) FROM sync_changes ORDER BY sequence",
         "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM event_requests ORDER BY device_id,request_id",
     ] {
-        result.push(
-            c.prepare(sql)
-                .unwrap()
-                .query_map([], |r| r.get(0))
-                .unwrap()
-                .collect::<rusqlite::Result<_>>()
-                .unwrap(),
-        );
+        result.push(sql_rows(c, sql));
     }
     result
 }
@@ -85,14 +77,8 @@ fn calendar_current_backup_restore_two_new_baselines_and_business_survive_real_r
     );
     assert!(f.admin(&["device", "revoke", "B"]).status.success());
     let source = f.snapshot();
-    let mut restored = Fixture::new();
-    let dest = restored.directory.path().join("restore");
-    backup_ok(&restored, "restore", &artifact, Some(&dest));
-    restored.db = dest.join("database.sqlite3");
-    let mut twice = Fixture::new();
-    let dest2 = twice.directory.path().join("restore");
-    backup_ok(&twice, "restore", &artifact, Some(&dest2));
-    twice.db = dest2.join("database.sqlite3");
+    let restored = restore_fixture(&artifact, "restore");
+    let twice = restore_fixture(&artifact, "restore");
     assert!(
         old != restored.generation()
             && old != twice.generation()
@@ -487,14 +473,8 @@ fn calendar_schema_five_legacy_backup_is_strictly_checked_read_only_and_privatel
     assert_eq!(manifest["schema_version"], 5);
     backup_ok(&f, "check", &artifact, None);
     assert!(fs::read(&f.db).unwrap() == source && artifact_bytes(&artifact) == bytes);
-    let mut r = Fixture::new();
-    let target = r.directory.path().join("restored");
-    backup_ok(&r, "restore", &artifact, Some(&target));
-    r.db = target.join("database.sqlite3");
-    let mut r2 = Fixture::new();
-    let target2 = r2.directory.path().join("restored");
-    backup_ok(&r2, "restore", &artifact, Some(&target2));
-    r2.db = target2.join("database.sqlite3");
+    let r = restore_fixture(&artifact, "restored");
+    let r2 = restore_fixture(&artifact, "restored");
     for restored in [&r, &r2] {
         assert_eq!(restored.count("PRAGMA user_version"), 10);
         assert_eq!(restored.count("SELECT count(*) FROM events"), 0);
@@ -527,9 +507,7 @@ fn calendar_schema_five_legacy_backup_is_strictly_checked_read_only_and_privatel
     assert!(fs::read(&f.db).unwrap() == source && artifact_bytes(&artifact) == bytes);
     let bad = f.directory.path().join("inconsistent-schema-five");
     fs::create_dir(&bad).unwrap();
-    for name in ["database.sqlite3", "manifest.json"] {
-        fs::copy(artifact.join(name), bad.join(name)).unwrap();
-    }
+    copy_artifact_files(&artifact, &bad);
     let c = Connection::open(bad.join("database.sqlite3")).unwrap();
     c.execute("UPDATE todos SET completed=0 WHERE id='shared'", [])
         .unwrap();
@@ -720,9 +698,7 @@ fn calendar_backup_validator_rejects_business_time_history_receipt_and_schema_co
         let bad = f.directory.path().join(case);
         fs::create_dir(&bad).unwrap();
         fs::set_permissions(&bad, fs::Permissions::from_mode(0o700)).unwrap();
-        for name in ["database.sqlite3", "manifest.json"] {
-            fs::copy(artifact.join(name), bad.join(name)).unwrap();
-        }
+        copy_artifact_files(&artifact, &bad);
         let c = Connection::open(bad.join("database.sqlite3")).unwrap();
         c.execute_batch(sql).unwrap();
         c.close().unwrap();
@@ -759,7 +735,7 @@ fn calendar_pending_five_and_six_fail_as_one_transaction_from_version_four() {
     let _header = seed_v4(&f);
     f.connection().execute_batch("CREATE TABLE event_requests(keep TEXT); INSERT INTO event_requests VALUES('owned fixture')").unwrap();
     let bytes = fs::read(&f.db).unwrap();
-    let history = crate::backup_restore::historical_state(&f.connection());
+    let history = crate::support::historical_state(&f.connection());
     let schema = f.rows("SELECT coalesce(sql,'') FROM sqlite_schema ORDER BY name");
     let output = f.command().output().unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -776,7 +752,7 @@ fn calendar_pending_five_and_six_fail_as_one_transaction_from_version_four() {
         fs::read(&f.db).unwrap() == bytes
             && f.rows("SELECT coalesce(sql,'') FROM sqlite_schema ORDER BY name") == schema
     );
-    assert!(crate::backup_restore::historical_state(&f.connection()) == history);
+    assert!(crate::support::historical_state(&f.connection()) == history);
     f.connection()
         .execute_batch("DROP TABLE event_requests")
         .unwrap();

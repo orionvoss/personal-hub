@@ -1,0 +1,84 @@
+//! Backup CLI, immutable snapshots and deliberately rehashed damage fixtures.
+use super::*;
+
+pub(crate) fn backup_command(
+    fixture: &Fixture,
+    action: &str,
+    source: &Path,
+    target: Option<&Path>,
+) -> Command {
+    let mut command = fixture.command();
+    command.args(["backup", action]).arg(source);
+    if let Some(target) = target {
+        command.arg(target);
+    }
+    command
+}
+
+pub(crate) fn backup_ok(fixture: &Fixture, action: &str, source: &Path, target: Option<&Path>) {
+    let output = backup_command(fixture, action, source, target)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "backup command failed: {action}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!fixture.directory.path().join("data").exists());
+}
+
+pub(crate) fn artifact_bytes(path: &Path) -> Vec<Vec<u8>> {
+    ["database.sqlite3", "manifest.json"]
+        .map(|name| fs::read(path.join(name)).unwrap())
+        .to_vec()
+}
+
+pub(crate) fn read_snapshot(path: &Path) -> Connection {
+    // Generated test paths have no URI metacharacters. Immutable avoids creating side files.
+    Connection::open_with_flags(
+        format!("file:{}?immutable=1", path.display()),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )
+    .unwrap()
+}
+
+pub(crate) fn assert_no_pending(fixture: &Fixture) {
+    assert!(
+        !fs::read_dir(fixture.directory.path())
+            .unwrap()
+            .any(|entry| entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".personal-hub-pending-"))
+    );
+    assert!(!fixture.directory.path().join("data").exists());
+}
+
+pub(crate) fn rehash_artifact(artifact: &Path) {
+    let bytes = fs::read(artifact.join("database.sqlite3")).unwrap();
+    let hash: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let path = artifact.join("manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["snapshot_bytes"] = json!(bytes.len());
+    manifest["snapshot_sha256"] = json!(hash);
+    fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+}
+
+/// A new private instance, restored through the normal CLI into a new path.
+pub(crate) fn restore_fixture(artifact: &Path, directory: &str) -> Fixture {
+    let mut fixture = Fixture::new();
+    let destination = fixture.directory.path().join(directory);
+    backup_ok(&fixture, "restore", artifact, Some(&destination));
+    fixture.db = destination.join("database.sqlite3");
+    fixture
+}
+
+pub(crate) fn copy_artifact_files(source: &Path, destination: &Path) {
+    for name in ["database.sqlite3", "manifest.json"] {
+        fs::copy(source.join(name), destination.join(name)).unwrap();
+    }
+}

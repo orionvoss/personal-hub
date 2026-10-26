@@ -1,5 +1,7 @@
 # 第一阶段路线图与验收
 
+本文件保留阶段 0–10 的交付记录与当时验收成绩。当前产品顺序见[产品范围](01-product-scope.md)，源码见[架构](02-architecture.md)，使用与验证见[运行指南](operations.md)和[开发指南](development.md)；日历后的仓库整理单独记录在[整理报告](20-repository-organization.md)。
+
 ## 阶段 0 — 模板探索与工具链准备（已完成）
 
 完成日期：2026-10-23。已完成环境搭建、临时 Rust 项目验证和 GitHub SSH 认证；收尾复核结果见本地保留的 `docs/environment-report-2026-10-23.md` 第 8 节（不上传 GitHub）。

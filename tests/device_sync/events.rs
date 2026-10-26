@@ -1,9 +1,6 @@
 //! Calendar acceptance uses only private fixtures, real HTTP and independent SQL.
-use super::backup_restore::{
-    artifact_bytes, assert_no_pending, backup_command, backup_ok, read_snapshot,
-};
-use super::todos::Terminal;
 use super::*;
+use crate::support::calendar_range as query;
 fn timed(start: &str, end: &str, zone: &str) -> Value {
     json!({"type":"timed","start_at":start,"end_at":end,"time_zone":zone})
 }
@@ -29,16 +26,6 @@ fn replace(key: &str, version: i64, data: Value) -> Value {
 fn remove(key: &str, version: i64) -> Value {
     json!({"request_id":key,"base_version":version})
 }
-fn call(
-    f: &Fixture,
-    s: &Server,
-    h: &Path,
-    method: &str,
-    path: &str,
-    body: Option<&Value>,
-) -> Response {
-    request(f, &s.address, Some(h), method, path, body)
-}
 fn post(f: &Fixture, s: &Server, h: &Path, body: &Value) -> Response {
     call(f, s, h, "POST", "/events", Some(body))
 }
@@ -47,16 +34,6 @@ fn edit(f: &Fixture, s: &Server, h: &Path, id: &str, body: &Value) -> Response {
 }
 fn drop_event(f: &Fixture, s: &Server, h: &Path, id: &str, body: &Value) -> Response {
     call(f, s, h, "DELETE", &format!("/events/{id}"), Some(body))
-}
-fn query(f: &Fixture, s: &Server, h: &Path, start: &str, end: &str, zone: &str) -> Response {
-    call(
-        f,
-        s,
-        h,
-        "GET",
-        &format!("/events?start_date={start}&end_date={end}&time_zone={zone}"),
-        None,
-    )
 }
 fn ids(r: &Response) -> Vec<&str> {
     r.body["events"]
@@ -655,64 +632,3 @@ fn calendar_actual_new_pid_retains_generation_deletes_success_conflict_revocatio
 }
 #[path = "event_recovery.rs"]
 mod recovery;
-
-#[test]
-fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentials() {
-    let f = Fixture::new();
-    let a = f.add("A");
-    let mut s = Server::start(&f);
-    for (path, mime, marker) in [
-        ("/calendar", "text/html", "calendar-grid"),
-        ("/assets/calendar.css", "text/css", ".month-grid"),
-        (
-            "/assets/calendar.js",
-            "text/javascript",
-            "/calendar/resolve-time",
-        ),
-    ] {
-        let headers = NamedTempFile::new_in(f.directory.path()).unwrap();
-        let body = NamedTempFile::new_in(f.directory.path()).unwrap();
-        let output = Command::new("curl")
-            .args([
-                "--noproxy",
-                "*",
-                "--silent",
-                "--show-error",
-                "--max-time",
-                "6",
-                "--dump-header",
-            ])
-            .arg(headers.path())
-            .arg("--output")
-            .arg(body.path())
-            .arg("--write-out")
-            .arg("%{http_code}")
-            .arg(format!("http://{}{path}", s.address))
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        assert_eq!(output.stdout, b"200");
-        let meta = fs::read_to_string(headers.path())
-            .unwrap()
-            .to_ascii_lowercase();
-        assert!(
-            meta.contains(mime)
-                && meta.contains("cache-control: no-store")
-                && meta.contains("x-content-type-options: nosniff")
-        );
-        assert!(
-            meta.contains("content-security-policy:")
-                && meta.contains("connect-src 'self'")
-                && meta.contains("frame-ancestors 'none'")
-        );
-        let text = fs::read_to_string(body.path()).unwrap();
-        assert!(text.contains(marker));
-        let credential = fs::read_to_string(&a).unwrap();
-        assert!(!text.contains(credential.trim()));
-        assert!(
-            !text.contains("https://") && !text.contains("http://"),
-            "runtime resources must stay local"
-        );
-    }
-    s.stop();
-}

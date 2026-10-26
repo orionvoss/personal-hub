@@ -1,12 +1,15 @@
 use super::*;
 fn history(c: &Connection) -> Vec<Vec<String>> {
-    [
-        "SELECT json_array(id,version,deleted,title,completed,deadline,plan) FROM todos ORDER BY id",
-        "SELECT json_array(sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan) FROM sync_changes ORDER BY sequence",
-        "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM todo_requests ORDER BY device_id,request_id",
-        "SELECT json_array(id,version,deleted,data) FROM events ORDER BY id",
-        "SELECT json_array(id,version,deleted,data) FROM calendar_series ORDER BY id",
-    ].iter().map(|sql| c.prepare(sql).unwrap().query_map([],|r|r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()).collect()
+    sql_snapshot(
+        c,
+        &[
+            "SELECT json_array(id,version,deleted,title,completed,deadline,plan) FROM todos ORDER BY id",
+            "SELECT json_array(sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan) FROM sync_changes ORDER BY sequence",
+            "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM todo_requests ORDER BY device_id,request_id",
+            "SELECT json_array(id,version,deleted,data) FROM events ORDER BY id",
+            "SELECT json_array(id,version,deleted,data) FROM calendar_series ORDER BY id",
+        ],
+    )
 }
 #[test]
 fn plans_wal_backup_restore_mixed_baselines_and_normal_new_process_replay() {
@@ -150,10 +153,7 @@ fn plans_wal_backup_restore_mixed_baselines_and_normal_new_process_replay() {
     );
     wal.execute_batch("ROLLBACK").unwrap();
     let old = f.generation();
-    let mut restored = Fixture::new();
-    let dest = restored.directory.path().join("restored");
-    backup_ok(&restored, "restore", &artifact, Some(&dest));
-    restored.db = dest.join("database.sqlite3");
+    let restored = restore_fixture(&artifact, "restored");
     assert_ne!(restored.generation(), old);
     assert!(history(&restored.connection()) == expected);
     let ra = restored.add("new-A");
@@ -383,10 +383,7 @@ fn planning_schema_eight_originals_readonly_restore_exact_old_receipts_and_old_d
     assert_eq!(f.count("PRAGMA user_version"), 8);
     let original = artifact_bytes(&artifact);
     for i in 0..2 {
-        let mut restored = Fixture::new();
-        let dest = restored.directory.path().join(format!("restore-{i}"));
-        backup_ok(&restored, "restore", &artifact, Some(&dest));
-        restored.db = dest.join("database.sqlite3");
+        let restored = restore_fixture(&artifact, &format!("restore-{i}"));
         assert_eq!(restored.count("PRAGMA user_version"), 10);
         assert_eq!(
             restored.count("SELECT count(*) FROM todos WHERE plan IS NOT NULL"),
@@ -561,7 +558,7 @@ fn planning_strict_backup_rejects_rehashed_plan_state_history_operation_and_rece
     ].into_iter().enumerate() {
         if sql.contains("entity_type!='todo'") {continue;} // No such row in this fixture.
         let bad=f.directory.path().join(format!("bad-{i}"));fs::create_dir(&bad).unwrap();
-        for name in ["database.sqlite3","manifest.json"] {fs::copy(source.join(name),bad.join(name)).unwrap();}
+        copy_artifact_files(&source, &bad);
         let c=Connection::open(bad.join("database.sqlite3")).unwrap();
         c.execute_batch("PRAGMA foreign_keys=OFF; PRAGMA ignore_check_constraints=ON").unwrap();c.execute_batch(sql).unwrap();c.close().unwrap();
         rehash_artifact(&bad);let bytes=artifact_bytes(&bad);

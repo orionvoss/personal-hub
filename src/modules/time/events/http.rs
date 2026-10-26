@@ -1,10 +1,11 @@
-use super::{EventData, Mutation, Operation, Range};
+use super::{EventData, Mutation, Operation};
 use crate::core::{
     http::{ApiError, Reply},
     identity::{self as auth, Credential},
     storage::Database,
     sync,
 };
+use crate::modules::time::calendar::{self, Range};
 use crate::modules::time::dates;
 use axum::{
     Json, Router,
@@ -140,7 +141,7 @@ async fn list(
         crate::modules::time::search::validate_query(raw.as_deref())
             .map_err(ApiError::bad_request)?;
         let Query(r) = query.map_err(|_| ApiError::bad_request("invalid_query"))?;
-        super::list(tx, r)
+        calendar::list(tx, r)
     })
     .await
 }

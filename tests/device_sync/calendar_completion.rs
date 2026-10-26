@@ -1,18 +1,6 @@
 //! Calendar completion: real processes, strict queries and atomic series restoration.
-use super::backup_restore::{artifact_bytes, backup_command, backup_ok, read_snapshot};
-use super::todos::{Terminal, rehash_artifact};
 use super::*;
 
-fn call(
-    f: &Fixture,
-    s: &Server,
-    h: &Path,
-    method: &str,
-    path: &str,
-    body: Option<&Value>,
-) -> Response {
-    request(f, &s.address, Some(h), method, path, body)
-}
 fn data(title: &str, date: &str) -> Value {
     json!({"title":title,"description":null,"location":null,
         "time":{"type":"all_day","start_date":date,"end_date":format!("{}-{:02}",&date[..7],date[8..].parse::<u32>().unwrap()+1)}})
@@ -744,10 +732,7 @@ fn calendar_schema_nine_readonly_upgrade_preserves_old_receipts_and_rejects_new_
     backup_ok(&f, "create", &f.db, Some(&artifact));
     let bytes = artifact_bytes(&artifact);
     backup_ok(&f, "check", &artifact, None);
-    let mut restored = Fixture::new();
-    let dest = restored.directory.path().join("restored");
-    backup_ok(&restored, "restore", &artifact, Some(&dest));
-    restored.db = dest.join("database.sqlite3");
+    let restored = restore_fixture(&artifact, "restored");
     assert_eq!(restored.count("PRAGMA user_version"), 10);
     assert!(artifact_bytes(&artifact) == bytes);
     let mut next = Server::start(&f);
@@ -889,10 +874,7 @@ fn calendar_restore_wal_backup_recovery_full_baselines_and_strict_damage_rejecti
         4
     );
     wal.execute_batch("ROLLBACK").unwrap();
-    let mut r = Fixture::new();
-    let dest = r.directory.path().join("restored");
-    backup_ok(&r, "restore", &artifact, Some(&dest));
-    r.db = dest.join("database.sqlite3");
+    let r = restore_fixture(&artifact, "restored");
     assert_ne!(f.generation(), r.generation());
     let ra = r.add("new-A");
     let rb = r.add("new-B");
@@ -934,9 +916,7 @@ fn calendar_restore_wal_backup_recovery_full_baselines_and_strict_damage_rejecti
     ] {
         let bad = f.directory.path().join(format!("damage-{}", damage.len()));
         fs::create_dir(&bad).unwrap();
-        for name in ["database.sqlite3", "manifest.json"] {
-            fs::copy(artifact.join(name), bad.join(name)).unwrap();
-        }
+        copy_artifact_files(&artifact, &bad);
         let c = Connection::open(bad.join("database.sqlite3")).unwrap();
         c.execute_batch(damage).unwrap();
         c.close().unwrap();

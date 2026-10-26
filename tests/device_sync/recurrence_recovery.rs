@@ -1,11 +1,13 @@
-use super::super::todos::{rehash_artifact, seed_v4};
 use super::*;
 fn series_history(c: &Connection) -> Vec<Vec<String>> {
-    [
-        "SELECT json_array(id,version,deleted,data) FROM calendar_series ORDER BY id",
-        "SELECT json_array(sequence,entity_type,series_id,series_data) FROM sync_changes ORDER BY sequence",
-        "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM series_requests ORDER BY device_id,request_id",
-    ].iter().map(|sql|c.prepare(sql).unwrap().query_map([],|r|r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()).collect()
+    sql_snapshot(
+        c,
+        &[
+            "SELECT json_array(id,version,deleted,data) FROM calendar_series ORDER BY id",
+            "SELECT json_array(sequence,entity_type,series_id,series_data) FROM sync_changes ORDER BY sequence",
+            "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM series_requests ORDER BY device_id,request_id",
+        ],
+    )
 }
 #[test]
 fn recurrence_wal_snapshot_restores_all_authority_and_two_baselines_across_new_processes() {
@@ -173,14 +175,8 @@ fn recurrence_wal_snapshot_restores_all_authority_and_two_baselines_across_new_p
         200
     );
     wal.execute_batch("ROLLBACK").unwrap();
-    let mut restored = Fixture::new();
-    let dest = restored.directory.path().join("restored");
-    backup_ok(&restored, "restore", &artifact, Some(&dest));
-    restored.db = dest.join("database.sqlite3");
-    let mut twice = Fixture::new();
-    let dest2 = twice.directory.path().join("restored");
-    backup_ok(&twice, "restore", &artifact, Some(&dest2));
-    twice.db = dest2.join("database.sqlite3");
+    let restored = restore_fixture(&artifact, "restored");
+    let twice = restore_fixture(&artifact, "restored");
     assert_ne!(old, restored.generation());
     assert_ne!(twice.generation(), restored.generation());
     assert!(
@@ -375,9 +371,7 @@ fn recurrence_backup_strictly_rejects_rule_exception_history_and_receipt_corrupt
     for (i, sql) in cases.iter().enumerate() {
         let bad = f.directory.path().join(format!("bad-{i}"));
         fs::create_dir(&bad).unwrap();
-        for name in ["database.sqlite3", "manifest.json"] {
-            fs::copy(source.join(name), bad.join(name)).unwrap();
-        }
+        copy_artifact_files(&source, &bad);
         let c = Connection::open(bad.join("database.sqlite3")).unwrap();
         c.pragma_update(None, "foreign_keys", false).unwrap();
         c.execute_batch(sql).unwrap();
@@ -457,10 +451,7 @@ fn recurrence_schema_six_backup_and_old_canonical_requests_and_receipts_remain_s
         6
     );
     for n in 0..2 {
-        let mut restored = Fixture::new();
-        let dest = restored.directory.path().join(format!("restore-{n}"));
-        backup_ok(&restored, "restore", &artifact, Some(&dest));
-        restored.db = dest.join("database.sqlite3");
+        let restored = restore_fixture(&artifact, &format!("restore-{n}"));
         assert_eq!(restored.count("PRAGMA user_version"), 10);
         assert_eq!(restored.count("SELECT count(*) FROM calendar_series"), 0);
         assert_eq!(

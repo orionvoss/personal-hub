@@ -5,8 +5,8 @@ mod model;
 mod queries;
 mod rules;
 use commands::mutate;
+use model::Operation;
 pub(crate) use model::{Event, EventData, EventTime, Mutation};
-use model::{Operation, Range};
-use queries::{list, read};
+use queries::read;
 #[cfg(test)]
 mod tests;

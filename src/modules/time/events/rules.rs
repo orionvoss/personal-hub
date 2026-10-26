@@ -6,7 +6,6 @@ use crate::{
 
 const DESCRIPTION_MAX_BYTES: usize = 8192;
 const LOCATION_MAX_BYTES: usize = 1024;
-pub(super) const RANGE_MAX_DAYS: i64 = 366;
 impl EventTime {
     fn normalize(&mut self) -> Result<(), &'static str> {
         match self {

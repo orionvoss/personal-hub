@@ -1,0 +1,114 @@
+//! Explicit old-schema fixtures preserve the original canonical operations.
+use super::*;
+
+pub(crate) fn seed_v2(fixture: &Fixture) {
+    let connection = fixture.connection();
+    connection
+        .execute_batch(include_str!("../../migrations/0001_storage_probe.sql"))
+        .unwrap();
+    connection
+        .execute_batch(include_str!("../../migrations/0002_probe_revision.sql"))
+        .unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA application_id=1346917698; PRAGMA user_version=2;
+         INSERT INTO _storage_probe (id, value, revision) VALUES (17, 'old fixture', 7);",
+        )
+        .unwrap();
+}
+pub(crate) fn legacy_canonical(body: &Value) -> String {
+    let operation = if body["operation"]["type"] == "put" {
+        format!(
+            r#"{{"type":"put","content":{}}}"#,
+            body["operation"]["content"]
+        )
+    } else {
+        r#"{"type":"delete"}"#.to_owned()
+    };
+    format!(
+        r#"{{"request_id":{},"record_id":{},"base_version":{},"operation":{}}}"#,
+        body["request_id"], body["record_id"], body["base_version"], operation
+    )
+}
+pub(crate) fn seed_v4(f: &Fixture) -> PathBuf {
+    seed_v2(f);
+    let c = f.connection();
+    c.execute_batch(include_str!("../../migrations/0003_device_sync.sql"))
+        .unwrap();
+    c.execute_batch(include_str!("../../migrations/0004_sync_history.sql"))
+        .unwrap();
+    let token = format!("phub1.legacy-A.{}", "1".repeat(64));
+    let header = f.header(
+        "legacy-A.header",
+        &format!("Authorization: Bearer {token}\n"),
+    );
+    c.execute(
+        "INSERT INTO devices(id,token_hash,acknowledged_cursor) VALUES('legacy-A',?1,4)",
+        [Sha256::digest(token.as_bytes()).as_slice()],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO devices(id,token_hash,revoked) VALUES('legacy-B',?1,1)",
+        [Sha256::digest(b"independent fixture").as_slice()],
+    )
+    .unwrap();
+    c.execute_batch(
+        "PRAGMA user_version=4;
+        INSERT INTO sync_records VALUES('live',2,0,'version two'),('gone',2,1,NULL);",
+    )
+    .unwrap();
+    for (key, id, version, deleted, content, body) in [
+        (
+            "create-live",
+            "live",
+            1,
+            false,
+            Some("version one"),
+            put("create-live", "live", 0, "version one"),
+        ),
+        (
+            "update-live",
+            "live",
+            2,
+            false,
+            Some("version two"),
+            put("update-live", "live", 1, "version two"),
+        ),
+        (
+            "create-gone",
+            "gone",
+            1,
+            false,
+            Some("gone"),
+            put("create-gone", "gone", 0, "gone"),
+        ),
+        (
+            "delete-gone",
+            "gone",
+            2,
+            true,
+            None,
+            delete("delete-gone", "gone", 1),
+        ),
+    ] {
+        c.execute("INSERT INTO sync_changes(record_id,version,deleted,content,device_id) VALUES(?1,?2,?3,?4,'legacy-A')",
+            (id,version,deleted,content)).unwrap();
+        let response = json!({"record":{"id":id,"version":version,"deleted":deleted,"content":content},"sequence":c.last_insert_rowid()});
+        c.execute(
+            "INSERT INTO sync_requests VALUES('legacy-A',?1,?2,200,?3)",
+            (key, legacy_canonical(&body), response.to_string()),
+        )
+        .unwrap();
+    }
+    let conflict = json!({"error":"version_conflict","current":{"id":"live","version":2,"deleted":false,"content":"version two"}});
+    c.execute(
+        "INSERT INTO sync_requests VALUES('legacy-A','conflict',?1,409,?2)",
+        (
+            legacy_canonical(&put("conflict", "live", 1, "stale")),
+            conflict.to_string(),
+        ),
+    )
+    .unwrap();
+    c.close().unwrap();
+    header
+}

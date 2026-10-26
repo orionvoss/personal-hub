@@ -1,7 +1,4 @@
 //! Formal todo acceptance: real HTTP, independent SQL and actual process restarts.
-use super::backup_restore::{
-    artifact_bytes, assert_no_pending, backup_command, backup_ok, historical_state, read_snapshot,
-};
 use super::*;
 
 fn create(key: &str, id: &str, title: &str) -> Value {
@@ -16,24 +13,14 @@ fn completed(key: &str, base: i64, value: bool) -> Value {
 fn remove(key: &str, base: i64) -> Value {
     json!({"request_id":key, "base_version":base})
 }
-fn todo(
-    f: &Fixture,
-    s: &Server,
-    h: &Path,
-    method: &str,
-    path: &str,
-    body: Option<&Value>,
-) -> Response {
-    request(f, &s.address, Some(h), method, path, body)
-}
 fn post(f: &Fixture, s: &Server, h: &Path, body: &Value) -> Response {
-    todo(f, s, h, "POST", "/todos", Some(body))
+    call(f, s, h, "POST", "/todos", Some(body))
 }
 fn edit(f: &Fixture, s: &Server, h: &Path, id: &str, body: &Value) -> Response {
-    todo(f, s, h, "PUT", &format!("/todos/{id}/title"), Some(body))
+    call(f, s, h, "PUT", &format!("/todos/{id}/title"), Some(body))
 }
 fn complete(f: &Fixture, s: &Server, h: &Path, id: &str, body: &Value) -> Response {
-    todo(
+    call(
         f,
         s,
         h,
@@ -43,68 +30,7 @@ fn complete(f: &Fixture, s: &Server, h: &Path, id: &str, body: &Value) -> Respon
     )
 }
 fn drop_todo(f: &Fixture, s: &Server, h: &Path, id: &str, body: &Value) -> Response {
-    todo(f, s, h, "DELETE", &format!("/todos/{id}"), Some(body))
-}
-
-// Each simulated terminal pins a generation via /devices/me, retains all typed
-// snapshots including tombstones, applies pages before ack, and never changes
-// generation or resubmits an old queue on a mismatch.
-pub(super) struct Terminal {
-    pub(super) header: PathBuf,
-    pub(super) cursor: i64,
-    pub(super) state: HashMap<(String, String), Value>,
-}
-impl Terminal {
-    pub(super) fn new(f: &Fixture, s: &Server, header: PathBuf) -> Self {
-        let me = todo(f, s, &header, "GET", "/devices/me", None);
-        assert_eq!(me.status, 200);
-        f.generations.lock().unwrap().insert(
-            header.clone(),
-            me.body["sync_generation"].as_str().unwrap().to_owned(),
-        );
-        Self {
-            header,
-            cursor: 0,
-            state: HashMap::new(),
-        }
-    }
-    pub(super) fn sync(&mut self, f: &Fixture, s: &Server) {
-        loop {
-            let page = pull(f, s, &self.header, self.cursor, 2);
-            assert_eq!(page.status, 200);
-            for event in page.body["changes"].as_array().unwrap() {
-                let kind = event["entity_type"].as_str().unwrap();
-                assert!(
-                    matches!(kind, "todo" | "record" | "event" | "series"),
-                    "unsupported business event"
-                );
-                let snapshot = &event[kind];
-                let id = snapshot["id"].as_str().unwrap();
-                self.state
-                    .insert((kind.to_owned(), id.to_owned()), snapshot.clone());
-            }
-            let cursor = page.body["next_cursor"].as_i64().unwrap();
-            assert_eq!(
-                todo(
-                    f,
-                    s,
-                    &self.header,
-                    "POST",
-                    "/sync/ack",
-                    Some(&json!({"cursor":cursor}))
-                )
-                .status,
-                200
-            );
-            self.cursor = cursor;
-            if page.body["has_more"] == false {
-                break;
-            }
-        }
-    }
-    pub(super) fn item(&self, kind: &str, id: &str) -> &Value {
-        &self.state[&(kind.to_owned(), id.to_owned())]
-    }
+    call(f, s, h, "DELETE", &format!("/todos/{id}"), Some(body))
 }
 
 #[test]
@@ -136,7 +62,7 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
         push(&f, &s, &a, &put("shared", "one", 0, "legacy fixture")).status,
         200
     );
-    assert_eq!(todo(&f, &s, &b, "GET", "/todos/one", None).status, 200);
+    assert_eq!(call(&f, &s, &b, "GET", "/todos/one", None).status, 200);
     assert_eq!(
         edit(&f, &s, &b, "one", &title("title", 1, "changed by B")).status,
         200
@@ -151,7 +77,7 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
     assert_eq!(ca.item("todo", "one")["completed"], true);
     assert_eq!(ca.item("todo", "one")["version"], 3);
     assert_eq!(ca.item("record", "one")["version"], 1);
-    let all = todo(&f, &s, &a, "GET", "/todos?status=all", None);
+    let all = call(&f, &s, &a, "GET", "/todos?status=all", None);
     let ids: Vec<_> = all.body["todos"]
         .as_array()
         .unwrap()
@@ -160,14 +86,14 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
         .collect();
     assert_eq!(ids, vec!["aaa", "one"]);
     assert_eq!(
-        todo(&f, &s, &a, "GET", "/todos?status=completed", None).body["todos"]
+        call(&f, &s, &a, "GET", "/todos?status=completed", None).body["todos"]
             .as_array()
             .unwrap()
             .len(),
         1
     );
     assert_eq!(
-        todo(&f, &s, &a, "GET", "/todos?status=incomplete", None).body["todos"]
+        call(&f, &s, &a, "GET", "/todos?status=incomplete", None).body["todos"]
             .as_array()
             .unwrap()
             .len(),
@@ -190,9 +116,9 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
     ca.sync(&f, &s);
     assert_eq!(ca.item("todo", "one")["deleted"], true);
     assert_eq!(ca.item("todo", "one")["title"], Value::Null);
-    assert_eq!(todo(&f, &s, &a, "GET", "/todos/one", None).status, 404);
+    assert_eq!(call(&f, &s, &a, "GET", "/todos/one", None).status, 404);
     assert_eq!(
-        todo(&f, &s, &a, "GET", "/todos", None).body["todos"]
+        call(&f, &s, &a, "GET", "/todos", None).body["todos"]
             .as_array()
             .unwrap()
             .len(),
@@ -216,7 +142,7 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
         ),
         ("DELETE", "/todos/one", remove("again", 6)),
     ] {
-        let response = todo(&f, &s, &a, method, path, Some(&body));
+        let response = call(&f, &s, &a, method, path, Some(&body));
         assert_eq!(response.status, 409);
         assert_eq!(response.body["error"], "todo_deleted");
     }
@@ -228,7 +154,7 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
     );
     assert_eq!(f.count("SELECT version FROM todos WHERE id='one'"), 6);
     assert_eq!(
-        todo(&f, &s, &a, "GET", "/todos/aaa", None).body["todo"]["version"],
+        call(&f, &s, &a, "GET", "/todos/aaa", None).body["todo"]["version"],
         1
     );
     let backup = f.directory.path().join("checked-todos");
@@ -268,7 +194,7 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
     ] {
         assert_eq!(post(&f, &s, &a, &create(id, id, &value)).status, 200);
         assert!(
-            todo(&f, &s, &a, "GET", &format!("/todos/{id}"), None).body["todo"]["title"] == value
+            call(&f, &s, &a, "GET", &format!("/todos/{id}"), None).body["todo"]["title"] == value
         );
     }
     for body in [
@@ -334,7 +260,7 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
         ),
         ("DELETE", "/todos/bad.id", remove("bad", 1)),
     ] {
-        assert_eq!(todo(&f, &s, &a, method, path, Some(&body)).status, 400);
+        assert_eq!(call(&f, &s, &a, method, path, Some(&body)).status, 400);
     }
     for path in [
         "/todos?status=x",
@@ -343,9 +269,9 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
         "/todos/bad.id",
         "/todos/%FF",
     ] {
-        assert_eq!(todo(&f, &s, &a, "GET", path, None).status, 400);
+        assert_eq!(call(&f, &s, &a, "GET", path, None).status, 400);
     }
-    assert_eq!(todo(&f, &s, &a, "GET", "/todos/missing", None).status, 404);
+    assert_eq!(call(&f, &s, &a, "GET", "/todos/missing", None).status, 404);
     assert_eq!(
         post(&f, &s, &a, &create("long", &"z".repeat(64), "valid")).status,
         200
@@ -441,7 +367,7 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
         ("/todos/%FF/completion", completed("bad-path", 1, true)),
     ] {
         assert_eq!(
-            todo(&f, &s, &a, "PUT", path, Some(&body)).body["error"],
+            call(&f, &s, &a, "PUT", path, Some(&body)).body["error"],
             "invalid_todo_id"
         );
         assert_eq!(
@@ -450,7 +376,7 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
         );
     }
     assert_eq!(
-        todo(
+        call(
             &f,
             &s,
             &a,
@@ -524,10 +450,10 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
     );
     assert!(f.admin(&["device", "revoke", "A"]).status.success());
     for path in ["/todos", "/todos/one"] {
-        assert_eq!(todo(&f, &s, &a, "GET", path, None).status, 401);
+        assert_eq!(call(&f, &s, &a, "GET", path, None).status, 401);
     }
     assert_eq!(post(&f, &s, &a, &create("one", "one", "中")).status, 401);
-    assert_eq!(todo(&f, &s, &b, "GET", "/todos", None).status, 200);
+    assert_eq!(call(&f, &s, &b, "GET", "/todos", None).status, 200);
     s.stop();
 }
 
@@ -632,7 +558,7 @@ fn actual_sql_failure_rolls_back_todo_state_history_receipts_and_sequence_then_s
         ("DELETE", "/todos/delete", remove("fail-delete", 1)),
     ];
     for (method, path, body) in &requests {
-        assert_eq!(todo(&f, &s, &a, method, path, Some(body)).status, 500);
+        assert_eq!(call(&f, &s, &a, method, path, Some(body)).status, 500);
         assert!(
             f.snapshot() == before,
             "independent disk state did not roll back"
@@ -642,10 +568,10 @@ fn actual_sql_failure_rolls_back_todo_state_history_receipts_and_sequence_then_s
         .execute_batch("DROP TRIGGER fail_todo_receipt")
         .unwrap();
     for (method, path, body) in &requests {
-        let success = todo(&f, &s, &a, method, path, Some(body));
+        let success = call(&f, &s, &a, method, path, Some(body));
         assert_eq!(success.status, 200);
         let state = f.snapshot();
-        assert!(todo(&f, &s, &a, method, path, Some(body)).body == success.body);
+        assert!(call(&f, &s, &a, method, path, Some(body)).body == success.body);
         assert!(f.snapshot() == state);
     }
     let state = f.snapshot();
@@ -658,26 +584,6 @@ fn actual_sql_failure_rolls_back_todo_state_history_receipts_and_sequence_then_s
     println!(
         "PASS todo rollback: real SQL failure after state/event writes; independent rows, receipts and sequence unchanged; same-key retry and new process verified"
     );
-}
-
-pub(super) fn todo_history(connection: &Connection) -> Vec<Vec<String>> {
-    let mut history = historical_state(connection);
-    for sql in [
-        "SELECT json_array(id,version,deleted,title,completed) FROM todos ORDER BY id",
-        "SELECT json_array(sequence,entity_type,todo_id,title,completed) FROM sync_changes ORDER BY sequence",
-        "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM todo_requests ORDER BY device_id,request_id",
-    ] {
-        history.push(
-            connection
-                .prepare(sql)
-                .unwrap()
-                .query_map([], |row| row.get(0))
-                .unwrap()
-                .collect::<rusqlite::Result<_>>()
-                .unwrap(),
-        );
-    }
-    history
 }
 
 #[test]
@@ -772,14 +678,8 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
     assert!(f.admin(&["device", "revoke", "B"]).status.success());
     let source_state = f.snapshot();
 
-    let mut restored = Fixture::new();
-    let target = restored.directory.path().join("restored");
-    backup_ok(&restored, "restore", &artifact, Some(&target));
-    restored.db = target.join("database.sqlite3");
-    let mut twice = Fixture::new();
-    let target2 = twice.directory.path().join("restored");
-    backup_ok(&twice, "restore", &artifact, Some(&target2));
-    twice.db = target2.join("database.sqlite3");
+    let restored = restore_fixture(&artifact, "restored");
+    let twice = restore_fixture(&artifact, "restored");
     assert!(
         restored.generation() != old_generation
             && twice.generation() != old_generation
@@ -830,7 +730,7 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
             );
         }
     }
-    assert_eq!(todo(&twice, &s2, &a, "GET", "/todos", None).status, 401);
+    assert_eq!(call(&twice, &s2, &a, "GET", "/todos", None).status, 401);
     let ra = restored.add("restored-A");
     let rb = restored.add("restored-B");
     let generation = restored.generation();
@@ -872,7 +772,7 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
         ("DELETE", "/todos/live", remove("too-early-delete", 3)),
     ] {
         assert_eq!(
-            todo(&restored, &s, &ra, method, path, Some(&body)).body["error"],
+            call(&restored, &s, &ra, method, path, Some(&body)).body["error"],
             "baseline_required"
         );
     }
@@ -881,7 +781,7 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
         "baseline_required"
     );
     assert_eq!(
-        todo(
+        call(
             &restored,
             &s,
             &ra,
@@ -901,11 +801,11 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
     assert_eq!(ca.item("todo", "gone")["deleted"], true);
     assert_eq!(ca.item("record", "live")["version"], 1);
     assert_eq!(
-        todo(&restored, &s, &ra, "GET", "/devices/me", None).body["baseline_required"],
+        call(&restored, &s, &ra, "GET", "/devices/me", None).body["baseline_required"],
         false
     );
     assert_eq!(
-        todo(&restored, &s, &rb, "GET", "/devices/me", None).body["baseline_required"],
+        call(&restored, &s, &rb, "GET", "/devices/me", None).body["baseline_required"],
         false
     );
 
@@ -987,15 +887,15 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
     assert!(complete(&restored, &restarted, &ra, "new", &conflict_request).body == conflict.body);
     assert!(drop_todo(&restored, &restarted, &rb, "new", &deletion).body == deleted.body);
     assert_eq!(
-        todo(&restored, &restarted, &ra, "GET", "/devices/me", None).body["acknowledged_cursor"],
+        call(&restored, &restarted, &ra, "GET", "/devices/me", None).body["acknowledged_cursor"],
         ca.cursor
     );
     assert_eq!(
-        todo(&restored, &restarted, &rb, "GET", "/devices/me", None).body["acknowledged_cursor"],
+        call(&restored, &restarted, &rb, "GET", "/devices/me", None).body["acknowledged_cursor"],
         cb.cursor
     );
     assert_eq!(
-        todo(&restored, &restarted, &ra, "GET", "/todos/new", None).status,
+        call(&restored, &restarted, &ra, "GET", "/todos/new", None).status,
         404
     );
     let rebackup = restored.directory.path().join("new-history-backup");
@@ -1178,104 +1078,6 @@ fn live_todo_backup_contains_wal_and_atomic_business_history_during_http_writes(
     );
 }
 
-fn legacy_canonical(body: &Value) -> String {
-    let operation = if body["operation"]["type"] == "put" {
-        format!(
-            r#"{{"type":"put","content":{}}}"#,
-            body["operation"]["content"]
-        )
-    } else {
-        r#"{"type":"delete"}"#.to_owned()
-    };
-    format!(
-        r#"{{"request_id":{},"record_id":{},"base_version":{},"operation":{}}}"#,
-        body["request_id"], body["record_id"], body["base_version"], operation
-    )
-}
-
-pub(super) fn seed_v4(f: &Fixture) -> PathBuf {
-    seed_v2(f);
-    let c = f.connection();
-    c.execute_batch(include_str!("../../migrations/0003_device_sync.sql"))
-        .unwrap();
-    c.execute_batch(include_str!("../../migrations/0004_sync_history.sql"))
-        .unwrap();
-    let token = format!("phub1.legacy-A.{}", "1".repeat(64));
-    let header = f.header(
-        "legacy-A.header",
-        &format!("Authorization: Bearer {token}\n"),
-    );
-    c.execute(
-        "INSERT INTO devices(id,token_hash,acknowledged_cursor) VALUES('legacy-A',?1,4)",
-        [Sha256::digest(token.as_bytes()).as_slice()],
-    )
-    .unwrap();
-    c.execute(
-        "INSERT INTO devices(id,token_hash,revoked) VALUES('legacy-B',?1,1)",
-        [Sha256::digest(b"independent fixture").as_slice()],
-    )
-    .unwrap();
-    c.execute_batch(
-        "PRAGMA user_version=4;
-        INSERT INTO sync_records VALUES('live',2,0,'version two'),('gone',2,1,NULL);",
-    )
-    .unwrap();
-    for (key, id, version, deleted, content, body) in [
-        (
-            "create-live",
-            "live",
-            1,
-            false,
-            Some("version one"),
-            put("create-live", "live", 0, "version one"),
-        ),
-        (
-            "update-live",
-            "live",
-            2,
-            false,
-            Some("version two"),
-            put("update-live", "live", 1, "version two"),
-        ),
-        (
-            "create-gone",
-            "gone",
-            1,
-            false,
-            Some("gone"),
-            put("create-gone", "gone", 0, "gone"),
-        ),
-        (
-            "delete-gone",
-            "gone",
-            2,
-            true,
-            None,
-            delete("delete-gone", "gone", 1),
-        ),
-    ] {
-        c.execute("INSERT INTO sync_changes(record_id,version,deleted,content,device_id) VALUES(?1,?2,?3,?4,'legacy-A')",
-            (id,version,deleted,content)).unwrap();
-        let response = json!({"record":{"id":id,"version":version,"deleted":deleted,"content":content},"sequence":c.last_insert_rowid()});
-        c.execute(
-            "INSERT INTO sync_requests VALUES('legacy-A',?1,?2,200,?3)",
-            (key, legacy_canonical(&body), response.to_string()),
-        )
-        .unwrap();
-    }
-    let conflict = json!({"error":"version_conflict","current":{"id":"live","version":2,"deleted":false,"content":"version two"}});
-    c.execute(
-        "INSERT INTO sync_requests VALUES('legacy-A','conflict',?1,409,?2)",
-        (
-            legacy_canonical(&put("conflict", "live", 1, "stale")),
-            conflict.to_string(),
-        ),
-    )
-    .unwrap();
-    c.close().unwrap();
-    header
-}
-
 #[test]
 fn phase_four_backup_is_checked_without_mutation_and_restored_upgraded_into_new_histories() {
     let old = Fixture::new();
@@ -1292,14 +1094,8 @@ fn phase_four_backup_is_checked_without_mutation_and_restored_upgraded_into_new_
     let bytes = artifact_bytes(&artifact);
     backup_ok(&old, "check", &artifact, None);
     assert!(artifact_bytes(&artifact) == bytes && fs::read(&old.db).unwrap() == original_bytes);
-    let mut restored = Fixture::new();
-    let target = restored.directory.path().join("upgrade-private");
-    backup_ok(&restored, "restore", &artifact, Some(&target));
-    restored.db = target.join("database.sqlite3");
-    let mut second = Fixture::new();
-    let target2 = second.directory.path().join("upgrade-private");
-    backup_ok(&second, "restore", &artifact, Some(&target2));
-    second.db = target2.join("database.sqlite3");
+    let restored = restore_fixture(&artifact, "upgrade-private");
+    let second = restore_fixture(&artifact, "upgrade-private");
     for f in [&restored, &second] {
         assert_eq!(f.count("PRAGMA user_version"), 10);
         assert_eq!(f.count("SELECT count(*) FROM todos"), 0);
@@ -1314,7 +1110,7 @@ fn phase_four_backup_is_checked_without_mutation_and_restored_upgraded_into_new_
     );
     let mut s = Server::start(&restored);
     assert_eq!(
-        todo(&restored, &s, &header, "GET", "/todos", None).status,
+        call(&restored, &s, &header, "GET", "/todos", None).status,
         401
     );
     let a = restored.add("new-A");
@@ -1330,7 +1126,7 @@ fn phase_four_backup_is_checked_without_mutation_and_restored_upgraded_into_new_
     assert!(ca.state == cb.state && ca.state.len() == 2);
     assert_eq!(ca.item("record", "gone")["deleted"], true);
     assert_eq!(
-        todo(&restored, &s, &a, "GET", "/todos", None).body["todos"]
+        call(&restored, &s, &a, "GET", "/todos", None).body["todos"]
             .as_array()
             .unwrap()
             .len(),
@@ -1367,7 +1163,7 @@ fn phase_four_backup_is_checked_without_mutation_and_restored_upgraded_into_new_
     );
     assert_eq!(old.count("SELECT count(*) FROM todos"), 0);
     assert_eq!(
-        todo(&old, &upgraded, &header, "GET", "/devices/me", None).status,
+        call(&old, &upgraded, &header, "GET", "/devices/me", None).status,
         200
     );
     let schema = old.count("PRAGMA schema_version");
@@ -1423,19 +1219,6 @@ fn migration_five_failure_after_rebuilding_change_log_rolls_back_entire_v4_datab
     let mut s = Server::start(&f);
     assert_eq!(f.count("PRAGMA user_version"), 10);
     s.stop();
-}
-
-pub(super) fn rehash_artifact(artifact: &Path) {
-    let bytes = fs::read(artifact.join("database.sqlite3")).unwrap();
-    let hash: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let path = artifact.join("manifest.json");
-    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    manifest["snapshot_bytes"] = json!(bytes.len());
-    manifest["snapshot_sha256"] = json!(hash);
-    fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
 }
 
 #[test]
@@ -1526,9 +1309,7 @@ fn todo_backup_validation_rejects_missing_structure_and_business_receipt_corrupt
         let bad = f.directory.path().join(case);
         fs::create_dir(&bad).unwrap();
         fs::set_permissions(&bad, fs::Permissions::from_mode(0o700)).unwrap();
-        for name in ["database.sqlite3", "manifest.json"] {
-            fs::copy(artifact.join(name), bad.join(name)).unwrap();
-        }
+        copy_artifact_files(&artifact, &bad);
         let connection = Connection::open(bad.join("database.sqlite3")).unwrap();
         connection.execute_batch(sql).unwrap();
         connection.close().unwrap();
@@ -1595,15 +1376,15 @@ fn todo_normal_process_restart_keeps_revocations_tombstones_cached_conflicts_and
     assert_ne!(pid, second.pid);
     assert!(f.snapshot() == state && f.generation() == generation);
     assert_eq!(post(&f, &second, &c, &initial).status, 401);
-    assert_eq!(todo(&f, &second, &c, "GET", "/todos", None).status, 401);
+    assert_eq!(call(&f, &second, &c, "GET", "/todos", None).status, 401);
     assert!(complete(&f, &second, &a, "one", &done).body == success.body);
     assert!(edit(&f, &second, &b, "one", &stale).body == conflict.body);
     assert!(drop_todo(&f, &second, &a, "one", &deletion).body == deleted.body);
     assert_eq!(
-        todo(&f, &second, &a, "GET", "/devices/me", None).body["acknowledged_cursor"],
+        call(&f, &second, &a, "GET", "/devices/me", None).body["acknowledged_cursor"],
         4
     );
-    assert_eq!(todo(&f, &second, &a, "GET", "/todos/one", None).status, 404);
+    assert_eq!(call(&f, &second, &a, "GET", "/todos/one", None).status, 404);
     assert_eq!(
         post(&f, &second, &b, &create("recreate", "one", "old ID")).body["error"],
         "todo_deleted"

@@ -4,7 +4,7 @@
 
 Personal Hub 是单个 Cargo package、一个主要进程的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 10、同步协议 6、备份格式 1**；没有新增或升级 Cargo 依赖。
 
-时间领域已交付带独立计划与截止信息的待办、单次日历和基础重复系列及单次例外。2026-10-25 的源码整理仍是历史基线，旧新目录映射保留在[源码组织报告](15-source-organization.md)；当前日历完成边界、查询/恢复合同、兼容、性能和实测见[日历完成报告](19-calendar-completion.md)，阶段 9 保留在[待办计划报告](18-todo-planning.md)，截止历史保留在[阶段 8 报告](17-todo-deadlines.md)，重复业务原合同保留在[阶段 7 报告](16-recurring-events.md)。
+时间领域已交付带独立计划与截止信息的待办、单次日历和基础重复系列及单次例外。日历后的仓库整理见[整理报告](20-repository-organization.md)。2026-10-25 的旧新目录映射保留在[源码组织报告](15-source-organization.md)；当前日历完成边界、查询/恢复合同、兼容、性能和实测见[日历完成报告](19-calendar-completion.md)，阶段 9 保留在[待办计划报告](18-todo-planning.md)，截止历史保留在[阶段 8 报告](17-todo-deadlines.md)，重复业务原合同保留在[阶段 7 报告](16-recurring-events.md)。
 
 ~~~text
 src/
@@ -20,14 +20,17 @@ src/
       validation/          # record/todo/event/series 的具体一致性适配
   modules/time/
     todos/                 # 唯一待办权威、单一计划/截止、筛选及双角色投影
-    events/                # 原单次事件；范围组合事件和待办投影
+    calendar.rs            # 只读组合事件、重复实例、计划与截止；筛选、排序和总量
+    events/                # 单次事件权威、规则、写入与单项读取
     recurrence/            # model、rules、schedule、queries、commands、http、tests
     dates.rs               # 严格日期、UTC、IANA/DST、查询边界
     text.rs                # 原有共用标题规则
     page.rs                # 同服务页面和静态资源
-migrations/                # 保留 1–9，追加 10
+migrations/                # 原样保留 1–10
 web/                       # 原生 HTML/CSS/JavaScript
-tests/device_sync/         # 真实进程、HTTP、独立 SQL、备份恢复验收
+tests/device_sync.rs       # 集成测试模块入口
+tests/device_sync/         # 真实进程/HTTP 合同与各版本恢复场景
+tests/support/             # 模拟设备、进程、HTTP、终端、SQL、备份与旧库夹具
 ~~~
 
 mod.rs 仅声明模块与必要导出。没有多 package workspace、通用实体平台、trait 注册表、空业务模块、插件运行时或额外服务。
@@ -40,7 +43,7 @@ todos、events 分别保持原待办和单次事件权威；新增 calendar_seri
 
 待办截止保存在 todos.deadline，不在 events/calendar_series 建第二份数据。日期型是公历日期；时间点型是规范 UTC 纳秒和输入/编辑用 IANA 元数据。修改截止、标题、完成和删除共享同一 todo version、todo_requests 与全局历史。GET /events 保留原 events 数组，保留 todos 截止数组，新增 todo_plans 计划数组；其中直接返回同一 todo 快照，没有投影 ID、投影版本或独立收据。todos.plan 保存一个可空定时区间（UTC 纳秒起止与 IANA 编辑元数据），不写 events/calendar_series。计划、截止和 completed 分别维护，共用同一待办版本和事务。
 
-app 只组装。时间 HTTP 进入公共认证事务和世代/协议门禁，再调用领域规则、查询或写入。rules 不执行 SQL，commands 不新开事务；schedule 负责直接日期算术、时区和窗口定位，queries 负责行解码、展开及投影。
+app 只组装。时间 HTTP 进入公共认证事务和世代/协议门禁，再调用领域规则、查询或写入。rules 不执行 SQL，commands 不新开事务。calendar.rs 在同一认证事务中组合各时间权威的只读投影，events 负责单次事件权威。schedule 负责直接日期算术、时区和窗口定位，queries 负责行解码、展开及投影。
 
 公共身份、配置、HTTP 和存储连接不读取时间业务模型。core/sync/snapshots.rs 与 core/backup/validation/{todos,events,recurrence}.rs 是显式的有限适配：复用领域快照、校验与状态转换，不复制规则。旧 /sync/push 仍只写 sync_records。
 
@@ -74,7 +77,7 @@ SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准
 
 页面仍由当前二进制内置，凭据仅在页面内存，同源正式接口，无离线队列、Service Worker、框架或运行时 CDN。月/周/议程将事件、待办计划和截止分组展示，待办表单同时保存标题/计划/截止/完成；重复表单仍明确选择单次或整组；范围加载期间锁定写入，失败回到原范围。版本冲突保留输入，网络/500 保留冻结原请求以重试。
 
-正式验收入口 scripts/check-server.sh；本阶段实际自动化、真实浏览器、性能及清理证据见[日历完成报告](19-calendar-completion.md)。阶段 0–6 和源码整理报告保留当时路径与结果，不改写为本阶段事实。最终五领域方向见[产品范围](01-product-scope.md)，提醒与系统通知由最终客户端软件执行；当前服务器不实现调度器、后台通知、推送或通知平台。服务端日历基础已完成，结束本轮日历开发；整个时间领域及其他领域没有因此全部完成。下一核心领域为财务，先只读对照 AccountingApp 再定范围，本轮未提前实现。
+使用、配置、页面和 API 维护在[运行指南](operations.md)，验证、测试支持及脚本调用关系维护在[开发指南](development.md)。最近仓库整理及覆盖映射见[整理报告](20-repository-organization.md)，日历交付时的实测仍保留在[历史报告](19-calendar-completion.md)。产品完成边界及后续顺序维护在[产品范围](01-product-scope.md)。
 
 
 ## 截止分类、显示和资源边界
