@@ -23,7 +23,17 @@ pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Value> {
             version: row.get(2)?,
             deleted: row.get(3)?,
             title: row.get(8)?,
-            completed: row.get(9)?
+            completed: row.get(9)?,
+            deadline: row
+                .get::<_, Option<String>>(14)?
+                .map(|s| serde_json::from_str(&s).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        14,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                }))
+                .transpose()?
         });
     } else if kind == "event" {
         let data: Option<String> = row.get(11)?;

@@ -30,7 +30,8 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
     }
     if !(4..=storage::SCHEMA_VERSION).contains(&version) {
         return Err(
-            "unsupported snapshot schema version; supported versions are 4, 5, 6 and 7".to_owned(),
+            "unsupported snapshot schema version; supported versions are 4, 5, 6, 7 and 8"
+                .to_owned(),
         );
     }
     storage::validate_schema(connection, version)
@@ -123,7 +124,7 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
     }
     super::records::validate(connection)?;
     if version >= 5 {
-        super::todos::validate(connection)?;
+        super::todos::validate(connection, version)?;
     }
     if version >= 6 {
         super::events::validate(connection)?;
@@ -132,26 +133,24 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
         super::recurrence::validate(connection)?;
     }
     // Every committed change and its one success receipt belong to the same transaction.
-    let receipts = if version == 4 {
-        "SELECT count(*) FROM sync_changes c WHERE (SELECT count(*) FROM sync_requests r
-         WHERE r.response_status=200 AND json_extract(r.response_json, '$.sequence')=c.sequence)!=1"
-    } else if version == 5 {
-        "SELECT count(*) FROM sync_changes c WHERE
-         (SELECT count(*) FROM sync_requests r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)
-         + (SELECT count(*) FROM todo_requests r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)!=1"
-    } else if version == 6 {
-        "SELECT count(*) FROM sync_changes c WHERE
-        (SELECT count(*) FROM sync_requests r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)
-        + (SELECT count(*) FROM todo_requests r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)
-        + (SELECT count(*) FROM event_requests r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)!=1"
-    } else {
-        "SELECT count(*) FROM sync_changes c WHERE
-        (SELECT count(*) FROM sync_requests r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)
-        + (SELECT count(*) FROM todo_requests r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)
-        + (SELECT count(*) FROM event_requests r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)
-        + (SELECT count(*) FROM series_requests r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)!=1"
-    };
-    no_violations(connection, receipts)?;
+    // Aggregate once. A correlated receipt scan for every historical change
+    // was quadratic (measured by scripts/performance-baseline.sh). The domain
+    // adapters above still validate every request, transition and response.
+    let tables = [
+        ("sync_requests", 4),
+        ("todo_requests", 5),
+        ("event_requests", 6),
+        ("series_requests", 7),
+    ];
+    let selects = tables.iter().filter(|(_, since)| version >= *since).map(|(table, _)|
+        format!("SELECT json_extract(response_json,'$.sequence') AS sequence FROM {table} WHERE response_status=200")
+    ).collect::<Vec<_>>().join(" UNION ALL ");
+    let receipts = format!(
+        "WITH receipts AS ({selects})
+        SELECT count(*) FROM (SELECT sequence FROM sync_changes EXCEPT
+        SELECT sequence FROM receipts GROUP BY sequence HAVING count(*)=1)"
+    );
+    no_violations(connection, &receipts)?;
     Ok(State {
         version,
         generation,

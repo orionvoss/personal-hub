@@ -487,7 +487,7 @@ fn calendar_strict_values_utf8_fields_and_auth_generation_protocol_precedence() 
             .body["error"],
             "sync_generation_mismatch"
         );
-        for protocol in [None, Some("2"), Some("1"), Some("3"), Some("5")] {
+        for protocol in [None, Some("2"), Some("1"), Some("3"), Some("4"), Some("6")] {
             assert_eq!(
                 request_headers(
                     &f,

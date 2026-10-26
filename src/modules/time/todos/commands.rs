@@ -9,14 +9,12 @@ use serde_json::json;
 pub(super) fn mutate(
     transaction: &Transaction<'_>,
     device: Device,
-    request: Mutation,
+    mut request: Mutation,
 ) -> Result<Reply, ApiError> {
     if device.baseline_required {
         return Err(ApiError::conflict("baseline_required"));
     }
-    if !request.valid() {
-        return Err(ApiError::bad_request("invalid_todo_mutation"));
-    }
+    request.normalize().map_err(ApiError::bad_request)?;
     // Includes the path ID and operation (therefore the method/path meaning).
     // Typed serialization preserves text exactly, normalizes JSON property order,
     // and cannot replay a title response as a completion or delete response.
@@ -34,21 +32,27 @@ pub(super) fn mutate(
     }
     let current = transaction
         .query_row(
-            "SELECT id, version, deleted, title, completed FROM todos WHERE id=?1",
+            "SELECT id, version, deleted, title, completed, deadline FROM todos WHERE id=?1",
             [&request.todo_id],
             Todo::from_row,
         )
         .optional()?;
     let reply = match request.apply(current.as_ref()) {
         Ok(todo) => {
+            let deadline = todo
+                .deadline
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|_| ApiError::internal())?;
             transaction.execute(
-                "INSERT INTO todos(id,version,deleted,title,completed) VALUES(?1,?2,?3,?4,?5)
-                 ON CONFLICT(id) DO UPDATE SET version=excluded.version, deleted=excluded.deleted, title=excluded.title, completed=excluded.completed",
-                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed),
+                "INSERT INTO todos(id,version,deleted,title,completed,deadline) VALUES(?1,?2,?3,?4,?5,?6)
+                 ON CONFLICT(id) DO UPDATE SET version=excluded.version, deleted=excluded.deleted, title=excluded.title, completed=excluded.completed, deadline=excluded.deadline",
+                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed, &deadline),
             )?;
             transaction.execute(
-                "INSERT INTO sync_changes(entity_type,todo_id,version,deleted,title,completed,device_id) VALUES('todo',?1,?2,?3,?4,?5,?6)",
-                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed, &device.device_id),
+                "INSERT INTO sync_changes(entity_type,todo_id,version,deleted,title,completed,device_id,deadline) VALUES('todo',?1,?2,?3,?4,?5,?6,?7)",
+                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed, &device.device_id, &deadline),
             )?;
             Reply::ok(json!({"todo": todo, "sequence": transaction.last_insert_rowid()}))
         }

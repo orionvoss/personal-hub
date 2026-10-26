@@ -11,18 +11,21 @@ use crate::{
     },
 };
 
-fn at(connection: &Connection, id: &str, version: i64) -> Result<Todo, String> {
+fn at(connection: &Connection, id: &str, version: i64, schema: i32) -> Result<Todo, String> {
     connection
         .query_row(
-            "SELECT todo_id,version,deleted,title,completed FROM sync_changes
+            &format!(
+                "SELECT todo_id,version,deleted,title,completed,{} FROM sync_changes
          WHERE entity_type='todo' AND todo_id=?1 AND version=?2",
+                if schema >= 8 { "deadline" } else { "NULL" }
+            ),
             (id, version),
             Todo::from_row,
         )
         .context("todo receipt is missing retained history")
 }
 
-pub(super) fn validate(connection: &Connection) -> Result<(), String> {
+pub(super) fn validate(connection: &Connection, schema: i32) -> Result<(), String> {
     for sql in [
         "SELECT count(*) FROM todos t LEFT JOIN sync_changes c ON c.todo_id=t.id AND c.version=t.version
          WHERE c.sequence IS NULL OR c.deleted IS NOT t.deleted OR c.title IS NOT t.title OR c.completed IS NOT t.completed
@@ -37,20 +40,39 @@ pub(super) fn validate(connection: &Connection) -> Result<(), String> {
     ] {
         no_violations(connection, sql)?;
     }
+    if schema >= 8 {
+        no_violations(
+            connection,
+            "SELECT count(*) FROM todos t JOIN sync_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.deadline IS NOT t.deadline",
+        )?;
+    }
     // Rust Unicode whitespace validation is deliberately the same as the HTTP rule.
     // SQLite trim() alone does not recognize all Unicode whitespace characters.
     let mut statement = connection.prepare(
-        "SELECT todo_id,version,deleted,title,completed FROM sync_changes WHERE entity_type='todo'"
+        &format!("SELECT todo_id,version,deleted,title,completed,{} FROM sync_changes WHERE entity_type='todo'", if schema >= 8 { "deadline" } else { "NULL" })
     ).context("cannot inspect todo history")?;
     let todos = statement
-        .query_map([], Todo::from_row)
+        .query_map([], |row| {
+            Ok((Todo::from_row(row)?, row.get::<_, Option<String>>(5)?))
+        })
         .context("cannot read todo history")?;
     for todo in todos {
-        let todo = todo.context("invalid todo snapshot")?;
+        let (todo, encoded) = todo.context("invalid todo snapshot")?;
+        if todo.deadline.as_ref().is_some_and(|d| !d.valid())
+            || todo
+                .deadline
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .context("invalid deadline encoding")?
+                != encoded
+        {
+            return Err("invalid canonical todo deadline".to_owned());
+        }
         if !valid_id(&todo.id)
             || todo.version < 1
             || if todo.deleted {
-                todo.title.is_some() || todo.completed.is_some()
+                todo.title.is_some() || todo.completed.is_some() || todo.deadline.is_some()
             } else {
                 !todo.title.as_deref().is_some_and(valid_title) || todo.completed.is_none()
             }
@@ -58,10 +80,10 @@ pub(super) fn validate(connection: &Connection) -> Result<(), String> {
             return Err("invalid todo history fields".to_owned());
         }
     }
-    validate_cache(connection)
+    validate_cache(connection, schema)
 }
 
-fn validate_cache(connection: &Connection) -> Result<(), String> {
+fn validate_cache(connection: &Connection, schema: i32) -> Result<(), String> {
     let mut statement = connection.prepare(
         "SELECT device_id,request_id,request_json,response_status,response_json FROM todo_requests"
     ).context("cannot inspect todo receipts")?;
@@ -79,6 +101,7 @@ fn validate_cache(connection: &Connection) -> Result<(), String> {
         if !valid_id(&device)
             || request.request_id != key
             || !request.valid()
+            || (schema < 8 && !request.legacy())
             || serde_json::to_string(&request).context("cannot normalize todo request")?
                 != canonical
         {
@@ -96,7 +119,12 @@ fn validate_cache(connection: &Connection) -> Result<(), String> {
             let prior = if request.base_version == 0 {
                 None
             } else {
-                Some(at(connection, &request.todo_id, request.base_version)?)
+                Some(at(
+                    connection,
+                    &request.todo_id,
+                    request.base_version,
+                    schema,
+                )?)
             };
             let expected = request
                 .apply(prior.as_ref())
@@ -104,7 +132,7 @@ fn validate_cache(connection: &Connection) -> Result<(), String> {
             if id != request.todo_id
                 || source != device
                 || version != expected.version
-                || at(connection, &id, version)? != expected
+                || at(connection, &id, version, schema)? != expected
                 || response != json!({"todo": expected, "sequence": sequence})
             {
                 return Err("todo request, response and change disagree".to_owned());
@@ -118,7 +146,9 @@ fn validate_cache(connection: &Connection) -> Result<(), String> {
             } else {
                 let todo: Todo = serde_json::from_value(current.clone())
                     .context("invalid todo conflict snapshot")?;
-                if todo.id != request.todo_id || at(connection, &todo.id, todo.version)? != todo {
+                if todo.id != request.todo_id
+                    || at(connection, &todo.id, todo.version, schema)? != todo
+                {
                     return Err("todo conflict differs from retained history".to_owned());
                 }
                 Some(todo)

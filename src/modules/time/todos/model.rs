@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Todo {
     pub(crate) id: String,
@@ -8,9 +8,20 @@ pub(crate) struct Todo {
     pub(crate) deleted: bool,
     pub(crate) title: Option<String>,
     pub(crate) completed: Option<bool>,
+    // Preserve the exact pre-deadline snapshot shape when absent. Receipts are
+    // replayed from their stored response, never reconstructed from authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) deadline: Option<Deadline>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Deadline {
+    Date { date: String },
+    Instant { at: String, time_zone: String },
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Mutation {
     pub(crate) request_id: String,
@@ -19,13 +30,32 @@ pub(crate) struct Mutation {
     pub(crate) operation: Operation,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Operation {
-    Create { title: String },
-    SetTitle { title: String },
-    SetCompleted { completed: bool },
+    // Legacy tags and field order must not change.
+    Create {
+        title: String,
+    },
+    SetTitle {
+        title: String,
+    },
+    SetCompleted {
+        completed: bool,
+    },
     Delete {},
+    CreateWithDeadline {
+        title: String,
+        deadline: Deadline,
+    },
+    SetDeadline {
+        deadline: Option<Deadline>,
+    },
+    SetDetails {
+        title: String,
+        deadline: Option<Deadline>,
+        completed: bool,
+    },
 }
 
 #[derive(Default, Deserialize)]
@@ -36,10 +66,31 @@ pub(crate) enum Status {
     Incomplete,
     Completed,
 }
+impl Status {
+    pub(super) fn completed(&self) -> Option<bool> {
+        match self {
+            Self::All => None,
+            Self::Incomplete => Some(false),
+            Self::Completed => Some(true),
+        }
+    }
+}
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct List {
     #[serde(default)]
     pub(crate) status: Status,
+    pub(crate) due: Option<Due>,
+    pub(crate) time_zone: Option<String>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Due {
+    All,
+    Today,
+    Overdue,
+    Future,
+    None,
 }

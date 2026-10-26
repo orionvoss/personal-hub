@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""Reproducible synthetic release baseline. Never opens the default/user database."""
+import argparse
+import concurrent.futures
+import datetime as dt
+import http.client
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parent.parent
+PROFILES = {"daily": (64, 8, 240, 32), "large": (1000, 100, 3000, 500),
+            "near": (1000, 950, 12000, 1000)}
+DAY = dt.date(2026, 10, 1)
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def event(day, title="synthetic"):
+    return {"title": title, "description": None, "location": None,
+            "time": {"type": "all_day", "start_date": day.isoformat(),
+                     "end_date": (day + dt.timedelta(days=1)).isoformat()}}
+
+
+def seed(db, profile):
+    """Typed canonical requests/receipts plus full transitions, verified by backup."""
+    events, series, todos, records = PROFILES[profile]
+    c = sqlite3.connect(db)
+    c.execute("PRAGMA foreign_keys=ON")
+
+    def receipt(table, key, mutation, kind, snapshot, columns):
+        names = ["entity_type", "version", "deleted", "device_id"] + list(columns)
+        values = [kind, snapshot["version"], snapshot["deleted"], "perf"] + list(columns.values())
+        sequence = c.execute("INSERT INTO sync_changes(" + ",".join(names) + ") VALUES(" +
+                             ",".join("?" for _ in names) + ")", values).lastrowid
+        c.execute("INSERT INTO " + table + " VALUES(?,?,?,?,?)",
+                  ("perf", key, encode(mutation), 200,
+                   encode({kind: snapshot, "sequence": sequence})))
+
+    for i in range(records):
+        id_ = f"r-{i:06}"
+        snapshot = {"id": id_, "version": 1, "deleted": False, "content": "synthetic"}
+        c.execute("INSERT INTO sync_records VALUES(?,1,0,'synthetic')", (id_,))
+        mutation = {"request_id": id_, "record_id": id_, "base_version": 0,
+                    "operation": {"type": "put", "content": "synthetic"}}
+        receipt("sync_requests", id_, mutation, "record", snapshot,
+                {"record_id": id_, "content": "synthetic"})
+    for i in range(events):
+        id_ = f"e-{i:06}"
+        data = event(DAY + dt.timedelta(days=i % 31))
+        if i % 2:
+            day = (DAY + dt.timedelta(days=i % 31)).isoformat()
+            data["time"] = {"type": "timed", "start_at": day + "T09:00:00.000000000Z",
+                            "end_at": day + "T10:00:00.000000000Z", "time_zone": "UTC"}
+        c.execute("INSERT INTO events VALUES(?,1,0,?)", (id_, encode(data)))
+        mutation = {"request_id": id_, "event_id": id_, "base_version": 0,
+                    "operation": {"type": "create", "data": data}}
+        receipt("event_requests", id_, mutation, "event",
+                {"id": id_, "version": 1, "deleted": False, "data": data},
+                {"event_id": id_, "event_data": encode(data)})
+    for i in range(series):
+        id_ = f"s-{i:06}"
+        data = event(DAY + dt.timedelta(days=i % 28))
+        rule = {"frequency": "monthly", "interval": 1, "weekdays": [],
+                "ending": {"type": "count", "count": 12}}
+        aggregate = {"event": data, "rule": rule, "exceptions": []}
+        for version in range(1, 4):
+            key = f"{id_}-{version}"
+            if version == 1:
+                operation = {"type": "create", "event": data, "rule": rule}
+            elif version == 2:
+                operation = {"type": "cancel_instance", "position": 1}
+                aggregate["exceptions"].append({"position": 1, "cancelled": True, "data": None})
+            else:
+                moved = event(dt.date(2026, 12, 15))
+                operation = {"type": "replace_instance", "position": 2, "data": moved}
+                aggregate["exceptions"].append({"position": 2, "cancelled": False, "data": moved})
+            c.execute("INSERT INTO calendar_series VALUES(?,?,0,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,data=excluded.data",
+                      (id_, version, encode(aggregate)))
+            mutation = {"request_id": key, "series_id": id_, "base_version": version - 1, "operation": operation}
+            receipt("series_requests", key, mutation, "series",
+                    {"id": id_, "version": version, "deleted": False, "data": aggregate},
+                    {"series_id": id_, "series_data": encode(aggregate)})
+    for i in range(todos):
+        id_ = f"t-{i:06}"
+        day = DAY + dt.timedelta(days=i % 31)
+        deadline = None if i % 3 == 0 else (
+            {"type": "date", "date": day.isoformat()} if i % 3 == 1 else
+            {"type": "instant", "at": day.isoformat() + "T12:00:00.123456789Z", "time_zone": "UTC"})
+        for version in (1, 2):
+            key = f"{id_}-{version}"
+            deleted = version == 2 and i % 20 == 0
+            completed = version == 2 and i % 5 == 0
+            current = None if deleted else deadline
+            title = None if deleted else "synthetic"
+            done = None if deleted else completed
+            if version == 1:
+                operation = {"type": "create", "title": title} if deadline is None else {
+                    "type": "create_with_deadline", "title": title, "deadline": deadline}
+            elif deleted:
+                operation = {"type": "delete"}
+            else:
+                operation = {"type": "set_details", "title": title, "deadline": deadline, "completed": completed}
+            snapshot = {"id": id_, "version": version, "deleted": deleted, "title": title, "completed": done}
+            if current is not None:
+                snapshot["deadline"] = current
+            c.execute("INSERT INTO todos VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,deleted=excluded.deleted,title=excluded.title,completed=excluded.completed,deadline=excluded.deadline",
+                      (id_, version, deleted, title, done, None if current is None else encode(current)))
+            mutation = {"request_id": key, "todo_id": id_, "base_version": version - 1, "operation": operation}
+            receipt("todo_requests", key, mutation, "todo", snapshot,
+                    {"todo_id": id_, "title": title, "completed": done,
+                     "deadline": None if current is None else encode(current)})
+    c.commit()
+    c.close()
+
+
+def counts(db):
+    c = sqlite3.connect(db)
+    result = {table: c.execute("SELECT count(*) FROM " + table).fetchone()[0] for table in
+              ("events", "calendar_series", "todos", "sync_records", "sync_changes")}
+    result["live_todos"] = c.execute("SELECT count(*) FROM todos WHERE deleted=0").fetchone()[0]
+    result["exceptions"] = c.execute("SELECT coalesce(sum(json_array_length(data,'$.exceptions')),0) FROM calendar_series WHERE deleted=0").fetchone()[0]
+    result["journal_mode"] = c.execute("PRAGMA journal_mode").fetchone()[0]
+    c.close()
+    return result
+
+
+def stats(values):
+    ordered = sorted(values)
+    def percentile(p):
+        return round(ordered[max(0, math.ceil(p * len(ordered)) - 1)], 3)
+    return {"n": len(values), "p50_ms": percentile(.5), "p95_ms": percentile(.95),
+            "min_ms": round(ordered[0], 3), "max_ms": round(ordered[-1], 3)}
+
+
+def measure(action, n):
+    values = []
+    for _ in range(n):
+        start = time.perf_counter()
+        action()
+        values.append((time.perf_counter() - start) * 1000)
+    return stats(values)
+
+
+def run(binary, args, env):
+    result = subprocess.run([str(binary), *map(str, args)], env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300)
+    if result.returncode != 0:
+        raise RuntimeError("isolated CLI operation failed: " + args[0])
+
+
+def profile(binary, plan_helper, name, args):
+    with tempfile.TemporaryDirectory(prefix="personal-hub-performance-") as directory:
+        root = Path(directory)
+        root.chmod(0o700)
+        db = root / "fixture.sqlite3"
+        env = dict(os.environ, PERSONAL_HUB_DB_PATH=str(db), PERSONAL_HUB_BIND="127.0.0.1:0")
+        header = root / "perf.header"
+        run(binary, ["device", "add", "perf", header], env)
+        seed(db, name)
+        before = counts(db)
+        c = sqlite3.connect(db)
+        generation = c.execute("SELECT generation FROM sync_history").fetchone()[0]
+        high = c.execute("SELECT max(sequence) FROM sync_changes").fetchone()[0]
+        queries = {
+            "todo_today": "SELECT id FROM todos WHERE deleted=0 AND (json_extract(deadline,'$.date')='2026-10-26' OR (json_extract(deadline,'$.at')>='2026-10-26T00:00:00.000000000Z' AND json_extract(deadline,'$.at')<'2026-10-27T00:00:00.000000000Z')) ORDER BY id COLLATE BINARY LIMIT 10001",
+            "receipt_coverage": "WITH receipts AS (SELECT json_extract(response_json,'$.sequence') AS sequence FROM sync_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM todo_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM event_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM series_requests WHERE response_status=200) SELECT count(*) FROM (SELECT sequence FROM sync_changes EXCEPT SELECT sequence FROM receipts GROUP BY sequence HAVING count(*)=1)",
+            "event_window": "SELECT id FROM events WHERE deleted=0 AND ((json_extract(data,'$.time.type')='timed' AND json_extract(data,'$.time.start_at')<'2026-11-01T00:00:00.000000000Z' AND json_extract(data,'$.time.end_at')>'2026-10-01T00:00:00.000000000Z') OR (json_extract(data,'$.time.type')='all_day' AND json_extract(data,'$.time.start_date')<'2026-11-01' AND json_extract(data,'$.time.end_date')>'2026-10-01'))",
+        }
+        queries["legacy_receipt_coverage"] = "SELECT count(*) FROM sync_changes c WHERE " + " + ".join("(SELECT count(*) FROM " + table + " r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)" for table in ("sync_requests", "todo_requests", "event_requests", "series_requests")) + "!=1"
+        plan_result = subprocess.run([str(plan_helper), str(db)], input=encode(queries), text=True, capture_output=True, check=True)
+        inspection = json.loads(plan_result.stdout)
+        plans = inspection["plans"]
+        c.close()
+        headers = {"Authorization": header.read_text().strip().split(": ", 1)[1],
+                   "X-Personal-Hub-Generation": generation, "X-Personal-Hub-Sync-Protocol": "5"}
+        log = open(root / "server.log", "w+")
+        process = subprocess.Popen([str(binary)], env=env, cwd=root, stdout=subprocess.DEVNULL, stderr=log)
+        try:
+            address = None
+            for _ in range(500):
+                if process.poll() is not None:
+                    raise RuntimeError("isolated server exited before readiness")
+                log.flush()
+                for line in (root / "server.log").read_text().splitlines():
+                    if "HTTP server listening address=" in line:
+                        address = line.split("address=", 1)[1].strip()
+                        break
+                if address:
+                    break
+                time.sleep(.02)
+            if not address:
+                raise RuntimeError("isolated server startup timeout")
+            host, port = address.rsplit(":", 1)
+
+            def api(path, method="GET", body=None):
+                connection = http.client.HTTPConnection(host, int(port), timeout=300)
+                try:
+                    h = dict(headers)
+                    if body is not None:
+                        h["Content-Type"] = "application/json"
+                    connection.request(method, path, body=None if body is None else encode(body), headers=h)
+                    response = connection.getresponse()
+                    raw = response.read()
+                    if response.status != 200:
+                        raise RuntimeError(f"isolated HTTP operation returned {response.status}")
+                    return json.loads(raw)
+                finally:
+                    connection.close()
+
+            paths = {
+                "calendar_month": "/events?start_date=2026-10-01&end_date=2026-11-01&time_zone=UTC",
+                "calendar_week": "/events?start_date=2026-10-19&end_date=2026-10-26&time_zone=America%2FNew_York",
+                "todo_today": "/todos?due=today&status=incomplete&time_zone=UTC",
+                "todo_overdue": "/todos?due=overdue&time_zone=UTC",
+                "sync_incremental_200": f"/sync/changes?after={max(0, high-200)}&limit=200",
+            }
+            metrics = {}
+            result_counts = {}
+            references = {}
+            for label, path in paths.items():
+                begin = time.perf_counter()
+                response = api(path)
+                first = (time.perf_counter() - begin) * 1000
+                if "reference" in response:
+                    references[label] = response["reference"]
+                result_counts[label] = (len(response["events"]) + len(response["todos"]) if "events" in response
+                                        else len(response.get("todos", response.get("changes", []))))
+                metrics[label] = {"first_ms": round(first, 3), "warm": measure(lambda p=path: api(p), args.samples)}
+            def baseline():
+                cursor = 0
+                while True:
+                    page = api(f"/sync/changes?after={cursor}&limit=200")
+                    cursor = page["next_cursor"]
+                    if not page["has_more"]:
+                        return
+            metrics["sync_full_baseline"] = measure(baseline, args.baseline_samples)
+            api("/todos", "POST", {"request_id": "writer", "id": "writer", "base_version": 0, "title": "synthetic"})
+            version = 1
+            def write():
+                nonlocal version
+                api("/todos/writer/deadline", "PUT", {"request_id": f"writer-{version}",
+                    "base_version": version, "deadline": {"type": "date", "date": "2026-10-26"}})
+                version += 1
+            latencies = {key: [] for key in ("month_read", "todo_read", "sync_read", "deadline_write")}
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                for _ in range(args.samples):
+                    jobs = [("month_read", lambda: api(paths["calendar_month"])),
+                            ("todo_read", lambda: api(paths["todo_today"])),
+                            ("sync_read", lambda: api(paths["sync_incremental_200"])), ("deadline_write", write)]
+                    def timed(job):
+                        label, action = job
+                        start = time.perf_counter()
+                        action()
+                        return label, (time.perf_counter() - start) * 1000
+                    for future in [pool.submit(timed, job) for job in jobs]:
+                        label, elapsed = future.result()
+                        latencies[label].append(elapsed)
+            metrics["concurrent_4"] = {label: stats(values) for label, values in latencies.items()}
+            creates, checks = [], []
+            for i in range(args.backup_samples):
+                target = root / f"backup-{i}"
+                start = time.perf_counter()
+                run(binary, ["backup", "create", db, target], env)
+                creates.append((time.perf_counter() - start) * 1000)
+                start = time.perf_counter()
+                run(binary, ["backup", "check", target], env)
+                checks.append((time.perf_counter() - start) * 1000)
+            metrics["backup_create"] = stats(creates)
+            metrics["backup_strict_check"] = stats(checks)
+            return {"profile": name, "counts_before": before, "counts_after": counts(db),
+                    "result_counts": result_counts, "query_references": references, "metrics": metrics, "query_plans": plans,
+                    "sqlite_application": inspection["sqlite_version"]}
+        finally:
+            if process.poll() is None:
+                process.send_signal(signal.SIGINT)
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            log.close()
+            if process.returncode != 0:
+                raise RuntimeError("isolated server did not exit successfully")
+            if (root / "data").exists():
+                raise RuntimeError("unexpected default database directory")
+
+
+def build_plan_helper(output):
+    result = subprocess.run(["cargo", "build", "--release", "--locked", "--message-format=json"],
+                            cwd=ROOT, text=True, capture_output=True, check=True)
+    libraries = {}
+    for line in result.stdout.splitlines():
+        artifact = json.loads(line)
+        if artifact.get("reason") == "compiler-artifact" and artifact["target"]["name"] in ("rusqlite", "serde_json"):
+            libraries[artifact["target"]["name"]] = next(path for path in artifact["filenames"] if path.endswith(".rlib"))
+    command = ["rustc", "--edition=2024", "-O", str(ROOT / "scripts/performance-query-plan.rs"),
+               "-L", "dependency=" + str(ROOT / "target/release/deps"), "-o", str(output)]
+    for name, path in libraries.items():
+        command += ["--extern", name + "=" + path]
+    subprocess.run(command, cwd=ROOT, check=True)
+    return output
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--binary", type=Path, default=ROOT / "target/release/personal-hub")
+    p.add_argument("--profiles", nargs="+", choices=PROFILES, default=list(PROFILES))
+    p.add_argument("--samples", type=int, default=25)
+    p.add_argument("--baseline-samples", type=int, default=5)
+    p.add_argument("--backup-samples", type=int, default=3)
+    args = p.parse_args()
+    if min(args.samples, args.baseline_samples, args.backup_samples) < 1:
+        p.error("sample counts must be positive")
+    binary = args.binary.resolve(strict=True)
+    output = {"method": "release --locked; process-first then warm OS cache; loopback HTTP including JSON decode; no browser rendering; no cache flush",
+              "utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+              "environment": {"platform": platform.platform(), "cpu_count": os.cpu_count(),
+                              "sqlite_python": sqlite3.sqlite_version, "python": platform.python_version(),
+                              "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip()},
+              "profiles": []}
+    with tempfile.TemporaryDirectory(prefix="personal-hub-performance-helper-") as helper_dir:
+        plan_helper = build_plan_helper(Path(helper_dir) / "query-plan")
+        for name in args.profiles:
+            print("Measuring synthetic profile: " + name, file=sys.stderr, flush=True)
+            output["profiles"].append(profile(binary, plan_helper, name, args))
+        print(json.dumps(output, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
+    main()

@@ -1,6 +1,12 @@
 use crate::core::{backup, config, identity, storage};
 
-use std::{error::Error, io, process::ExitCode, sync::Arc};
+use std::{
+    error::Error,
+    io,
+    process::ExitCode,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use tokio::{
     net::TcpListener,
@@ -65,8 +71,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     } else {
         serve(config.bind, interrupt, Arc::clone(&database)).await
     };
-    let database = Arc::try_unwrap(database).map_err(|_| "database still in use after shutdown")?;
-    database.close().await?;
+    close_database(database).await?;
     result
 }
 
@@ -92,4 +97,29 @@ async fn serve(
         .await?;
 
     Ok(())
+}
+
+// Axum 0.8 signals its final connection watcher before dropping the connection
+// future and router state. Await those final owners after HTTP has drained.
+// Never close a shared connection or turn a real leaked owner into success.
+async fn close_database(database: Arc<storage::Database>) -> Result<(), String> {
+    let database = tokio::task::spawn_blocking(move || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut owner = database;
+        loop {
+            match Arc::try_unwrap(owner) {
+                Ok(database) => return Ok(database),
+                Err(shared) => {
+                    owner = shared;
+                    if Instant::now() >= deadline {
+                        return Err("database still in use after shutdown deadline".to_owned());
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|_| "database shutdown worker failed".to_owned())??;
+    database.close().await
 }

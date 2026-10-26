@@ -1,51 +1,195 @@
-use super::model::{List, Status, Todo};
-use crate::core::{
-    http::{ApiError, Reply},
-    identity::valid_id,
+use super::model::{Deadline, Due, List, Todo};
+use crate::{
+    core::{
+        http::{ApiError, Reply},
+        identity::valid_id,
+    },
+    modules::time::dates,
 };
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
 use rusqlite::{OptionalExtension, Row, Transaction};
 use serde_json::json;
+use std::time::SystemTime;
 
+pub(super) const RESULT_LIMIT: usize = 10_000;
 impl Todo {
     pub(crate) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        let encoded: Option<String> = row.get(5)?;
+        let deadline = encoded
+            .map(|s| {
+                serde_json::from_str(&s).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        5,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })
+            })
+            .transpose()?;
         Ok(Self {
             id: row.get(0)?,
             version: row.get(1)?,
             deleted: row.get(2)?,
             title: row.get(3)?,
             completed: row.get(4)?,
+            deadline,
         })
     }
 }
 
-pub(super) fn read(transaction: &Transaction<'_>, id: &str) -> Result<Reply, ApiError> {
+pub(super) fn read(tx: &Transaction<'_>, id: &str) -> Result<Reply, ApiError> {
     if !valid_id(id) {
         return Err(ApiError::bad_request("invalid_todo_id"));
     }
-    let todo = transaction
-        .query_row(
-            "SELECT id,version,deleted,title,completed FROM todos WHERE id=?1 AND deleted=0",
-            [id],
-            Todo::from_row,
-        )
-        .optional()?
-        .ok_or_else(|| ApiError::not_found("todo_not_found"))?;
+    let todo = tx.query_row(
+        "SELECT id,version,deleted,title,completed,deadline FROM todos WHERE id=?1 AND deleted=0",
+        [id], Todo::from_row,
+    ).optional()?.ok_or_else(|| ApiError::not_found("todo_not_found"))?;
     Ok(Reply::ok(json!({"todo": todo})))
 }
 
-pub(super) fn list(transaction: &Transaction<'_>, query: List) -> Result<Reply, ApiError> {
-    let completed: Option<bool> = match query.status {
-        Status::All => None,
-        Status::Incomplete => Some(false),
-        Status::Completed => Some(true),
+fn bounded(todos: Vec<Todo>) -> Result<Vec<Todo>, ApiError> {
+    if todos.len() > RESULT_LIMIT {
+        return Err(ApiError::bad_request("todo_query_limit"));
+    }
+    Ok(todos)
+}
+
+// Compute once per row, not inside O(n log n) comparisons. UTC strings keep
+// nanoseconds; display-zone dates only group results, never change identity.
+fn sort(todos: &mut [Todo], tz: Tz) {
+    todos.sort_by_cached_key(|todo| {
+        let (day, kind, at) = match &todo.deadline {
+            Some(Deadline::Date { date }) => (date.clone(), 0, String::new()),
+            Some(Deadline::Instant { at, .. }) => (
+                dates::instant(at)
+                    .expect("validated deadline")
+                    .with_timezone(&tz)
+                    .date_naive()
+                    .to_string(),
+                1,
+                at.clone(),
+            ),
+            None => ("9999-99-99".to_owned(), 2, String::new()),
+        };
+        (day, kind, at, todo.id.clone())
+    });
+}
+
+pub(super) fn list(tx: &Transaction<'_>, query: List) -> Result<Reply, ApiError> {
+    // Clock is sampled only here, after authorization, once for the whole query.
+    list_at(tx, query, DateTime::<Utc>::from(SystemTime::now()))
+}
+
+pub(super) fn list_at(
+    tx: &Transaction<'_>,
+    query: List,
+    as_of: DateTime<Utc>,
+) -> Result<Reply, ApiError> {
+    let Some(zone) = query.time_zone else {
+        if query.due.is_some() {
+            return Err(ApiError::bad_request("time_zone_required"));
+        }
+        // Retain the old status-only ID ordering and response shape.
+        let todos = tx.prepare(
+            "SELECT id,version,deleted,title,completed,deadline FROM todos
+             WHERE deleted=0 AND (?1 IS NULL OR completed=?1) ORDER BY id COLLATE BINARY LIMIT 10001"
+        )?.query_map([query.status.completed()], Todo::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        return Ok(Reply::ok(json!({"todos": bounded(todos)?})));
     };
-    // One snapshot, no pagination. IDs use ASCII and SQLite BINARY ordering.
-    let todos = transaction
+    let tz = dates::zone(&zone).map_err(ApiError::bad_request)?;
+    let today = as_of.with_timezone(&tz).date_naive();
+    let due = query.due.unwrap_or(Due::All);
+    // A date-only classification needs no midnight conversion, even on a
+    // civil day whose local midnight was skipped. Timed candidates retain
+    // the explicit IANA boundary rejection used by calendar range queries.
+    let has_instants = matches!(due, Due::Today | Due::Future) && tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM todos WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND json_extract(deadline,'$.type')='instant')",
+        [query.status.completed()], |row| row.get::<_, bool>(0),
+    )?;
+    let (from, until) = if has_instants {
+        let tomorrow = today
+            .succ_opt()
+            .filter(|d| d.to_string().len() == 10)
+            .ok_or_else(|| ApiError::bad_request("invalid_date_range"))?;
+        (
+            dates::midnight(today, tz).map_err(ApiError::bad_request)?,
+            dates::midnight(tomorrow, tz).map_err(ApiError::bad_request)?,
+        )
+    } else {
+        (String::new(), String::new())
+    };
+    // Today's timed overdue items deliberately match both Today and Overdue.
+    // Completion never destroys deadlines, but excludes the actionable overdue set.
+    let predicate = match due {
+        Due::All => "1",
+        Due::None => "deadline IS NULL",
+        Due::Today => {
+            "(json_extract(deadline,'$.date')=?2 OR (json_extract(deadline,'$.at')>=?4 AND json_extract(deadline,'$.at')<?5))"
+        }
+        Due::Future => "(json_extract(deadline,'$.date')>?2 OR json_extract(deadline,'$.at')>=?5)",
+        Due::Overdue => {
+            "(completed=0 AND (json_extract(deadline,'$.date')<?2 OR json_extract(deadline,'$.at')<=?3))"
+        }
+    };
+    let sql = format!("SELECT id,version,deleted,title,completed,deadline FROM todos
+        WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND ({predicate}) ORDER BY id COLLATE BINARY LIMIT 10001");
+    let mut statement = tx.prepare(&sql)?;
+    // Predicates use different numbered parameters; bind each name only when present.
+    for (name, value) in [
+        (
+            "?1",
+            query
+                .status
+                .completed()
+                .map(i64::from)
+                .map(rusqlite::types::Value::Integer)
+                .unwrap_or(rusqlite::types::Value::Null),
+        ),
+        ("?2", today.to_string().into()),
+        ("?3", dates::utc(as_of).into()),
+        ("?4", from.into()),
+        ("?5", until.into()),
+    ] {
+        if let Some(index) = statement.parameter_index(name)? {
+            statement.raw_bind_parameter(index, value)?;
+        }
+    }
+    let mut todos = bounded(
+        statement
+            .raw_query()
+            .mapped(Todo::from_row)
+            .collect::<rusqlite::Result<Vec<_>>>()?,
+    )?;
+    sort(&mut todos, tz);
+    Ok(Reply::ok(json!({
+        "todos": todos,
+        "reference": {"as_of": dates::utc(as_of), "today": today.to_string(), "time_zone": zone}
+    })))
+}
+
+pub(crate) fn range(
+    tx: &Transaction<'_>,
+    start: &str,
+    end: &str,
+    from: &str,
+    until: &str,
+    time_zone: &str,
+) -> Result<Vec<Todo>, ApiError> {
+    let todos = tx
         .prepare(
-            "SELECT id,version,deleted,title,completed FROM todos
-         WHERE deleted=0 AND (?1 IS NULL OR completed=?1) ORDER BY id COLLATE BINARY ASC",
+            "SELECT id,version,deleted,title,completed,deadline FROM todos WHERE deleted=0 AND (
+            (json_extract(deadline,'$.date')>=?1 AND json_extract(deadline,'$.date')<?2)
+            OR (json_extract(deadline,'$.at')>=?3 AND json_extract(deadline,'$.at')<?4))
+         ORDER BY id COLLATE BINARY LIMIT 10001",
         )?
-        .query_map([completed], Todo::from_row)?
+        .query_map((start, end, from, until), Todo::from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(Reply::ok(json!({"todos": todos})))
+    let mut todos = bounded(todos)?;
+    sort(
+        &mut todos,
+        dates::zone(time_zone).map_err(ApiError::bad_request)?,
+    );
+    Ok(todos)
 }

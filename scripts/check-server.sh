@@ -183,9 +183,9 @@ default_db="$launch_dir/data/personal-hub.sqlite3"
 first_pid=$server_pid
 [[ "$address" == '127.0.0.1:3000' ]] || fail "default address was $address"
 [[ -f "$default_db" ]] || fail "default file database was not created under launch cwd"
-grep -Fq -- "path=$default_db schema_version=7" "$log" || fail "missing resolved database path/version log"
-sql_expect "$default_db" 'PRAGMA user_version; SELECT count(*) FROM _storage_probe; SELECT count(*) FROM todos; SELECT count(*) FROM events; SELECT count(*) FROM calendar_series;' $'7\n0\n0\n0\n0'
-printf 'PASS initialization: schema=7; internal probe, todos, events and series are empty; DB ready before HTTP\n'
+grep -Fq -- "path=$default_db schema_version=8" "$log" || fail "missing resolved database path/version log"
+sql_expect "$default_db" 'PRAGMA user_version; SELECT count(*) FROM _storage_probe; SELECT count(*) FROM todos; SELECT count(*) FROM events; SELECT count(*) FROM calendar_series;' $'8\n0\n0\n0\n0'
+printf 'PASS initialization: schema=8; internal probe, todos, events and series are empty; DB ready before HTTP\n'
 check_health
 check_page_assets
 expect_failure "$address" "cannot bind HTTP listener to $address: Address already in use" "$default_db"
@@ -202,13 +202,13 @@ sql_expect "$default_db" 'SELECT id, value, revision FROM _storage_probe;' '42|c
 if grep -Fq 'database migrations committed' "$log"; then fail "completed migrations were repeated"; fi
 check_health
 stop_server
-printf 'PASS cross-process persistence: server PID %s -> %s; probe id/revision retained; schema=7; migrations not repeated\n' "$first_pid" "$second_pid"
+printf 'PASS cross-process persistence: server PID %s -> %s; probe id/revision retained; schema=8; migrations not repeated\n' "$first_pid" "$second_pid"
 
 start_server configured '127.0.0.2:0' 'custom data/hub file.sqlite3'
 custom_db="$launch_dir/custom data/hub file.sqlite3"
 [[ "$address" == 127.0.0.2:* && "$address" != '127.0.0.2:0' ]] || fail "custom bind did not take effect"
 [[ -f "$custom_db" ]] || fail "relative database path with spaces was not used"
-grep -Fq -- "path=$custom_db schema_version=7" "$log" || fail "custom path log is wrong"
+grep -Fq -- "path=$custom_db schema_version=8" "$log" || fail "custom path log is wrong"
 sql_expect "$custom_db" 'SELECT count(*) FROM _storage_probe;' 0
 check_health
 stop_server
@@ -217,10 +217,10 @@ printf 'PASS custom relative DB path with spaces: resolved against isolated laun
 upgrade_db="$check_dir/upgrade.sqlite3"
 seed_v1 "$upgrade_db"
 start_server upgraded '127.0.0.1:0' "$upgrade_db"
-sql_expect "$upgrade_db" 'PRAGMA user_version; SELECT id, value, revision FROM _storage_probe;' $'7\n17|old fixture|1'
+sql_expect "$upgrade_db" 'PRAGMA user_version; SELECT id, value, revision FROM _storage_probe;' $'8\n17|old fixture|1'
 check_health
 stop_server
-printf 'PASS real startup migration: version 1 -> 7; old row retained; revision defaults to 1\n'
+printf 'PASS real startup migration: version 1 -> 8; old row retained; revision defaults to 1\n'
 
 blocked="$check_dir/parent is a file"
 printf 'retained file' > "$blocked"

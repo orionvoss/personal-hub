@@ -92,7 +92,18 @@ pub(super) fn list(tx: &Transaction<'_>, range: Range) -> Result<Reply, ApiError
         };
         key(a).cmp(&key(b))
     });
+    let todos = super::super::todos::range(
+        tx,
+        &range.start_date,
+        &range.end_date,
+        &from,
+        &until,
+        &range.time_zone,
+    )?;
+    if events.len() + todos.len() > 10_000 {
+        return Err(ApiError::bad_request("calendar_query_limit"));
+    }
     Ok(Reply::ok(
-        json!({"events":events,"start_date":range.start_date,"end_date":range.end_date,"time_zone":range.time_zone}),
+        json!({"events":events,"todos":todos,"start_date":range.start_date,"end_date":range.end_date,"time_zone":range.time_zone}),
     ))
 }

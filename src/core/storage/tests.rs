@@ -388,7 +388,40 @@ fn rejects_current_version_with_missing_sync_schema_without_repairing_it() {
     assert!(
         open_file(&path)
             .unwrap_err()
-            .contains("schema does not match database version 7")
+            .contains("schema does not match database version 8")
     );
     assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn deadline_migration_failure_rolls_back_all_pending_four_through_eight() {
+    let (_directory, path) = fixture();
+    let mut connection = old_database(&path);
+    migrate(&mut connection, &MIGRATIONS[..4]).unwrap();
+    connection
+        .execute(
+            "UPDATE _storage_probe SET value='retained',revision=3 WHERE id=17",
+            [],
+        )
+        .unwrap();
+    let before = fs::read(&path).unwrap();
+    let schema = super::schema::schema_objects(&connection).unwrap();
+    let mut failing = MIGRATIONS;
+    failing[7].sql = Box::leak(
+        format!("{}\nCREATE TABLE todos(conflict TEXT);", MIGRATIONS[7].sql).into_boxed_str(),
+    );
+    let error = migrate(&mut connection, &failing).unwrap_err();
+    assert!(error.contains("0008_todo_deadlines"));
+    assert_eq!(version(&connection), 4);
+    assert!(fs::read(&path).unwrap() == before);
+    assert_eq!(super::schema::schema_objects(&connection).unwrap(), schema);
+    migrate(&mut connection, &MIGRATIONS).unwrap();
+    assert_eq!(version(&connection), 8);
+    assert_eq!(
+        connection
+            .query_row("SELECT revision FROM _storage_probe WHERE id=17", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        3
+    );
 }
