@@ -471,7 +471,7 @@ fn calendar_strict_values_utf8_fields_and_auth_generation_protocol_precedence() 
             Some("3"),
             Some("4"),
             Some("5"),
-            Some("7"),
+            Some("6"),
         ] {
             assert_eq!(
                 request_headers(

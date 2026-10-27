@@ -2,7 +2,7 @@
 
 ## 当前实现
 
-Personal Hub 是单个 Cargo package、一个主要进程的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 10、同步协议 6、备份格式 1**；没有新增或升级 Cargo 依赖。
+Personal Hub 是单个 Cargo package、一个主要进程的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 11、同步协议 7、备份格式 1**；没有新增或升级 Cargo 依赖。
 
 时间领域已交付带独立计划与截止信息的待办、单次日历和基础重复系列及单次例外。日历后的仓库整理见[整理报告](20-repository-organization.md)。2026-10-25 的旧新目录映射保留在[源码组织报告](15-source-organization.md)；当前日历完成边界、查询/恢复合同、兼容、性能和实测见[日历完成报告](19-calendar-completion.md)，阶段 9 保留在[待办计划报告](18-todo-planning.md)，截止历史保留在[阶段 8 报告](17-todo-deadlines.md)，重复业务原合同保留在[阶段 7 报告](16-recurring-events.md)。
 
@@ -17,7 +17,7 @@ src/
     http/                  # 固定错误、Reply、缓存与认证响应头
     sync/                  # 协议门禁、record 写入、统一历史/确认、领域快照适配
     backup/                # 命令、清单、快照、安全文件、校验和恢复
-      validation/          # record/todo/event/series 的具体一致性适配
+      validation/          # record/todo/event/series/finance 的具体一致性适配
   modules/time/
     todos/                 # 唯一待办权威、单一计划/截止、筛选及双角色投影
     calendar.rs            # 只读组合事件、重复实例、计划与截止；筛选、排序和总量
@@ -26,7 +26,8 @@ src/
     dates.rs               # 严格日期、UTC、IANA/DST、查询边界
     text.rs                # 原有共用标题规则
     page.rs                # 同服务页面和静态资源
-migrations/                # 原样保留 1–10
+  modules/finance/           # 账户/交易/预算、精确金额、查询、写入和历史重放
+migrations/                # 原样保留 1–10，新增 11
 web/                       # 原生 HTML/CSS/JavaScript
 tests/device_sync.rs       # 集成测试模块入口
 tests/device_sync/         # 真实进程/HTTP 合同与各版本恢复场景
@@ -63,13 +64,13 @@ app 只组装。时间 HTTP 进入公共认证事务和世代/协议门禁，再
 
 系列和单次操作共用系列 version 与 series_requests 命名空间。任意单次写都推进系列版本，因此整组删除与单次编辑不能部分提交或互相静默覆盖。其他类型的版本和幂等命名空间独立。旧 record/event 及 series 操作的持久形状不改，series 新增独立 restore_instance；todo 旧操作保留字段顺序和标签，截止阶段的 create_with_deadline/set_deadline/set_details 原样保留；计划使用 create_with_plan/set_plan/set_planned_details。旧 SetDetails 保留已有计划，新 /details 接口才显式设置或清除计划。Todo 的缺省计划与截止只以“省略字段”表达，禁止重序列化为新增 null；旧成功/冲突直接重放存储响应，验证时与对应历史版本对照。
 
-协议 6 要求客户端理解完整 todo 计划和截止语义及 record/todo/event/series 四种权威快照和删除标记，四类共用全局 sequence、游标、确认和恢复基线；协议 5 及更早明确拒绝，不能忽略计划字段后确认流。series 快照包含完整规则与所有例外，终端无需服务器提前查询某窗口即可重建未来实例。恢复通过同一完整快照的例外数组移除表达，不新增同步类型、字段或操作日志，协议 6 终端已能准确替换权威；因此不升级协议。类别/关键词/窗口仅用于查询，绝不限制统一同步。
+协议 7 要求客户端理解完整 todo 计划/截止及 record/todo/event/series/finance 五种快照和删除标记，全部共用全局 sequence、游标、确认和恢复基线；协议 6 及更早明确拒绝，不能忽略财务类型后确认流。finance 含明确 kind=account/transaction/budget，转账双端为单一完整快照。series 快照包含完整规则与所有例外，终端无需服务器提前查询某窗口即可重建未来实例。恢复通过同一完整快照的例外数组移除表达，不新增同步类型、字段或操作日志，当时协议 6 终端已能准确替换时间权威；本轮因新增财务升级至协议 7。类别/关键词/窗口仅用于查询，绝不限制统一同步。
 
 ## 迁移、备份与恢复
 
 迁移 7 增加 calendar_series、series_requests，原子重建统一 sync_changes 以容纳 series_id/series_data，并逐行保留旧全局序号和数据。随后迁移 8 仅给 todos 和 sync_changes 追加可空 deadline 列及结构约束；迁移 9 再追加可空 plan 及活待办 JSON 约束。迁移 10 不改 SQL 布局，只用版本标记划定新 restore_instance 持久操作边界；迁移 1–9、旧行/原请求/原收据字节不变。全部待执行版本与 user_version 整体提交，失败整体回滚。
 
-格式 1 严格支持 schema 4/5/6/7/8/9/10，按对应迁移前缀建立精确预期结构。保留完整性、外键、历史、序号及旧业务检查；按版本检查系列规则/例外、待办截止与计划、每次转换和成功/冲突收据一致性。截止/计划 JSON 本身须是规范类型化编码，当前状态与末历史完全一致；旧 schema 只允许对应版本待办操作；schema 7–9 明确拒绝 restore_instance，schema 10 才允许并以实际历史前态验证。不能仅扩大枚举而让旧版本误收新请求。全局成功收据覆盖检查已按实测改为一次 UNION ALL、GROUP BY 与 EXCEPT，保留全部逐领域校验，避免按每条历史重复扫描收据。旧原件只读，只有已验证的同一私有恢复副本可升级。
+格式 1 严格支持 schema 4/5/6/7/8/9/10/11，按对应迁移前缀建立精确预期结构。保留完整性、外键、历史、序号及旧业务检查；按版本检查系列规则/例外、待办截止与计划、每次转换和成功/冲突收据一致性。截止/计划 JSON 本身须是规范类型化编码，当前状态与末历史完全一致；旧 schema 只允许对应版本待办操作；schema 7–9 明确拒绝 restore_instance，schema 10 才允许并以实际历史前态验证。不能仅扩大枚举而让旧版本误收新请求。全局成功收据覆盖检查已按实测改为一次 UNION ALL、GROUP BY 与 EXCEPT，保留全部逐领域校验，避免按每条历史重复扫描收据。旧原件只读，只有已验证的同一私有恢复副本可升级。
 
 SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准备、NOREPLACE 发布和新路径恢复保持。恢复生成新世代，撤销全部旧设备，新设备从零确认全类型基线；正常重启不换世代。
 
@@ -105,3 +106,13 @@ GET /events 在原 Range 增加只读 categories/q：所选类别与范围及关
 GET /event-series 使用 ID BINARY seek 分页（默认 25、最多 100），只返回 ID/version/title/time/rule/exception_count，不展开重复，也不下载所有完整聚合。q 查询 ID 和默认文字，与日历范围完全独立；has_more/next_after 只表示当前读取页，重新查找可取得并发新增于旧游标之前的项目。GET /event-series/{id}/exceptions 按原聚合 256 KiB/256 例外边界返回权威和有限原位置元数据，default_time=null 表示默认 DST 缺口。
 
 POST /event-series/{id}/instances/{position}/restore 走原 mutate 和 series_requests。成功移除该位置例外并 version+1/历史+1；不存在例外以持久 exception_not_found 拒绝，不制造新权威。旧版本/并发、父删除、同键异义、真实 SQL 失败和重放沿用同一合同。页面系列列表与详情在读取最新状态后同步例外数；默认/原/当前时间明确标注公历日期或各自 IANA 编辑时区。
+
+## 财务权威与 schema 11
+
+finance_entries 是财务的有限三种聚合：account、transaction、budget；每个 ID 的种类固定，版本和永久 tombstone 统一。父账户的币种配置随同一账户版本保存；交易引用币种端点 ID；一笔转账只有一份双端快照。finance_endpoints 是永不重分配的身份注册，finance_postings 是可从交易重建的索引投影，均在同一写事务更新，不是第二份可任意修改的余额权威。当前余额始终由开账与有效交易派生。
+
+finance/{money,model,rules} 持有定点金额、明确模型及纯业务约束，commands 复用传入的认证事务，queries 通过索引和有界读取组合视图，validation 重放历史。Book 仅是财务 SQL 视图与历史重放之间的有限读取接口，不是通用实体平台。重放的日末余额用持久前缀极值树，在公历 1–9999 年固定范围内每次改动 O(log 3652059)，临时候选复用旧树，不逐条重新扫描历史日期。SQL 正常写入按受影响端点读取有序分录，精确按日累计，验证最终及每日日末余额。
+
+迁移 11 新增财务当前表、永久端点、分录投影和收据，原子重建 sync_changes，追加 finance_id/finance_data 并保留旧行、序号与收据原文。金额的当前及历史持久 JSON 用 i64 整数单位，API 是精确十进制字符串。同步协议升至 7；正常升级不改世代或撤销设备。每个成功命令至多影响一个财务权威，派生表、版本、完整快照、全局 sequence 和收据一起提交。零差额新调整仅保存 sequence=null 的成功收据，记录 reference_sequence 与 as_of，覆盖校验不把它当成历史写入。
+
+格式 1/schema 11 的验证先按 reference_sequence 重放全局时序里的财务状态，成功/冲突/无变更请求均重新应用同一规则，检查当时账户设置、永久身份、起始日期、财务今天和余额，再对照历史/current/投影/收据。最后的统一收据聚合包含 finance_requests；schema 4–10 的旧结构及操作边界继续严格，不接受新表或新财务操作。恢复保留现行身份隔离和五类型完整基线。当前财务规则、查询预算、分页快照与页面操作只在[财务合同](finance.md)维护，实测见[交付报告](21-finance-delivery.md)。

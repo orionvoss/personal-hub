@@ -134,14 +134,97 @@ def seed(db, profile):
                     {"todo_id": id_, "title": title, "completed": done,
                      "deadline": None if current is None else encode(current),
                      "plan": None if planned is None else encode(planned)})
+    seed_finance(c, profile)
     c.commit()
     c.close()
+
+
+
+
+def seed_finance(c, profile):
+    """Runtime-only exact integer authority, projections and canonical receipts."""
+    n = {"daily": 400, "large": 8000, "near": 18000}[profile]
+    stamp = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%S.000000000Z")
+    balances = {"perf-cny": 0, "perf-usd": 0}
+
+    def decimal(units):
+        sign = "-" if units < 0 else ""
+        whole, fraction = divmod(abs(units), 100_000_000)
+        tail = f"{fraction:08}".rstrip("0")
+        return sign + str(whole) + ("." + tail if tail else "")
+
+    def storage(value):
+        if isinstance(value, list):
+            return [storage(x) for x in value]
+        if isinstance(value, dict):
+            result = {}
+            for key, val in value.items():
+                if key in ("initial", "amount", "limit"):
+                    sign = -1 if val.startswith("-") else 1
+                    parts = val.lstrip("-").split(".")
+                    result[key] = sign * (int(parts[0]) * 100_000_000 + int((parts[1] if len(parts) > 1 else "").ljust(8, "0")))
+                else:
+                    result[key] = storage(val)
+            return result
+        return value
+
+    def insert(id_, data, operation):
+        kind = data["type"]
+        snapshot = {"id": id_, "kind": kind, "version": 1, "deleted": False,
+                    "created_at": stamp, "updated_at": stamp, "data": data}
+        encoded = json.dumps(storage(data), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        c.execute("INSERT INTO finance_entries VALUES(?,?,1,0,?,?,?)",
+                  (id_, kind, encoded, stamp, stamp))
+        if kind == "account":
+            for cfg in data["currencies"]:
+                c.execute("INSERT INTO finance_endpoints VALUES(?,?,?)",
+                          (cfg["id"], id_, cfg["currency"]))
+        if kind == "transaction":
+            for side, sign in (("from", -1), ("to", 1)):
+                leg = data[side]
+                if leg:
+                    units = storage(leg)["amount"]
+                    c.execute("INSERT INTO finance_postings VALUES(?,?,?,?)",
+                              (id_, leg["endpoint"], data["date"], sign * units))
+                    balances[leg["endpoint"]] += sign * units
+        reference = c.execute("SELECT coalesce(max(sequence),0) FROM sync_changes").fetchone()[0]
+        encoded_snapshot = json.dumps(storage(snapshot), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        sequence = c.execute("INSERT INTO sync_changes(entity_type,finance_id,version,deleted,finance_data,device_id) VALUES('finance',?,1,0,?,'perf')",
+                             (id_, encoded_snapshot)).lastrowid
+        request = {"request_id": id_, "id": id_, "base_version": 0, "operation": operation}
+        response = {"finance": snapshot, "sequence": sequence, "reference_sequence": reference}
+        c.execute("INSERT INTO finance_requests VALUES(?,?,?,200,?,?,?)",
+                  ("perf", id_, encode(request), encode(response), reference, stamp))
+
+    data = {"type": "account", "name": "synthetic finance", "currencies": [
+        {"id": "perf-cny", "currency": "CNY", "initial": "0", "start_date": "1900-01-01"},
+        {"id": "perf-usd", "currency": "USD", "initial": "0", "start_date": "1900-01-01"}]}
+    insert("finance-account", data, {"type": "put", "data": data})
+    for i in range(n):
+        kind = ("income", "expense", "transfer", "adjustment")[i % 4]
+        day = (dt.date(1900, 1, 1) + dt.timedelta(days=i // 2)).isoformat() if i % 2 == 0 else (DAY + dt.timedelta(days=i % 20)).isoformat()
+        amount = "0.004"
+        data = {"type": "transaction", "kind": kind, "date": day, "minute": "12:34",
+                "from": None if kind in ("income", "adjustment") else {"endpoint": "perf-cny", "amount": amount},
+                "to": {"endpoint": "perf-usd" if kind == "transfer" else "perf-cny", "amount": amount} if kind != "expense" else None,
+                "category": "漏记补记" if kind == "adjustment" else "synthetic", "note": "synthetic finance",
+                "included_in_budget": kind != "adjustment"}
+        if kind == "adjustment":
+            operation = {"type": "adjust", "endpoint": "perf-cny", "account_version": 1,
+                         "expected_balance": decimal(balances["perf-cny"]),
+                         "target_balance": decimal(balances["perf-cny"] + 400_000),
+                         "date": day, "minute": "12:34", "note": "synthetic finance"}
+        else:
+            operation = {"type": "put", "data": data}
+        insert(f"finance-{i:06}", data, operation)
+    data = {"type": "budget", "month": "2026-10", "currency": "CNY", "limit": "500"}
+    insert("finance-budget", data, {"type": "put", "data": data})
 
 
 def counts(db):
     c = sqlite3.connect(db)
     result = {table: c.execute("SELECT count(*) FROM " + table).fetchone()[0] for table in
-              ("events", "calendar_series", "todos", "sync_records", "sync_changes")}
+              ("events", "calendar_series", "todos", "sync_records", "sync_changes", "finance_entries", "finance_postings", "finance_requests")}
     result["live_todos"] = c.execute("SELECT count(*) FROM todos WHERE deleted=0").fetchone()[0]
     result["exceptions"] = c.execute("SELECT coalesce(sum(json_array_length(data,'$.exceptions')),0) FROM calendar_series WHERE deleted=0").fetchone()[0]
     result["todo_states"] = {label: c.execute("SELECT count(*) FROM todos WHERE deleted=0 AND " + predicate).fetchone()[0]
@@ -196,19 +279,22 @@ def profile(binary, plan_helper, name, args):
         high = c.execute("SELECT max(sequence) FROM sync_changes").fetchone()[0]
         queries = {
             "todo_today": "SELECT id FROM todos WHERE deleted=0 AND (json_extract(deadline,'$.date')='2026-10-26' OR (json_extract(deadline,'$.at')>='2026-10-26T00:00:00.000000000Z' AND json_extract(deadline,'$.at')<'2026-10-27T00:00:00.000000000Z')) ORDER BY id COLLATE BINARY LIMIT 10001",
-            "receipt_coverage": "WITH receipts AS (SELECT json_extract(response_json,'$.sequence') AS sequence FROM sync_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM todo_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM event_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM series_requests WHERE response_status=200) SELECT count(*) FROM (SELECT sequence FROM sync_changes EXCEPT SELECT sequence FROM receipts GROUP BY sequence HAVING count(*)=1)",
+            "receipt_coverage": "WITH receipts AS (SELECT json_extract(response_json,'$.sequence') AS sequence FROM sync_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM todo_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM event_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM series_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM finance_requests WHERE response_status=200) SELECT count(*) FROM (SELECT sequence FROM sync_changes EXCEPT SELECT sequence FROM receipts GROUP BY sequence HAVING count(*)=1)",
             "event_window": "SELECT id FROM events WHERE deleted=0 AND ((json_extract(data,'$.time.type')='timed' AND json_extract(data,'$.time.start_at')<'2026-11-01T00:00:00.000000000Z' AND json_extract(data,'$.time.end_at')>'2026-10-01T00:00:00.000000000Z') OR (json_extract(data,'$.time.type')='all_day' AND json_extract(data,'$.time.start_date')<'2026-11-01' AND json_extract(data,'$.time.end_date')>'2026-10-01'))",
         }
         queries["plan_today"] = "SELECT id FROM todos WHERE deleted=0 AND json_extract(plan,'$.start_at')<'2026-10-27T00:00:00.000000000Z' AND json_extract(plan,'$.end_at')>'2026-10-26T00:00:00.000000000Z' ORDER BY json_extract(plan,'$.start_at') COLLATE BINARY,json_extract(plan,'$.end_at') COLLATE BINARY,id COLLATE BINARY LIMIT 10001"
         queries["series_page"] = "SELECT id,version,json_extract(data,'$.event'),json_extract(data,'$.rule'),json_array_length(data,'$.exceptions') FROM calendar_series WHERE deleted=0 AND id>'' COLLATE BINARY AND (instr(lower(id),'synthetic')>0 OR instr(lower(json_extract(data,'$.event.title')),'synthetic')>0 OR instr(lower(coalesce(json_extract(data,'$.event.description'),'')),'synthetic')>0 OR instr(lower(coalesce(json_extract(data,'$.event.location'),'')),'synthetic')>0) ORDER BY id COLLATE BINARY LIMIT 26"
         queries["event_keyword"] = queries["event_window"] + " AND (instr(lower(json_extract(data,'$.title')),'synthetic')>0 OR instr(lower(coalesce(json_extract(data,'$.description'),'')),'synthetic')>0 OR instr(lower(coalesce(json_extract(data,'$.location'),'')),'synthetic')>0)"
-        queries["legacy_receipt_coverage"] = "SELECT count(*) FROM sync_changes c WHERE " + " + ".join("(SELECT count(*) FROM " + table + " r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)" for table in ("sync_requests", "todo_requests", "event_requests", "series_requests")) + "!=1"
+        queries["legacy_receipt_coverage"] = "SELECT count(*) FROM sync_changes c WHERE " + " + ".join("(SELECT count(*) FROM " + table + " r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)" for table in ("sync_requests", "todo_requests", "event_requests", "series_requests", "finance_requests")) + "!=1"
+        queries["finance_dates"] = "SELECT id FROM finance_entries INDEXED BY finance_dates WHERE kind='transaction' AND deleted=0 AND json_extract(data,'$.date')>='2026-10-01' AND json_extract(data,'$.date')<='2026-10-20' ORDER BY json_extract(data,'$.date') DESC,json_extract(data,'$.minute') DESC,id LIMIT 100001"
+        queries["finance_endpoint"] = "SELECT date,delta FROM finance_postings WHERE endpoint_id='perf-cny' ORDER BY date,transaction_id"
+        queries["finance_category_seek"] = "SELECT min(json_extract(data,'$.category')) FROM finance_entries INDEXED BY finance_categories WHERE kind='transaction' AND deleted=0 AND json_extract(data,'$.category')>'a'"
         plan_result = subprocess.run([str(plan_helper), str(db)], input=encode(queries), text=True, capture_output=True, check=True)
         inspection = json.loads(plan_result.stdout)
         plans = inspection["plans"]
         c.close()
         headers = {"Authorization": header.read_text().strip().split(": ", 1)[1],
-                   "X-Personal-Hub-Generation": generation, "X-Personal-Hub-Sync-Protocol": "6"}
+                   "X-Personal-Hub-Generation": generation, "X-Personal-Hub-Sync-Protocol": "7"}
         log = open(root / "server.log", "w+")
         process = subprocess.Popen([str(binary)], env=env, cwd=root, stdout=subprocess.DEVNULL, stderr=log)
         try:
@@ -273,6 +359,13 @@ def profile(binary, plan_helper, name, args):
                 "series_keyword_empty": "/event-series?limit=25&q=no-such-series",
                 "series_exceptions": "/event-series/s-000000/exceptions",
             })
+            paths.update({
+                "finance_all": "/finance/transactions?limit=25",
+                "finance_month": "/finance/month?month=2026-10",
+                "finance_filtered": "/finance/transactions?start_date=2026-10-01&end_date=2026-10-20&types=expense&note=synthetic&currency=CNY&exact_amount=0.004",
+                "finance_accounts": "/finance/accounts?limit=100",
+                "finance_categories": "/finance/categories",
+            })
             metrics = {}
             result_counts = {}
             references = {}
@@ -285,7 +378,7 @@ def profile(binary, plan_helper, name, args):
                 result_counts[label] = (len(response["events"]) + len(response["todos"]) + len(response["todo_plans"]) if "events" in response
                                         else len(response["series"]) if isinstance(response.get("series"), list)
                                         else len(response["series"]["data"]["exceptions"]) if "series" in response
-                                        else len(response.get("todos", response.get("changes", []))))
+                                        else len(response.get("transactions", response.get("accounts", response.get("currencies", response.get("categories", response.get("todos", response.get("changes", []))))))))
                 metrics[label] = {"first_ms": round(first, 3), "warm": measure(lambda p=path: api(p), args.samples)}
             def baseline():
                 cursor = 0
@@ -350,6 +443,15 @@ def profile(binary, plan_helper, name, args):
                         management[label].append(elapsed)
                     series_version += 1
             metrics["concurrent_management_4"] = {label:stats(values) for label,values in management.items()}
+            finance_write_version = 0
+            def finance_write():
+                nonlocal finance_write_version
+                key = "finance-write-" + str(finance_write_version)
+                data = {"type":"transaction","kind":"income","date":"2026-10-01","minute":"12:34","from":None,
+                        "to":{"endpoint":"perf-cny","amount":"0.00000001"},"category":"synthetic","note":"scale write","included_in_budget":True}
+                api("/finance/commands","POST",{"request_id":key,"id":key,"base_version":0,"operation":{"type":"put","data":data}})
+                finance_write_version += 1
+            metrics["finance_write"] = measure(finance_write,args.samples)
             creates, checks = [], []
             for i in range(args.backup_samples):
                 target = root / f"backup-{i}"

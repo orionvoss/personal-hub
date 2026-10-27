@@ -32,6 +32,7 @@ pub(crate) fn request_text(
     // refresh an already-known generation automatically after restore.
     let generation = if path.starts_with("/sync/")
         || path.starts_with("/todos")
+        || path.starts_with("/finance/")
         || path.starts_with("/events")
         || path.starts_with("/event-series")
         || path.starts_with("/calendar/")
@@ -79,7 +80,7 @@ pub(crate) fn request_text_generation(
         method,
         path,
         body,
-        (generation, Some("6")),
+        (generation, Some("7")),
     )
 }
 

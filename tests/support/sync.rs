@@ -65,7 +65,7 @@ impl Terminal {
             for event in page.body["changes"].as_array().unwrap() {
                 let kind = event["entity_type"].as_str().unwrap();
                 assert!(
-                    matches!(kind, "todo" | "record" | "event" | "series"),
+                    matches!(kind, "todo" | "record" | "event" | "series" | "finance"),
                     "unsupported business event"
                 );
                 let snapshot = &event[kind];

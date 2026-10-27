@@ -26,5 +26,7 @@ mod planning;
 #[path = "device_sync/calendar_completion.rs"]
 mod calendar_completion;
 
+#[path = "device_sync/finance.rs"]
+mod finance;
 #[path = "device_sync/startup.rs"]
 mod startup;

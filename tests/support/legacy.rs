@@ -112,3 +112,38 @@ pub(crate) fn seed_v4(f: &Fixture) -> PathBuf {
     c.close().unwrap();
     header
 }
+
+/// Runtime-only old-layout fixture. Current finance must be empty.
+pub(crate) fn pre_finance_schema(f: &Fixture, version: i32) {
+    assert!((9..=10).contains(&version));
+    assert_eq!(f.count("SELECT count(*) FROM finance_entries"), 0);
+    let old = Connection::open_in_memory().unwrap();
+    for sql in [
+        include_str!("../../migrations/0001_storage_probe.sql"),
+        include_str!("../../migrations/0002_probe_revision.sql"),
+        include_str!("../../migrations/0003_device_sync.sql"),
+        include_str!("../../migrations/0004_sync_history.sql"),
+        include_str!("../../migrations/0005_time_todos.sql"),
+        include_str!("../../migrations/0006_calendar_events.sql"),
+        include_str!("../../migrations/0007_recurring_events.sql"),
+        include_str!("../../migrations/0008_todo_deadlines.sql"),
+        include_str!("../../migrations/0009_todo_planning.sql"),
+    ] {
+        old.execute_batch(sql).unwrap();
+    }
+    let mut c = f.connection();
+    let tx = c.transaction().unwrap();
+    tx.execute_batch("DROP TABLE finance_requests; DROP TABLE finance_postings; DROP TABLE finance_endpoints; DROP TABLE finance_entries;").unwrap();
+    let create: String = old
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='sync_changes'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    tx.execute_batch(&create.replacen("sync_changes", "old_changes", 1))
+        .unwrap();
+    tx.execute_batch("INSERT INTO old_changes SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan FROM sync_changes ORDER BY sequence; DROP TABLE sync_changes; ALTER TABLE old_changes RENAME TO sync_changes;").unwrap();
+    tx.pragma_update(None, "user_version", version).unwrap();
+    tx.commit().unwrap();
+}

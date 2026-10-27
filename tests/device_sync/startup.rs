@@ -56,12 +56,12 @@ fn startup_defaults_restart_occupied_port_and_relative_paths_use_owned_processes
     let mut s = Server::start_command(&f, command);
     assert_eq!(s.address, "127.0.0.1:3000");
     assert!(f.db.is_file());
-    assert_eq!(f.count("PRAGMA user_version"), 10);
+    assert_eq!(f.count("PRAGMA user_version"), 11);
     for table in ["_storage_probe", "todos", "events", "calendar_series"] {
         assert_eq!(f.count(&format!("SELECT count(*) FROM {table}")), 0);
     }
     let log = fs::read_to_string(&s.log).unwrap();
-    assert!(log.contains(&format!("path={} schema_version=10", f.db.display())));
+    assert!(log.contains(&format!("path={} schema_version=11", f.db.display())));
     assert!(log.contains("starting Personal Hub"));
     assert!(log.find("database ready").unwrap() < log.find("HTTP server listening").unwrap());
     healthy(&f, &s);
@@ -116,7 +116,7 @@ fn startup_defaults_restart_occupied_port_and_relative_paths_use_owned_processes
     assert!(
         fs::read_to_string(&s.log)
             .unwrap()
-            .contains(&format!("path={} schema_version=10", f.db.display()))
+            .contains(&format!("path={} schema_version=11", f.db.display()))
     );
     assert_eq!(f.count("SELECT count(*) FROM _storage_probe"), 0);
     healthy(&f, &s);
@@ -214,7 +214,7 @@ fn startup_schema_one_upgrade_and_failed_pending_migration_preserve_old_rows() {
         } else {
             drop(c);
             let mut s = Server::start(&f);
-            assert_eq!(f.count("PRAGMA user_version"), 10);
+            assert_eq!(f.count("PRAGMA user_version"), 11);
             assert_eq!(
                 f.rows("SELECT id||'|'||value||'|'||revision FROM _storage_probe"),
                 ["17|old fixture|1"]
@@ -231,6 +231,26 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
     let a = f.add("A");
     let mut s = Server::start(&f);
     for (path, mime, source) in [
+        (
+            "/finance",
+            "text/html; charset=utf-8",
+            include_str!("../../web/finance.html"),
+        ),
+        (
+            "/assets/finance.js",
+            "text/javascript; charset=utf-8",
+            include_str!("../../web/finance.js"),
+        ),
+        (
+            "/assets/finance.css",
+            "text/css; charset=utf-8",
+            include_str!("../../web/finance.css"),
+        ),
+        (
+            "/assets/finance-snapshot.js",
+            "text/javascript; charset=utf-8",
+            include_str!("../../web/finance-snapshot.js"),
+        ),
         (
             "/",
             "text/html; charset=utf-8",

@@ -514,7 +514,7 @@ fn recurrence_strict_input_gates_and_explicit_result_and_series_limits() {
             Some("3"),
             Some("4"),
             Some("5"),
-            Some("7"),
+            Some("6"),
         ] {
             assert_eq!(
                 request_headers(

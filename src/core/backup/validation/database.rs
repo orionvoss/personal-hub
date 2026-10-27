@@ -30,7 +30,7 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
     }
     if !(4..=storage::SCHEMA_VERSION).contains(&version) {
         return Err(
-            "unsupported snapshot schema version; supported versions are 4, 5, 6, 7, 8, 9 and 10"
+            "unsupported snapshot schema version; supported versions are 4, 5, 6, 7, 8, 9, 10 and 11"
                 .to_owned(),
         );
     }
@@ -132,6 +132,9 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
     if version >= 7 {
         super::recurrence::validate(connection, version)?;
     }
+    if version >= 11 {
+        super::finance::validate(connection)?;
+    }
     // Every committed change and its one success receipt belong to the same transaction.
     // Aggregate once. A correlated receipt scan for every historical change
     // was quadratic (measured by scripts/performance-baseline.sh). The domain
@@ -141,6 +144,7 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
         ("todo_requests", 5),
         ("event_requests", 6),
         ("series_requests", 7),
+        ("finance_requests", 11),
     ];
     let selects = tables.iter().filter(|(_, since)| version >= *since).map(|(table, _)|
         format!("SELECT json_extract(response_json,'$.sequence') AS sequence FROM {table} WHERE response_status=200")

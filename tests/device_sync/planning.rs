@@ -458,7 +458,7 @@ fn planning_strict_inputs_equivalent_retry_and_auth_generation_protocol_order() 
             Some("3"),
             Some("4"),
             Some("5"),
-            Some("7"),
+            Some("6"),
         ] {
             assert_eq!(
                 request_headers(

@@ -83,6 +83,11 @@ pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Value> {
             deleted: row.get(3)?,
             data
         });
+    } else if kind == "finance" {
+        let encoded: String = row.get(17)?;
+        change["finance"] =
+            serde_json::to_value(crate::modules::finance::decode_snapshot(&encoded)?)
+                .map_err(|_| rusqlite::Error::InvalidQuery)?;
     } else {
         return Err(rusqlite::Error::InvalidQuery);
     }

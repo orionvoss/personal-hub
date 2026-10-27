@@ -28,7 +28,7 @@ impl Search {
     }
 }
 
-pub(super) fn validate_query(raw: Option<&str>) -> Result<(), &'static str> {
+pub(crate) fn validate_query(raw: Option<&str>) -> Result<(), &'static str> {
     let raw = raw.unwrap_or("");
     if raw.len() > 2048 {
         return Err("invalid_query");

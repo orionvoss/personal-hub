@@ -725,18 +725,16 @@ fn calendar_schema_nine_readonly_upgrade_preserves_old_receipts_and_rejects_new_
         Some(&stale),
     );
     s.stop();
-    f.connection()
-        .pragma_update(None, "user_version", 9)
-        .unwrap();
+    pre_finance_schema(&f, 9);
     let artifact = f.directory.path().join("schema-nine");
     backup_ok(&f, "create", &f.db, Some(&artifact));
     let bytes = artifact_bytes(&artifact);
     backup_ok(&f, "check", &artifact, None);
     let restored = restore_fixture(&artifact, "restored");
-    assert_eq!(restored.count("PRAGMA user_version"), 10);
+    assert_eq!(restored.count("PRAGMA user_version"), 11);
     assert!(artifact_bytes(&artifact) == bytes);
     let mut next = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 10);
+    assert_eq!(f.count("PRAGMA user_version"), 11);
     assert!(
         call(
             &f,

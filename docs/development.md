@@ -1,6 +1,6 @@
 # 开发与验证
 
-当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见 [Git 工作流](10-git-workflow.md)。历史验收保留在[路线图](06-phase-one.md)链接的原报告；本轮结果仅记录在[仓库整理报告](20-repository-organization.md)。
+当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见 [Git 工作流](10-git-workflow.md)。历史验收保留在[路线图](06-phase-one.md)链接的原报告；财务结果记录在[本轮交付报告](21-finance-delivery.md)，此前整理成绩保留在[仓库整理报告](20-repository-organization.md)。
 
 ## 正式验收
 
@@ -13,6 +13,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 有范围明确的变更时先运行相关场景：
 
 ~~~powershell
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked finance
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync startup
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync calendar_completion
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync planning
@@ -27,6 +28,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 | todos.rs、events.rs、recurrence.rs、deadlines.rs、planning.rs | 各自权威、时间、版本、请求键、范围和资源合同 |
 | *_recovery.rs | 对应旧 schema/操作/收据、严格损坏拒绝、迁移及恢复；版本专属 SQL 不合并 |
 | calendar_completion.rs | 类别/关键词先过滤后限额、有效例外、系列发现、显式恢复、竞争/回滚及旧格式 |
+| finance.rs、finance_queries.rs、finance_recovery.rs | 八位金额/边界、八币种、四类交易/预算、编辑删除、日期/日末溢出、筛选/完整每日合计/分页、双端竞争/重放、SQL 回滚、schema 10 恢复、WAL 和重算摘要后的损坏拒绝 |
 | startup.rs | 默认/显式配置、路径、错误退出、真实迁移、资源逐字节匹配与安全响应头 |
 
 测试只创建私有临时数据库、模拟凭据和进程；curl 显式 --noproxy '*'，凭据从临时文件读入，不记录正文或认证头。停止前核对 PID、可执行文件及精确数据库路径，正常退出断言与失败清理共用支持模块。默认地址测试的 3000 端口须空闲；遇到占用先调查，不停止其他服务。10 轮 × 每轮 8 个认证 keep-alive 的退出/重启回归保留在 deadlines.rs。
@@ -58,6 +60,6 @@ wsl.exe -d Project -- /root/Project/scripts/calendar-browser-fixture.sh
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-baseline.sh
 ~~~
 
-固定 release --locked；daily/large/near 三档模拟数据；HTTP 包括 JSON 解码，页面绘制单独测量。默认暖查询 25 次，完整基线/全部摘要分页各 5 次，备份 create/check 各 3 次；P50/P95 最近秩，小样本不能证明吞吐上限。不清 OS 缓存，不设置脆弱 CI 时间阈值。可用 --profiles daily large 缩小复测；--serve-browser large 提供同数据的独立页面夹具。性能方法原始结果见[截止](17-todo-deadlines.md)、[计划](18-todo-planning.md)、[日历完成](19-calendar-completion.md)历史报告。
+固定 release --locked；daily/large/near 三档模拟数据（包含 400/8000/18000 笔财务交易，部分分布于不同历史日期，以验证增量重放）；HTTP 包括 JSON 解码，页面绘制单独测量。默认暖查询 25 次，完整基线/全部摘要分页各 5 次，备份 create/check 各 3 次；P50/P95 最近秩，小样本不能证明吞吐上限。不清 OS 缓存，不设置脆弱 CI 时间阈值。可用 --profiles daily large 缩小复测；--serve-browser large 提供同数据的独立页面夹具。财务查询/写入、分类索引 seek、账户余额与严格备份也使用同一入口；财务币种/金额由运行时精确整数夹具生成，备份严格检查其全部收据。查询计划使用同一个 bundled SQLite，财务日期和端点必须走对应索引。新财务验收只使用临时数据，不执行 AccountingApp 的构建或测试。性能方法原始结果见[截止](17-todo-deadlines.md)、[计划](18-todo-planning.md)、[日历完成](19-calendar-completion.md)历史报告。
 
 不为纯文档或路径整理机械重跑完整浏览器/性能矩阵。变更可能影响查询、展开、校验或渲染时，使用相同数据与方法比较。日志和截图只留本地忽略目录；正常进程、SQL/I/O 回归不构成断电或硬件故障证明。

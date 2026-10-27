@@ -908,7 +908,7 @@ fn version_three_upgrade_retains_all_state_and_version_four_failure_rolls_back()
         .unwrap();
     connection.close().unwrap();
     let mut first = Server::start(&fixture);
-    assert_eq!(fixture.count("PRAGMA user_version"), 10);
+    assert_eq!(fixture.count("PRAGMA user_version"), 11);
     assert!(historical_state(&fixture.connection()) == before);
     assert!(
         fixture
