@@ -1,4 +1,4 @@
-//! Four-type paged client state and record mutation helpers.
+//! Five-type paged client state and record mutation helpers.
 use super::*;
 
 pub(crate) fn put(request_id: &str, record_id: &str, version: i64, content: &str) -> Value {
@@ -69,6 +69,24 @@ impl Terminal {
                     "unsupported business event"
                 );
                 let snapshot = &event[kind];
+                if kind == "finance" {
+                    assert!(
+                        matches!(
+                            snapshot["kind"].as_str(),
+                            Some(
+                                "account" | "transaction" | "budget" | "bill_plan" | "bill_period"
+                            )
+                        ),
+                        "unsupported finance authority"
+                    );
+                    if snapshot["kind"] == "bill_period" {
+                        assert_eq!(snapshot["version"], 1);
+                        assert!(matches!(
+                            snapshot["data"]["handling"]["status"].as_str(),
+                            Some("confirmed" | "skipped")
+                        ));
+                    }
+                }
                 let id = snapshot["id"].as_str().unwrap();
                 self.state
                     .insert((kind.to_owned(), id.to_owned()), snapshot.clone());

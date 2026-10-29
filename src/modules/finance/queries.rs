@@ -16,7 +16,7 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 // Storage JSON contains signed i64 units. Public snapshots use decimal strings.
-fn convert(v: &mut Value, store: bool) -> Result<(), rusqlite::Error> {
+pub(super) fn convert(v: &mut Value, store: bool) -> Result<(), rusqlite::Error> {
     match v {
         Value::Object(m) => {
             for (k, v) in m {

@@ -4,6 +4,7 @@ import argparse
 import concurrent.futures
 import datetime as dt
 import http.client
+import hashlib
 import json
 import math
 import os
@@ -168,7 +169,7 @@ def seed_finance(c, profile):
             return result
         return value
 
-    def insert(id_, data, operation):
+    def insert(id_, data, operation, record_receipt=True):
         kind = data["type"]
         snapshot = {"id": id_, "kind": kind, "version": 1, "deleted": False,
                     "created_at": stamp, "updated_at": stamp, "data": data}
@@ -193,8 +194,13 @@ def seed_finance(c, profile):
                              (id_, encoded_snapshot)).lastrowid
         request = {"request_id": id_, "id": id_, "base_version": 0, "operation": operation}
         response = {"finance": snapshot, "sequence": sequence, "reference_sequence": reference}
+        if operation["type"] in ("create_bill", "skip_bill"):
+            response["changes"] = [{"sequence": sequence, "finance": snapshot}]
+        if not record_receipt:
+            return sequence, snapshot, reference
         c.execute("INSERT INTO finance_requests VALUES(?,?,?,200,?,?,?)",
                   ("perf", id_, encode(request), encode(response), reference, stamp))
+        return sequence, snapshot, reference
 
     data = {"type": "account", "name": "synthetic finance", "currencies": [
         {"id": "perf-cny", "currency": "CNY", "initial": "0", "start_date": "1900-01-01"},
@@ -219,6 +225,47 @@ def seed_finance(c, profile):
         insert(f"finance-{i:06}", data, operation)
     data = {"type": "budget", "month": "2026-10", "currency": "CNY", "limit": "500"}
     insert("finance-budget", data, {"type": "put", "data": data})
+    # Immutable monthly facts, including multi-authority receipts. All amounts
+    # remain exact strings/integers, and the normal strict backup checks them.
+    number = {"daily": 16, "large": 250, "near": 900}[profile]
+    def bill_id(tag, plan, month):
+        return hashlib.sha256(f"{tag}\0{plan}\0{month}".encode()).hexdigest()
+    for i in range(number):
+        plan = f"bill-{i:04}"
+        terms = {"name": "synthetic monthly", "day": 31, "kind": "expense", "currency": "CNY",
+                 "endpoint": "perf-cny", "amount": "0.00000001", "category": "synthetic",
+                 "note": "scale monthly", "included_in_budget": True}
+        data = {"type": "bill_plan", "start_month": "0001-01", "revisions": [
+            {"from_month": "0001-01", "terms": terms, "end_date": None}], "ended_on": None}
+        insert(plan, data, {"type": "create_bill", "start_month": "0001-01", "terms": terms, "end_date": None})
+        for position in range(24):
+            month = f"{position // 12 + 1:04}-{position % 12 + 1:02}"
+            year, mon = map(int, month.split("-"))
+            next_month = dt.date(year + mon // 12, mon % 12 + 1, 1)
+            due = (next_month - dt.timedelta(days=1)).isoformat()
+            id_ = bill_id("bill-period-v1", plan, month)
+            if position % 2:
+                data = {"type": "bill_period", "plan_id": plan, "month": month, "due_date": due,
+                        "plan_version": 1, "terms": terms, "handled_at": stamp, "handling": {"status": "skipped"}}
+                insert(id_, data, {"type": "skip_bill", "plan_id": plan, "plan_version": 1, "month": month})
+            else:
+                txid = bill_id("bill-transaction-v1", plan, month)
+                actual = {"kind": "expense", "date": "2026-10-01", "minute": "23:59",
+                          "from": {"endpoint": "perf-cny", "amount": "0.00000001"}, "to": None,
+                          "category": "synthetic", "note": "scale monthly", "included_in_budget": True}
+                tx_data = {"type": "transaction", **actual}
+                txseq, txsnapshot, reference = insert(txid, tx_data, {"type": "put", "data": tx_data}, False)
+                data = {"type": "bill_period", "plan_id": plan, "month": month, "due_date": due,
+                        "plan_version": 1, "terms": terms, "handled_at": stamp,
+                        "handling": {"status": "confirmed", "transaction_id": txid, "actual": actual}}
+                operation = {"type": "confirm_bill", "plan_id": plan, "plan_version": 1,
+                             "month": month, "account_version": 1, "transaction": actual}
+                seq, snapshot, _ = insert(id_, data, operation, False)
+                request = {"request_id": id_, "id": id_, "base_version": 0, "operation": operation}
+                response = {"finance": snapshot, "sequence": seq, "reference_sequence": reference,
+                            "changes": [{"sequence": txseq, "finance": txsnapshot}, {"sequence": seq, "finance": snapshot}]}
+                c.execute("INSERT INTO finance_requests VALUES(?,?,?,200,?,?,?)",
+                          ("perf", id_, encode(request), encode(response), reference, stamp))
 
 
 def counts(db):
@@ -226,6 +273,8 @@ def counts(db):
     result = {table: c.execute("SELECT count(*) FROM " + table).fetchone()[0] for table in
               ("events", "calendar_series", "todos", "sync_records", "sync_changes", "finance_entries", "finance_postings", "finance_requests")}
     result["live_todos"] = c.execute("SELECT count(*) FROM todos WHERE deleted=0").fetchone()[0]
+    result["bill_plans"] = c.execute("SELECT count(*) FROM finance_entries WHERE kind='bill_plan'").fetchone()[0]
+    result["bill_periods"] = c.execute("SELECT count(*) FROM finance_entries WHERE kind='bill_period'").fetchone()[0]
     result["exceptions"] = c.execute("SELECT coalesce(sum(json_array_length(data,'$.exceptions')),0) FROM calendar_series WHERE deleted=0").fetchone()[0]
     result["todo_states"] = {label: c.execute("SELECT count(*) FROM todos WHERE deleted=0 AND " + predicate).fetchone()[0]
                             for label, predicate in {
@@ -289,12 +338,15 @@ def profile(binary, plan_helper, name, args):
         queries["finance_dates"] = "SELECT id FROM finance_entries INDEXED BY finance_dates WHERE kind='transaction' AND deleted=0 AND json_extract(data,'$.date')>='2026-10-01' AND json_extract(data,'$.date')<='2026-10-20' ORDER BY json_extract(data,'$.date') DESC,json_extract(data,'$.minute') DESC,id LIMIT 100001"
         queries["finance_endpoint"] = "SELECT date,delta FROM finance_postings WHERE endpoint_id='perf-cny' ORDER BY date,transaction_id"
         queries["finance_category_seek"] = "SELECT min(json_extract(data,'$.category')) FROM finance_entries INDEXED BY finance_categories WHERE kind='transaction' AND deleted=0 AND json_extract(data,'$.category')>'a'"
+        queries["receipt_coverage"] = queries["receipt_coverage"].replace("FROM finance_requests WHERE response_status=200", "FROM finance_requests WHERE response_status=200 AND json_type(response_json,'$.changes') IS NULL UNION ALL SELECT json_extract(j.value,'$.sequence') AS sequence FROM finance_requests r,json_each(r.response_json,'$.changes') j WHERE r.response_status=200")
+        queries["bill_plan_page"] = "SELECT id FROM finance_entries WHERE kind='bill_plan' AND deleted=0 AND id>'' ORDER BY id LIMIT 26"
+        queries["bill_period_page"] = "SELECT id FROM finance_entries INDEXED BY finance_period_dates WHERE kind='bill_period' AND json_extract(data,'$.due_date')>='0001-01-01' ORDER BY json_extract(data,'$.due_date'),id LIMIT 26"
         plan_result = subprocess.run([str(plan_helper), str(db)], input=encode(queries), text=True, capture_output=True, check=True)
         inspection = json.loads(plan_result.stdout)
         plans = inspection["plans"]
         c.close()
         headers = {"Authorization": header.read_text().strip().split(": ", 1)[1],
-                   "X-Personal-Hub-Generation": generation, "X-Personal-Hub-Sync-Protocol": "7"}
+                   "X-Personal-Hub-Generation": generation, "X-Personal-Hub-Sync-Protocol": "8"}
         log = open(root / "server.log", "w+")
         process = subprocess.Popen([str(binary)], env=env, cwd=root, stdout=subprocess.DEVNULL, stderr=log)
         try:
@@ -365,6 +417,12 @@ def profile(binary, plan_helper, name, args):
                 "finance_filtered": "/finance/transactions?start_date=2026-10-01&end_date=2026-10-20&types=expense&note=synthetic&currency=CNY&exact_amount=0.004",
                 "finance_accounts": "/finance/accounts?limit=100",
                 "finance_categories": "/finance/categories",
+                "bill_plans": "/finance/bills?limit=25",
+                "bill_overdue": "/finance/bill-periods?status=overdue&limit=25",
+                "bill_processed": "/finance/bill-periods?status=processed&limit=25",
+                "bill_future_window": "/finance/bill-periods?status=future&start_date=9999-12-01&limit=25",
+                "bill_long_overdue": "/finance/bill-periods?status=overdue&plan_id=bill-0000&limit=25",
+                "bill_far_detail": "/finance/bills/bill-0000/periods/9999-12",
             })
             metrics = {}
             result_counts = {}
@@ -376,10 +434,14 @@ def profile(binary, plan_helper, name, args):
                 if "reference" in response:
                     references[label] = response["reference"]
                 result_counts[label] = (len(response["events"]) + len(response["todos"]) + len(response["todo_plans"]) if "events" in response
+                                        else len(response["periods"]) if "periods" in response
+                                        else len(response["plans"]) if "plans" in response
                                         else len(response["series"]) if isinstance(response.get("series"), list)
                                         else len(response["series"]["data"]["exceptions"]) if "series" in response
                                         else len(response.get("transactions", response.get("accounts", response.get("currencies", response.get("categories", response.get("todos", response.get("changes", []))))))))
                 metrics[label] = {"first_ms": round(first, 3), "warm": measure(lambda p=path: api(p), args.samples)}
+                if "examined" in response:
+                    result_counts[label + "_examined"] = response["examined"]
             def baseline():
                 cursor = 0
                 while True:
@@ -452,6 +514,30 @@ def profile(binary, plan_helper, name, args):
                 api("/finance/commands","POST",{"request_id":key,"id":key,"base_version":0,"operation":{"type":"put","data":data}})
                 finance_write_version += 1
             metrics["finance_write"] = measure(finance_write,args.samples)
+            bill_position = 0
+            def bill_confirm():
+                nonlocal bill_position
+                month = f"{3 + bill_position // 12:04}-{bill_position % 12 + 1:02}"
+                p = api("/finance/bills/bill-0000/periods/" + month)
+                operation = {"type": "confirm_bill", "plan_id": "bill-0000", "plan_version": 1,
+                    "month": month, "account_version": 1, "transaction": {"kind": "expense",
+                    "date": "2026-10-01", "minute": "23:59", "from": {"endpoint": "perf-cny", "amount": "0.00000001"},
+                    "to": None, "category": "synthetic", "note": "scale confirmation", "included_in_budget": True}}
+                api("/finance/commands", "POST", {"request_id": f"bill-write-{bill_position}",
+                    "id": p["period"]["id"], "base_version": 0, "operation": operation})
+                bill_position += 1
+            metrics["bill_manual_confirm_with_detail"] = measure(bill_confirm, args.samples)
+            def bill_pages():
+                path = "/finance/bill-periods?status=processed&limit=100"
+                while True:
+                    page = api(path)
+                    if not page["has_more"]:
+                        return
+                    nxt = page["next"]
+                    path = ("/finance/bill-periods?status=processed&limit=100&after_date=" + nxt["after_date"] +
+                            "&after_id=" + nxt["after_id"] + "&at_sequence=" + str(page["reference_sequence"]) +
+                            "&at_today=" + page["reference"]["today"])
+            metrics["bill_all_processed_pages"] = measure(bill_pages, args.baseline_samples)
             creates, checks = [], []
             for i in range(args.backup_samples):
                 target = root / f"backup-{i}"

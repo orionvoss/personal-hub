@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 #[derive(Default)]
 struct Replay {
+    schema: i32,
     prefixes: BTreeMap<String, super::balances::Prefix>,
     entries: BTreeMap<String, Snapshot>,
     identities: BTreeMap<String, (String, String)>,
@@ -70,7 +71,15 @@ impl Replay {
         if !valid_id(&s.id)
             || s.version <= 0
             || s.deleted != s.data.is_none()
-            || !["account", "transaction", "budget"].contains(&s.kind.as_str())
+            || ![
+                "account",
+                "transaction",
+                "budget",
+                "bill_plan",
+                "bill_period",
+            ]
+            .contains(&s.kind.as_str())
+            || (self.schema < 12 && s.kind.starts_with("bill_"))
             || s.data
                 .as_ref()
                 .is_some_and(|d| d.kind() != s.kind || d.validate().is_err())
@@ -78,6 +87,26 @@ impl Replay {
             || dates::instant(&s.updated_at).map(dates::utc).as_ref() != Ok(&s.updated_at)
         {
             return Err("invalid finance snapshot".into());
+        }
+        if let Some(Data::BillPeriod { period }) = &s.data {
+            if s.id != super::bills::period_id(&period.plan_id, &period.month)
+                || s.version != 1
+                || period.handled_at != s.created_at
+            {
+                return Err("invalid bill period identity or transition".into());
+            }
+            if let super::bills::Handling::Confirmed {
+                transaction_id,
+                actual,
+            } = &period.handling
+                && self
+                    .entries
+                    .get(transaction_id)
+                    .and_then(Snapshot::transaction)
+                    != Some(actual)
+            {
+                return Err("bill confirmation missing its original transaction".into());
+            }
         }
         if let Some(old) = self.entries.get(&s.id) {
             if old.deleted
@@ -157,7 +186,13 @@ fn error(e: impl std::fmt::Display) -> String {
 }
 pub(crate) fn validate(c: &Connection) -> Result<(), String> {
     let high = queries::high(c).map_err(|_| "cannot read finance high watermark")?;
-    let mut replay = Replay::default();
+    let schema: i32 = c
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .map_err(error)?;
+    let mut replay = Replay {
+        schema,
+        ..Replay::default()
+    };
     let mut history=c.prepare("SELECT sequence,finance_data FROM sync_changes WHERE entity_type='finance' ORDER BY sequence").map_err(error)?;
     let mut rows = history.query([]).map_err(error)?;
     let mut next = rows
@@ -199,34 +234,35 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         }
         let mut request: Mutation = serde_json::from_str(&encoded).map_err(error)?;
         request.normalize().map_err(error)?;
+        if schema < 12 && request.operation.is_bill() {
+            return Err("bill operation in an older schema".into());
+        }
         if request.request_id != key || serde_json::to_string(&request).map_err(error)? != encoded {
             return Err("noncanonical finance request".into());
         }
         let response: Value = serde_json::from_str(&response).map_err(error)?;
-        let result = rules::apply(&replay, &request, &at);
+        let result = rules::apply_command(&replay, &request, &at);
         let expected = match result {
-            Ok(Some(s)) => {
+            Ok(snapshots) => {
                 if status != 200 {
                     return Err("finance success has conflict status".into());
                 }
-                let(seq,data,source,version,deleted,id):(i64,String,String,i64,bool,String)=c.query_row(
+                let mut changes = Vec::new();
+                for (index, s) in snapshots.into_iter().enumerate() {
+                    let(seq,data,source,version,deleted,id):(i64,String,String,i64,bool,String)=c.query_row(
      "SELECT sequence,finance_data,device_id,version,deleted,finance_id FROM sync_changes WHERE sequence=?1 AND entity_type='finance'",
-     [reference+1],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(error)?;
-                if source != device
-                    || version != s.version
-                    || deleted != s.deleted
-                    || id != s.id
-                    || data != queries::encode_snapshot(&s).map_err(error)?
-                {
-                    return Err("finance receipt disagrees with history".into());
+     [reference+index as i64+1],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(error)?;
+                    if source != device
+                        || version != s.version
+                        || deleted != s.deleted
+                        || id != s.id
+                        || data != queries::encode_snapshot(&s).map_err(error)?
+                    {
+                        return Err("finance receipt disagrees with history".into());
+                    }
+                    changes.push((seq, s));
                 }
-                json!({"finance":s,"sequence":seq,"reference_sequence":reference})
-            }
-            Ok(None) => {
-                if status != 200 {
-                    return Err("finance no-op has conflict status".into());
-                }
-                json!({"finance":null,"sequence":null,"unchanged":true,"reference_sequence":reference})
+                super::commands::success_body(&request, &changes, reference)
             }
             Err(code) => {
                 if status != 409 || code == "finance_storage_error" {

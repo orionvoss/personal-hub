@@ -30,6 +30,14 @@ fn money_boundaries_and_normalization() {
 #[test]
 fn finance_today_uses_explicit_hong_kong() {
     assert_eq!(
+        super::rules::today("2026-10-27T15:59:59.999999999Z").unwrap(),
+        "2026-10-27"
+    );
+    assert_eq!(
+        super::rules::today("2026-10-27T16:00:00.000000000Z").unwrap(),
+        "2026-10-28"
+    );
+    assert_eq!(
         super::rules::today("2026-10-27T16:01:00Z").unwrap(),
         "2026-10-28"
     );

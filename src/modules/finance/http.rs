@@ -17,6 +17,7 @@ use axum::{
 use std::sync::Arc;
 pub(crate) fn routes() -> Router<Arc<Database>> {
     Router::new()
+        .merge(super::bills::http::routes())
         .route("/finance", get(index))
         .route("/assets/finance.js", get(js))
         .route("/assets/finance.css", get(css))

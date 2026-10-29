@@ -1,6 +1,61 @@
 //! Explicit old-schema fixtures preserve the original canonical operations.
 use super::*;
 
+/// Construct an actual schema-11 file from its original migration prefix, then
+/// copy compatible runtime rows byte-for-byte. No production or saved fixture.
+pub(crate) fn schema_eleven_copy(source: &Fixture, target: &Path) {
+    assert_eq!(
+        source
+            .count("SELECT count(*) FROM finance_entries WHERE kind IN('bill_plan','bill_period')"),
+        0
+    );
+    let mut c = Connection::open(target).unwrap();
+    for sql in [
+        include_str!("../../migrations/0001_storage_probe.sql"),
+        include_str!("../../migrations/0002_probe_revision.sql"),
+        include_str!("../../migrations/0003_device_sync.sql"),
+        include_str!("../../migrations/0004_sync_history.sql"),
+        include_str!("../../migrations/0005_time_todos.sql"),
+        include_str!("../../migrations/0006_calendar_events.sql"),
+        include_str!("../../migrations/0007_recurring_events.sql"),
+        include_str!("../../migrations/0008_todo_deadlines.sql"),
+        include_str!("../../migrations/0009_todo_planning.sql"),
+        include_str!("../../migrations/0010_restore_instance.sql"),
+        include_str!("../../migrations/0011_finance.sql"),
+    ] {
+        c.execute_batch(sql).unwrap();
+    }
+    c.execute(
+        "ATTACH DATABASE ?1 AS current",
+        [source.db.to_str().unwrap()],
+    )
+    .unwrap();
+    let tables = c
+        .prepare("SELECT name FROM main.sqlite_schema WHERE type='table'")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    let tx = c.transaction().unwrap();
+    for table in tables {
+        assert!(
+            table
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        );
+        tx.execute_batch(&format!(
+            "DELETE FROM main.{table}; INSERT INTO main.{table} SELECT * FROM current.{table};"
+        ))
+        .unwrap();
+    }
+    tx.pragma_update(None, "application_id", 0x5048_5542)
+        .unwrap();
+    tx.pragma_update(None, "user_version", 11).unwrap();
+    tx.commit().unwrap();
+    c.close().unwrap();
+}
+
 pub(crate) fn seed_v2(fixture: &Fixture) {
     let connection = fixture.connection();
     connection

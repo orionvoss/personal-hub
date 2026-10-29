@@ -33,20 +33,19 @@ pub(super) fn mutate(
         [],
         |r| r.get(0),
     )?;
-    let result = rules::apply(&SqlBook(tx), &r, &at);
+    let result = rules::apply_command(&SqlBook(tx), &r, &at);
     let reply = match result {
-        Ok(Some(s)) => {
-            persist(tx, &s)?;
-            let encoded = encode_snapshot(&s)?;
-            tx.execute("INSERT INTO sync_changes(entity_type,finance_id,version,deleted,finance_data,device_id) VALUES('finance',?1,?2,?3,?4,?5)",
+        Ok(snapshots) => {
+            let mut changes = Vec::new();
+            for s in snapshots {
+                persist(tx, &s)?;
+                let encoded = encode_snapshot(&s)?;
+                tx.execute("INSERT INTO sync_changes(entity_type,finance_id,version,deleted,finance_data,device_id) VALUES('finance',?1,?2,?3,?4,?5)",
     (&s.id,s.version,s.deleted,encoded,&device.device_id))?;
-            Reply::ok(
-                json!({"finance":s,"sequence":tx.last_insert_rowid(),"reference_sequence":reference}),
-            )
+                changes.push((tx.last_insert_rowid(), s));
+            }
+            Reply::ok(success_body(&r, &changes, reference))
         }
-        Ok(None) => Reply::ok(
-            json!({"finance":null,"sequence":null,"unchanged":true,"reference_sequence":reference}),
-        ),
         Err("finance_storage_error") => return Err(ApiError::internal()),
         Err(code) => Reply::conflict(
             json!({"error":code,"current":SqlBook(tx).get(&r.id).map_err(|_|ApiError::internal())?,"reference_sequence":reference}),
@@ -55,6 +54,27 @@ pub(super) fn mutate(
     tx.execute("INSERT INTO finance_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence,as_of) VALUES(?1,?2,?3,?4,?5,?6,?7)",
   (&device.device_id,&r.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference,at))?;
     Ok(reply)
+}
+pub(super) fn success_body(
+    r: &Mutation,
+    changes: &[(i64, Snapshot)],
+    reference: i64,
+) -> serde_json::Value {
+    let target = changes.iter().find(|(_, s)| s.id == r.id).map(|(_, s)| s);
+    let mut body = if changes.is_empty() {
+        json!({"finance":null,"sequence":null,"unchanged":true,"reference_sequence":reference})
+    } else {
+        json!({"finance":target,"sequence":changes.last().unwrap().0,"reference_sequence":reference})
+    };
+    if r.operation.is_bill() {
+        body["changes"] = json!(
+            changes
+                .iter()
+                .map(|(sequence, finance)| json!({"sequence":sequence,"finance":finance}))
+                .collect::<Vec<_>>()
+        );
+    }
+    body
 }
 pub(super) fn persist(tx: &Transaction<'_>, s: &Snapshot) -> Result<(), ApiError> {
     let data = s.data.as_ref().map(storage_data).transpose()?;

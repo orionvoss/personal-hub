@@ -664,7 +664,7 @@ fn deadline_page_keepalive_connections_drain_before_database_close_and_restart()
             stream
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
-            write!(stream,"GET /todos?due=all&time_zone=UTC HTTP/1.1\r\nHost: {}\r\n{}\r\nX-Personal-Hub-Generation: {}\r\nX-Personal-Hub-Sync-Protocol: 7\r\nConnection: keep-alive\r\n\r\n",s.address,credential.trim_end(),generation).unwrap();
+            write!(stream,"GET /todos?due=all&time_zone=UTC HTTP/1.1\r\nHost: {}\r\n{}\r\nX-Personal-Hub-Generation: {}\r\nX-Personal-Hub-Sync-Protocol: 8\r\nConnection: keep-alive\r\n\r\n",s.address,credential.trim_end(),generation).unwrap();
             let mut response = BufReader::new(&mut stream);
             let mut line = String::new();
             response.read_line(&mut line).unwrap();

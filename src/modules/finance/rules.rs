@@ -35,6 +35,8 @@ pub(super) fn month(s: &str) -> Result<(), &'static str> {
 impl Data {
     pub(super) fn validate(&self) -> Result<(), &'static str> {
         match self {
+            Self::BillPlan { plan } => plan.validate()?,
+            Self::BillPeriod { period } => period.validate()?,
             Self::Account { name, currencies } => {
                 if !text(name, 256)
                     || name.trim().is_empty()
@@ -103,7 +105,59 @@ impl Mutation {
             return Err("invalid_finance_mutation");
         }
         match &mut self.operation {
+            Operation::CreateBill {
+                start_month,
+                terms,
+                end_date,
+            } => {
+                month(start_month)?;
+                terms.validate()?;
+                super::bills::validate_end(start_month, terms.day, end_date.as_deref())?;
+            }
+            Operation::EditBill { terms, end_date } => {
+                terms.validate()?;
+                if let Some(d) = end_date {
+                    dates::date(d)?;
+                }
+            }
+            Operation::EndBill {} => {}
+            Operation::SkipBill {
+                plan_id,
+                plan_version,
+                month: m,
+            }
+            | Operation::ConfirmBill {
+                plan_id,
+                plan_version,
+                month: m,
+                ..
+            } => {
+                if !valid_id(plan_id)
+                    || *plan_version <= 0
+                    || self.id != super::bills::period_id(plan_id, m)
+                {
+                    return Err("invalid_bill_identity");
+                }
+                month(m)?;
+                if let Operation::ConfirmBill {
+                    account_version,
+                    transaction,
+                    ..
+                } = &self.operation
+                {
+                    if *account_version <= 0 {
+                        return Err("invalid_bill_confirmation");
+                    }
+                    Data::Transaction {
+                        transaction: transaction.clone(),
+                    }
+                    .validate()?;
+                }
+            }
             Operation::Put { data } => {
+                if matches!(data, Data::BillPlan { .. } | Data::BillPeriod { .. }) {
+                    return Err("use_bill_commands");
+                }
                 data.validate()?;
                 if let Data::Account { currencies, .. } = data {
                     currencies.sort_by(|a, b| a.id.cmp(&b.id));
@@ -181,6 +235,9 @@ pub(super) fn apply(
     at: &str,
 ) -> Result<Option<Snapshot>, &'static str> {
     let current = sql(b.get(&r.id))?;
+    if current.as_ref().is_some_and(|s| s.kind == "bill_period") {
+        return Err("bill_period_immutable");
+    }
     if current.as_ref().is_some_and(|s| s.deleted) {
         return Err("finance_deleted");
     }
@@ -188,6 +245,11 @@ pub(super) fn apply(
         return Err("version_conflict");
     }
     let data = match &r.operation {
+        Operation::CreateBill { .. }
+        | Operation::EditBill { .. }
+        | Operation::EndBill { .. }
+        | Operation::SkipBill { .. }
+        | Operation::ConfirmBill { .. } => return Err("use_bill_commands"),
         Operation::Put { data } => {
             if current.as_ref().is_some_and(|s| s.kind != data.kind()) {
                 return Err("finance_kind_locked");
@@ -356,4 +418,16 @@ pub(super) fn apply(
         updated_at: at.to_owned(),
         data,
     }))
+}
+
+pub(super) fn apply_command(
+    b: &impl Book,
+    r: &Mutation,
+    at: &str,
+) -> Result<Vec<Snapshot>, &'static str> {
+    if r.operation.is_bill() {
+        super::bills::apply(b, r, at)
+    } else {
+        apply(b, r, at).map(|s| s.into_iter().collect())
+    }
 }

@@ -54,6 +54,14 @@ pub(super) enum Data {
         currency: String,
         limit: Money,
     },
+    BillPlan {
+        #[serde(flatten)]
+        plan: super::bills::Plan,
+    },
+    BillPeriod {
+        #[serde(flatten)]
+        period: Box<super::bills::Period>,
+    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -77,6 +85,28 @@ pub(super) struct Mutation {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Operation {
+    CreateBill {
+        start_month: String,
+        terms: super::bills::Terms,
+        end_date: Option<String>,
+    },
+    EditBill {
+        terms: super::bills::Terms,
+        end_date: Option<String>,
+    },
+    EndBill {},
+    SkipBill {
+        plan_id: String,
+        plan_version: i64,
+        month: String,
+    },
+    ConfirmBill {
+        plan_id: String,
+        plan_version: i64,
+        month: String,
+        account_version: i64,
+        transaction: TransactionData,
+    },
     Put {
         data: Data,
     },
@@ -97,7 +127,21 @@ impl Data {
             Self::Account { .. } => "account",
             Self::Transaction { .. } => "transaction",
             Self::Budget { .. } => "budget",
+            Self::BillPlan { .. } => "bill_plan",
+            Self::BillPeriod { .. } => "bill_period",
         }
+    }
+}
+impl Operation {
+    pub(super) fn is_bill(&self) -> bool {
+        matches!(
+            self,
+            Self::CreateBill { .. }
+                | Self::EditBill { .. }
+                | Self::EndBill { .. }
+                | Self::SkipBill { .. }
+                | Self::ConfirmBill { .. }
+        )
     }
 }
 impl Snapshot {

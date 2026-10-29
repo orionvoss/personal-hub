@@ -59,7 +59,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh target
 
 ## 财务入口
 
-打开同一服务的 /finance（例如 http://127.0.0.1:3000/finance），使用已授权设备凭据。账户、全部账单、月汇总/预算及精确金额、未来日期、分页刷新、专用余额调整和 API 的唯一合同见[财务使用与接口](finance.md)。日历与财务页面都处理包含财务的完整恢复基线；凭据不跨页面落地保存。
+打开同一服务的 /finance（例如 http://127.0.0.1:3000/finance），使用已授权设备凭据。账户、周期计划与手动入账、全部账单、月汇总/预算及精确金额、未来日期、分页刷新、专用余额调整和 API 的唯一合同见[财务使用与接口](finance.md)。日历与财务页面都处理包含财务的完整恢复基线；凭据不跨页面落地保存。
 
 ## 配置与健康
 
@@ -92,14 +92,14 @@ GET /health 保持 200、application/json、精确 15 字节 {"status":"ok"}，�
 
 ## 正式业务与同步
 
-先用设备凭据 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=7、acknowledged_cursor、baseline_required。所有 /finance/*、/events、/event-series、/calendar/resolve-time、/todos、/sync/* 均需认证和两个唯一请求头：
+先用设备凭据 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=8、acknowledged_cursor、baseline_required。所有 /finance/*、/events、/event-series、/calendar/resolve-time、/todos、/sync/* 均需认证和两个唯一请求头：
 
 ~~~text
 X-Personal-Hub-Generation: <已固定世代>
-X-Personal-Hub-Sync-Protocol: 7
+X-Personal-Hub-Sync-Protocol: 8
 ~~~
 
-认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 6 及更早客户端返回 409 sync_protocol_upgrade_required，不能忽略财务权威后确认完整流。全部类型共享全局序号、游标和恢复基线。
+认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 7 及更早客户端返回 409 sync_protocol_upgrade_required，不能忽略财务权威后确认完整流。全部类型共享全局序号、游标和恢复基线。
 
 | 方法、路径 | 请求 |
 |---|---|
@@ -147,7 +147,7 @@ a() {
   curl --noproxy '*' --fail-with-body --silent --show-error \
     --header @credentials/terminal-a.header \
     --header "X-Personal-Hub-Generation: $generation" \
-    --header 'X-Personal-Hub-Sync-Protocol: 7' "$@"
+    --header 'X-Personal-Hub-Sync-Protocol: 8' "$@"
 }
 a --json '{"request_id":"a-create","id":"example-event","base_version":0,"data":{"title":"示例","time":{"type":"all_day","start_date":"2026-10-24","end_date":"2026-10-25"}}}' http://127.0.0.1:3000/events
 a 'http://127.0.0.1:3000/events?start_date=2026-10-01&end_date=2026-11-01&time_zone=Asia%2FHong_Kong'
@@ -166,14 +166,15 @@ personal-hub backup restore <backup-directory> <new-restore-directory>
 
 | 格式 1 来源 | create / check | restore |
 |---|---|---|
-| schema 4 | 精确旧结构、记录/设备/日志/收据/序号严格检查 | 同一已验证私有副本升级至 11；无待办、事件、系列 |
-| schema 5 | 再检查待办规则、历史和幂等一致性 | 私有升级至 11；待办保留、事件和系列为空 |
-| schema 6 | 再检查全部单次事件时间/历史/幂等 | 私有升级至 11；旧业务保留、系列为空 |
-| schema 7 | 再检查系列、规则、单次状态和所有转换/收据 | 私有升级至 11；旧待办无截止，完整保留历史 |
-| schema 8 | 再检查截止规范、每次转换、清除/删除和旧详情收据 | 私有升级至 11，旧状态与历史没有计划字段 |
-| schema 9 | 再检查计划规范、独立清除、完整转换、当前/历史及新旧收据；禁止新增恢复操作 | 私有升级至 11，旧操作与收据原文保留 |
-| schema 10 | 同布局，允许并严格核对 restore_instance 前态/成功/冲突 | 私有升级至 11；时间权威/历史完整保留，财务为空 |
-| schema 11 | 新增财务整数金额、永久端点、全局时序重放、日末余额、投影、成功/冲突/零差额收据严格校验 | 恢复时间与财务权威，建立新世代 |
+| schema 4 | 精确旧结构、记录/设备/日志/收据/序号严格检查 | 同一已验证私有副本升级至 12；无待办、事件、系列 |
+| schema 5 | 再检查待办规则、历史和幂等一致性 | 私有升级至 12；待办保留、事件和系列为空 |
+| schema 6 | 再检查全部单次事件时间/历史/幂等 | 私有升级至 12；旧业务保留、系列为空 |
+| schema 7 | 再检查系列、规则、单次状态和所有转换/收据 | 私有升级至 12；旧待办无截止，完整保留历史 |
+| schema 8 | 再检查截止规范、每次转换、清除/删除和旧详情收据 | 私有升级至 12，旧状态与历史没有计划字段 |
+| schema 9 | 再检查计划规范、独立清除、完整转换、当前/历史及新旧收据；禁止新增恢复操作 | 私有升级至 12，旧操作与收据原文保留 |
+| schema 10 | 同布局，允许并严格核对 restore_instance 前态/成功/冲突 | 私有升级至 12；时间权威/历史完整保留，财务为空 |
+| schema 11 | 新增财务整数金额、永久端点、全局时序重放、日末余额、投影、成功/冲突/零差额收据严格校验 | 私有升级至 12；财务保留，周期账单为空 |
+| schema 12 | 再核对月规则、稳定账期、跳过/确认事实、首次与当前交易关联，以及全部多快照和无变更收据 | 恢复时间与五种财务权威，建立新世代 |
 | 其他/未知 | 拒绝 | 拒绝 |
 
 SQLite Backup API 包含已提交 WAL 状态；快照时点是首笔成功读取。固定快照之后的写入不在备份内。目录 0700、快照/清单 0600；私有准备、拒绝覆盖的安全发布。check 不迁移或修改原件，restore 使用实际校验的同一份私有内容。

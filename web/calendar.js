@@ -133,7 +133,7 @@
     const headers = {Authorization:own.authorization};
     if (!discovery) {
       headers["X-Personal-Hub-Generation"] = own.generation;
-      headers["X-Personal-Hub-Sync-Protocol"] = "7";
+      headers["X-Personal-Hub-Sync-Protocol"] = "8";
     }
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let response;
@@ -166,7 +166,7 @@
     session = own;
     try {
       const me = await api("/devices/me","GET",undefined,own,true);
-      if (me.sync_protocol !== 7) throw new ApiFailure("sync_protocol_upgrade_required");
+      if (me.sync_protocol !== 8) throw new ApiFailure("sync_protocol_upgrade_required");
       safeInteger(me.acknowledged_cursor);
       own.generation = me.sync_generation; own.baseline = me.baseline_required;
       $("credential-file").value = ""; $("logout").hidden = false;

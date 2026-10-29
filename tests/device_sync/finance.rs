@@ -420,6 +420,8 @@ fn finance_dates_endpoints_identity_and_historical_overflow_reject_without_parti
     );
     s.stop();
 }
+#[path = "finance_bills.rs"]
+mod bills;
 #[path = "finance_queries.rs"]
 mod queries;
 #[path = "finance_recovery.rs"]

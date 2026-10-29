@@ -1,5 +1,6 @@
 //! Built-in finance authority.
 mod balances;
+mod bills;
 mod commands;
 pub(crate) mod http;
 mod model;
