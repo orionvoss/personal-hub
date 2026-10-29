@@ -1,6 +1,9 @@
 use super::*;
 use crate::core::http::{ApiError, Reply};
-use crate::modules::finance::queries::{self as finance, COLUMNS, SqlBook};
+use crate::modules::finance::{
+    queries as finance,
+    storage::{COLUMNS, SqlBook, row},
+};
 use crate::{
     core::identity::valid_id,
     modules::{
@@ -119,10 +122,7 @@ pub(super) fn plans(c: &Connection, q: Plans) -> Result<Reply, ApiError> {
     }
     let mut stmt=c.prepare(&format!("SELECT {COLUMNS} FROM finance_entries WHERE kind='bill_plan' AND (?1 OR deleted=0) AND id>?2 ORDER BY id LIMIT ?3"))?;
     let mut plans = stmt
-        .query_map(
-            (q.include_deleted, &q.after, q.limit as i64 + 1),
-            finance::row,
-        )?
+        .query_map((q.include_deleted, &q.after, q.limit as i64 + 1), row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let more = plans.len() > q.limit;
     plans.truncate(q.limit);
@@ -227,7 +227,7 @@ pub(super) fn periods(c: &Connection, q: Periods) -> Result<Reply, ApiError> {
                     q.plan_id,
                     q.limit as i64 + 1
                 ],
-                finance::row,
+                row,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for s in saved {
@@ -246,7 +246,7 @@ pub(super) fn periods(c: &Connection, q: Periods) -> Result<Reply, ApiError> {
                 .collect::<Vec<_>>()
         } else {
             let mut stmt=c.prepare(&format!("SELECT {COLUMNS} FROM finance_entries WHERE kind='bill_plan' AND deleted=0 ORDER BY id LIMIT 1001"))?;
-            stmt.query_map([], finance::row)?
+            stmt.query_map([], row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
         if plans.len() > 1000 {

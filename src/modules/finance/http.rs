@@ -18,33 +18,12 @@ use std::sync::Arc;
 pub(crate) fn routes() -> Router<Arc<Database>> {
     Router::new()
         .merge(super::bills::http::routes())
-        .route("/finance", get(index))
-        .route("/assets/finance.js", get(js))
-        .route("/assets/finance.css", get(css))
         .route("/finance/commands", post(mutate))
         .route("/finance/entries/{id}", get(read))
         .route("/finance/accounts", get(accounts))
         .route("/finance/transactions", get(transactions))
         .route("/finance/month", get(summary))
         .route("/finance/categories", get(categories))
-}
-async fn index() -> axum::response::Response {
-    crate::core::http::asset(
-        "text/html; charset=utf-8",
-        include_str!("../../../web/finance.html"),
-    )
-}
-async fn js() -> axum::response::Response {
-    crate::core::http::asset(
-        "text/javascript; charset=utf-8",
-        include_str!("../../../web/finance.js"),
-    )
-}
-async fn css() -> axum::response::Response {
-    crate::core::http::asset(
-        "text/css; charset=utf-8",
-        include_str!("../../../web/finance.css"),
-    )
 }
 async fn mutate(
     State(db): State<Arc<Database>>,

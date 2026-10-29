@@ -4,7 +4,7 @@
 
 Personal Hub 是单个 Cargo package、一个主要进程的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 12、同步协议 8、备份格式 1**；没有新增或升级 Cargo 依赖。
 
-时间领域已交付带独立计划与截止信息的待办、单次日历和基础重复系列及单次例外。日历后的仓库整理见[整理报告](20-repository-organization.md)。2026-10-25 的旧新目录映射保留在[源码组织报告](15-source-organization.md)；当前日历完成边界、查询/恢复合同、兼容、性能和实测见[日历完成报告](19-calendar-completion.md)，阶段 9 保留在[待办计划报告](18-todo-planning.md)，截止历史保留在[阶段 8 报告](17-todo-deadlines.md)，重复业务原合同保留在[阶段 7 报告](16-recurring-events.md)。
+时间领域已交付带独立计划与截止信息的待办、单次日历和基础重复系列及单次例外。当前领域目录映射与页面拆分见[阶段 23](23-domain-organization.md)，日历后的历史整理见[阶段 20](20-repository-organization.md)。2026-10-25 的旧新目录映射保留在[源码组织报告](15-source-organization.md)；当前日历完成边界、查询/恢复合同、兼容、性能和实测见[日历完成报告](19-calendar-completion.md)，阶段 9 保留在[待办计划报告](18-todo-planning.md)，截止历史保留在[阶段 8 报告](17-todo-deadlines.md)，重复业务原合同保留在[阶段 7 报告](16-recurring-events.md)。
 
 ~~~text
 src/
@@ -26,13 +26,25 @@ src/
     dates.rs               # 严格日期、UTC、IANA/DST、查询边界
     text.rs                # 原有共用标题规则
     page.rs                # 同服务页面和静态资源
-  modules/finance/           # 账户/交易/预算、精确金额、查询、写入和历史重放
-    bills/                  # 月计划/处理事实模型、schedule、rules、queries、HTTP
-migrations/                # 原样保留 1–11，新增 12
-web/                       # 原生 HTML/CSS/JavaScript
-tests/device_sync.rs       # 集成测试模块入口
-tests/device_sync/         # 真实进程/HTTP 合同与各版本恢复场景
-tests/support/             # 模拟设备、进程、HTTP、终端、SQL、备份与旧库夹具
+  modules/finance/         # 独立财务权威、规则、写入和历史重放
+    storage/               # codec：整数持久 JSON；book：SQL 读取适配及行解码
+    queries/               # accounts、transactions、summary、reference
+    bills/                 # 月计划/处理事实；model、schedule、rules、queries、http
+    page.rs                # 财务 HTML/CSS、兼容入口和领域原生模块资源
+migrations/                # 1–12 原样保留
+web/
+  calendar.js, finance.js   # 旧脚本 URL 的两行模块启动入口
+  finance-snapshot.js      # 旧资源 URL 的显式导出兼容入口
+  time/                    # 页面/样式、日历视图、事件、待办、系列、会话及时间显示
+  finance/                 # 页面/样式、账户、交易、预算、会话、统一模态框
+    bills/                 # 计划管理、账期处理与分页
+  shared/                  # DOM 小函数、有限五类型同步快照应用
+tests/device_sync.rs       # 单一进程/HTTP 测试二进制的模块入口
+tests/device_sync/
+  core/                    # 身份/同步、启动、全资源合同、备份恢复
+  time/                    # todos、events、recurrence、calendar 的合同场景
+  finance/                 # 财务基础、查询、恢复与 bills 场景
+tests/support/             # 唯一模拟设备/进程/HTTP/SQL/备份/旧库基础设施
 ~~~
 
 mod.rs 仅声明模块与必要导出。没有多 package workspace、通用实体平台、trait 注册表、空业务模块、插件运行时或额外服务。
@@ -75,11 +87,21 @@ app 只组装。时间 HTTP 进入公共认证事务和世代/协议门禁，再
 
 SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准备、NOREPLACE 发布和新路径恢复保持。恢复生成新世代，撤销全部旧设备，新设备从零确认全类型基线；正常重启不换世代。
 
+## 页面模块与状态所有权
+
+`/assets/calendar.js`、`/assets/finance.js` 仅启动所属领域的 page.js。各 page 通过工厂和显式接口组装功能，不把功能状态放到全局对象。HTML/CSS 在领域目录，旧页面与 CSS/脚本 URL 继续由对应 page.rs 内置服务；所有新原生模块走同一 asset 响应、安全头和 no-store。app 仅合并路由；共享静态资源由 core/http 装配，财务 HTTP 不再混放页面函数。
+
+时间页面的 calendar.js 拥有视图、范围数据、筛选和刷新；events.js、todos.js、series.js 分别持有自己的编辑/歧义选择或分页/选中状态。dates.js 保留 ICU 格式化器复用和每次 render 清空的展示缓存；原 UTC 端点只在实际输入改变时失效。time/session.js 唯一持有连接、写入队列和 busy/preparing/loading、连接/加载/编辑票据；所有功能共用其 commit/sendPending，锁定通过各功能的 lock 接口组合。
+
+财务页面的 accounts.js 拥有账户与端点清单，transactions.js 拥有交易表单、调整、分类和冻结的筛选/分页，budgets.js 拥有月视图，bills/{plans,periods}.js 分别拥有计划与账期状态。editor.js 统一拥有模态框编辑身份、关闭与删除确认；各功能只提供 operation/reload。finance/session.js 独占连接和未确认请求，冻结正文、键、版本、原会话与世代。读取或连接的旧异步清理只可释放自己的会话状态。
+
+shared/dom.js 收敛实际相同的 DOM/错误绑定小函数；shared/sync.js 是有限 record/todo/event/series/finance 适配，分别复用时间与财务独立快照校验。跨页仅累计完整快照，不提前检查关联齐全或解除禁写。两个页面的发现、基线续读和界面锁定仍各自维护：日历重读设备状态并从本设备已确认游标续读，财务从零重建；不强制共用一个页面框架。
+
 ## 页面、验收与后续入口
 
 页面仍由当前二进制内置，凭据仅在页面内存，同源正式接口，无离线队列、Service Worker、框架或运行时 CDN。月/周/议程将事件、待办计划和截止分组展示，待办表单同时保存标题/计划/截止/完成；重复表单仍明确选择单次或整组；范围加载期间锁定写入，失败回到原范围。版本冲突保留输入，网络/500 保留冻结原请求以重试。
 
-使用、配置、页面和 API 维护在[运行指南](operations.md)，验证、测试支持及脚本调用关系维护在[开发指南](development.md)。最近仓库整理及覆盖映射见[整理报告](20-repository-organization.md)，日历交付时的实测仍保留在[历史报告](19-calendar-completion.md)。产品完成边界及后续顺序维护在[产品范围](01-product-scope.md)。
+使用、配置、页面和 API 维护在[运行指南](operations.md)，验证、测试支持及脚本调用关系维护在[开发指南](development.md)。当前源码整理及覆盖映射见[阶段 23](23-domain-organization.md)，日历后历史整理见[阶段 20](20-repository-organization.md)，日历交付时的实测仍保留在[历史报告](19-calendar-completion.md)。产品完成边界及后续顺序维护在[产品范围](01-product-scope.md)。
 
 
 ## 截止分类、显示和资源边界
@@ -112,7 +134,7 @@ POST /event-series/{id}/instances/{position}/restore 走原 mutate 和 series_re
 
 finance_entries 是财务的有限五种聚合：account、transaction、budget、bill_plan、bill_period；每个 ID 的种类固定。账户、交易、预算和计划删除使用永久 tombstone；处理事实 version=1 永久保留，不开放删除或重开。父账户的币种配置随同一账户版本保存；交易引用币种端点 ID；一笔转账只有一份双端快照。finance_endpoints 是永不重分配的身份注册，finance_postings 是可从交易重建的索引投影，均在同一写事务更新，不是第二份可任意修改的余额权威。当前余额始终由开账与有效交易派生。
 
-finance/{money,model,rules} 持有定点金额、明确模型及纯业务约束，commands 复用传入的认证事务，queries 通过索引和有界读取组合视图，validation 重放历史。Book 仅是财务 SQL 视图与历史重放之间的有限读取接口，不是通用实体平台。重放的日末余额用持久前缀极值树，在公历 1–9999 年固定范围内每次改动 O(log 3652059)，临时候选复用旧树，不逐条重新扫描历史日期。SQL 正常写入按受影响端点读取有序分录，精确按日累计，验证最终及每日日末余额。
+finance/{money,model,rules} 持有定点金额、明确模型及纯业务约束。storage/codec 仅负责精确持久 JSON 编解码，storage/book 负责行解码和 SQL Book 读取适配；commands、只读 queries 和历史 validation 直接复用这一层，commands 继续使用传入的认证事务。queries/accounts 组合账户及余额，transactions 持有唯一筛选/流式完整聚合与分类读取，summary 复用该聚合组合月预算，reference 只提供读取基准和金额响应形状。validation 复用相同存储编解码和纯规则重放历史。Book 仅是财务 SQL 视图与历史重放之间的有限读取接口，不是通用实体平台。重放的日末余额用持久前缀极值树，在公历 1–9999 年固定范围内每次改动 O(log 3652059)，临时候选复用旧树，不逐条重新扫描历史日期。SQL 正常写入按受影响端点读取有序分录，精确按日累计，验证最终及每日日末余额。
 
 迁移 11 新增财务当前表、永久端点、分录投影和收据，原子重建 sync_changes，追加 finance_id/finance_data 并保留旧行、序号与收据原文。金额的当前及历史持久 JSON 用 i64 整数单位，API 是精确十进制字符串。该阶段同步协议升至 7。现有普通财务命令仍至多影响一个财务权威，派生表、版本、完整快照、全局 sequence 和收据一起提交。零差额新调整仅保存 sequence=null 的成功收据，记录 reference_sequence 与 as_of，覆盖校验不把它当成历史写入。
 

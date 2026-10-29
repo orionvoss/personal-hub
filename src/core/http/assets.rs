@@ -5,3 +5,26 @@ pub(crate) fn asset(kind: &'static str, body: &'static str) -> Response {
  ("content-security-policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
  ],body).into_response()
 }
+
+// Shared primitives and the finite typed-sync adapter. Business assets stay with their domain.
+pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::core::storage::Database>> {
+    let mut router = axum::Router::new();
+    for (path, source) in [
+        (
+            "/assets/shared/dom.js",
+            include_str!("../../../web/shared/dom.js"),
+        ),
+        (
+            "/assets/shared/sync.js",
+            include_str!("../../../web/shared/sync.js"),
+        ),
+    ] {
+        router = router.route(
+            path,
+            axum::routing::get(
+                move || async move { asset("text/javascript; charset=utf-8", source) },
+            ),
+        );
+    }
+    router
+}

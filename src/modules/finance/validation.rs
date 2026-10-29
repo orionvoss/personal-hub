@@ -1,8 +1,9 @@
 //! Chronological replay, bounded by current state rather than history copies.
 use super::{
     model::*,
-    queries::{self, COLUMNS},
+    queries,
     rules::{self, Book},
+    storage::{self, COLUMNS},
 };
 use crate::{core::identity::valid_id, modules::time::dates};
 use rusqlite::Connection;
@@ -220,8 +221,8 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         }
         while next.as_ref().is_some_and(|(seq, _)| *seq <= reference) {
             let (_, data) = next.take().unwrap();
-            let s = queries::decode_snapshot(&data).map_err(error)?;
-            if queries::encode_snapshot(&s).map_err(error)? != data {
+            let s = storage::decode_snapshot(&data).map_err(error)?;
+            if storage::encode_snapshot(&s).map_err(error)? != data {
                 return Err("noncanonical finance history".into());
             }
             replay.advance(s)?;
@@ -256,7 +257,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
                         || version != s.version
                         || deleted != s.deleted
                         || id != s.id
-                        || data != queries::encode_snapshot(&s).map_err(error)?
+                        || data != storage::encode_snapshot(&s).map_err(error)?
                     {
                         return Err("finance receipt disagrees with history".into());
                     }
@@ -277,8 +278,8 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
     }
     // All histories must have one success receipt (the core coverage pass enforces uniqueness).
     while let Some((_, data)) = next.take() {
-        let s = queries::decode_snapshot(&data).map_err(error)?;
-        if queries::encode_snapshot(&s).map_err(error)? != data {
+        let s = storage::decode_snapshot(&data).map_err(error)?;
+        if storage::encode_snapshot(&s).map_err(error)? != data {
             return Err("noncanonical finance history".into());
         }
         replay.advance(s)?;
@@ -293,7 +294,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
     let mut stmt = c
         .prepare(&format!("SELECT {COLUMNS} FROM finance_entries"))
         .map_err(error)?;
-    for s in stmt.query_map([], queries::row).map_err(error)? {
+    for s in stmt.query_map([], storage::row).map_err(error)? {
         let s = s.map_err(error)?;
         actual.insert(s.id.clone(), s);
     }
@@ -312,7 +313,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         if raw
             != s.data
                 .as_ref()
-                .map(queries::storage_data)
+                .map(storage::storage_data)
                 .transpose()
                 .map_err(error)?
         {

@@ -1,0 +1,164 @@
+import { $, node } from "/assets/shared/dom.js";
+import { failure, safe, on } from "./ui.js";
+import { field, moneyField, option, selectCodes, button } from "./forms.js";
+
+export function createAccounts({ io, editor, openAdjust }) {
+  let accounts = [],
+    balances = {},
+    accountMore = false;
+  const endpoints = () =>
+    accounts.flatMap((a) => a.data.currencies.map((c) => ({ ...c, account: a })));
+  const endpoint = (id) => endpoints().find((e) => e.id === id);
+  function endpointText(id) {
+    const e = endpoint(id);
+    return e ? e.account.data.name + " / " + e.currency : id;
+  }
+  async function loadAccounts() {
+    accounts = [];
+    balances = {};
+    let after = "",
+      sequence = null;
+    do {
+      const r = await io.api("/finance/accounts?limit=100&after=" + encodeURIComponent(after));
+      safe(r.reference_sequence);
+      if (sequence !== null && sequence !== r.reference_sequence)
+        throw failure("finance_refresh_required");
+      sequence = r.reference_sequence;
+      io.reference = r.reference;
+      accounts.push(...r.accounts);
+      Object.assign(balances, r.balances);
+      for (const a of r.accounts) safe(a.version);
+      after = r.next_after;
+      accountMore = r.has_more;
+      if (accounts.length > 10000) throw new Error("账户超过页面一万项上限。");
+    } while (accountMore);
+    $("more-accounts").hidden = true;
+    renderAccounts();
+  }
+  function renderAccounts() {
+    $("account-list").replaceChildren();
+    const filter = $("account-filter"),
+      old = filter.value;
+    filter.replaceChildren();
+    option(filter, "", "全部账户");
+    for (const a of accounts) {
+      option(filter, a.id, a.data.name);
+      const card = node("div");
+      card.className = "card";
+      card.append(
+        node("strong", a.data.name),
+        button("编辑账户", () => openAccount(a.id)),
+      );
+      for (const c of a.data.currencies) {
+        const p = node(
+          "p",
+          c.currency + " " + (balances[c.id]?.display ?? "余额未知") + " · 起始 " + c.start_date,
+        );
+        p.append(button("余额调整", () => openAdjust(null, c.id)));
+        card.append(p);
+      }
+      $("account-list").append(card);
+    }
+    if ([...filter.options].some((o) => o.value === old)) filter.value = old;
+  }
+  function currencyRow(c) {
+    const row = node("div");
+    row.className = "currency-row";
+    row.dataset.endpoint = c?.id || crypto.randomUUID();
+    const s = field(row, "code-" + row.dataset.endpoint, "币种", "", "select");
+    selectCodes(s, c?.currency);
+    if (c) {
+      s.dataset.immutable = "true";
+      s.disabled = true;
+    }
+    moneyField(
+      row,
+      "initial-" + row.dataset.endpoint,
+      "起始金额（可负；最多八位有效小数）",
+      c?.initial || "0",
+    );
+    const start = field(
+      row,
+      "start-" + row.dataset.endpoint,
+      "起始日期",
+      c?.start_date || io.reference.today,
+      "date",
+    );
+    start.required = true;
+    const remove = node("button", "移除此币种配置");
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      if (!io.busy && !io.pending) row.remove();
+    });
+    row.append(remove);
+    $("currencies").append(row);
+  }
+  async function openAccount(id) {
+    let snapshot = null;
+    if (id) {
+      snapshot = (await io.api("/finance/entries/" + id)).finance;
+    }
+    if (!editor.begin("account", snapshot, id ? "编辑账户" : "新建账户")) return;
+    field($("fields"), "account-name", "账户名称", snapshot?.data.name || "").required = true;
+    $("fields").append(
+      node(
+        "p",
+        "初始金额是起始日期当天所有交易之前的余额；此前余额未知。已有币种身份固定，改币种请添加新配置。",
+      ),
+    );
+    const rows = node("div");
+    rows.id = "currencies";
+    $("fields").append(rows);
+    for (const c of snapshot?.data.currencies || [null]) currencyRow(c);
+    const add = node("button", "添加币种");
+    add.type = "button";
+    add.addEventListener("click", () => {
+      if (!io.busy && !io.pending && rows.children.length < 8) currencyRow(null);
+    });
+    $("fields").append(add);
+    io.lock();
+  }
+  function endpointField(parent, id, label, value) {
+    const s = field(parent, id, label, "", "select");
+    option(s, "", "请选择账户币种");
+    for (const e of endpoints()) option(s, e.id, e.account.data.name + " / " + e.currency);
+    s.value = value || "";
+    return s;
+  }
+  function operation() {
+    const currencies = [...$("fields").querySelectorAll(".currency-row")].map((row) => {
+      const id = row.dataset.endpoint;
+      return {
+        id,
+        currency: $("code-" + id).value,
+        initial: $("initial-" + id).value,
+        start_date: $("start-" + id).value,
+      };
+    });
+    return { type: "put", data: { type: "account", name: $("account-name").value, currencies } };
+  }
+  function reset() {
+    accounts = [];
+    balances = {};
+    $("account-list").replaceChildren();
+  }
+  function lock() {
+    $("more-accounts").disabled = io.busy || !!io.pending || !io.session;
+  }
+  function mount() {
+    on("new-account", "click", () => openAccount());
+    on("more-accounts", "click", io.refresh);
+  }
+  return {
+    load: loadAccounts,
+    open: openAccount,
+    endpoint,
+    endpoints,
+    text: endpointText,
+    field: endpointField,
+    operation,
+    lock,
+    reset,
+    mount,
+  };
+}

@@ -5,9 +5,11 @@ mod commands;
 pub(crate) mod http;
 mod model;
 mod money;
+pub(crate) mod page;
 mod queries;
 mod rules;
+mod storage;
 pub(crate) mod validation;
-pub(crate) use queries::decode_snapshot;
+pub(crate) use storage::decode_snapshot;
 #[cfg(test)]
 mod tests;

@@ -156,6 +156,8 @@ a 'http://127.0.0.1:3000/sync/changes?after=0&limit=100'
 
 B 用自己的凭据及首次固定世代独立操作。每页按 sequence 应用全部类型/删除标记，再 POST /sync/ack {"cursor":next_cursor}，用 next_cursor 继续；不能拿 high_watermark 跳页。limit 默认 100、1–200。终端键使用（类型，ID）。这些示例和页面均不构成正式离线客户端。
 
+页面路径与凭据选择方式保持。页面和样式源码现在按 `web/time/`、`web/finance/` 组织，服务仍内置并从原页面及脚本/CSS URL 提供原生模块；使用支持原生 ES modules 和 BigInt 的浏览器。维护导航见[架构](02-architecture.md)与[开发指南](development.md)，不需要额外前端服务或构建步骤。
+
 ## 本机备份、校验和恢复
 
 ~~~text

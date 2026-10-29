@@ -1,0 +1,128 @@
+//! Every shipped resource and the native module graph must load through the same hardened service.
+use super::*;
+
+fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'static str, String)>) {
+    let mut paths: Vec<_> = fs::read_dir(directory)
+        .unwrap()
+        .map(|p| p.unwrap().path())
+        .collect();
+    paths.sort();
+    for file in paths {
+        let name = file.file_name().unwrap().to_str().unwrap();
+        let relative = format!("{relative}{name}");
+        if file.is_dir() {
+            inventory(&file, &format!("{relative}/"), result);
+        } else {
+            let mime = match file.extension().unwrap().to_str().unwrap() {
+                "js" => "text/javascript; charset=utf-8",
+                "css" => "text/css; charset=utf-8",
+                "html" => "text/html; charset=utf-8",
+                extension => panic!("unreviewed web resource type: {extension}"),
+            };
+            let url = match relative.as_str() {
+                "time/index.html" => "/calendar".to_owned(),
+                "finance/index.html" => "/finance".to_owned(),
+                _ => format!("/assets/{relative}"),
+            };
+            result.push((url, mime, fs::read_to_string(file).unwrap()));
+        }
+    }
+}
+
+#[test]
+fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentials() {
+    let f = Fixture::new();
+    let a = f.add("A");
+    let mut s = Server::start(&f);
+    let mut resources = Vec::new();
+    inventory(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("web"),
+        "",
+        &mut resources,
+    );
+    resources.push((
+        "/".into(),
+        "text/html; charset=utf-8",
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("web/time/index.html"))
+            .unwrap(),
+    ));
+    for (url, source) in [
+        ("/assets/calendar.css", "web/time/calendar.css"),
+        ("/assets/finance.css", "web/finance/finance.css"),
+    ] {
+        resources.push((
+            url.into(),
+            "text/css; charset=utf-8",
+            fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(source)).unwrap(),
+        ));
+    }
+    let urls: std::collections::BTreeSet<_> =
+        resources.iter().map(|(url, _, _)| url.as_str()).collect();
+    let credential = fs::read_to_string(&a).unwrap();
+    for (path, mime, source) in &resources {
+        let response = request(&f, &s.address, None, "GET", path, None);
+        assert_eq!(response.status, 200, "missing resource {path}");
+        let meta = response.headers.to_ascii_lowercase();
+        assert!(meta.contains(&format!("content-type: {mime}\r\n")));
+        for header in [
+            "cache-control: no-store",
+            "x-content-type-options: nosniff",
+            "referrer-policy: no-referrer",
+            "content-security-policy:",
+            "script-src 'self'",
+            "connect-src 'self'",
+            "frame-ancestors 'none'",
+        ] {
+            assert!(meta.contains(header), "{path}: missing {header}");
+        }
+        assert!(
+            response.bytes == source.as_bytes(),
+            "embedded asset differs from web/: {path}"
+        );
+        assert!(!source.contains(credential.trim()));
+        assert!(
+            !source.contains("https://") && !source.contains("http://"),
+            "runtime resources must stay local"
+        );
+        // Check every static module import, including relative imports, against the served inventory.
+        if path.ends_with(".js") {
+            for marker in ["from \"", "import \""] {
+                for tail in source.split(marker).skip(1) {
+                    let import = tail.split('"').next().unwrap();
+                    let resolved = if import.starts_with("/assets/") {
+                        import.to_owned()
+                    } else {
+                        assert!(
+                            import.starts_with('.'),
+                            "external module in {path}: {import}"
+                        );
+                        let base = Path::new(path).parent().unwrap().join(import);
+                        let mut parts = Vec::new();
+                        for part in base.components() {
+                            use std::path::Component;
+                            match part {
+                                Component::Normal(p) => parts.push(p.to_str().unwrap()),
+                                Component::ParentDir => {
+                                    assert!(parts.pop().is_some());
+                                }
+                                Component::RootDir | Component::CurDir => {}
+                                _ => panic!("invalid module path"),
+                            }
+                        }
+                        format!("/{}", parts.join("/"))
+                    };
+                    assert!(
+                        urls.contains(resolved.as_str()),
+                        "{path} imports missing {resolved}"
+                    );
+                }
+            }
+        }
+    }
+    // Resource-only modules must not turn a typo into a successful JavaScript response.
+    assert_eq!(
+        request(&f, &s.address, None, "GET", "/assets/time/missing.js", None).status,
+        404
+    );
+    s.stop();
+}

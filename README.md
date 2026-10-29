@@ -27,8 +27,10 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | [阶段路线与历史索引](docs/06-phase-one.md) | 阶段完成记录；链接到各阶段原报告 |
 | [安全边界](docs/07-safety-and-report.md) / [Git 工作流](docs/10-git-workflow.md) | 数据保护与源码交付 |
 | [财务合同](docs/finance.md) / [周期账单报告](docs/22-recurring-bills-delivery.md) | 当前财务与周期账单规则、API、页面及最近验收证据；[财务基础报告](docs/21-finance-delivery.md)保留历史事实 |
-| [仓库整理报告](docs/20-repository-organization.md) | 日历交付后的历史整理证据 |
+| [领域源码整理报告](docs/23-domain-organization.md) | 当前目录映射、页面状态边界、本轮覆盖与验收；[阶段 20](docs/20-repository-organization.md)保留历史整理证据 |
 
-阶段报告 08、09、11–21（包括 15 源码组织报告）保留当时事实、旧路径与测试成绩，不作为当前状态的重复维护位置。本地忽略的环境文档、证据及交接包按原约定保留。
+前端按 `web/time/`、`web/finance/` 组织，Rust 财务查询与持久化分别在 `src/modules/finance/queries/`、`storage/`，进程合同测试按 `core/time/finance` 归组。具体入口和依赖见[架构](docs/02-architecture.md)，运行与完整验收入口保持。
+
+阶段报告 08、09、11–22（包括 15、20 的整理报告）保留当时事实、旧路径与测试成绩，不作为当前状态的重复维护位置。本地忽略的环境文档、证据及交接包按原约定保留。
 
 私有仓库：[orionvoss/personal-hub](https://github.com/orionvoss/personal-hub)。

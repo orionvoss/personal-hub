@@ -1,7 +1,7 @@
 use super::{
     model::*,
-    queries::{SqlBook, encode_snapshot, storage_data},
     rules::{self, Book},
+    storage::{SqlBook, encode_snapshot, storage_data},
 };
 use crate::core::{
     http::{ApiError, Reply},

@@ -1,6 +1,6 @@
 # 开发与验证
 
-当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见 [Git 工作流](10-git-workflow.md)。最近周期账单实测见[阶段 22](22-recurring-bills-delivery.md)，财务基础及整理成绩保留在[阶段 21](21-finance-delivery.md)和[阶段 20](20-repository-organization.md)。历史验收见[路线图](06-phase-one.md)链接的原报告。
+当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见 [Git 工作流](10-git-workflow.md)。当前源码组织、覆盖与实测见[阶段 23](23-domain-organization.md)，周期账单业务交付见[阶段 22](22-recurring-bills-delivery.md)，财务基础及整理成绩保留在[阶段 21](21-finance-delivery.md)和[阶段 20](20-repository-organization.md)。历史验收见[路线图](06-phase-one.md)链接的原报告。
 
 ## 正式验收
 
@@ -8,38 +8,41 @@
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-入口按顺序执行 fmt --check、全目标严格 Clippy --locked -D warnings、cargo test --locked 和正常构建。真实进程的配置、启动、重启、退出、迁移、健康及静态资源回归已归入 tests/device_sync/startup.rs，由 cargo test 一次执行。入口成功后无需为同一状态再逐项重复这些命令。
+入口按顺序执行 fmt --check、全目标严格 Clippy --locked -D warnings、cargo test --locked 和正常构建。真实进程的配置、启动、重启、退出、迁移、健康及静态资源回归已归入 tests/device_sync/core/{startup,assets}.rs，由 cargo test 一次执行。入口成功后无需为同一状态再逐项重复这些命令。
 
 有范围明确的变更时先运行相关场景：
 
 ~~~powershell
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked finance
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked bills
-wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync startup
-wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync calendar_completion
-wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync planning
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync core::
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync time::calendar
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync time::todos::planning
 ~~~
 
-原命令的 calendar 名称筛选仍匹配各场景原测试名。tests/device_sync.rs 只登记模块；tests/device_sync/ 保存实际合同场景；tests/support/ 管理私有目录与模拟设备、受控进程、curl 请求、完整分页终端、SQL 快照、备份及显式旧 schema 夹具。测试支持不依赖生产内部私有模块，也不向生产添加故障或改时入口。
+原命令的 calendar 名称筛选仍匹配各场景原测试名。tests/device_sync.rs 只登记模块；tests/device_sync/{core,time,finance}/ 按领域保存实际合同场景；tests/support/ 管理私有目录与模拟设备、受控进程、curl 请求、完整分页终端、SQL 快照、备份及显式旧 schema 夹具。测试支持不依赖生产内部私有模块，也不向生产添加故障或改时入口。
 
 | 场景位置（tests/device_sync/） | 覆盖 |
 |---|---|
-| identity_sync.rs | 本机授权/撤销、record 门禁、幂等、分页/确认、并发、真实 SQL 回滚与进程重放 |
-| backup_restore.rs | WAL 一致性、恢复身份/基线、文件发布及真实 I/O/锁失败 |
-| todos.rs、events.rs、recurrence.rs、deadlines.rs、planning.rs | 各自权威、时间、版本、请求键、范围和资源合同 |
-| *_recovery.rs | 对应旧 schema/操作/收据、严格损坏拒绝、迁移及恢复；版本专属 SQL 不合并 |
-| calendar_completion.rs | 类别/关键词先过滤后限额、有效例外、系列发现、显式恢复、竞争/回滚及旧格式 |
-| finance.rs、finance_queries.rs、finance_recovery.rs | 八位金额/边界、八币种、四类交易/预算、编辑删除、日期/日末溢出、筛选/完整每日合计/分页、双端竞争/重放、SQL 回滚、schema 10 恢复、WAL 和重算摘要后的损坏拒绝 |
-| finance_bills.rs、finance_bills_recovery.rs | 月末/起止/身份、长期待处理、下月编辑、生命周期、精确确认、并发/重放、三处 SQL 回滚、真实 schema 11、WAL/跨页基线和账单损坏拒绝 |
-| startup.rs | 默认/显式配置、路径、错误退出、真实迁移、资源逐字节匹配与安全响应头 |
+| core/identity_sync.rs | 本机授权/撤销、record 门禁、幂等、分页/确认、竞争、SQL 回滚与新进程重放 |
+| core/backup/{baselines,wal,io,legacy}.rs | 恢复身份/完整基线、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
+| core/{startup,assets}.rs | 默认/显式配置、路径与退出、真实迁移；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
+| time/todos/{lifecycle,inputs,concurrency,restart,recovery,wal,legacy}.rs | 待办权威、严格门禁、版本/幂等/删除、SQL 回滚、新进程、schema 4 与恢复 |
+| time/todos/{deadlines,planning}.rs 及对应 *_recovery.rs | 截止/计划独立规则、UTC 纳秒/IANA/DST/限额、组合投影、旧版本与收据、WAL；原 10×8 keep-alive 回归在 deadlines.rs |
+| time/events/、time/recurrence/ | 单次/重复的生命周期、时间边界、查询、门禁/限额、并发回滚、旧 schema/收据与恢复 |
+| time/calendar/{queries,limits,series,restoration,legacy,recovery}.rs | 类别/关键词与有效实例、先过滤后限额、系列 seek 与例外、显式恢复竞争/回滚、schema 9/WAL/完整基线 |
+| finance/{entries,queries,recovery}.rs | 八位金额、八币种、交易/调整/预算、引用/日期/日末溢出、筛选/完整汇总/读取基准、竞争/重放/回滚、旧 schema 与严格损坏拒绝 |
+| finance/bills/{lifecycle,confirmation,concurrency,queries,gates,recovery}.rs | 月末/身份/下月编辑/生命周期、精确确认、版本/重放、三处回滚、长期待处理/分页、schema 11、WAL/跨页关联基线和损坏拒绝 |
 
-测试只创建私有临时数据库、模拟凭据和进程；curl 显式 --noproxy '*'，凭据从临时文件读入，不记录正文或认证头。停止前核对 PID、可执行文件及精确数据库路径，正常退出断言与失败清理共用支持模块。默认地址测试的 3000 端口须空闲；遇到占用先调查，不停止其他服务。10 轮 × 每轮 8 个认证 keep-alive 的退出/重启回归保留在 deadlines.rs。
+各领域 fixtures.rs 只保存该领域的规范请求构造和特有断言，继续调用 tests/support。mod.rs 只声明与导入；一个完整合同场景不跨文件拆碎。当前测试名保持，模块前缀改变；按原场景名筛选仍可使用。阶段 23 对照原 109 个场景的实际主体，保留原规范 JSON、SQL 布局、收据和所有独立断言，只有资源合同按原生模块风险加强。
+
+测试只创建私有临时数据库、模拟凭据和进程；curl 显式 --noproxy '*'，凭据从临时文件读入，不记录正文或认证头。停止前核对 PID、可执行文件及精确数据库路径，正常退出断言与失败清理共用支持模块。默认地址测试的 3000 端口须空闲；遇到占用先调查，不停止其他服务。10 轮 × 每轮 8 个认证 keep-alive 的退出/重启回归保留在 time/todos/deadlines.rs。
 
 ## 脚本用途审计
 
 | 路径 | 调用关系与保留理由 |
 |---|---|
-| scripts/check-server.sh | 唯一完整验收入口；删除原重复 Bash 启动、停止、HTTP、SQL 夹具及重复资源检查 |
+| scripts/check-server.sh | 唯一完整验收入口；编排唯一质量门禁；进程及资源测试在 core/，继续复用 support |
 | scripts/dev-env.sh | 所有 WSL 开发入口使用，仅向子进程补现有 PATH/代理默认值 |
 | scripts/calendar-browser-fixture.sh | 独立真实浏览器夹具，正常二进制、双模拟设备、私有库；完整自动化入口不调用 |
 | scripts/performance-baseline.sh | 可选 release 构建/运行入口；必要时用现有 uv 准备临时 Python |
@@ -49,6 +52,12 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 | scripts/check-environment.sh | 独立工具链/代理/依赖下载诊断，使用临时 Cargo 缓存；不是应用验收重复项 |
 
 已检查 Cargo、源码、脚本和文档引用。未发现无调用、无文档用途的孤立脚本。性能 Rust 辅助程序与浏览器探针测量对象不同，环境检查有意使用空缓存验证依赖下载，不并入日常验收，也不因日常无需运行而删除。
+
+## 原生前端维护
+
+web/time/、web/finance/ 是领域主目录，页面/样式和功能实现集中于各自目录。根目录两个 *.js 只启动 page.js；finance-snapshot.js 保留原 URL 的显式导出。没有新增包管理清单、前端构建系统或运行时依赖。修改内置资源后须正常 cargo build 并重启隔离夹具，再重新加载浏览器；当前服务不是从磁盘热读 web。
+
+每页仅由 session.js 协调连接、未知结果、禁写和原请求重试。功能通过构造参数取得明确接口，自己的数据/表单状态保持私有；不要另建写入队列或绕过协调器 POST。新增模块须登记所属 Rust page.rs 的路由/include_str；新共享文件须有实际复用，现有 shared/ 只有 DOM 与有限快照适配。core/assets 资源场景会遍历全部 web 文件及静态 import，任何缺路由/错误 MIME/丢失安全头都会失败。
 
 ## 浏览器与性能
 

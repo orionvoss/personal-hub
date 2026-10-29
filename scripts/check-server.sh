@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Single full acceptance entry: quality gates, tests and the normal server build.
-# tests/device_sync/startup.rs owns process/configuration/resource regressions.
+# tests/device_sync/core/{startup,assets}.rs owns process/configuration/resource regressions.
 set -euo pipefail
 if (( $# != 0 )); then printf 'Usage: %s\n' "$0" >&2; exit 64; fi
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
