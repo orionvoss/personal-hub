@@ -1,12 +1,14 @@
 # Personal Hub
 
-Rust 模块化单体的个人自托管管理系统。已交付在线日历、待办、多币种记账、筛选/月预算，以及每月周期账单的计划、待处理和手动入账闭环。
+Rust 模块化单体的个人自托管管理系统。已交付在线日历、待办、多币种记账、筛选/月预算，以及每月周期账单的计划、待处理和手动入账闭环。AI 可通过本地 stdio MCP 工具查询和管理这些现有业务。
 
 本机页面是当前服务的在线入口。当前版本、数据权威和源码导航统一见[架构](docs/02-architecture.md)；五领域目标、已完成边界及后续顺序见[产品范围](docs/01-product-scope.md)。
 
 ## 开始使用
 
 [运行指南](docs/operations.md)包含构建、设备授权、启动、页面操作、API、备份与新路径恢复。所有者按指南选择自己的实例；验收使用隔离临时库。
+
+[MCP 使用与工具合同](docs/mcp.md)提供 49 个工具、专用设备配置、只读/读写边界、完整恢复基线、冻结请求重试及 Windows 经 wsl.exe 启动的 Codex 模板。MCP 模式只连接明确指定的已运行服务，不打开默认数据库；本地接入不表示已提供远程或自动入账调度。
 
 Windows PowerShell 的完整开发验收入口：
 
@@ -24,6 +26,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | [架构](docs/02-architecture.md) | 当前源码职责、权威、事务和兼容合同 |
 | [运行指南](docs/operations.md) | 使用、配置、HTTP 与备份恢复 |
 | [开发指南](docs/development.md) | 验证入口、测试与工具导航 |
+| [MCP 使用](docs/mcp.md) / [MCP 交付报告](docs/24-mcp-delivery.md) | 工具、协议/传输、配置、未知结果与本轮真实客户端验收 |
 | [阶段路线与历史索引](docs/06-phase-one.md) | 阶段完成记录；链接到各阶段原报告 |
 | [安全边界](docs/07-safety-and-report.md) / [Git 工作流](docs/10-git-workflow.md) | 数据保护与源码交付 |
 | [财务合同](docs/finance.md) / [周期账单报告](docs/22-recurring-bills-delivery.md) | 当前财务与周期账单规则、API、页面及最近验收证据；[财务基础报告](docs/21-finance-delivery.md)保留历史事实 |

@@ -145,6 +145,24 @@ impl Operation {
     }
 }
 impl Snapshot {
+    // Public-JSON consumers reuse the domain's exact typed validation. This
+    // checks shape only; references and transitions remain the HTTP authority.
+    pub(crate) fn valid_public(&self) -> bool {
+        crate::core::identity::valid_id(&self.id)
+            && self.version > 0
+            && crate::modules::time::dates::instant(&self.created_at).is_ok()
+            && crate::modules::time::dates::instant(&self.updated_at).is_ok()
+            && self.deleted == self.data.is_none()
+            && matches!(
+                self.kind.as_str(),
+                "account" | "transaction" | "budget" | "bill_plan" | "bill_period"
+            )
+            && self
+                .data
+                .as_ref()
+                .is_none_or(|d| d.kind() == self.kind && d.validate().is_ok())
+            && (self.kind != "bill_period" || (!self.deleted && self.version == 1))
+    }
     pub(super) fn transaction(&self) -> Option<&TransactionData> {
         match &self.data {
             Some(Data::Transaction { transaction }) => Some(transaction),

@@ -15,6 +15,31 @@ use tokio::{
 use tracing::{error, info};
 
 pub(crate) async fn entry() -> ExitCode {
+    // MCP is a client of an explicitly selected server. Dispatch before tracing,
+    // Config::from_env, signals, or any default database initialization.
+    let command = match super::cli::parse(std::env::args_os().skip(1).collect()) {
+        Ok(command) => command,
+        Err(_) if std::env::args_os().nth(1).is_some_and(|arg| arg == "mcp") => {
+            eprintln!("MCP configuration rejected; see docs/mcp.md");
+            return ExitCode::FAILURE;
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let super::cli::Command::Mcp(path) = command {
+        return match crate::mcp::run(&path).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => {
+                // Never format library errors, config, credentials, or tool input.
+                eprintln!(
+                    "MCP stopped; configuration, state or transport unavailable; see docs/mcp.md"
+                );
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Err(error) = tracing_subscriber::fmt()
         .with_writer(io::stderr)
         .with_ansi(false)
@@ -28,7 +53,7 @@ pub(crate) async fn entry() -> ExitCode {
 
     info!("starting Personal Hub");
 
-    match run().await {
+    match run(command).await {
         Ok(()) => {
             info!("Personal Hub stopped");
             ExitCode::SUCCESS
@@ -40,13 +65,16 @@ pub(crate) async fn entry() -> ExitCode {
     }
 }
 
-async fn run() -> Result<(), Box<dyn Error>> {
-    let command = match super::cli::parse(std::env::args_os().skip(1).collect())? {
+async fn run(selected: super::cli::Command) -> Result<(), Box<dyn Error>> {
+    let command = match selected {
         super::cli::Command::Backup(command) => {
             return backup::run(command).await.map_err(Into::into);
         }
         super::cli::Command::Device(command) => Some(command),
         super::cli::Command::Serve => None,
+        super::cli::Command::Mcp(_) => {
+            unreachable!("MCP was dispatched before server configuration")
+        }
     };
     let config = config::Config::from_env()?;
 

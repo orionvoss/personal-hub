@@ -1,5 +1,6 @@
 mod app;
 mod core;
+mod mcp;
 mod modules;
 
 #[tokio::main]

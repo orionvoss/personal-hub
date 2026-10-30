@@ -2,7 +2,7 @@
 
 ## 当前实现
 
-Personal Hub 是单个 Cargo package、一个主要进程的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 12、同步协议 8、备份格式 1**；没有新增或升级 Cargo 依赖。
+Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 12、同步协议 8、备份格式 1**。同一二进制增加 MCP 命令模式，薄适配器作为已运行服务的 HTTP 客户端；新增锁定 rmcp 3.8.0、reqwest 0.13.5、jsonschema 0.60.2，既有依赖版本保持。
 
 时间领域已交付带独立计划与截止信息的待办、单次日历和基础重复系列及单次例外。当前领域目录映射与页面拆分见[阶段 23](23-domain-organization.md)，日历后的历史整理见[阶段 20](20-repository-organization.md)。2026-10-25 的旧新目录映射保留在[源码组织报告](15-source-organization.md)；当前日历完成边界、查询/恢复合同、兼容、性能和实测见[日历完成报告](19-calendar-completion.md)，阶段 9 保留在[待办计划报告](18-todo-planning.md)，截止历史保留在[阶段 8 报告](17-todo-deadlines.md)，重复业务原合同保留在[阶段 7 报告](16-recurring-events.md)。
 
@@ -10,6 +10,7 @@ Personal Hub 是单个 Cargo package、一个主要进程的 Rust 模块化单�
 src/
   main.rs
   app/                     # 命令分流、生命周期、路由组装
+  mcp/                     # stdio/工具 Schema、固定 HTTP、基线、私有日志及写入协调
   core/
     config.rs              # 配置与纯解析
     identity/              # 设备、凭据、本机授权、认证事务、HTTP
@@ -41,6 +42,7 @@ web/
   shared/                  # DOM 小函数、有限五类型同步快照应用
 tests/device_sync.rs       # 单一进程/HTTP 测试二进制的模块入口
 tests/device_sync/
+  mcp/                     # 官方 SDK 真实 stdio、写入/故障/取消/恢复及独立 HTTP 读回
   core/                    # 身份/同步、启动、全资源合同、备份恢复
   time/                    # todos、events、recurrence、calendar 的合同场景
   finance/                 # 财务基础、查询、恢复与 bills 场景
@@ -48,6 +50,14 @@ tests/support/             # 唯一模拟设备/进程/HTTP/SQL/备份/旧库基
 ~~~
 
 mod.rs 仅声明模块与必要导出。没有多 package workspace、通用实体平台、trait 注册表、空业务模块、插件运行时或额外服务。
+
+## MCP 适配边界
+
+`app/cli.rs` 在身份/备份/服务配置之前识别 `mcp --config`，runtime 立即移交 `mcp::run`；不会触碰默认数据库、迁移或服务监听，也不安装会记录 SDK 正文的日志订阅器。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 集中 49 个任务工具及输入合同，schema/output.rs 定义按工具区分的响应模型，reads.rs/writes.rs 只映射有限正式 API。client.rs 固定所有者配置的回环 HTTP 地址，禁代理、重定向和自动重试，身份仍由服务端设备认证执行。没有直接 SQLite、第二份账本或业务事务。
+
+session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。修改先读版本、只合并一次 patch；state.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果，跨重启只重试原键/版本/正文。私有日志做完整性检查和独占锁定；损坏、丢失、身份/世代改变时不重建旧请求。日志不是业务权威，也不提供正式离线写入。
+
+baseline.rs 处理并保存全部五种领域及五种财务 kind，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](24-mcp-delivery.md)。
 
 ## 数据权威和依赖方向
 

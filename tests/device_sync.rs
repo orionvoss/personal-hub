@@ -6,5 +6,7 @@ use support::*;
 mod core;
 #[path = "device_sync/finance/mod.rs"]
 mod finance;
+#[path = "device_sync/mcp/mod.rs"]
+mod mcp;
 #[path = "device_sync/time/mod.rs"]
 mod time;

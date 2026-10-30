@@ -2,6 +2,8 @@
 
 当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见 [Git 工作流](10-git-workflow.md)。当前源码组织、覆盖与实测见[阶段 23](23-domain-organization.md)，周期账单业务交付见[阶段 22](22-recurring-bills-delivery.md)，财务基础及整理成绩保留在[阶段 21](21-finance-delivery.md)和[阶段 20](20-repository-organization.md)。历史验收见[路线图](06-phase-one.md)链接的原报告。
 
+MCP 的当前工具/配置合同见 [mcp.md](mcp.md)，本轮真实协议、SDK 客户端及故障验收见[阶段 24](24-mcp-delivery.md)。
+
 ## 正式验收
 
 ~~~powershell
@@ -18,12 +20,14 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync core::
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync time::calendar
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync time::todos::planning
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync mcp:: -- --nocapture
 ~~~
 
 原命令的 calendar 名称筛选仍匹配各场景原测试名。tests/device_sync.rs 只登记模块；tests/device_sync/{core,time,finance}/ 按领域保存实际合同场景；tests/support/ 管理私有目录与模拟设备、受控进程、curl 请求、完整分页终端、SQL 快照、备份及显式旧 schema 夹具。测试支持不依赖生产内部私有模块，也不向生产添加故障或改时入口。
 
 | 场景位置（tests/device_sync/） | 覆盖 |
 |---|---|
+| mcp/{lifecycle,time,finance,failures,recovery,journal}.rs | 官方 rmcp 客户端真实 stdio/两版生命周期/工具发现、严格 Schema、只读强制、现有业务全部工具、精确值与独立 HTTP 读回、并发冲突、500/网络/超时/丢响应/取消/重启、撤销/换世代/损坏状态、全类型跨页恢复 |
 | core/identity_sync.rs | 本机授权/撤销、record 门禁、幂等、分页/确认、竞争、SQL 回滚与新进程重放 |
 | core/backup/{baselines,wal,io,legacy}.rs | 恢复身份/完整基线、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
 | core/{startup,assets}.rs | 默认/显式配置、路径与退出、真实迁移；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
@@ -43,6 +47,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 | 路径 | 调用关系与保留理由 |
 |---|---|
 | scripts/check-server.sh | 唯一完整验收入口；编排唯一质量门禁；进程及资源测试在 core/，继续复用 support |
+| scripts/check-mcp-bridge.ps1 | Windows PowerShell 7.3+ 的单项 stdio 桥接探针；私有 WSL /tmp 假凭据、明确不可达端口、无账本，验证 wsl.exe 启动/发现/stdout/退出并精确清理；不替代完整验收或官方 SDK 客户端 |
 | scripts/dev-env.sh | 所有 WSL 开发入口使用，仅向子进程补现有 PATH/代理默认值 |
 | scripts/calendar-browser-fixture.sh | 独立真实浏览器夹具，正常二进制、双模拟设备、私有库；完整自动化入口不调用 |
 | scripts/performance-baseline.sh | 可选 release 构建/运行入口；必要时用现有 uv 准备临时 Python |
@@ -76,5 +81,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-basel
 固定 release --locked；daily/large/near 三档模拟数据（包含 400/8000/18000 笔财务交易，部分分布于不同历史日期，以验证增量重放）；HTTP 包括 JSON 解码，页面绘制单独测量。默认暖查询 25 次，完整基线/全部摘要分页各 5 次，备份 create/check 各 3 次；P50/P95 最近秩，小样本不能证明吞吐上限。不清 OS 缓存，不设置脆弱 CI 时间阈值。可用 --profiles daily large 缩小复测；--serve-browser large 提供同数据的独立页面夹具。财务查询/写入、分类索引 seek、账户余额与严格备份也使用同一入口；财务币种/金额由运行时精确整数夹具生成，备份严格检查其全部收据。查询计划使用同一个 bundled SQLite，财务日期和端点必须走对应索引。新财务验收只使用临时数据，不执行 AccountingApp 的构建或测试。性能方法原始结果见[截止](17-todo-deadlines.md)、[计划](18-todo-planning.md)、[日历完成](19-calendar-completion.md)历史报告。
 
 不为纯文档或路径整理机械重跑完整浏览器/性能矩阵。变更可能影响查询、展开、校验或渲染时，使用相同数据与方法比较。日志和截图只留本地忽略目录；正常进程、SQL/I/O 回归不构成断电或硬件故障证明。
+
+MCP 自动化仍登记在 tests/device_sync.rs，tests/support/mcp.rs 只添加协议客户端及测试代理，复用原 Fixture/Server/HTTP/备份与唯一可执行文件/数据库路径核对。默认完整验收会执行全部 MCP 场景。Windows 桥接可在正常构建后单独执行 `pwsh -File ./scripts/check-mcp-bridge.ps1`，只验证主机启动配置，不连接真实实例。MCP 只增加适配与验证，没有改变现有查询、金额、展开、重放或页面算法，本轮不扩大性能或浏览器矩阵。
 
 周期账单规模数据继续使用同一性能入口：daily/large/near 另含 16/250/900 个计划，各有 24 个处理事实（跳过/确认各半）。公元 1 年开始的长期欠期与 9999 年窗口直接定位；复合成功收据由运行时夹具生成并经正常严格备份校验。指标包含计划、待处理、已处理页、远期窗口/详情、完整已处理分页和“读取详情+手动确认”的两次 HTTP 总耗时。阶段 22 记录 daily/large 的实际数量、P50/P95 与候选检查数，未运行 near。

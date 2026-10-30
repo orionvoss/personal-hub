@@ -1,6 +1,6 @@
 # 第一阶段路线图与验收
 
-当前源码职责整理、目录对应与本轮验收见[阶段 23](23-domain-organization.md)。以下阶段记录保留各自当时事实。
+当前 MCP 接入和验收见[阶段 24](24-mcp-delivery.md)，领域源码职责整理与目录对应见[阶段 23](23-domain-organization.md)。以下阶段记录保留各自当时事实。
 
 本文件保留阶段 0–10 的交付记录与当时验收成绩。当前产品顺序见[产品范围](01-product-scope.md)，源码见[架构](02-architecture.md)，使用与验证见[运行指南](operations.md)和[开发指南](development.md)；日历后的仓库整理单独记录在[整理报告](20-repository-organization.md)。
 

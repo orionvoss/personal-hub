@@ -203,27 +203,7 @@ impl Server {
     }
 
     fn owns_process(&self) -> bool {
-        use std::os::unix::ffi::OsStrExt;
-        let proc = PathBuf::from(format!("/proc/{}", self.pid));
-        let executable_matches =
-            fs::read_link(proc.join("exe")).ok() == fs::canonicalize(BINARY).ok();
-        let Ok(environment) = fs::read(proc.join("environ")) else {
-            return false;
-        };
-        let configured = environment
-            .split(|byte| *byte == 0)
-            .find_map(|entry| entry.strip_prefix(b"PERSONAL_HUB_DB_PATH="));
-        let path = configured
-            .map(|value| PathBuf::from(std::ffi::OsStr::from_bytes(value)))
-            .unwrap_or_else(|| PathBuf::from("data/personal-hub.sqlite3"));
-        let database = if path.is_absolute() {
-            Some(path)
-        } else {
-            fs::read_link(proc.join("cwd"))
-                .ok()
-                .map(|cwd| cwd.join(path))
-        };
-        executable_matches && database.as_ref() == Some(&self.database)
+        owns_process(self.pid, &self.database)
     }
 
     pub(crate) fn stop(&mut self) {
@@ -257,6 +237,29 @@ impl Server {
         assert!(log.contains("Ctrl+C received; shutting down"));
         assert!(log.contains("Personal Hub stopped"));
     }
+}
+
+pub(crate) fn owns_process(pid: u32, expected_database: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let proc = PathBuf::from(format!("/proc/{pid}"));
+    let executable_matches = fs::read_link(proc.join("exe")).ok() == fs::canonicalize(BINARY).ok();
+    let Ok(environment) = fs::read(proc.join("environ")) else {
+        return false;
+    };
+    let configured = environment
+        .split(|byte| *byte == 0)
+        .find_map(|entry| entry.strip_prefix(b"PERSONAL_HUB_DB_PATH="));
+    let path = configured
+        .map(|value| PathBuf::from(std::ffi::OsStr::from_bytes(value)))
+        .unwrap_or_else(|| PathBuf::from("data/personal-hub.sqlite3"));
+    let database = if path.is_absolute() {
+        Some(path)
+    } else {
+        fs::read_link(proc.join("cwd"))
+            .ok()
+            .map(|cwd| cwd.join(path))
+    };
+    executable_matches && database.as_deref() == Some(expected_database)
 }
 
 impl Drop for Server {

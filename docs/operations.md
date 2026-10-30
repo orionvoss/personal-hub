@@ -2,6 +2,10 @@
 
 本文件维护当前操作与 API 入口。产品取舍见[产品范围](01-product-scope.md)，数据权威和持久合同见[架构](02-architecture.md)，开发与隔离验证见[开发指南](development.md)。历史报告中的命令与版本代表当时状态。
 
+## 本地 AI / MCP 接入
+
+同一二进制支持 `personal-hub mcp --config /absolute/private/config.json`，由本机 AI 软件经 stdio 启动，再连接所有者明确指定的已运行 HTTP 实例。该模式不启动或初始化账本。专用设备、Windows wsl.exe/Codex 模板、49 个工具、只读开关、明确确认、完整基线和未知结果重试统一见 [MCP 使用](mcp.md)。不会修改全局客户端配置；用户的生产连接仍须所有者选择地址并发放专用设备。
+
 ## 从新 Windows/WSL 进程开始
 
 Windows PowerShell，从任意目录执行：

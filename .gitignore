@@ -34,6 +34,7 @@ github_auth_key*
 
 # Local application data, databases, backups and runtime logs.
 /data/
+/mcp-state/
 /backups/
 /logs/
 *.db

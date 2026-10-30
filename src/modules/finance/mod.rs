@@ -10,6 +10,7 @@ mod queries;
 mod rules;
 mod storage;
 pub(crate) mod validation;
+pub(crate) use model::Snapshot;
 pub(crate) use storage::decode_snapshot;
 #[cfg(test)]
 mod tests;

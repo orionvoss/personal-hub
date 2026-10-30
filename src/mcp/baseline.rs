@@ -1,0 +1,191 @@
+//! Apply full snapshots before confirming each page; links are checked at the end.
+use super::{client::Fault, session::Session};
+use crate::{
+    core::identity::valid_id,
+    modules::{
+        finance::Snapshot,
+        time::{events::Event, recurrence::Series, todos::Todo},
+    },
+};
+use serde_json::{Value, json};
+
+pub(super) fn valid(kind: &str, snapshot: &Value) -> bool {
+    if !snapshot["id"].as_str().is_some_and(valid_id)
+        || !snapshot["version"].as_i64().is_some_and(|v| v > 0)
+        || !snapshot["deleted"].is_boolean()
+    {
+        return false;
+    }
+    match kind {
+        "record" => {
+            snapshot.as_object().is_some_and(|m| m.len() == 4)
+                && if snapshot["deleted"] == true {
+                    snapshot["content"].is_null()
+                } else {
+                    snapshot["content"].is_string()
+                }
+        }
+        "todo" => serde_json::from_value::<Todo>(snapshot.clone()).is_ok_and(|todo| {
+            if todo.deleted {
+                todo.title.is_none()
+                    && todo.completed.is_none()
+                    && todo.deadline.is_none()
+                    && todo.plan.is_none()
+            } else {
+                todo.title
+                    .as_ref()
+                    .is_some_and(|title| crate::modules::time::text::valid_title(title))
+                    && todo.completed.is_some()
+                    && todo.deadline.as_ref().is_none_or(|d| d.valid())
+                    && todo.plan.as_ref().is_none_or(|p| p.valid())
+            }
+        }),
+        "event" => {
+            serde_json::from_value::<Event>(snapshot.clone()).is_ok_and(|event| event.valid())
+        }
+        "series" => {
+            serde_json::from_value::<Series>(snapshot.clone()).is_ok_and(|series| series.valid())
+        }
+        "finance" => {
+            serde_json::from_value::<Snapshot>(snapshot.clone()).is_ok_and(|s| s.valid_public())
+                && matches!(
+                    snapshot["kind"].as_str(),
+                    Some("account" | "transaction" | "budget" | "bill_plan" | "bill_period")
+                )
+                && (snapshot["deleted"] == true) == snapshot["data"].is_null()
+                && (snapshot["deleted"] == true || snapshot["data"]["type"] == snapshot["kind"])
+        }
+        _ => false,
+    }
+}
+
+impl Session {
+    pub(super) async fn sync_baseline(&mut self, arguments: &Value) -> Result<Value, Fault> {
+        let pages = arguments["max_pages"].as_u64().unwrap_or(100);
+        let size = arguments["page_size"].as_u64().unwrap_or(100);
+        self.journal.state.baseline_complete = false;
+        self.save()?;
+        let mut applied = 0;
+        for page_index in 0..pages {
+            let before = self.journal.state.cursor;
+            let page = self
+                .http(
+                    "GET",
+                    "/sync/changes",
+                    &[
+                        ("after".into(), before.to_string()),
+                        ("limit".into(), size.to_string()),
+                    ],
+                    None,
+                )
+                .await?;
+            let changes = page["changes"]
+                .as_array()
+                .ok_or_else(|| Fault::local("invalid_baseline"))?;
+            let mut state = self.journal.state.clone();
+            for change in changes {
+                let sequence = change["sequence"]
+                    .as_i64()
+                    .ok_or_else(|| Fault::local("invalid_baseline"))?;
+                let kind = change["entity_type"]
+                    .as_str()
+                    .ok_or_else(|| Fault::local("invalid_baseline"))?;
+                let snapshot = &change[kind];
+                if Some(sequence) != state.cursor.checked_add(1) || !valid(kind, snapshot) {
+                    return Err(Fault::local("invalid_baseline"));
+                }
+                let key = format!("{kind}:{}", snapshot["id"].as_str().unwrap());
+                let expected = state
+                    .snapshots
+                    .get(&key)
+                    .and_then(|v| v["version"].as_i64())
+                    .unwrap_or(0)
+                    .checked_add(1);
+                if snapshot["version"].as_i64() != expected {
+                    return Err(Fault::local("invalid_baseline_version"));
+                }
+                state.snapshots.insert(key, snapshot.clone());
+                state.cursor = sequence;
+                applied += 1;
+            }
+            if page["next_cursor"] != state.cursor
+                || !page["has_more"].is_boolean()
+                || !page["high_watermark"]
+                    .as_i64()
+                    .is_some_and(|n| n >= state.cursor)
+                || (page["has_more"] == true && changes.is_empty())
+                || (page["has_more"] == false && page["high_watermark"] != state.cursor)
+            {
+                return Err(Fault::local("invalid_baseline"));
+            }
+            // A crash after persist and before ack is recovered by acking this exact
+            // applied cursor on the next live connection; never jump to high_watermark.
+            self.journal.state = state;
+            self.save()?;
+            let ack = self
+                .http(
+                    "POST",
+                    "/sync/ack",
+                    &[],
+                    Some(&json!({"cursor":self.journal.state.cursor}).to_string()),
+                )
+                .await?;
+            if ack["acknowledged_cursor"] != self.journal.state.cursor {
+                return Err(Fault::local("invalid_baseline_ack"));
+            }
+            if page["has_more"] == false {
+                self.check_links()?;
+                let me = self.connect().await?;
+                if me["baseline_required"] != false {
+                    return Err(Fault::local("baseline_required"));
+                }
+                self.journal.state.baseline_complete = true;
+                self.save()?;
+                return Ok(
+                    json!({"complete":true,"pages":page_index+1,"applied":applied,"cursor":self.journal.state.cursor,
+                    "snapshot_count":self.journal.state.snapshots.len(),"links_complete":true}),
+                );
+            }
+        }
+        Ok(
+            json!({"complete":false,"pages":pages,"applied":applied,"cursor":self.journal.state.cursor,
+            "snapshot_count":self.journal.state.snapshots.len(),"links_complete":false,"next_tool":"baseline_sync"}),
+        )
+    }
+
+    fn check_links(&self) -> Result<(), Fault> {
+        for snapshot in self.journal.state.snapshots.values() {
+            if snapshot["kind"] != "bill_period" || snapshot["deleted"] == true {
+                continue;
+            }
+            let data = &snapshot["data"];
+            let plan = data["plan_id"]
+                .as_str()
+                .ok_or_else(|| Fault::local("invalid_baseline_links"))?;
+            if self
+                .journal
+                .state
+                .snapshots
+                .get(&format!("finance:{plan}"))
+                .is_none_or(|s| s["kind"] != "bill_plan")
+            {
+                return Err(Fault::local("incomplete_baseline_links"));
+            }
+            if data["handling"]["status"] == "confirmed" {
+                let id = data["handling"]["transaction_id"]
+                    .as_str()
+                    .ok_or_else(|| Fault::local("invalid_baseline_links"))?;
+                if self
+                    .journal
+                    .state
+                    .snapshots
+                    .get(&format!("finance:{id}"))
+                    .is_none_or(|s| s["kind"] != "transaction")
+                {
+                    return Err(Fault::local("incomplete_baseline_links"));
+                }
+            }
+        }
+        Ok(())
+    }
+}

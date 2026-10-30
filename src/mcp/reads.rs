@@ -1,0 +1,44 @@
+//! Finite task-to-HTTP mapping; no caller-supplied paths, URLs or methods.
+use super::{client::Fault, schema};
+use serde_json::Value;
+type ReadRequest = (&'static str, String, Vec<(String, String)>, Option<String>);
+pub(super) fn request(name: &str, a: &Value) -> Result<ReadRequest, Fault> {
+    let id = a["id"].as_str().unwrap_or("");
+    let mut query = Vec::new();
+    let mut method = "GET";
+    let mut body = None;
+    let path = match name {
+        "event_get" => format!("/events/{id}"),
+        "todo_get" => format!("/todos/{id}"),
+        "series_get" => format!("/event-series/{id}"),
+        "series_exceptions" => format!("/event-series/{id}/exceptions"),
+        "series_instance_get" => format!("/event-series/{id}/instances/{}", a["position"]),
+        "finance_get" => format!("/finance/entries/{id}"),
+        "bill_period_get" => format!(
+            "/finance/bills/{id}/periods/{}",
+            a["month"].as_str().unwrap()
+        ),
+        "resolve_time" => {
+            method = "POST";
+            body = Some(a.to_string());
+            "/calendar/resolve-time".into()
+        }
+        _ => {
+            query = schema::query(a);
+            match name {
+                "calendar_query" => "/events",
+                "todo_list" => "/todos",
+                "series_list" => "/event-series",
+                "finance_accounts" => "/finance/accounts",
+                "transaction_query" => "/finance/transactions",
+                "finance_month" => "/finance/month",
+                "finance_categories" => "/finance/categories",
+                "bill_list" => "/finance/bills",
+                "bill_periods" => "/finance/bill-periods",
+                _ => return Err(Fault::local("unknown_tool")),
+            }
+            .into()
+        }
+    };
+    Ok((method, path, query, body))
+}
