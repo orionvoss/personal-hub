@@ -1,8 +1,10 @@
 # 开发与验证
 
-当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见 [Git 工作流](10-git-workflow.md)。当前源码组织、覆盖与实测见[阶段 23](23-domain-organization.md)，周期账单业务交付见[阶段 22](22-recurring-bills-delivery.md)，财务基础及整理成绩保留在[阶段 21](21-finance-delivery.md)和[阶段 20](20-repository-organization.md)。历史验收见[路线图](06-phase-one.md)链接的原报告。
+当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见 [Git 工作流](10-git-workflow.md)。当前源码组织、覆盖与实测见[阶段 23](23-domain-organization.md)，周期账单业务交付见[阶段 22](22-recurring-bills-delivery.md)，记账基础及整理成绩保留在[阶段 21](21-finance-delivery.md)和[阶段 20](20-repository-organization.md)。历史验收见[路线图](06-phase-one.md)链接的原报告。
 
 MCP 的当前工具/配置合同见 [mcp.md](mcp.md)，本轮真实协议、SDK 客户端及故障验收见[阶段 24](24-mcp-delivery.md)。
+
+正式模块名称为**日程、记账**，技术目录及测试前缀继续使用 `time`、`finance`。项目与子任务属于日程的既定未完成范围；现有基础能力或 MCP 测试通过只验证对应子范围，不能用作整个日程模块完成的证明。当前需求与状态见[产品范围](01-product-scope.md)，本次澄清见[记录](25-product-scope-clarification.md)。
 
 ## 正式验收
 
@@ -78,7 +80,7 @@ wsl.exe -d Project -- /root/Project/scripts/calendar-browser-fixture.sh
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-baseline.sh
 ~~~
 
-固定 release --locked；daily/large/near 三档模拟数据（包含 400/8000/18000 笔财务交易，部分分布于不同历史日期，以验证增量重放）；HTTP 包括 JSON 解码，页面绘制单独测量。默认暖查询 25 次，完整基线/全部摘要分页各 5 次，备份 create/check 各 3 次；P50/P95 最近秩，小样本不能证明吞吐上限。不清 OS 缓存，不设置脆弱 CI 时间阈值。可用 --profiles daily large 缩小复测；--serve-browser large 提供同数据的独立页面夹具。财务查询/写入、分类索引 seek、账户余额与严格备份也使用同一入口；财务币种/金额由运行时精确整数夹具生成，备份严格检查其全部收据。查询计划使用同一个 bundled SQLite，财务日期和端点必须走对应索引。新财务验收只使用临时数据，不执行 AccountingApp 的构建或测试。性能方法原始结果见[截止](17-todo-deadlines.md)、[计划](18-todo-planning.md)、[日历完成](19-calendar-completion.md)历史报告。
+固定 release --locked；daily/large/near 三档模拟数据（包含 400/8000/18000 笔记账交易，部分分布于不同历史日期，以验证增量重放）；HTTP 包括 JSON 解码，页面绘制单独测量。默认暖查询 25 次，完整基线/全部摘要分页各 5 次，备份 create/check 各 3 次；P50/P95 最近秩，小样本不能证明吞吐上限。不清 OS 缓存，不设置脆弱 CI 时间阈值。可用 --profiles daily large 缩小复测；--serve-browser large 提供同数据的独立页面夹具。记账查询/写入、分类索引 seek、账户余额与严格备份也使用同一入口；记账币种/金额由运行时精确整数夹具生成，备份严格检查其全部收据。查询计划使用同一个 bundled SQLite，记账日期和端点必须走对应索引。新记账验收只使用临时数据，不执行 AccountingApp 的构建或测试。性能方法原始结果见[截止](17-todo-deadlines.md)、[计划](18-todo-planning.md)、[日历基础](19-calendar-completion.md)历史报告。
 
 不为纯文档或路径整理机械重跑完整浏览器/性能矩阵。变更可能影响查询、展开、校验或渲染时，使用相同数据与方法比较。日志和截图只留本地忽略目录；正常进程、SQL/I/O 回归不构成断电或硬件故障证明。
 

@@ -171,11 +171,25 @@ fn mcp_cancel_after_commit_and_killed_adapter_retain_same_operation_across_resta
     proxy.wait_commit();
     raw.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2,"reason":"private-body-marker"}}));
     // MCP may suppress the cancelled request's response. Query the durable slot
-    // through a new request; cancellation is not evidence of rollback.
-    let cancelled = raw.call(3, "connection_status", json!({}));
+    // through a new request; cancellation is not evidence of rollback. The
+    // notification does not acknowledge that the handler released its lock.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut request_id = 3;
+    let cancelled = loop {
+        let status = raw.call(request_id, "connection_status", json!({}));
+        if status["result"]["structuredContent"]["error"] != "adapter_busy" {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "cancellation did not settle: {status}"
+        );
+        request_id += 1;
+        thread::sleep(Duration::from_millis(10));
+    };
     assert_eq!(
-        cancelled["result"]["structuredContent"]["data"]["pending_request_id"],
-        "cancelled"
+        cancelled["result"]["structuredContent"]["data"]["pending_request_id"], "cancelled",
+        "status after cancellation: {cancelled}"
     );
     assert_eq!(f.count("SELECT count(*) FROM events"), 1);
     raw.kill();

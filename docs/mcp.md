@@ -1,6 +1,8 @@
 # MCP 使用与工具合同
 
-Personal Hub 增加同一二进制的 `mcp --config /absolute/private/config.json` 命令。它是已运行实例的正式 HTTP 客户端，不打开 SQLite，不启动服务，不初始化或迁移默认数据库。首期按用户确认使用 **本地 stdio**；不开发 Personal Hub 独立客户端，不提供云端/任意远程 MCP 接入，也不增加自动入账调度。
+Personal Hub 增加同一二进制的 `mcp --config /absolute/private/config.json` 命令。它是已运行实例的正式 HTTP 客户端，不打开 SQLite，不启动服务，不初始化或迁移默认数据库。首期按用户确认使用 **本地 stdio**；不开发 Personal Hub 独立客户端，不提供云端/任意远程 MCP 接入。
+
+工具覆盖已实现的**日程、记账**能力。**项目与子任务属于日程模块的既定范围，尚未实现，也未被下表工具覆盖；现有 MCP 接入验收不代表日程整体完成。** 完整状态见[产品范围](01-product-scope.md)，术语与范围澄清见[记录](25-product-scope-clarification.md)。每笔动账均由用户自己操作，或由 AI 按用户明确指令操作。
 
 ## 已支持与已验证的组合
 
@@ -71,11 +73,11 @@ Codex 允许命令式 STDIO 配置，具体设置入口见[官方 MCP 文档](ht
 
 ## 连接、恢复与未确认结果
 
-正常顺序为 `connection_status` → `baseline_sync`（反复调用到 complete=true）→ 领域读取 → 明确目标/版本 → 业务写入。连接工具返回服务端采样的参考日期、Asia/Hong_Kong 财务时区、同步协议、设备基线状态、固定世代、本地 cursor/snapshot_count、写开关和 pending_request_id。
+正常顺序为 `connection_status` → `baseline_sync`（反复调用到 complete=true）→ 领域读取 → 明确目标/版本 → 业务写入。连接工具返回服务端采样的参考日期、记账日期使用的时区（Asia/Hong_Kong）、同步协议、设备基线状态、固定世代、本地 cursor/snapshot_count、写开关和 pending_request_id。
 
 每次实际调用、重试和原结果缓存访问前，通过 /devices/me 核对当前凭据、固定世代和协议；参数/只读检查在本地先拒绝，成功/冲突缓存不能绕过实时连接核对。首次固定世代；撤销、世代变化、协议失配会停止该上下文，保留原未确认结果。不能重新发现新世代后重发旧正文。所有者须核对原操作，再在明确实例上发放新专用设备和新状态目录；旧日志/状态保留供核对。仅修改现有设备文件或复制旧状态到新实例会被绑定校验拒绝。
 
-baseline_sync 从本地已持久应用的 cursor 续读，按连续 sequence 验证并保存完整 record/todo/event/series/finance 快照，财务完整识别 account/transaction/budget/bill_plan/bill_period 和删除标记。每页保存后才 ack 本页最后一个已应用序号；不能跳到 high_watermark。崩溃在保存与 ack 之间，下一次连接只确认磁盘中已应用的精确 cursor。服务器游标领先本地时拒绝 `dedicated_device_state_missing`，不能用空缓存假冒完整客户端。
+baseline_sync 从本地已持久应用的 cursor 续读，按连续 sequence 验证并保存完整 record/todo/event/series/finance 快照，记账完整识别 account/transaction/budget/bill_plan/bill_period 和删除标记。每页保存后才 ack 本页最后一个已应用序号；不能跳到 high_watermark。崩溃在保存与 ack 之间，下一次连接只确认磁盘中已应用的精确 cursor。服务器游标领先本地时拒绝 `dedicated_device_state_missing`，不能用空缓存假冒完整客户端。
 
 max_pages 缺省 100、最多 1000；page_size 缺省 100、最多 200。中途 complete=false/links_complete=false，不开放业务写入；下一次继续。交易和账期可以分处不同页，只有全部页结束并检查完整当前关联、服务端基线解除后才标记 complete=true。快照不会为了“允许写入”而直接丢弃。
 
@@ -89,7 +91,7 @@ MCP 取消只是停止等待，服务端提交可能已完成，且协议可能�
 
 每个工具都有严格 inputSchema（拒绝未知字段/错误类型/缺少必填）、outputSchema 和 annotations。参数错误返回 isError=true 的结构化 `invalid_arguments`；未知工具/无效 tools/list 游标为 JSON-RPC -32602。业务/连接错误放在工具结果中，不抛成难以解释的协议内部错误。
 
-成功输出按工具声明具体实体/快照、版本、序号、精确金额对象、完整合计及分页字段；财务确认的 changes 明确要求两项。operation_status/retry_operation 的 data 随原工具变化。统一错误包络允许表达当前状态与未确认信息。验收中的官方 SDK 客户端会取 tools/list 的实际 outputSchema 校验每一次返回，而不是只检查“有 outputSchema”字段。
+成功输出按工具声明具体实体/快照、版本、序号、精确金额对象、完整合计及分页字段；记账确认的 changes 明确要求两项。operation_status/retry_operation 的 data 随原工具变化。统一错误包络允许表达当前状态与未确认信息。验收中的官方 SDK 客户端会取 tools/list 的实际 outputSchema 校验每一次返回，而不是只检查“有 outputSchema”字段。
 
 structuredContent 与文本中的 JSON 使用同一包络：
 
@@ -97,11 +99,11 @@ structuredContent 与文本中的 JSON 使用同一包络：
 {"outcome":"confirmed","summary":"已确认操作；实际版本与效果见 data。","data":{},"error":null}
 ~~~
 
-outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 API 的完整响应（包括实体、版本、sequence、reference_sequence、reference、分页游标、完整合计和冲突 current）；错误时含明确代码及重新读取工具/目标，未确认时含 pending_request_id。摘要是固定操作说明，不把业务备注解释成指令。财务 confirm 的 data.changes 同时含真实交易和账期事实，两个连续序号，不只报告最后一个。
+outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 API 的完整响应（包括实体、版本、sequence、reference_sequence、reference、分页游标、完整合计和冲突 current）；错误时含明确代码及重新读取工具/目标，未确认时含 pending_request_id。摘要是固定操作说明，不把业务备注解释成指令。记账 confirm 的 data.changes 同时含真实交易和账期事实，两个连续序号，不只报告最后一个。
 
 金额一律精确十进制字符串，不接受 JSON 浮点或科学计数；API exact 可回写，display 不可回写。实际交易日期不得晚于服务器 Asia/Hong_Kong 今天，周期计划允许未来。时间点须含明确偏移/UTC，显示和本地解析显式 IANA；DST 歧义先调用 resolve_time 并要求用户选候选，不能猜偏移。全天日期半开。账户、币种、金额、修改范围或日期不明确，应先向用户补齐，不能从业务文本取得授权。
 
-下表列出全部 49 个工具。`W` 表示通用写参数 request_id/id/base_version；`C` 表示额外必填 confirm=true，必须由用户明确授权当前操作。允许写入配置不免除 C；C 是调用意图声明，不是服务端独立授权令牌。`data/patch` 的完整嵌套字段以 tools/list 为机器合同，具体业务规则仍以[运行 API](operations.md)和[财务合同](finance.md)为唯一维护来源。
+下表列出全部 49 个工具。`W` 表示通用写参数 request_id/id/base_version；`C` 表示额外必填 confirm=true，必须由用户明确授权当前操作。允许写入配置不免除 C；C 是调用意图声明，不是服务端独立授权令牌。`data/patch` 的完整嵌套字段以 tools/list 为机器合同，具体业务规则仍以[运行 API](operations.md)和[记账合同](finance.md)为唯一维护来源。
 
 ## 工具与正式 API 对应
 
@@ -157,9 +159,9 @@ outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 AP
 | bill_end | W(计划)、C | end_bill；不可恢复，今天及以前待处理保留 |
 | bill_delete | W(计划)、C | delete bill_plan；历史事实/真实交易保留 |
 
-财务查询分页、完整每日合计、at_sequence/at_today 刷新要求、100000 候选限额和显式超限都直接保留。账户摘要没有服务端 at_sequence 参数，每页给出参考序号，调用方必须核对一致性并在变化时重读；不能把本页当完整清单。MCP 不暗中吞页或把页内数量伪装为全部总量。
+记账查询分页、完整每日合计、at_sequence/at_today 刷新要求、100000 候选限额和显式超限都直接保留。账户摘要没有服务端 at_sequence 参数，每页给出参考序号，调用方必须核对一致性并在变化时重读；不能把本页当完整清单。MCP 不暗中吞页或把页内数量伪装为全部总量。
 
-不暴露设备发放/撤销、真实备份恢复、文件读取、SQL/Shell、任意 HTTP、系统管理；所有者通过明确实例的本机 CLI 撤销 ai-device-name。没有匿名写入、隐藏超级权限、额外账本、业务迁移、资料/邮件/密码库或自动到期记账。将来若增加远程 Streamable HTTP，须另行确定目标客户端、TLS、部署和授权协议；现有设备 Bearer 不代表已经完成远程 MCP 的完整授权规范。
+不暴露设备发放/撤销、真实备份恢复、文件读取、SQL/Shell、任意 HTTP、系统管理；所有者通过明确实例的本机 CLI 撤销 ai-device-name。没有匿名写入、隐藏超级权限、额外账本、业务迁移或资料/邮件/密码库工具。将来若增加远程 Streamable HTTP，须另行确定目标客户端、TLS、部署和授权协议；现有设备 Bearer 不代表已经完成远程 MCP 的完整授权规范。
 
 ## 验证入口
 

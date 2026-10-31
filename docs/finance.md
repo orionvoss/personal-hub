@@ -1,8 +1,8 @@
-# 财务合同与在线操作
+# 记账合同与在线操作
 
-本文件集中维护当前财务规则与 API；基础财务交付证据见[阶段 21](21-finance-delivery.md)，周期账单实测见[阶段 22](22-recurring-bills-delivery.md)。财务是独立内置领域，日历没有交易写权限或第二份账本。
+本文件集中维护当前记账规则与 API；记账基础交付证据见[阶段 21](21-finance-delivery.md)，周期账单实测见[阶段 22](22-recurring-bills-delivery.md)。记账是独立内置模块，日程没有交易写权限或第二份账本。`finance` 路径及持久标识保持；正式模块名称为“记账”，见[产品范围](01-product-scope.md)。
 
-AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通交易、预算、专用调整和周期计划/账期均可经本地 MCP 操作；明确确认、局部字段保留、跨工具禁写、原请求重试和专用设备边界见 [MCP 工具合同](mcp.md)。周期账单仍在明确要求确认后入账，没有新增自动调度。
+AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通交易、预算、专用调整和周期计划/账期均可经本地 MCP 操作；明确确认、局部字段保留、跨工具禁写、原请求重试和专用设备边界见 [MCP 工具合同](mcp.md)。每笔动账由用户自己操作，或由 AI 按用户明确指令操作；周期账单须明确要求确认后入账。
 
 ## 金额、日期和账户
 
@@ -10,7 +10,7 @@ AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通
 
 中间累计用受检 i128，不把跨多笔的总额压回 i64。普通概览在精确求和后以两位 HALF_UP 显示；详情、编辑和 API exact 保留有效精度。amount 对象形如 {"exact":"0.008","display":"0.01"}，display 不能回写。页面金额只经过字符串和 BigInt，不经过 JavaScript Number。八币种为 CNY、GBP、USD、EUR、JPY、HKD、SGD、AUD；不同币种独立累计，不自动折算。
 
-财务“今天”固定为 Asia/Hong_Kong，使用同一服务端采样的 UTC as_of 转换，与 OS 本地时区及日历显示时区无关。交易创建和编辑都拒绝未来业务日期；分钟 HH:MM 独立保存，不额外禁止今天较晚的分钟。created_at/updated_at 是规范 UTC 纳秒审计时间，编辑保留创建时间。响应 reference 明示该口径；跨午夜后再次读取即可取得新日期，没有生产改时开关。
+记账参考日期是服务端按 Asia/Hong_Kong 计算的今天，使用同一服务端采样的 UTC as_of 转换，与 OS 本地时区及日历显示时区无关。交易创建和编辑都拒绝未来业务日期；分钟 HH:MM 独立保存，不额外禁止今天较晚的分钟。created_at/updated_at 是规范 UTC 纳秒审计时间，编辑保留创建时间。响应 reference 明示该口径；跨午夜后再次读取即可取得新日期，没有生产改时开关。
 
 父账户含名称和 1–8 个币种配置；配置字段为稳定 id、currency、initial、start_date，同父账户不重复币种。初始金额可负，是起始日期当天全部交易之前的余额；此前未知，查询返回 null，不能当作零。未来起始日期允许保存配置，但不能提前记真实交易或调整。
 
@@ -39,7 +39,7 @@ AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通
 {"request_id":"unique-key","id":"stable-id","base_version":0,"operation":{"type":"put","data":{"type":"account","name":"示例账户","currencies":[{"id":"cny-endpoint","currency":"CNY","initial":"0","start_date":"2026-10-01"}]}}}
 ~~~
 
-同一财务 ID 的 kind 在首次创建后固定，包括删除后；新 ID 用 base_version=0，编辑用已读取版本。put 创建或完整替换 account/transaction/budget；delete 操作为 {"type":"delete"}。成功推进版本并返回 finance 完整快照、sequence、reference_sequence；持久业务冲突返回 error、current 和参考序号。同键同规范请求重放原响应，同键异义为 idempotency_key_reused。
+同一记账 ID 的 kind 在首次创建后固定，包括删除后；新 ID 用 base_version=0，编辑用已读取版本。put 创建或完整替换 account/transaction/budget；delete 操作为 {"type":"delete"}。成功推进版本并返回 finance 完整快照、sequence、reference_sequence；持久业务冲突返回 error、current 和参考序号。同键同规范请求重放原响应，同键异义为 idempotency_key_reused。
 
 交易 data 形如：
 
@@ -52,7 +52,7 @@ AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通
 | GET | 结果与边界 |
 |---|---|
 | /finance/entries/{id} | 活的完整快照；账户同时给精确 balances；未知/已删 404 |
-| /finance/accounts | after 为 ID seek，limit 默认 50、1–100；含账户、各端余额、has_more/next_after、参考序号和财务日期 |
+| /finance/accounts | after 为 ID seek，limit 默认 50、1–100；含账户、各端余额、has_more/next_after、参考序号和记账日期 |
 | /finance/transactions | 下述 AND 筛选；页默认 50、1–100，页面固定 25 |
 | /finance/categories | 当前真实活记录中的分类；含空分类，最多 1000 个，超限明确失败 |
 | /finance/month?month=YYYY-MM | 完整月收支、分类及预算，与页面账单筛选独立 |
@@ -69,13 +69,13 @@ offset 页使用第一次响应的 reference_sequence 作为 at_sequence；后�
 
 凭据仅在页面内存，同源请求、正式认证、安全头与日历复用；无运行时 CDN、离线队列、持久凭据或新框架。冲突保留输入并提供明确载入最新版本；网络/500 保留冻结原请求，在模态框内可按原键重试，未确认前禁止另写。退出或关闭页面清除内存，未确认时重新连接须先核对服务状态。
 
-恢复后页面应用并确认 record/todo/event/series/finance 五种完整快照；finance 的 kind 明确为 account/transaction/budget/bill_plan/bill_period，转账两端在一个快照。两页共用财务快照精确金额及账单形状校验；协议 7 及更早明确拒绝。正常升级不换世代或撤销设备。备份格式仍为 1，严格支持 schema 4–12；schema 4–10 私有升级后财务为空，schema 11 保留财务、周期账单为空，原历史/收据不改。备份按全局序号和每笔收据的参考序号重放，用当时账户设置检查业务日期、金额、引用、日末余额、删除、版本、投影和成功/冲突/零差额收据；最后与当前权威、端点注册及 postings 精确核对。恢复照常生成新世代并撤销旧设备，不另建财务备份或 AccountingApp 导入。
+恢复后页面应用并确认 record/todo/event/series/finance 五种完整快照；finance 的 kind 明确为 account/transaction/budget/bill_plan/bill_period，转账两端在一个快照。两页共用记账快照精确金额及账单形状校验；协议 7 及更早明确拒绝。正常升级不换世代或撤销设备。备份格式仍为 1，严格支持 schema 4–12；schema 4–10 私有升级后记账为空，schema 11 保留记账、周期账单为空，原历史/收据不改。备份按全局序号和每笔收据的参考序号重放，用当时账户设置检查业务日期、金额、引用、日末余额、删除、版本、投影和成功/冲突/零差额收据；最后与当前权威、端点注册及 postings 精确核对。恢复照常生成新世代并撤销旧设备，不另建记账备份或 AccountingApp 导入。
 
 ## 周期账单：已确认的首期范围
 
 每月一次，普通支出或收入。以首期月份和 1–31 日原始锚点确定首期；结束可不设，或设包含当天的结束日期。某月没有指定日时取月末，三月等后续月份仍使用原锚点。首期月份创建后固定。计划可从过去开始，全部过去各期保留待处理；计划可使用未来日期。任何查询、到期、翻页、刷新、启动或重启均不生成实际交易，不影响余额、普通收支、每日合计或预算。
 
-未处理期到期日大于财务今天为 future，等于今天为 due，小于今天为 overdue；pending 是 due 与 overdue 的并集。按一次采样的 UTC as_of 和 Asia/Hong_Kong 今天判断，分钟不参与到期分类。只有 due/overdue 可以手动确认或跳过。界面默认真实业务日期为财务今天、分钟 12:00，实际金额和账户沿用当期计划；用户可以修改日期、分钟、金额、同币种有效账户、分类、备注、预算标志。日期仍须不晚于财务今天，允许今天较晚的分钟。
+未处理期到期日大于记账参考日期为 future，等于今天为 due，小于今天为 overdue；pending 是 due 与 overdue 的并集。按一次采样的 UTC as_of 和 Asia/Hong_Kong 今天判断，分钟不参与到期分类。只有 due/overdue 可以手动确认或跳过。界面默认真实业务日期为记账参考日期、分钟 12:00，实际金额和账户沿用当期计划；用户可以修改日期、分钟、金额、同币种有效账户、分类、备注、预算标志。日期仍须不晚于记账参考日期，允许今天较晚的分钟。
 
 直接编辑计划的名称、锚点、类型、币种端点、金额及默认字段，自下一个自然月生效；首期在更远未来时自首期月份生效。本月和过去各期保留原规则和默认信息。尚未生效的同一月份规则可以被下一次编辑替换；历史日志仍保留每次编辑。结束日期属于对应规则版本，不回写旧月份，编辑时不能早于该版首期到期日。要立即停止应使用“结束计划”。
 
@@ -112,13 +112,13 @@ terms 严格包含 name、day（整数 1–31）、kind（expense/income）、cu
 {"request_id":"bill-create","id":"rent","base_version":0,"operation":{"type":"create_bill","start_month":"2026-10","terms":{"name":"房租","day":31,"kind":"expense","currency":"CNY","endpoint":"cny-endpoint","amount":"1000.00000001","category":"居住","note":"","included_in_budget":true},"end_date":null}}
 ~~~
 
-新账单命令成功响应保留 finance（目标快照）、sequence（最后序号）、reference_sequence，并增加 changes=[{sequence,finance},...]。确认顺序固定为真实交易、账期事实，两个连续全局序号；其他账单写命令为一个快照。再次结束没有新快照/序号：finance=null、sequence=null、unchanged=true、changes=[]，仍保存参考序号及时间。普通财务旧命令和旧收据形状不改；删除计划沿用原单快照收据。
+新账单命令成功响应保留 finance（目标快照）、sequence（最后序号）、reference_sequence，并增加 changes=[{sequence,finance},...]。确认顺序固定为真实交易、账期事实，两个连续全局序号；其他账单写命令为一个快照。再次结束没有新快照/序号：finance=null、sequence=null、unchanged=true、changes=[]，仍保存参考序号及时间。普通记账旧命令和旧收据形状不改；删除计划沿用原单快照收据。
 
 全部规则判断、两个权威、分录投影、关联、版本、历史、finance_requests 收据及 sqlite_sequence 在同一认证事务内提交或回滚。不同请求键/设备竞争同一期仍只能首次处理；同键同规范内容重放首次响应，同键异义拒绝。业务冲突持久保存 current、error、reference_sequence；SQL/500 不保存失败收据，原请求可重试。
 
-同步 entity_type 仍为 finance，不新增独立流或游标。客户端按各 changes.sequence 应用每个完整快照；单期可能在下一同步页，不能用响应最后序号跳过前一个快照，不能在完整基线结束前宣称关联齐全。两页和共享模拟终端识别五种财务 kind。协议 8 阻止旧客户端忽略新权威后确认完整流。
+同步 entity_type 仍为 finance，不新增独立流或游标。客户端按各 changes.sequence 应用每个完整快照；单期可能在下一同步页，不能用响应最后序号跳过前一个快照，不能在完整基线结束前宣称关联齐全。两页和共享模拟终端识别五种记账 kind。协议 8 阻止旧客户端忽略新权威后确认完整流。
 
-格式 1/schema 12 重放每个命令的完整效果，逐项比较连续历史、来源设备、全部快照、当前权威、原始关联交易及所有成功/冲突/无变更收据；统一收据覆盖按 changes 中的每个序号计数，拒绝遗漏、重复或伪造覆盖。schema 4–11 继续使用各自精确结构和旧操作边界，schema 11 不接受任何新账单命令，即使只有冲突收据。迁移 12 原子重建有限 kind 约束及相关表/索引，逐行保留旧全局序号、请求、收据和财务数据；正常升级不换世代或撤销设备。
+格式 1/schema 12 重放每个命令的完整效果，逐项比较连续历史、来源设备、全部快照、当前权威、原始关联交易及所有成功/冲突/无变更收据；统一收据覆盖按 changes 中的每个序号计数，拒绝遗漏、重复或伪造覆盖。schema 4–11 继续使用各自精确结构和旧操作边界，schema 11 不接受任何新账单命令，即使只有冲突收据。迁移 12 原子重建有限 kind 约束及相关表/索引，逐行保留旧全局序号、请求、收据和记账数据；正常升级不换世代或撤销设备。
 
 ## 周期查询与页面
 
