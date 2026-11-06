@@ -19,7 +19,7 @@ fn phase_four_backup_is_checked_without_mutation_and_restored_upgraded_into_new_
     let restored = restore_fixture(&artifact, "upgrade-private");
     let second = restore_fixture(&artifact, "upgrade-private");
     for f in [&restored, &second] {
-        assert_eq!(f.count("PRAGMA user_version"), 12);
+        assert_eq!(f.count("PRAGMA user_version"), 13);
         assert_eq!(f.count("SELECT count(*) FROM todos"), 0);
         assert_eq!(f.count("SELECT count(*) FROM todo_requests"), 0);
         assert!(historical_state(&f.connection()) == historical);
@@ -73,6 +73,7 @@ fn phase_four_backup_is_checked_without_mutation_and_restored_upgraded_into_new_
     // Normal v4 startup upgrades in place while keeping every old authorization,
     // revocation, generation, cursor, receipt and log. It does not invent todos.
     let mut upgraded = Server::start(&old);
+    old.reauthorize_mock(&header);
     assert!(historical_state(&old.connection()) == historical);
     assert!(old.generation() == generation);
     assert_eq!(
@@ -139,6 +140,6 @@ fn migration_five_failure_after_rebuilding_change_log_rolls_back_entire_v4_datab
         .execute_batch("DROP TABLE todo_requests")
         .unwrap();
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 12);
+    assert_eq!(f.count("PRAGMA user_version"), 13);
     s.stop();
 }

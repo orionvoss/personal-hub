@@ -17,7 +17,7 @@ async fn mcp_sdk_protocol_discovery_strict_schemas_and_runtime_readonly() {
         ProtocolVersion::V_2025_06_18
     );
     let tools = m.service.as_ref().unwrap().list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 20);
+    assert_eq!(tools.len(), 22);
     for tool in &tools {
         assert_eq!(tool.input_schema["additionalProperties"], false);
         assert!(tool.output_schema.is_some());
@@ -80,7 +80,7 @@ async fn mcp_sdk_protocol_discovery_strict_schemas_and_runtime_readonly() {
 #[test]
 fn mcp_wire_lifecycle_stdout_purity_and_no_default_database() {
     let f = Fixture::new();
-    let header=f.header("mock.header","Authorization: Bearer phub1.mock.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n");
+    let header=f.header("mock.header","Authorization: Bearer phub2.mock.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n");
     let config = mcp_config(&f, "127.0.0.1:1", &header, "offline", true);
     let mut raw = RawMcp::start(&f, &config);
     let init = raw.initialize("2025-11-25");
@@ -90,7 +90,7 @@ fn mcp_wire_lifecycle_stdout_purity_and_no_default_database() {
     assert_eq!(raw.receive()["result"], json!({}));
     raw.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
     let list = raw.receive();
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 49);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 53);
     assert!(
         list["result"]["tools"]
             .as_array()
@@ -129,7 +129,7 @@ fn mcp_wire_lifecycle_stdout_purity_and_no_default_database() {
 #[test]
 fn mcp_configuration_rejects_unsafe_origins_permissions_and_state_aliasing() {
     let f = Fixture::new();
-    let header=f.header("mock.header","Authorization: Bearer phub1.mock.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n");
+    let header=f.header("mock.header","Authorization: Bearer phub2.mock.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n");
     let config = mcp_config(&f, "127.0.0.1:1", &header, "config", false);
     let original: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
     for url in [
@@ -175,10 +175,9 @@ fn mcp_configuration_rejects_unsafe_origins_permissions_and_state_aliasing() {
         .unwrap();
     assert!(!out.status.success());
     raw.kill();
-    let changed=f.header("other.header","Authorization: Bearer phub1.other.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n");
-    let mut config2 = original;
-    config2["credential_file"] = json!(changed);
-    fs::write(&config, config2.to_string()).unwrap();
+    let mut legacy_config = original.clone();
+    legacy_config["credential_file"] = json!(header);
+    fs::write(&config, legacy_config.to_string()).unwrap();
     assert!(
         !f.command()
             .args(["mcp", "--config"])
@@ -187,6 +186,30 @@ fn mcp_configuration_rejects_unsafe_origins_permissions_and_state_aliasing() {
             .unwrap()
             .status
             .success()
+    );
+    // A syntactically valid new login must still fail to alias the existing
+    // journal. Rejection of the removed configuration field is a separate check.
+    fs::write(&config, original.to_string()).unwrap();
+    let state_directory = f.directory.path().join("config-state");
+    let before = fs::read(state_directory.join("state.json")).unwrap();
+    let login_path = state_directory.join("login.json");
+    let mut login: Value = serde_json::from_slice(&fs::read(&login_path).unwrap()).unwrap();
+    login["client_id"] = json!("other");
+    login["client_secret"] = json!("1".repeat(64));
+    login["session_token"] = json!(format!("phub2.other.{}", "2".repeat(64)));
+    fs::write(login_path, login.to_string()).unwrap();
+    assert!(
+        !f.command()
+            .args(["mcp", "--config"])
+            .arg(&config)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(
+        fs::read(state_directory.join("state.json")).unwrap(),
+        before
     );
     assert!(!f.db.exists());
     assert!(!f.directory.path().join("data").exists());

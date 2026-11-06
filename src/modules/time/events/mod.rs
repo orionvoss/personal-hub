@@ -1,5 +1,7 @@
 //! Calendar event authority and typed rules; history is never a writable calendar.
 mod commands;
+mod sync;
+pub(crate) use sync::{sync_canonical, sync_command};
 pub(crate) mod http;
 mod model;
 mod queries;

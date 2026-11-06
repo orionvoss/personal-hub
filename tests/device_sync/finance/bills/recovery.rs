@@ -35,7 +35,8 @@ fn finance_bills_real_schema_eleven_upgrade_preserves_requests_receipts_history_
     backup_ok(&f, "create", &f.db, Some(&backup));
     backup_ok(&f, "check", &backup, None);
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 12);
+    assert_eq!(f.count("PRAGMA user_version"), 13);
+    f.reauthorize_mock(&a);
     assert_eq!(f.generation(), generation);
     assert_eq!(db_state(&f), before);
     assert_eq!(

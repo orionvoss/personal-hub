@@ -6,7 +6,7 @@ use crate::core::{
 use axum::{
     Json, Router,
     extract::{
-        Query, State,
+        Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
     http::HeaderMap,
@@ -19,6 +19,102 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         .route("/sync/push", post(push))
         .route("/sync/changes", get(pull))
         .route("/sync/ack", post(ack))
+        .route("/sync/conflicts", get(conflict_list))
+        .route("/sync/conflicts/{id}", get(conflict_detail))
+        .route("/sync/conflicts/{id}/decision", post(conflict_decide))
+        .route("/sync/conflicts/{id}/apply", post(conflict_apply))
+        .route("/sync/history/{kind}/{id}", get(history))
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryQuery {
+    version: i64,
+}
+async fn history(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    Path((kind, id)): Path<(String, String)>,
+    q: Result<Query<HistoryQuery>, QueryRejection>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        super::check_generation(&headers, &device)?;
+        let version = q
+            .map_err(|_| ApiError::bad_request("invalid_query"))?
+            .0
+            .version;
+        if !crate::core::identity::valid_id(&id) || version < 0 {
+            return Err(ApiError::bad_request("invalid_history_target"));
+        }
+        let snapshot = super::conflicts::historical(tx, &kind, &id, Some(version))?;
+        if snapshot.is_null() && version > 0 {
+            return Err(ApiError::not_found("common_base_unavailable"));
+        }
+        Ok(Reply::ok(
+            serde_json::json!({"snapshot":snapshot,"entity_type":kind,"version":version}),
+        ))
+    })
+    .await
+}
+async fn conflict_list(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    q: Result<Query<super::conflicts::List>, QueryRejection>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        super::check_generation(&headers, &device)?;
+        super::conflicts::list(tx, q.map_err(|_| ApiError::bad_request("invalid_query"))?.0)
+    })
+    .await
+}
+async fn conflict_detail(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        super::check_generation(&headers, &device)?;
+        super::conflicts::detail(tx, &id)
+    })
+    .await
+}
+async fn conflict_decide(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<super::conflicts::Decision>, JsonRejection>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        super::check_generation(&headers, &device)?;
+        super::conflicts::decide(
+            tx,
+            &device,
+            &id,
+            body.map_err(|_| ApiError::bad_request("invalid_json"))?.0,
+        )
+    })
+    .await
+}
+async fn conflict_apply(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<super::conflicts::Apply>, JsonRejection>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        super::check_generation(&headers, &device)?;
+        super::conflicts::apply(
+            tx,
+            device,
+            &id,
+            body.map_err(|_| ApiError::bad_request("invalid_json"))?.0,
+        )
+    })
+    .await
 }
 
 async fn push(

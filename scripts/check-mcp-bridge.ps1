@@ -1,10 +1,10 @@
 # Windows-only targeted probe; the full acceptance remains check-server.sh.
-# Creates only a private WSL /tmp fixture, a mock device header, and no ledger.
+# Creates only a private WSL /tmp fixture, mock login state, and no ledger.
 # Requires PowerShell 7.3+ (.NET Task.WaitAsync), WSL Project and a prior build.
 $ErrorActionPreference = 'Stop'
 $probeDirectory = '/tmp/personal-hub-mcp-windows-' + [Guid]::NewGuid().ToString('N')
 $probeConfig = "$probeDirectory/config.json"
-$probeHeader = "$probeDirectory/mock.header"
+$probeLogin = "$probeDirectory/state/login.json"
 $probeState = "$probeDirectory/state"
 $probeDatabase = "$probeDirectory/never-open.sqlite3"
 $probeProcess = $null
@@ -32,10 +32,11 @@ try {
     & wsl.exe -d Project -- install -d -m 700 $probeDirectory
     if ($LASTEXITCODE -ne 0) { throw 'Could not create WSL probe directory.' }
     # Deliberately fake, confined to the private fixture and never used for auth.
-    Write-ProbeFile $probeHeader ('Authorization: Bearer phub1.mock.' + ('0' * 64))
+    & wsl.exe -d Project -- install -d -m 700 $probeState
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create private mock state.' }
+    Write-ProbeFile $probeLogin (@{format=1;service_url='http://127.0.0.1:1';client_id='mock';client_secret=('0'*64);session_token=('phub2.mock.'+('0'*64))}|ConvertTo-Json -Compress)
     Write-ProbeFile $probeConfig (@{
         service_url = 'http://127.0.0.1:1'
-        credential_file = $probeHeader
         state_dir = $probeState
         allow_writes = $false
         timeout_seconds = 1
@@ -58,7 +59,7 @@ try {
     Send-ProbeMessage @{jsonrpc='2.0';method='notifications/initialized'}
     Send-ProbeMessage @{jsonrpc='2.0';id=2;method='tools/list'}
     $listed = Read-ProbeMessage
-    if ($listed.result.tools.Count -ne 20) { throw 'Unexpected readonly tools.' }
+    if ($listed.result.tools.Count -ne 22) { throw 'Unexpected readonly tools.' }
     Send-ProbeMessage @{jsonrpc='2.0';id=3;method='tools/call';params=@{name='connection_status';arguments=@{}}}
     $offline = Read-ProbeMessage
     if ($offline.result.structuredContent.error -ne 'service_unavailable') { throw 'Probe must stay disconnected from any real instance.' }
@@ -67,10 +68,10 @@ try {
     if ($probeProcess.ExitCode -ne 0) { throw 'MCP exit failed.' }
     if (-not [string]::IsNullOrEmpty($probeProcess.StandardOutput.ReadToEnd())) { throw 'Unexpected extra stdout.' }
     $stderr = $stderrTask.GetAwaiter().GetResult()
-    if ($stderr.Contains('phub1.mock.') -or $stderr.Contains('private-body-marker') -or $stderr.Contains('starting Personal Hub')) { throw 'Sensitive or ordinary service diagnostics in MCP process.' }
+    if ($stderr.Contains('phub2.mock.') -or $stderr.Contains('private-body-marker') -or $stderr.Contains('starting Personal Hub')) { throw 'Sensitive or ordinary service diagnostics in MCP process.' }
     & wsl.exe -d Project -- test '!' -e $probeDatabase
     if ($LASTEXITCODE -ne 0) { throw 'MCP opened a database.' }
-    [ordered]@{time_utc=[DateTimeOffset]::UtcNow.ToString('o');transport='Windows wsl.exe stdio';protocol='2025-11-25';tools=20;offline=$true;database_created=$false;exit_code=0} | ConvertTo-Json -Compress
+    [ordered]@{time_utc=[DateTimeOffset]::UtcNow.ToString('o');transport='Windows wsl.exe stdio';protocol='2025-11-25';tools=22;offline=$true;database_created=$false;exit_code=0} | ConvertTo-Json -Compress
 }
 finally {
     if ($null -ne $probeProcess -and -not $probeProcess.HasExited) {
@@ -81,7 +82,7 @@ finally {
         if (-not $probeProcess.WaitForExit(5000)) { $probeProcess.Kill(); $probeProcess.WaitForExit() }
     }
     # Exact files and empty directories only; no recursive deletion or shell-built paths.
-    & wsl.exe -d Project -- rm -f -- "$probeState/state.json" "$probeState/adapter.lock" $probeHeader $probeConfig
+    & wsl.exe -d Project -- rm -f -- "$probeState/state.json" "$probeState/adapter.lock" $probeLogin $probeConfig
     foreach ($directory in @($probeState, $probeDirectory)) {
         & wsl.exe -d Project -- test -d $directory
         if ($LASTEXITCODE -eq 0) {

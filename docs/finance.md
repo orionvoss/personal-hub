@@ -33,7 +33,7 @@ AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通
 
 ## HTTP
 
-沿用[公共认证和设备授权](operations.md)，要求固定世代和同步协议 8。正文上限仍为 32 KiB。写入统一 POST /finance/commands：
+沿用[所有者账密登录和独立客户端上下文](operations.md)，要求固定世代和同步协议 8。正文上限仍为 32 KiB。写入统一 POST /finance/commands：
 
 ~~~json
 {"request_id":"unique-key","id":"stable-id","base_version":0,"operation":{"type":"put","data":{"type":"account","name":"示例账户","currencies":[{"id":"cny-endpoint","currency":"CNY","initial":"0","start_date":"2026-10-01"}]}}}
@@ -67,9 +67,9 @@ offset 页使用第一次响应的 reference_sequence 作为 at_sequence；后�
 
 同服务 /finance 页面覆盖账户开账配置、账单新建/直接编辑/确认删除、专用调整和月预算。详情显示精确输入；列表金额两位。账单分页冻结已应用筛选，改控件后需应用；查询失败隐藏旧明细与合计，不能把旧结果冒充新条件。并发修改后须刷新第一页。账户清单按有界页读取并核对参考序号；页面最多加载 10000 个父账户，超限明确报错。
 
-凭据仅在页面内存，同源请求、正式认证、安全头与日历复用；无运行时 CDN、离线队列、持久凭据或新框架。冲突保留输入并提供明确载入最新版本；网络/500 保留冻结原请求，在模态框内可按原键重试，未确认前禁止另写。退出或关闭页面清除内存，未确认时重新连接须先核对服务状态。
+网页使用所有者账号密码与同源 Cookie 会话，日程/记账共享登录但各有独立同步上下文；不再选择凭据文件。IndexedDB 在发送前保存完整原请求，刷新/退出保留未确认槽，重新登录后按原键/正文重试。同一对象的并发修改全部保留三方候选并由用户手动决定；账户币种配置、交易经济字段成组选择，结果仍经正式规则。网络/500/超时为未知，未核对前禁止另写。没有完整离线客户端或自动合并，详见[认证与冲突合同](26-owner-access-sync-design.md)。
 
-恢复后页面应用并确认 record/todo/event/series/finance 五种完整快照；finance 的 kind 明确为 account/transaction/budget/bill_plan/bill_period，转账两端在一个快照。两页共用记账快照精确金额及账单形状校验；协议 7 及更早明确拒绝。正常升级不换世代或撤销设备。备份格式仍为 1，严格支持 schema 4–12；schema 4–10 私有升级后记账为空，schema 11 保留记账、周期账单为空，原历史/收据不改。备份按全局序号和每笔收据的参考序号重放，用当时账户设置检查业务日期、金额、引用、日末余额、删除、版本、投影和成功/冲突/零差额收据；最后与当前权威、端点注册及 postings 精确核对。恢复照常生成新世代并撤销旧设备，不另建记账备份或 AccountingApp 导入。
+恢复后页面应用并确认 record/todo/event/series/finance 五种完整快照；finance 的 kind 为 account/transaction/budget/bill_plan/bill_period，转账两端同一快照。协议仍为 8，旧协议拒绝。迁移 13 保留世代、原客户端进度与业务收据，按用户决定停止支持旧登录。备份格式 1 严格支持 schema 4–13；schema 4–10 私有升级后记账为空，schema 11 的周期账单为空。备份按全局序号和每笔收据参考序号重放全部记账规则，对照当前权威、端点及 postings；schema 13 再核对冲突候选/决定。恢复产生新世代并撤销旧客户端和会话，新登录与独立上下文完成完整基线后才开放写入；不另建记账备份或 AccountingApp 导入。
 
 ## 周期账单：已确认的首期范围
 

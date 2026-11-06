@@ -42,6 +42,12 @@ impl ApiError {
             code: "internal_error",
         }
     }
+    pub(crate) fn limited() -> Self {
+        Self {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            code: "login_rate_limited",
+        }
+    }
 }
 
 impl From<rusqlite::Error> for ApiError {

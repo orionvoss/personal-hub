@@ -49,6 +49,9 @@ pub(super) fn restore(source: &Path, target: &Path) -> Result<(), String> {
         "UPDATE devices SET revoked=1, acknowledged_cursor=0, baseline_required=1, baseline_seen_cursor=-1", [],
     ).context("cannot invalidate restored device authorizations")?;
     transaction
+        .execute("UPDATE owner_sessions SET revoked=1", [])
+        .context("cannot invalidate restored sessions")?;
+    transaction
         .commit()
         .context("cannot commit restored safety state")?;
     connection

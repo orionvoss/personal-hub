@@ -384,7 +384,7 @@ fn planning_schema_eight_originals_readonly_restore_exact_old_receipts_and_old_d
     let original = artifact_bytes(&artifact);
     for i in 0..2 {
         let restored = restore_fixture(&artifact, &format!("restore-{i}"));
-        assert_eq!(restored.count("PRAGMA user_version"), 12);
+        assert_eq!(restored.count("PRAGMA user_version"), 13);
         assert_eq!(
             restored.count("SELECT count(*) FROM todos WHERE plan IS NOT NULL"),
             0
@@ -416,7 +416,8 @@ fn planning_schema_eight_originals_readonly_restore_exact_old_receipts_and_old_d
         assert_no_pending(&restored);
     }
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 12);
+    assert_eq!(f.count("PRAGMA user_version"), 13);
+    f.reauthorize_mock(&a);
     let old = json!({"request_id":"old-details","base_version":4,"title":"details","deadline":{"type":"date","date":"2026-10-26"},"completed":false});
     let stale = json!({"request_id":"old-conflict","base_version":4,"title":"stale","deadline":null,"completed":true});
     let success = call(&f, &s, &a, "PUT", "/todos/live", Some(&old));
@@ -467,12 +468,7 @@ fn planning_real_migration_nine_failure_after_first_alter_is_atomic() {
         .unwrap();
     let bytes = fs::read(&f.db).unwrap();
     let schema = f.rows("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name");
-    let output = f.admin(&[
-        "device",
-        "add",
-        "must-fail",
-        f.directory.path().join("fail.header").to_str().unwrap(),
-    ]);
+    let output = f.admin(&["owner", "status"]);
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stderr)

@@ -37,13 +37,29 @@ impl Fixture {
 
     pub(crate) fn add(&self, id: &str) -> PathBuf {
         let path = self.directory.path().join(format!("{id}.header"));
-        let output = self
-            .command()
-            .args(["device", "add", id])
-            .arg(&path)
-            .output()
+        // Mock access sessions are generated only inside this shared private fixture.
+        // Real username/password HTTP and CLI login have separate acceptance cases.
+        let output = self.admin(&["owner", "status"]);
+        assert!(
+            output.status.success(),
+            "fixture schema initialization failed"
+        );
+        let token = format!("phub2.{id}.{}", random_hex());
+        let c = self.connection();
+        c.execute("INSERT OR IGNORE INTO owner_account(singleton,username,salt,verifier,epoch) VALUES(1,'test-owner',zeroblob(16),zeroblob(32),1)",[]).unwrap();
+        c.execute("INSERT INTO devices(id,token_hash,baseline_required) SELECT ?1,?2,restored_from_generation IS NOT NULL FROM sync_history WHERE singleton=1",rusqlite::params![id,Sha256::digest(token.as_bytes()).as_slice()]).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        c.execute("INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at) SELECT ?1,?2,epoch,1,?3,?4,?4,?5 FROM owner_account WHERE singleton=1",rusqlite::params![Sha256::digest(token.as_bytes()).as_slice(),id,random_hex(),now,now+7776000]).unwrap();
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
             .unwrap();
-        assert!(output.status.success(), "local device provisioning failed");
+        writeln!(file, "Authorization: Bearer {token}").unwrap();
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
@@ -76,6 +92,23 @@ impl Fixture {
                 |row| row.get(0),
             )
             .unwrap()
+    }
+    pub(crate) fn reauthorize_mock(&self, header: &Path) {
+        // Explicitly simulate a fresh account login into a retained legacy namespace.
+        // Old bearer authentication is not restored or accepted by production.
+        let raw = fs::read_to_string(header)
+            .unwrap()
+            .replace("phub1.", "phub2.");
+        let token = raw.trim().strip_prefix("Authorization: Bearer ").unwrap();
+        let id = token.split('.').nth(1).unwrap();
+        let c = self.connection();
+        c.execute("INSERT OR IGNORE INTO owner_account VALUES(1,'test-owner',zeroblob(16),zeroblob(32),1)",[]).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        c.execute("INSERT OR IGNORE INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at) SELECT ?1,?2,epoch,1,?3,?4,?4,?5 FROM owner_account WHERE singleton=1",rusqlite::params![Sha256::digest(token.as_bytes()).as_slice(),id,random_hex(),now,now+7776000]).unwrap();
+        fs::write(header, raw).unwrap();
     }
 
     pub(crate) fn connection(&self) -> Connection {
@@ -140,6 +173,12 @@ impl Fixture {
             );
         }
     }
+}
+
+pub(crate) fn random_hex() -> String {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).unwrap();
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub(crate) struct Server {

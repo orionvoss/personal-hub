@@ -233,7 +233,7 @@ export function createCalendar({ io, time, todoFeature, openEvent }) {
     }
     if (dayList.length + dayTodos.length + selectedPlans.length === 0)
       agenda.append(
-        node("p", loaded ? "这一天还没有安排，留点空白也很好。" : "连接设备后查看日程。", "empty"),
+        node("p", loaded ? "这一天还没有安排，留点空白也很好。" : "登录后查看日程。", "empty"),
       );
     todoFeature.render(todos, reference, loaded);
   }

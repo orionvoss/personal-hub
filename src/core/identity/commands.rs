@@ -1,57 +1,76 @@
 use crate::core::storage::Database;
-use std::{ffi::OsString, path::PathBuf};
+use std::ffi::OsString;
 
 pub(crate) enum Command {
-    Add {
-        device_id: String,
-        credential_file: PathBuf,
+    Initialize {
+        username: String,
+        stdin: bool,
+        replace: bool,
     },
+    Status,
     Revoke {
         device_id: String,
     },
+    RevokeAll,
 }
-
 impl Command {
     pub(crate) fn parse(arguments: Vec<OsString>) -> Result<Option<Self>, String> {
         if arguments.is_empty() {
             return Ok(None);
         }
-        let usage = "usage: personal-hub [device add <device-id> <new-header-file> | device revoke <device-id> | backup create/check/restore ...]";
-        let strings: Vec<_> = arguments.iter().map(|value| value.to_str()).collect();
-        let id = strings
-            .get(2)
-            .and_then(|value| *value)
-            .filter(|value| super::valid_id(value));
-        match (
-            strings.first().copied().flatten(),
-            strings.get(1).copied().flatten(),
-            id,
-            arguments.len(),
-        ) {
-            (Some("device"), Some("add"), Some(id), 4) => Ok(Some(Self::Add {
-                device_id: id.to_owned(),
-                credential_file: PathBuf::from(&arguments[3]),
-            })),
-            (Some("device"), Some("revoke"), Some(id), 3) => Ok(Some(Self::Revoke {
-                device_id: id.to_owned(),
-            })),
-            _ => Err(usage.to_owned()),
+        let args: Vec<_> = arguments.iter().map(|s| s.to_str().unwrap_or("")).collect();
+        let command=match args.as_slice() {
+            ["owner","init",username] => Self::Initialize{username:username.to_string(),stdin:false,replace:false},
+            ["owner","init",username,"--password-stdin"] => Self::Initialize{username:username.to_string(),stdin:true,replace:false},
+            ["owner","reset-password",username] => Self::Initialize{username:username.to_string(),stdin:false,replace:true},
+            ["owner","reset-password",username,"--password-stdin"] => Self::Initialize{username:username.to_string(),stdin:true,replace:true},
+            ["owner","status"]=>Self::Status,
+            ["owner","revoke-all"]=>Self::RevokeAll,
+            ["device","revoke",id] if super::valid_id(id)=>Self::Revoke{device_id:id.to_string()},
+            _=>return Err("usage: personal-hub [owner init/reset-password <username> [--password-stdin] | owner status/revoke-all | device revoke <client-id> | backup ... | mcp ...]".into()),
+        };
+        if std::env::var_os("PERSONAL_HUB_DB_PATH").is_none() {
+            return Err("owner management requires explicit PERSONAL_HUB_DB_PATH".into());
         }
+        Ok(Some(command))
     }
 }
-
 pub(crate) async fn run(database: &Database, command: Command) -> Result<(), String> {
+    let password = if let Command::Initialize { stdin, .. } = &command {
+        Some(super::password::read(*stdin)?)
+    } else {
+        None
+    };
     let message = database
-        .call("manage devices", move |connection| {
+        .call("manage owner access", move |connection| {
             Ok(match command {
-                Command::Add {
-                    device_id,
-                    credential_file,
-                } => super::provision::add(connection, &device_id, &credential_file)
-                    .map(|()| "device registered; credential header file created with mode 0600"),
-                Command::Revoke { device_id } => {
-                    super::provision::revoke(connection, &device_id).map(|()| "device revoked")
-                }
+                Command::Initialize {
+                    username, replace, ..
+                } => super::provision::initialize(
+                    connection,
+                    &username,
+                    password.as_deref().unwrap(),
+                    replace,
+                )
+                .map(|()| "owner account saved; login with username and password"),
+                Command::Revoke { device_id } => super::provision::revoke(connection, &device_id)
+                    .map(|()| "client access revoked; history and receipts retained"),
+                Command::Status => connection
+                    .query_row("SELECT EXISTS(SELECT 1 FROM owner_account)", [], |r| {
+                        r.get::<_, bool>(0)
+                    })
+                    .map(|v| {
+                        if v {
+                            "owner initialized"
+                        } else {
+                            "owner not initialized; local initialization required"
+                        }
+                    })
+                    .map_err(|_| "owner_status_unavailable".into()),
+                Command::RevokeAll => connection
+                    .execute("UPDATE owner_sessions SET revoked=1", [])
+                    .map(|_| "all login sessions revoked; sync progress retained")
+                    .map_err(|_| "session_revoke_failed".into()),
             })
         })
         .await??;

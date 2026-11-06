@@ -1,5 +1,5 @@
-//! Owner-controlled configuration. No credential values enter MCP or diagnostics.
-use serde::Deserialize;
+//! Configuration has no password or manually managed credential-file path.
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -7,12 +7,10 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Config {
     pub service_url: String,
-    pub credential_file: PathBuf,
     pub state_dir: PathBuf,
     #[serde(default)]
     pub allow_writes: bool,
@@ -22,7 +20,15 @@ pub(super) struct Config {
 fn timeout() -> u64 {
     15
 }
-
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LoginState {
+    pub format: u8,
+    pub service_url: String,
+    pub client_id: String,
+    pub client_secret: String,
+    pub session_token: String,
+}
 pub(super) fn private_file(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     use std::{io::Read, os::unix::fs::OpenOptionsExt};
     if !path.is_absolute() {
@@ -33,12 +39,12 @@ pub(super) fn private_file(path: &Path, max: u64) -> Result<Vec<u8>, String> {
         .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
         .open(path)
         .map_err(|_| "private_file_unavailable")?;
-    let metadata = file.metadata().map_err(|_| "private_file_unavailable")?;
-    if !metadata.is_file()
-        || metadata.mode() & 0o077 != 0
-        || metadata.nlink() != 1
-        || metadata.uid() != rustix::process::geteuid().as_raw()
-        || metadata.len() > max
+    let m = file.metadata().map_err(|_| "private_file_unavailable")?;
+    if !m.is_file()
+        || m.mode() & 0o077 != 0
+        || m.nlink() != 1
+        || m.uid() != rustix::process::geteuid().as_raw()
+        || m.len() > max
     {
         return Err("private_file_permissions_required".into());
     }
@@ -52,64 +58,75 @@ pub(super) fn private_file(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
-
 impl Config {
     pub fn load(path: &Path) -> Result<Self, String> {
-        let config: Self = serde_json::from_slice(&private_file(path, 16_384)?)
+        let config: Self = serde_json::from_slice(&private_file(path, 16384)?)
             .map_err(|_| "invalid_mcp_configuration")?;
-        let url = reqwest::Url::parse(&config.service_url).map_err(|_| "invalid_service_url")?;
-        let host = url
+        let u = reqwest::Url::parse(&config.service_url).map_err(|_| "invalid_service_url")?;
+        let host = u
             .host_str()
             .and_then(|s| s.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok());
-        if url.scheme() != "http"
+        if u.scheme() != "http"
             || !host.is_some_and(|ip| ip.is_loopback())
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.path() != "/"
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.port().is_none()
+            || !u.username().is_empty()
+            || u.password().is_some()
+            || u.path() != "/"
+            || u.query().is_some()
+            || u.fragment().is_some()
+            || u.port().is_none()
             || !config.state_dir.is_absolute()
-            || !config.credential_file.is_absolute()
             || !(1..=120).contains(&config.timeout_seconds)
         {
             return Err("explicit_loopback_configuration_required".into());
         }
         Ok(config)
     }
-
-    pub fn client(&self) -> Result<(reqwest::Client, String), String> {
-        let bytes = private_file(&self.credential_file, 4096)?;
-        let header = std::str::from_utf8(&bytes)
-            .map_err(|_| "invalid_credential_file")?
-            .trim();
-        let token = header
-            .strip_prefix("Authorization: Bearer ")
-            .ok_or("invalid_credential_file")?;
-        if token.is_empty()
-            || !token
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-        {
-            return Err("invalid_credential_file".into());
-        }
-        let mut authorization = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|_| "invalid_credential_file")?;
-        authorization.set_sensitive(true);
+    pub fn http(&self, token: Option<&str>) -> Result<reqwest::Client, String> {
         let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(reqwest::header::AUTHORIZATION, authorization);
-        let client = reqwest::Client::builder()
+        if let Some(token) = token {
+            let mut value = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
+                .map_err(|_| "invalid_login_state")?;
+            value.set_sensitive(true);
+            headers.insert(reqwest::header::AUTHORIZATION, value);
+        }
+        reqwest::Client::builder()
             .default_headers(headers)
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .retry(reqwest::retry::never())
             .timeout(Duration::from_secs(self.timeout_seconds))
             .build()
-            .map_err(|_| "http_client_unavailable")?;
-        let binding = Sha256::digest(format!("{}\0{header}", self.service_url).as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        Ok((client, binding))
+            .map_err(|_| "http_client_unavailable".into())
+    }
+    pub fn login_state(&self) -> Result<LoginState, String> {
+        let a: LoginState =
+            serde_json::from_slice(&private_file(&self.state_dir.join("login.json"), 8192)?)
+                .map_err(|_| "login_required")?;
+        if a.format != 1
+            || a.service_url != self.service_url
+            || !crate::core::identity::valid_id(&a.client_id)
+            || !crate::core::sync::valid_generation(&a.client_secret)
+            || !a
+                .session_token
+                .strip_prefix(&format!("phub2.{}.", a.client_id))
+                .is_some_and(crate::core::sync::valid_generation)
+        {
+            return Err("invalid_login_state".into());
+        }
+        Ok(a)
+    }
+    pub fn client(&self) -> Result<(reqwest::Client, String), String> {
+        let a = self.login_state()?;
+        let binding = Sha256::digest(
+            format!(
+                "client-v1\0{}\0{}\0{}",
+                self.service_url, a.client_id, a.client_secret
+            )
+            .as_bytes(),
+        )
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+        Ok((self.http(Some(&a.session_token))?, binding))
     }
 }

@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct Device {
     pub(crate) device_id: String,
     pub(crate) acknowledged_cursor: i64,

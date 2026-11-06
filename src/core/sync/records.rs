@@ -82,6 +82,13 @@ pub(super) fn push(
     };
     // Cache successful mutations AND version/deletion conflicts. An internal SQL failure
     // is not cached: all preceding record/change/cache writes roll back together.
+    super::conflicts::capture(
+        transaction,
+        &device.device_id,
+        "record",
+        &request_json,
+        &reply,
+    )?;
     transaction.execute(
         "INSERT INTO sync_requests (device_id, request_id, request_json, response_status, response_json)
          VALUES (?1, ?2, ?3, ?4, ?5)",

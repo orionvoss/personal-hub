@@ -36,6 +36,8 @@ pub(super) struct State {
     pub snapshots: BTreeMap<String, Value>,
     pub pending: Option<String>,
     pub operations: BTreeMap<String, Frozen>,
+    #[serde(default)]
+    pub drafts: BTreeMap<String, Value>,
 }
 impl State {
     fn digest(&self) -> Result<String, String> {
@@ -71,11 +73,20 @@ impl State {
         if unconfirmed != self.pending.as_deref().into_iter().collect::<Vec<_>>() {
             return false;
         }
-        self.operations.iter().all(|(key, op)| {
+        self.drafts.iter().all(|(key, d)| {
+            d["arguments"]["request_id"] == key.as_str()
+                && d["tool"].is_string()
+                && d["generation"].as_str() == self.generation.as_deref()
+        }) && self.operations.iter().all(|(key, op)| {
             op.arguments["request_id"] == key.as_str()
                 && self.generation.as_deref() == Some(op.generation.as_str())
-                && serde_json::from_str::<Value>(&op.body)
-                    .is_ok_and(|body| body["request_id"] == key.as_str())
+                && serde_json::from_str::<Value>(&op.body).is_ok_and(|body| {
+                    match op.tool.as_str() {
+                        "conflict_decide" => body["decision_id"] == key.as_str(),
+                        "conflict_apply" => body["decision_id"] == op.arguments["decision_id"],
+                        _ => body["request_id"] == key.as_str(),
+                    }
+                })
         }) && self.snapshots.iter().all(|(key, snapshot)| {
             key.split_once(':').is_some_and(|(kind, id)| {
                 snapshot["id"] == id && super::baseline::valid(kind, snapshot)

@@ -320,7 +320,21 @@ def profile(binary, plan_helper, name, args):
         db = root / "fixture.sqlite3"
         env = dict(os.environ, PERSONAL_HUB_DB_PATH=str(db), PERSONAL_HUB_BIND="127.0.0.1:0")
         header = root / "perf.header"
-        run(binary, ["device", "add", "perf", header], env)
+        # This private benchmark creates a real mock account and an independent
+        # synthetic HTTP session; no product credential-file provisioning exists.
+        initialized = subprocess.run([str(binary), "owner", "init", "performance", "--password-stdin"],
+                                     input=b"performance-test-password-2026", env=env,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
+        if initialized.returncode != 0:
+            raise RuntimeError("isolated account initialization failed")
+        token = "phub2.perf." + os.urandom(32).hex()
+        with sqlite3.connect(db) as access:
+            access.execute("INSERT INTO devices(id,token_hash) VALUES('perf',?)", (hashlib.sha256(os.urandom(32)).digest(),))
+            now = int(time.time())
+            access.execute("INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at) VALUES(?,'perf',1,1,?,?,?,?)",
+                           (hashlib.sha256(token.encode()).digest(), os.urandom(32).hex(), now, now, now + 86400))
+        header.write_text("Authorization: Bearer " + token + "\n")
+        header.chmod(0o600)
         seed(db, name)
         before = counts(db)
         c = sqlite3.connect(db)
@@ -341,6 +355,8 @@ def profile(binary, plan_helper, name, args):
         queries["receipt_coverage"] = queries["receipt_coverage"].replace("FROM finance_requests WHERE response_status=200", "FROM finance_requests WHERE response_status=200 AND json_type(response_json,'$.changes') IS NULL UNION ALL SELECT json_extract(j.value,'$.sequence') AS sequence FROM finance_requests r,json_each(r.response_json,'$.changes') j WHERE r.response_status=200")
         queries["bill_plan_page"] = "SELECT id FROM finance_entries WHERE kind='bill_plan' AND deleted=0 AND id>'' ORDER BY id LIMIT 26"
         queries["bill_period_page"] = "SELECT id FROM finance_entries INDEXED BY finance_period_dates WHERE kind='bill_period' AND json_extract(data,'$.due_date')>='0001-01-01' ORDER BY json_extract(data,'$.due_date'),id LIMIT 26"
+        queries["history_exact"] = "SELECT sequence FROM sync_changes WHERE record_id='r-000000' AND version=1 ORDER BY version DESC LIMIT 1"
+        queries["history_latest"] = "SELECT sequence FROM sync_changes WHERE record_id='r-000000' ORDER BY version DESC LIMIT 1"
         plan_result = subprocess.run([str(plan_helper), str(db)], input=encode(queries), text=True, capture_output=True, check=True)
         inspection = json.loads(plan_result.stdout)
         plans = inspection["plans"]
@@ -367,7 +383,7 @@ def profile(binary, plan_helper, name, args):
             host, port = address.rsplit(":", 1)
 
             if args.serve_browser:
-                print(f"Isolated browser fixture: {root}; credential perf.header; http://{address}/calendar", flush=True)
+                print(f"Isolated browser fixture: {root}; mock account performance / performance-test-password-2026; http://{address}/calendar", flush=True)
                 while process.poll() is None:
                     time.sleep(.25)
                 return None
@@ -397,6 +413,12 @@ def profile(binary, plan_helper, name, args):
                 "plan_today_no_due_completed": "/todos?plan=today&due=none&status=completed&time_zone=UTC",
                 "todo_overdue": "/todos?due=overdue&time_zone=UTC",
                 "sync_incremental_200": f"/sync/changes?after={max(0, high-200)}&limit=200",
+                "history_record": "/sync/history/record/r-000000?version=1",
+                "history_todo": "/sync/history/todo/t-000000?version=1",
+                "history_event": "/sync/history/event/e-000000?version=1",
+                "history_series": "/sync/history/series/s-000000?version=1",
+                "history_finance": "/sync/history/finance/finance-account?version=1",
+                "conflicts_empty": "/sync/conflicts",
             }
             paths.update({
                 "calendar_events_only": paths["calendar_month"] + "&categories=events",
@@ -430,6 +452,8 @@ def profile(binary, plan_helper, name, args):
             for label, path in paths.items():
                 begin = time.perf_counter()
                 response = api(path)
+                if label.startswith("history_") and response.get("snapshot", {}).get("version") != 1:
+                    raise RuntimeError("history probe did not return its exact common version")
                 first = (time.perf_counter() - begin) * 1000
                 if "reference" in response:
                     references[label] = response["reference"]

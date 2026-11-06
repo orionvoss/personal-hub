@@ -14,7 +14,27 @@ pub(crate) fn mcp_config(
 ) -> PathBuf {
     let path = f.directory.path().join(format!("{name}.json"));
     let state = f.directory.path().join(format!("{name}-state"));
-    let body = json!({"service_url":format!("http://{address}"),"credential_file":header,"state_dir":state,"allow_writes":writes,"timeout_seconds":2});
+    if !state.exists() {
+        fs::create_dir(&state).unwrap();
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let raw = fs::read_to_string(header).unwrap();
+    let token = raw.trim().strip_prefix("Authorization: Bearer ").unwrap();
+    let id = token.split('.').nth(1).unwrap();
+    let secret = Sha256::digest(id.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let auth = json!({"format":1,"service_url":format!("http://{address}"),"client_id":id,"client_secret":secret,"session_token":token});
+    let mut auth_file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(state.join("login.json"))
+        .unwrap();
+    auth_file.write_all(auth.to_string().as_bytes()).unwrap();
+    let body = json!({"service_url":format!("http://{address}"),"state_dir":state,"allow_writes":writes,"timeout_seconds":2});
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)

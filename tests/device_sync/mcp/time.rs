@@ -184,7 +184,7 @@ async fn mcp_sdk_series_explicit_whole_instance_scopes_restore_and_tombstones() 
         "整组新标题"
     );
     m.ok("series_delete",json!({"request_id":"delete","id":"series","base_version":5,"scope":"series","confirm":true})).await;
-    assert_eq!(m.call("series_instance_restore",json!({"request_id":"no-revive","id":"series","base_version":6,"scope":"instance","position":1,"confirm":true})).await["error"],"series_not_found");
+    assert_eq!(m.call("series_instance_restore",json!({"request_id":"no-revive","id":"series","base_version":6,"scope":"instance","position":1,"confirm":true})).await["error"],"series_deleted");
     m.close().await;
     server.stop();
 }

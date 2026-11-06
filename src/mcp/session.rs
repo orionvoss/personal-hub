@@ -204,6 +204,14 @@ impl Session {
         }
         if name == "operation_status" {
             let key = a["request_id"].as_str().unwrap();
+            if let Some(draft) = self.journal.state.drafts.get(key) {
+                return Ok(schema::envelope(
+                    "failed",
+                    "本地候选已保存，尚未发送；请核对共同基准和最新版本后由用户明确决定。",
+                    json!({"draft":draft,"sent":false,"request_id":key}),
+                    Some("unsent_candidate"),
+                ));
+            }
             let operation = self
                 .journal
                 .state
@@ -241,6 +249,16 @@ impl Session {
                 if name == "retry_operation" {
                     return Err(Fault::local("operation_not_found"));
                 }
+                if let Some(draft) = self.journal.state.drafts.get(key)
+                    && (draft["tool"] != name || draft["arguments"] != *a)
+                {
+                    return Err(Fault::local("idempotency_key_reused"));
+                }
+                self.journal.state.drafts.insert(
+                    key.into(),
+                    json!({"tool":name,"arguments":a,"generation":self.journal.state.generation}),
+                );
+                self.save()?;
                 let (method, path, body) = self.prepare(name, a).await?;
                 let frozen = Frozen {
                     tool: name.into(),
@@ -255,6 +273,7 @@ impl Session {
                     return Err(Fault::local("request_body_too_large"));
                 }
                 self.journal.state.operations.insert(key.into(), frozen);
+                self.journal.state.drafts.remove(key);
                 self.journal.state.pending = Some(key.into());
                 self.save()?; // durable before the first byte of the mutation
             }
@@ -301,6 +320,9 @@ impl Session {
                     return Err(fault);
                 }
                 let mut outcome = fault.result("failed");
+                if let Some(current) = fault.data["response"].get("current") {
+                    outcome["data"]["current"] = current.clone();
+                }
                 outcome["data"]["reread_tool"] = json!(super::writes::reread(&request.tool));
                 outcome["data"]["entity_id"] = request.arguments["id"].clone();
                 outcome

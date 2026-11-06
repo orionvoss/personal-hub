@@ -5,10 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>日历 · Personal Hub</title>
     <link rel="stylesheet" href="/assets/calendar.css" />
+    <link rel="stylesheet" href="/assets/shared/access.css" />
     <script type="module" src="/assets/calendar.js"></script>
   </head>
   <body>
-    <nav><a href="/finance">财务</a></nav>
+    <nav><a href="/finance">记账</a></nav>
     <header class="app-header">
       <a class="brand" href="/calendar"
         ><span class="brand-mark">P</span
@@ -24,22 +25,17 @@
         </div>
         <button id="new-event" class="primary" data-write disabled>＋ 新建事件</button>
       </section>
-      <section class="auth-panel" aria-label="设备连接">
-        <div>
-          <strong id="connection-label">连接你的设备</strong>
-          <p id="connection-help">
-            选择本机 device add 生成的凭据文件。仅在此页面内存使用，关闭或退出即清除。
-          </p>
-        </div>
-        <div class="auth-actions">
-          <label class="file-button"
-            >选择凭据文件<input
-              id="credential-file"
-              type="file"
-              aria-label="选择设备凭据文件" /></label
-          ><button id="logout" hidden>退出连接</button
-          ><button id="baseline" hidden>重建恢复基线</button>
-        </div>
+      <section class="auth-panel" aria-label="所有者登录">
+        <div><strong id="connection-label">登录 Personal Hub</strong><p id="connection-help">使用你的账号密码。登录后可在日程和记账之间切换。</p></div>
+        <form id="login-form" class="auth-actions">
+          <label>账号<input id="login-username" autocomplete="username" required maxlength="64" /></label>
+          <label>密码<input id="login-password" type="password" autocomplete="current-password" required maxlength="1024" /></label>
+          <button id="connect" type="submit">登录</button>
+          <button id="logout" type="button" hidden>退出登录</button>
+          <button id="retained-export" type="button">导出保留操作供核对</button>
+          <button id="reconnect" type="button">重新接入此页面</button>
+          <button id="baseline" type="button" hidden>重建恢复基线</button>
+        </form>
       </section>
       <div id="status" class="status" role="status" aria-live="polite">
         尚未连接。日历和待办将在连接后加载。
@@ -158,7 +154,7 @@
         <p id="todo-reference" class="field-help">
           连接后取得服务器分类依据。每分钟、返回页面或手动刷新时更新；编辑期间保留当前依据。
         </p>
-        <div id="todo-list"><p class="empty">连接设备后查看待办。</p></div>
+        <div id="todo-list"><p class="empty">登录后查看待办。</p></div>
       </section>
       <footer>Personal Hub · 单次与基础重复事件 · 数据保存在当前服务</footer>
     </main>

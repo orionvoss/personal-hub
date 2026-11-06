@@ -28,6 +28,22 @@ pub(crate) async fn entry() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let super::cli::Command::McpLogin {
+        path,
+        username,
+        stdin,
+    } = command
+    {
+        return match crate::mcp::login(&path, username, stdin).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => {
+                eprintln!(
+                    "Login failed; check account/password, service and private state. No pending requests were discarded."
+                );
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let super::cli::Command::Mcp(path) = command {
         return match crate::mcp::run(&path).await {
             Ok(()) => ExitCode::SUCCESS,
@@ -72,7 +88,7 @@ async fn run(selected: super::cli::Command) -> Result<(), Box<dyn Error>> {
         }
         super::cli::Command::Device(command) => Some(command),
         super::cli::Command::Serve => None,
-        super::cli::Command::Mcp(_) => {
+        super::cli::Command::Mcp(_) | super::cli::Command::McpLogin { .. } => {
             unreachable!("MCP was dispatched before server configuration")
         }
     };

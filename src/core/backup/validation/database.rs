@@ -30,7 +30,7 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
     }
     if !(4..=storage::SCHEMA_VERSION).contains(&version) {
         return Err(
-            "unsupported snapshot schema version; supported versions are 4 through 12".to_owned(),
+            "unsupported snapshot schema version; supported versions are 4 through 13".to_owned(),
         );
     }
     storage::validate_schema(connection, version)
@@ -133,6 +133,9 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
     }
     if version >= 11 {
         super::finance::validate(connection)?;
+    }
+    if version >= 13 {
+        super::access::validate(connection)?;
     }
     // Every committed change and its one success receipt belong to the same transaction.
     // Aggregate once. A correlated receipt scan for every historical change

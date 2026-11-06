@@ -51,6 +51,7 @@ pub(super) fn mutate(
             json!({"error":code,"current":SqlBook(tx).get(&r.id).map_err(|_|ApiError::internal())?,"reference_sequence":reference}),
         ),
     };
+    crate::core::sync::conflicts::capture(tx, &device.device_id, "finance", &canonical, &reply)?;
     tx.execute("INSERT INTO finance_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence,as_of) VALUES(?1,?2,?3,?4,?5,?6,?7)",
   (&device.device_id,&r.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference,at))?;
     Ok(reply)

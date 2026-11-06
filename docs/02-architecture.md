@@ -2,7 +2,7 @@
 
 ## 当前实现
 
-Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 12、同步协议 8、备份格式 1**。同一二进制增加 MCP 命令模式，薄适配器作为已运行服务的 HTTP 客户端；新增锁定 rmcp 3.8.0、reqwest 0.13.5、jsonschema 0.60.2，既有依赖版本保持。
+Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 13、同步协议 8、备份格式 1**。同一二进制增加 MCP 命令模式，薄适配器作为已运行服务的 HTTP 客户端；rmcp 3.8.0、reqwest 0.13.5、jsonschema 0.60.2 保持；认证新增锁定 argon2 0.5.3 与 rpassword 7.5.4，不借此升级既有依赖。
 
 产品模块名称为 **日程、记账、资料、邮件、密码库**。已实现的日程代码在 `src/modules/time/`、页面在 `web/time/`；记账对应 `src/modules/finance/`、`web/finance/` 和 `/finance` API。目录、路由、同步类型及持久标识沿用技术名称，本次术语澄清不重命名它们。
 
@@ -15,10 +15,10 @@ src/
   mcp/                     # stdio/工具 Schema、固定 HTTP、基线、私有日志及写入协调
   core/
     config.rs              # 配置与纯解析
-    identity/              # 设备、凭据、本机授权、认证事务、HTTP
+    identity/              # 唯一账号、密码验证、会话、同步上下文、认证事务
     storage/               # 连接、阻塞线程、原子迁移、schema 检查
     http/                  # 固定错误、Reply、缓存与认证响应头
-    sync/                  # 协议门禁、record 写入、统一历史/确认、领域快照适配
+    sync/                  # 协议门禁、record、统一历史/确认、手动冲突/决定
     backup/                # 命令、清单、快照、安全文件、校验和恢复
       validation/          # record/todo/event/series/finance 的具体一致性适配
   modules/time/
@@ -34,14 +34,14 @@ src/
     queries/               # accounts、transactions、summary、reference
     bills/                 # 月计划/处理事实；model、schedule、rules、queries、http
     page.rs                # 记账 HTML/CSS、兼容入口和领域原生模块资源
-migrations/                # 1–12 原样保留
+migrations/                # 1–12 原样保留；13 追加认证/冲突状态
 web/
   calendar.js, finance.js   # 旧脚本 URL 的两行模块启动入口
   finance-snapshot.js      # 旧资源 URL 的显式导出兼容入口
   time/                    # 页面/样式、日历视图、事件、待办、系列、会话及时间显示
   finance/                 # 页面/样式、账户、交易、预算、会话、统一模态框
     bills/                 # 计划管理、账期处理与分页
-  shared/                  # DOM 小函数、有限五类型同步快照应用
+  shared/                  # DOM、账密接入、独立持久上下文、冲突面板、五类型基线
 tests/device_sync.rs       # 单一进程/HTTP 测试二进制的模块入口
 tests/device_sync/
   mcp/                     # 官方 SDK 真实 stdio、写入/故障/取消/恢复及独立 HTTP 读回
@@ -55,13 +55,17 @@ mod.rs 仅声明模块与必要导出。没有多 package workspace、通用实�
 
 ## MCP 适配边界
 
-`app/cli.rs` 在身份/备份/服务配置之前识别 `mcp --config`，runtime 立即移交 `mcp::run`；不会触碰默认数据库、迁移或服务监听，也不安装会记录 SDK 正文的日志订阅器。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 集中 49 个任务工具及输入合同，schema/output.rs 定义按工具区分的响应模型，reads.rs/writes.rs 只映射有限正式 API。client.rs 固定所有者配置的回环 HTTP 地址，禁代理、重定向和自动重试，身份仍由服务端设备认证执行。没有直接 SQLite、第二份账本或业务事务。
+`app/cli.rs` 在身份/备份/服务配置之前识别 `mcp --config`，runtime 立即移交 `mcp::run`；不会触碰默认数据库、迁移或服务监听，也不安装会记录 SDK 正文的日志订阅器。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 集中 53 个任务工具及输入合同，schema/output.rs 定义按工具区分的响应模型，reads.rs/writes.rs 只映射有限正式 API。client.rs 固定所有者配置的回环 HTTP 地址，禁代理、重定向和自动重试，访问由服务端所有者会话认证，同步身份另行验证。没有直接 SQLite、第二份账本或业务事务。
 
 session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。修改先读版本、只合并一次 patch；state.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果，跨重启只重试原键/版本/正文。私有日志做完整性检查和独占锁定；损坏、丢失、身份/世代改变时不重建旧请求。日志不是业务权威，也不提供正式离线写入。
 
 baseline.rs 处理并保存全部五种领域及五种记账 kind，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](24-mcp-delivery.md)。
 
 ## 数据权威和依赖方向
+
+系统只有一个所有者，各端共享同一份逻辑数据。identity/login.rs 提供账密登录、会话发现、退出和独立客户端上下文；本机 owner 命令初始化/重置/撤销。Cookie/程序会话决定访问权限，devices 继续承载逐客户端游标和幂等身份，不将统一登录实现为共用设备 ID。MCP login 自动管理程序会话，不再发放/选择 .header；普通重登不改变日志绑定。安全属性、期限和部署边界见[认证合同](26-owner-access-sync-design.md)。
+
+sync/conflicts.rs 在正式领域产生持久 409 时保存共同基准、本地候选和冲突时远端；所有同对象并发修改均手动确认，没有字段或文本自动合并。新决定保存查看版本，apply 重新核对后调用领域内有限 sync.rs 适配，继续使用传入事务和正式规则，不建立第二套业务权威。第三次修改、永久删除、基准缺失和未知结果的路径见[冲突合同](26-owner-access-sync-design.md)。
 
 todos、events 分别保持原待办和单次事件权威；新增 calendar_series 保存整个重复聚合的当前权威。一个系列包含默认事件、规则和按原位置排序的独立 Exception 记录。实例键为（系列 ID，零基 position）；显示 ID 为 s:<系列 ID>:<position>。未修改实例按规则重建；单次修改/取消必须保存权威例外，查询投影本身不能写入或同步成另一套权威。
 
@@ -95,9 +99,11 @@ app 只组装。日程 HTTP 进入公共认证事务和世代/协议门禁，再
 
 迁移 7 增加 calendar_series、series_requests，原子重建统一 sync_changes 以容纳 series_id/series_data，并逐行保留旧全局序号和数据。随后迁移 8 仅给 todos 和 sync_changes 追加可空 deadline 列及结构约束；迁移 9 再追加可空 plan 及活待办 JSON 约束。迁移 10 不改 SQL 布局，只用版本标记划定新 restore_instance 持久操作边界；迁移 1–9、旧行/原请求/原收据字节不变。全部待执行版本与 user_version 整体提交，失败整体回滚。
 
-格式 1 严格支持 schema 4/5/6/7/8/9/10/11/12，按对应迁移前缀建立精确预期结构。保留完整性、外键、历史、序号及旧业务检查；按版本检查系列规则/例外、待办截止与计划、每次转换和成功/冲突收据一致性。截止/计划 JSON 本身须是规范类型化编码，当前状态与末历史完全一致；旧 schema 只允许对应版本待办操作；schema 7–9 明确拒绝 restore_instance，schema 10 才允许并以实际历史前态验证。不能仅扩大枚举而让旧版本误收新请求。全局成功收据覆盖检查已按实测改为一次 UNION ALL、GROUP BY 与 EXCEPT，保留全部逐领域校验，避免按每条历史重复扫描收据。旧原件只读，只有已验证的同一私有恢复副本可升级。
+格式 1 严格支持 schema 4/5/6/7/8/9/10/11/12/13，按对应迁移前缀建立精确预期结构。保留完整性、外键、历史、序号及旧业务检查；按版本检查系列规则/例外、待办截止与计划、每次转换和成功/冲突收据一致性。截止/计划 JSON 本身须是规范类型化编码，当前状态与末历史完全一致；旧 schema 只允许对应版本待办操作；schema 7–9 明确拒绝 restore_instance，schema 10 才允许并以实际历史前态验证。不能仅扩大枚举而让旧版本误收新请求。全局成功收据覆盖检查已按实测改为一次 UNION ALL、GROUP BY 与 EXCEPT，保留全部逐领域校验，避免按每条历史重复扫描收据。旧原件只读，只有已验证的同一私有恢复副本可升级。
 
 SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准备、NOREPLACE 发布和新路径恢复保持。恢复生成新世代，撤销全部旧设备，新设备从零确认全类型基线；正常重启不换世代。
+
+迁移 13 原子追加 owner_account、owner_sessions、owner_login_limit、sync_conflicts、sync_decisions，保留世代、设备/游标、旧请求/收据及连续序号。按用户决定不兼容旧登录，但不删除旧状态、不改写已发送操作。格式 1/schema 13 严格验证候选与原 409 收据/历史、决定与正式命令/结果的一致性；恢复额外撤销会话，原候选保留核对但旧世代不能应用。流的完整快照未改，协议仍为 8；冲突 API 独立版本 1。
 
 ## 页面模块与状态所有权
 
@@ -107,11 +113,11 @@ SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准
 
 记账页面的 accounts.js 拥有账户与端点清单，transactions.js 拥有交易表单、调整、分类和冻结的筛选/分页，budgets.js 拥有月视图，bills/{plans,periods}.js 分别拥有计划与账期状态。editor.js 统一拥有模态框编辑身份、关闭与删除确认；各功能只提供 operation/reload。finance/session.js 独占连接和未确认请求，冻结正文、键、版本、原会话与世代。读取或连接的旧异步清理只可释放自己的会话状态。
 
-shared/dom.js 收敛实际相同的 DOM/错误绑定小函数；shared/sync.js 是有限 record/todo/event/series/finance 适配，分别复用日程与记账独立快照校验。跨页仅累计完整快照，不提前检查关联齐全或解除禁写。两个页面的发现、基线续读和界面锁定仍各自维护：日历重读设备状态并从本设备已确认游标续读，记账从零重建；不强制共用一个页面框架。
+shared/access.js 管理同源登录与 IndexedDB 独立上下文，Web Locks 防止同页多标签争用；shared/conflicts.js 提供手动比较、选择、保存决定与恢复。两个页面仍各自协调业务队列，发送前持久保存完整原请求，刷新/退出不丢未知结果。shared/sync.js 有限适配五类型，先验证整页连续序号/实体版本，再应用并持久保存，随后 ack；两个页面均从各自已保存 cursor 续读，最后检查跨页关联及服务端基线。没有第二套页面框架或正式离线写入口。
 
 ## 页面、验收与后续入口
 
-页面仍由当前二进制内置，凭据仅在页面内存，同源正式接口，无离线队列、Service Worker、框架或运行时 CDN。月/周/议程将事件、待办计划和截止分组展示，待办表单同时保存标题/计划/截止/完成；重复表单仍明确选择单次或整组；范围加载期间锁定写入，失败回到原范围。版本冲突保留输入，网络/500 保留冻结原请求以重试。
+页面由当前二进制内置，访问会话用 HttpOnly Cookie，同源正式接口、无运行时 CDN/Service Worker/完整离线队列。月/周/议程、待办、单次/整组等业务入口保持。冲突候选与决定服务端持久保存，网络/500 的冻结原请求另在本地持久保存；两者不能混为确定失败或完整离线同步。
 
 使用、配置、页面和 API 维护在[运行指南](operations.md)，验证、测试支持及脚本调用关系维护在[开发指南](development.md)。当前源码整理及覆盖映射见[阶段 23](23-domain-organization.md)，日历后历史整理见[阶段 20](20-repository-organization.md)，日历交付时的实测仍保留在[历史报告](19-calendar-completion.md)。产品完成边界及后续顺序维护在[产品范围](01-product-scope.md)。
 
@@ -154,4 +160,4 @@ finance/{money,model,rules} 持有定点金额、明确模型及纯业务约束�
 
 迁移 12 扩展有限 kind 与账期/关联唯一索引，原子重建记账及其引用表，旧数据、全局序号、原请求和收据原文保留。bill_plan 保存规则段，bill_period 仅保存跳过/确认的事实；未处理期按稳定月份键只读推导，不使用日程模块的重复系列作记账权威。bills/{model,schedule,rules,queries,http} 分别负责模型验证、直接月份定位、命令效果和只读页面适配。
 
-手动确认返回两个有序完整快照（交易、账期），在传入的公共认证事务内提交两个连续全局序号；不在领域内另开事务。新账单成功收据增加 changes 数组，统一覆盖逐个序号核对，旧单快照与 null sequence 收据形状不改。严格重放重新求出全部效果，再逐项验证历史；处理事实含原规则信息和首次实际交易，关联交易后续修改/删除不重开账期。新协议 8、两页记账校验和共享模拟终端理解所有五种记账 kind；正常升级保留世代和设备。格式 1 严格支持 schema 4–12，恢复仍为新世代及完整五类型基线。完整业务合同只维护在[记账合同](finance.md)，实测见[周期账单报告](22-recurring-bills-delivery.md)。
+手动确认返回两个有序完整快照（交易、账期），在传入的公共认证事务内提交两个连续全局序号；不在领域内另开事务。新账单成功收据增加 changes 数组，统一覆盖逐个序号核对，旧单快照与 null sequence 收据形状不改。严格重放重新求出全部效果，再逐项验证历史；处理事实含原规则信息和首次实际交易，关联交易后续修改/删除不重开账期。新协议 8、两页记账校验和共享模拟终端理解所有五种记账 kind；正常升级保留世代和设备。格式 1 严格支持 schema 4–13，恢复仍为新世代及完整五类型基线。完整业务合同只维护在[记账合同](finance.md)，实测见[周期账单报告](22-recurring-bills-delivery.md)。

@@ -41,6 +41,7 @@ pub(super) fn mutate(
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error":code,"current":current})),
     };
+    crate::core::sync::conflicts::capture(tx, &device.device_id, "series", &canonical, &reply)?;
     tx.execute("INSERT INTO series_requests(device_id,request_id,request_json,response_status,response_json) VALUES(?1,?2,?3,?4,?5)",
         (&device.device_id,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string()))?;
     Ok(reply)

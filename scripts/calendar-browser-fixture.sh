@@ -12,12 +12,17 @@ cd -- "$project_root"
 cargo build --locked
 fixture_dir=$(mktemp -d /tmp/personal-hub-calendar-browser.XXXXXXXX)
 server_pid=
+binary_identity=
 cleanup() {
     if [[ -n "$server_pid" ]]; then
+        if [[ "$(stat -Lc '%d:%i' "/proc/$server_pid/exe")" != "$binary_identity" ]] || ! grep -zFxq "PERSONAL_HUB_DB_PATH=$PERSONAL_HUB_DB_PATH" "/proc/$server_pid/environ"; then
+            printf 'Fixture process identity mismatch; leaving process and files intact.\n' >&2
+            return 1
+        fi
         kill -INT "$server_pid" 2>/dev/null || true
         wait "$server_pid" 2>/dev/null || true
     fi
-    if [[ "$fixture_dir" == /tmp/personal-hub-calendar-browser.* && -d "$fixture_dir" && ! -L "$fixture_dir" ]]; then
+    if [[ "$fixture_dir" =~ ^/tmp/personal-hub-calendar-browser\.[A-Za-z0-9]{8}$ && -d "$fixture_dir" && ! -L "$fixture_dir" && "$(realpath -- "$fixture_dir")" == "$fixture_dir" ]]; then
         rm -rf -- "$fixture_dir"
     fi
 }
@@ -27,9 +32,9 @@ trap 'exit 143' TERM
 export PERSONAL_HUB_DB_PATH="$fixture_dir/calendar.sqlite3"
 export PERSONAL_HUB_BIND=127.0.0.1:3307
 binary="$project_root/target/debug/personal-hub"
-"$binary" device add browser-A "$fixture_dir/A.header"
-"$binary" device add browser-B "$fixture_dir/B.header"
-printf 'Browser fixture: %s\nOpen http://127.0.0.1:3307/calendar and select A.header or B.header from this private directory.\n' "$fixture_dir"
+printf '%s' 'browser-test-password-2026' | "$binary" owner init browser --password-stdin
+printf 'Browser fixture: %s\nOpen http://127.0.0.1:3307/calendar\nMock account: browser\nMock password: browser-test-password-2026\n' "$fixture_dir"
+binary_identity=$(stat -Lc '%d:%i' "$binary")
 "$binary" &
 server_pid=$!
 wait "$server_pid"

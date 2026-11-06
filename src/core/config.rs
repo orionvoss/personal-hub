@@ -19,6 +19,29 @@ pub(crate) struct Config {
 impl Config {
     pub(crate) fn from_env() -> Result<Self, String> {
         let bind = Self::parse_bind(env::var_os(BIND_ENV).as_deref())?;
+        // This stage supplies a loopback backend. Public TLS termination is a
+        // separately configured ingress, never inferred from forwarded headers.
+        if !bind.ip().is_loopback() {
+            return Err("account login requires a loopback backend; configure an explicit TLS ingress before external deployment".into());
+        }
+        if let Some(origin) = env::var_os("PERSONAL_HUB_PUBLIC_ORIGIN") {
+            let origin = origin
+                .to_str()
+                .ok_or("invalid PERSONAL_HUB_PUBLIC_ORIGIN")?;
+            let url =
+                reqwest::Url::parse(origin).map_err(|_| "invalid PERSONAL_HUB_PUBLIC_ORIGIN")?;
+            if url.scheme() != "https"
+                || url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.path() != "/"
+                || url.query().is_some()
+                || url.fragment().is_some()
+                || origin != url.origin().ascii_serialization()
+            {
+                return Err("PERSONAL_HUB_PUBLIC_ORIGIN must be an exact HTTPS origin without path or credentials".into());
+            }
+        }
         let working_dir = env::current_dir()
             .map_err(|error| format!("cannot resolve working directory for {DB_ENV}: {error}"))?;
         let db_path = Self::parse_db_path(env::var_os(DB_ENV).as_deref(), &working_dir)?;

@@ -109,6 +109,10 @@ async fn mcp_restore_full_five_type_five_finance_baseline_persists_every_page_be
     let mut contents: Value = serde_json::from_slice(&fs::read(&restored_config).unwrap()).unwrap();
     contents["service_url"] = json!(format!("http://{}", proxy.address));
     fs::write(&restored_config, contents.to_string()).unwrap();
+    let auth_path = restored.directory.path().join("baseline-state/login.json");
+    let mut auth: Value = serde_json::from_slice(&fs::read(&auth_path).unwrap()).unwrap();
+    auth["service_url"] = contents["service_url"].clone();
+    fs::write(auth_path, auth.to_string()).unwrap();
     let mut client = Mcp::start(&restored, &restored_config, ProtocolVersion::V_2025_11_25).await;
     assert_eq!(client.call("todo_create",json!({"request_id":"premature","id":"premature","base_version":0,"data":{"title":"no"}})).await["error"],"baseline_required");
     proxy.arm(5);

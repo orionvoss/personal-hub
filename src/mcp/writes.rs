@@ -28,12 +28,36 @@ impl Session {
         path: &str,
         field: &str,
         a: &Value,
-        tool: &str,
+        _tool: &str,
     ) -> Result<Value, Fault> {
-        let response = self.http("GET", path, &[], None).await?;
+        let response = match self.http("GET", path, &[], None).await {
+            Ok(v) => v,
+            Err(f) if f.status == Some(404) => Value::Null,
+            Err(f) => return Err(f),
+        };
         let current = response[field].clone();
         if current["version"] != a["base_version"] {
-            return Err(conflict(current, tool));
+            let kind = match field {
+                "todo" => "todo",
+                "event" => "event",
+                "series" => "series",
+                _ => "finance",
+            };
+            let id = a["id"].as_str().unwrap();
+            let base = self
+                .http(
+                    "GET",
+                    &format!("/sync/history/{kind}/{id}"),
+                    &[("version".into(), a["base_version"].to_string())],
+                    None,
+                )
+                .await?;
+            if base["snapshot"]["version"] != a["base_version"] {
+                return Err(Fault::local("common_base_unavailable"));
+            }
+            // Build the original old-version request from its verified base.
+            // The formal domain rejects it and durably records all candidates.
+            return Ok(base["snapshot"].clone());
         }
         Ok(current)
     }
@@ -43,6 +67,96 @@ impl Session {
         a: &Value,
     ) -> Result<(String, String, Value), Fault> {
         let id = a["id"].as_str().unwrap();
+        if tool == "conflict_apply" {
+            return Ok((
+                "POST".into(),
+                format!("/sync/conflicts/{id}/apply"),
+                json!({"decision_id":a["decision_id"]}),
+            ));
+        }
+        if tool == "conflict_decide" {
+            let review = self
+                .http("GET", &format!("/sync/conflicts/{id}"), &[], None)
+                .await?;
+            let c = &review["conflict"];
+            if c["current"]["version"].as_i64().unwrap_or(0)
+                != a["expected_version"].as_i64().unwrap()
+            {
+                return Err(conflict(c["current"].clone(), tool));
+            }
+            let action = match a["choice"].as_str().unwrap() {
+                "keep_remote" => "keep_remote",
+                "use_local" => "submit",
+                _ => "recreate",
+            };
+            let mut body = json!({"decision_id":a["request_id"],"expected_version":a["expected_version"],"action":action,"confirm":true});
+            if action != "keep_remote" {
+                let mut command = c["command"].clone();
+                let kind = c["entity_type"]
+                    .as_str()
+                    .ok_or_else(|| Fault::local("invalid_conflict_response"))?;
+                let local = &c["local"];
+                if action == "submit"
+                    && local["deleted"] != true
+                    && local["candidate_kind"].is_null()
+                {
+                    if kind == "todo" {
+                        command["operation"] = json!({"type":"set_planned_details","title":local["title"],"completed":local["completed"],"deadline":local["deadline"],"plan":local["plan"]});
+                    } else if matches!(kind, "event" | "series")
+                        && command["operation"]["type"] == "create"
+                    {
+                        command["operation"]["type"] = json!("replace");
+                    }
+                }
+                command["request_id"] = a["request_id"].clone();
+                command["base_version"] = if action == "recreate" {
+                    json!(0)
+                } else {
+                    a["expected_version"].clone()
+                };
+                if action == "recreate" {
+                    if local["deleted"] == true
+                        || !local["candidate_kind"].is_null()
+                        || (kind == "todo" && local["completed"] == true)
+                        || (kind == "series"
+                            && local["data"]["exceptions"]
+                                .as_array()
+                                .is_some_and(|a| !a.is_empty()))
+                        || (kind == "finance" && local["kind"] == "account")
+                    {
+                        return Err(Fault::local("candidate_requires_explicit_new_record"));
+                    }
+                    let field = match kind {
+                        "record" => "record_id",
+                        "todo" => "todo_id",
+                        "event" => "event_id",
+                        "series" => "series_id",
+                        "finance" => "id",
+                        _ => return Err(Fault::local("invalid_conflict_response")),
+                    };
+                    command[field] = a["new_id"].clone();
+                    if matches!(kind, "event" | "series") {
+                        command["operation"]["type"] = json!("create");
+                    }
+                    if kind == "todo" {
+                        let local = &c["local"];
+                        command["operation"] = if !local["plan"].is_null() {
+                            json!({"type":"create_with_plan","title":local["title"],"deadline":local["deadline"],"plan":local["plan"]})
+                        } else if !local["deadline"].is_null() {
+                            json!({"type":"create_with_deadline","title":local["title"],"deadline":local["deadline"]})
+                        } else {
+                            json!({"type":"create","title":local["title"]})
+                        };
+                    }
+                }
+                body["command"] = command;
+            }
+            return Ok((
+                "POST".into(),
+                format!("/sync/conflicts/{id}/decision"),
+                body,
+            ));
+        }
         let mut body = json!({"request_id":a["request_id"],"base_version":a["base_version"]});
         let mut method = "POST";
         let path;
@@ -223,6 +337,16 @@ impl Session {
 
 pub(super) fn valid_receipt(request: &super::state::Frozen, data: &Value) -> bool {
     let tool = request.tool.as_str();
+    if tool == "conflict_decide" {
+        return data["saved"] == true
+            && data["decision_id"] == request.arguments["request_id"]
+            && data["conflict_id"] == request.arguments["id"];
+    }
+    if tool == "conflict_apply" {
+        return data["decision_id"] == request.arguments["decision_id"]
+            && data["conflict_id"] == request.arguments["id"]
+            && data["result"].is_object();
+    }
     let expected_version = request.arguments["base_version"]
         .as_i64()
         .and_then(|v| v.checked_add(1));

@@ -8,6 +8,7 @@ pub(super) fn request(name: &str, a: &Value) -> Result<ReadRequest, Fault> {
     let mut method = "GET";
     let mut body = None;
     let path = match name {
+        "conflict_get" => format!("/sync/conflicts/{id}"),
         "event_get" => format!("/events/{id}"),
         "todo_get" => format!("/todos/{id}"),
         "series_get" => format!("/event-series/{id}"),
@@ -26,6 +27,7 @@ pub(super) fn request(name: &str, a: &Value) -> Result<ReadRequest, Fault> {
         _ => {
             query = schema::query(a);
             match name {
+                "conflict_list" => "/sync/conflicts",
                 "calendar_query" => "/events",
                 "todo_list" => "/todos",
                 "series_list" => "/event-series",

@@ -2,6 +2,8 @@
 mod balances;
 mod bills;
 mod commands;
+mod sync;
+pub(crate) use sync::{sync_canonical, sync_command};
 pub(crate) mod http;
 mod model;
 mod money;

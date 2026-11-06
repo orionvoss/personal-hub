@@ -118,6 +118,35 @@ fn success_data(name: &str, writes: bool) -> Value {
         &["exact", "display"],
     );
     let balances = json!({"type":"object","additionalProperties":nullable(money.clone())});
+    if name == "conflict_decide" {
+        return object(
+            json!({"saved":{"const":true},"decision_id":id(),"conflict_id":id()}),
+            &["saved", "decision_id", "conflict_id"],
+        );
+    }
+    if name == "conflict_apply" {
+        return object(
+            json!({"decision_id":id(),"conflict_id":id(),"result":{"type":"object"}}),
+            &["decision_id", "conflict_id", "result"],
+        );
+    }
+    if name == "conflict_list" {
+        return object(
+            json!({"conflict_api_version":{"const":1},"next_after":nullable(id()),"has_more":boolean,"conflicts":array(object(json!({"id":id(),"entity_type":choices(&["record","todo","event","series","finance"]),"entity_id":id(),"client_id":id(),"request_id":id(),"reason":string(),"resolved":boolean}),&["id","entity_type","entity_id","client_id","request_id","reason","resolved"]))}),
+            &[
+                "conflict_api_version",
+                "next_after",
+                "has_more",
+                "conflicts",
+            ],
+        );
+    }
+    if name == "conflict_get" {
+        return object(
+            json!({"conflict_api_version":{"const":1},"conflict":object(json!({"id":id(),"client_id":id(),"entity_type":choices(&["record","todo","event","series","finance"]),"entity_id":id(),"request_id":id(),"generation":string(),"base_version":seq,"base":nullable(any_object.clone()),"command":any_object,"local":any_object,"remote":nullable(any_object.clone()),"current":nullable(any_object.clone()),"reason":string(),"resolved":boolean,"base_available":boolean,"decisions":array(object(json!({"id":id(),"client_id":id(),"decision":any_object,"status":{"enum":[null,200,409]},"result":nullable(any_object)}),&["id","client_id","decision","status","result"]))}),&["id","client_id","entity_type","entity_id","request_id","generation","base_version","base","command","local","remote","current","reason","resolved","base_available","decisions"])}),
+            &["conflict_api_version", "conflict"],
+        );
+    }
     if matches!(name, "operation_status" | "retry_operation") {
         return any_object;
     }

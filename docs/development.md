@@ -2,7 +2,7 @@
 
 当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见 [Git 工作流](10-git-workflow.md)。当前源码组织、覆盖与实测见[阶段 23](23-domain-organization.md)，周期账单业务交付见[阶段 22](22-recurring-bills-delivery.md)，记账基础及整理成绩保留在[阶段 21](21-finance-delivery.md)和[阶段 20](20-repository-organization.md)。历史验收见[路线图](06-phase-one.md)链接的原报告。
 
-MCP 的当前工具/配置合同见 [mcp.md](mcp.md)，本轮真实协议、SDK 客户端及故障验收见[阶段 24](24-mcp-delivery.md)。
+MCP 当前工具/配置见 [mcp.md](mcp.md)。本轮账密登录、持久模拟端与手动冲突的合同见[认证与冲突](26-owner-access-sync-design.md)，真实客户端和验收证据见[本轮报告](27-owner-access-sync-delivery.md)；[阶段 24](24-mcp-delivery.md)保留原 MCP 交付事实。
 
 正式模块名称为**日程、记账**，技术目录及测试前缀继续使用 `time`、`finance`。项目与子任务属于日程的既定未完成范围；现有基础能力或 MCP 测试通过只验证对应子范围，不能用作整个日程模块完成的证明。当前需求与状态见[产品范围](01-product-scope.md)，本次澄清见[记录](25-product-scope-clarification.md)。
 
@@ -29,8 +29,10 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 | 场景位置（tests/device_sync/） | 覆盖 |
 |---|---|
-| mcp/{lifecycle,time,finance,failures,recovery,journal}.rs | 官方 rmcp 客户端真实 stdio/两版生命周期/工具发现、严格 Schema、只读强制、现有业务全部工具、精确值与独立 HTTP 读回、并发冲突、500/网络/超时/丢响应/取消/重启、撤销/换世代/损坏状态、全类型跨页恢复 |
-| core/identity_sync.rs | 本机授权/撤销、record 门禁、幂等、分页/确认、竞争、SQL 回滚与新进程重放 |
+| mcp/{lifecycle,time,finance,failures,recovery,journal,account}.rs | 官方 rmcp 真实 stdio、两版生命周期、53/22 工具及实际 outputSchema、账密 CLI 登录、四个冲突工具、完整候选、未知结果撤销/重登后原样恢复、原有业务与故障/基线合同 |
+| core/identity_sync.rs | 模拟会话/撤销、record 门禁、幂等、分页/确认、竞争、SQL 回滚与新进程重放 |
+| core/owner_access.rs | 真实 CLI 初始化/密码登录、Cookie/CSRF/同源、独立上下文、刷新/退出/失效、旧登录拒绝、持久限速/密码重置/撤销 |
+| core/reconciliation.rs | 两个持久模拟端离线/在线独立增量、五类型/五记账 kind、同对象全手动候选、文本/删除竞争、决定重启与第三次修改、SQL 整体回滚、严格备份损坏拒绝 |
 | core/backup/{baselines,wal,io,legacy}.rs | 恢复身份/完整基线、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
 | core/{startup,assets}.rs | 默认/显式配置、路径与退出、真实迁移；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
 | time/todos/{lifecycle,inputs,concurrency,restart,recovery,wal,legacy}.rs | 待办权威、严格门禁、版本/幂等/删除、SQL 回滚、新进程、schema 4 与恢复 |
@@ -49,9 +51,9 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 | 路径 | 调用关系与保留理由 |
 |---|---|
 | scripts/check-server.sh | 唯一完整验收入口；编排唯一质量门禁；进程及资源测试在 core/，继续复用 support |
-| scripts/check-mcp-bridge.ps1 | Windows PowerShell 7.3+ 的单项 stdio 桥接探针；私有 WSL /tmp 假凭据、明确不可达端口、无账本，验证 wsl.exe 启动/发现/stdout/退出并精确清理；不替代完整验收或官方 SDK 客户端 |
+| scripts/check-mcp-bridge.ps1 | Windows PowerShell 7.3+ stdio 桥接；私有 /tmp 自动登录状态夹具、不可达端口、无账本，验证 wsl.exe/22 个只读工具/stdout/退出；不替代 SDK 业务验收 |
 | scripts/dev-env.sh | 所有 WSL 开发入口使用，仅向子进程补现有 PATH/代理默认值 |
-| scripts/calendar-browser-fixture.sh | 独立真实浏览器夹具，正常二进制、双模拟设备、私有库；完整自动化入口不调用 |
+| scripts/calendar-browser-fixture.sh | 正常二进制、模拟账号密码和私有库；浏览器/其他程序各自账密登录，完整自动化入口不调用；退出前核对可执行 inode 和精确 DB 路径 |
 | scripts/performance-baseline.sh | 可选 release 构建/运行入口；必要时用现有 uv 准备临时 Python |
 | scripts/performance-baseline.py | 上一入口的实际数据生成、HTTP/CLI/并发计时及清理；Python 标准库 |
 | scripts/performance-query-plan.rs | Python 用 rustc 链接同版本 bundled SQLite，取得真实查询计划；非第二套性能入口 |
@@ -64,7 +66,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 web/time/、web/finance/ 是领域主目录，页面/样式和功能实现集中于各自目录。根目录两个 *.js 只启动 page.js；finance-snapshot.js 保留原 URL 的显式导出。没有新增包管理清单、前端构建系统或运行时依赖。修改内置资源后须正常 cargo build 并重启隔离夹具，再重新加载浏览器；当前服务不是从磁盘热读 web。
 
-每页仅由 session.js 协调连接、未知结果、禁写和原请求重试。功能通过构造参数取得明确接口，自己的数据/表单状态保持私有；不要另建写入队列或绕过协调器 POST。新增模块须登记所属 Rust page.rs 的路由/include_str；新共享文件须有实际复用，现有 shared/ 只有 DOM 与有限快照适配。core/assets 资源场景会遍历全部 web 文件及静态 import，任何缺路由/错误 MIME/丢失安全头都会失败。
+每页仅由 session.js 协调连接、未知结果、禁写和原请求重试；功能不得绕过 commit/sendPending 写业务或冲突决定。shared/access.js 管理 Cookie 登录和每页独立 IndexedDB/Web Locks，shared/conflicts.js 复用同一写协调器，shared/sync.js 先完整验证页面再应用/持久保存/ack。新增资源须登记内置路由；core/assets 遍历全部 web 文件与 import，验证 MIME、安全头及缓存。
 
 ## 浏览器与性能
 
@@ -72,7 +74,7 @@ web/time/、web/finance/ 是领域主目录，页面/样式和功能实现集中
 wsl.exe -d Project -- /root/Project/scripts/calendar-browser-fixture.sh
 ~~~
 
-按输出目录在 http://127.0.0.1:3307/calendar 选择 A.header。另一模拟端可使用该夹具的 B.header 验证竞争。按变更范围验证单次/重复事件、待办计划和截止、类别/关键词、系列与例外恢复；页面逻辑变化时再检查冲突保留输入、冻结请求重试、390 像素与键盘。结束先退出连接并关闭本轮标签，再核对并停止自建进程，原夹具清理私有目录。
+在 http://127.0.0.1:3307/calendar 使用脚本输出的模拟账号密码登录。其他程序通过同一账号密码创建独立上下文，不能复用浏览器的 ID/游标。按变化范围验证业务、刷新/页面切换/退出、候选刷新恢复和人工决定、第三次修改、原请求未知结果、390 像素与键盘。夹具换新临时库时世代改变，先登录再明确重新接入，不清掉旧请求来绕过。结束核对可执行文件身份与精确临时 DB 后停止，自建脚本清理其目录。
 
 同一夹具的 /finance 用于周期账单创建/编辑、未来/待处理/已处理、手动确认、关联交易编辑删除、跳过/结束/删除及双设备冲突。未知结果仅通过本临时页面 DevTools 的 Fetch 资源拦截模拟，完成后清除拦截及视口覆盖；不增加生产故障或改时入口。窄屏同时检查文档和对话框 scrollWidth，长交易 ID 须换行。
 
@@ -84,6 +86,6 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-basel
 
 不为纯文档或路径整理机械重跑完整浏览器/性能矩阵。变更可能影响查询、展开、校验或渲染时，使用相同数据与方法比较。日志和截图只留本地忽略目录；正常进程、SQL/I/O 回归不构成断电或硬件故障证明。
 
-MCP 自动化仍登记在 tests/device_sync.rs，tests/support/mcp.rs 只添加协议客户端及测试代理，复用原 Fixture/Server/HTTP/备份与唯一可执行文件/数据库路径核对。默认完整验收会执行全部 MCP 场景。Windows 桥接可在正常构建后单独执行 `pwsh -File ./scripts/check-mcp-bridge.ps1`，只验证主机启动配置，不连接真实实例。MCP 只增加适配与验证，没有改变现有查询、金额、展开、重放或页面算法，本轮不扩大性能或浏览器矩阵。
+MCP 自动化仍登记在 tests/device_sync.rs，复用原 Fixture/Server/HTTP/备份和进程核对。owner.rs 仅封装真实账号 CLI/HTTP，replica.rs 在原 support 上增加持久模拟端，分别保存远端、原共同基准、脏项/冻结操作与决定，不复制进程或账本框架。默认完整验收执行全部 MCP 场景。Windows 桥接可执行 `pwsh -File ./scripts/check-mcp-bridge.ps1`，不连接真实实例。性能只对实际变化的基线页验证/应用和新增历史/候选查询做必要检查，不机械扩展业务查询矩阵。
 
 周期账单规模数据继续使用同一性能入口：daily/large/near 另含 16/250/900 个计划，各有 24 个处理事实（跳过/确认各半）。公元 1 年开始的长期欠期与 9999 年窗口直接定位；复合成功收据由运行时夹具生成并经正常严格备份校验。指标包含计划、待处理、已处理页、远期窗口/详情、完整已处理分页和“读取详情+手动确认”的两次 HTTP 总耗时。阶段 22 记录 daily/large 的实际数量、P50/P95 与候选检查数，未运行 near。

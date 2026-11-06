@@ -1,5 +1,7 @@
 //! Todo authority, rules, transactional writes and HTTP adaptation.
 mod commands;
+mod sync;
+pub(crate) use sync::{sync_canonical, sync_command};
 pub(crate) mod http;
 mod model;
 mod queries;

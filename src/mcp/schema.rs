@@ -611,6 +611,45 @@ pub(super) fn catalog() -> Catalog {
         };
         write(&mut c, name, desc, fields, &req, true, true);
     }
+    add(
+        &mut c,
+        "conflict_list",
+        "分页查看持久并发候选；所有并发修改均需用户手动确认。",
+        false,
+        object(
+            json!({"after":id(),"include_resolved":{"type":"boolean"}}),
+            &[],
+        ),
+    );
+    add(
+        &mut c,
+        "conflict_get",
+        "读取共同旧值、本地候选、冲突时远端值、当前值及已保存决定；不自动合并。",
+        false,
+        object(json!({"id":id()}), &["id"]),
+    );
+    let mut decision = object(
+        json!({"request_id":id(),"id":id(),"expected_version":integer(0,i64::MAX),"choice":choices(&["keep_remote","use_local","recreate_local"]),"new_id":id(),"confirm":{"const":true}}),
+        &["request_id", "id", "expected_version", "choice", "confirm"],
+    );
+    decision["allOf"] = json!([{"if":{"properties":{"choice":{"const":"recreate_local"}}},"then":{"required":["new_id"]},"else":{"not":{"required":["new_id"]}}}]);
+    add(
+        &mut c,
+        "conflict_decide",
+        "用户明确选择后保存新决定。使用查看时版本及新 request_id；另建须明确新 ID。保存不会提交业务。",
+        true,
+        decision,
+    );
+    add(
+        &mut c,
+        "conflict_apply",
+        "用户明确要求后提交已保存决定；结果未知只按原键重试。其他端再修改会再次冲突。",
+        true,
+        object(
+            json!({"request_id":id(),"id":id(),"decision_id":id(),"confirm":{"const":true}}),
+            &["request_id", "id", "decision_id", "confirm"],
+        ),
+    );
     c
 }
 

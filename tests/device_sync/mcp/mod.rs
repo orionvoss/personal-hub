@@ -1,5 +1,6 @@
 use super::*;
 use rmcp::model::ProtocolVersion;
+mod account;
 mod failures;
 mod finance;
 mod journal;

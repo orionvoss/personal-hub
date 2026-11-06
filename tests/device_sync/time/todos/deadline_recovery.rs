@@ -138,7 +138,7 @@ fn deadlines_schema_seven_readonly_backup_private_restore_and_exact_old_receipts
     assert_eq!(f.count("PRAGMA user_version"), 7);
     for n in 0..2 {
         let r = restore_fixture(&artifact, &format!("restore-{n}"));
-        assert_eq!(r.count("PRAGMA user_version"), 12);
+        assert_eq!(r.count("PRAGMA user_version"), 13);
         assert_eq!(
             r.count("SELECT count(*) FROM todos WHERE deadline IS NOT NULL"),
             0
@@ -175,7 +175,8 @@ fn deadlines_schema_seven_readonly_backup_private_restore_and_exact_old_receipts
         assert_no_pending(&r);
     }
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 12);
+    assert_eq!(f.count("PRAGMA user_version"), 13);
+    f.reauthorize_mock(&a);
     let old_create =
         json!({"request_id":"old-create","id":"legacy-todo","base_version":0,"title":"legacy"});
     let old_conflict = json!({"request_id":"old-conflict","base_version":0,"title":"stale"});

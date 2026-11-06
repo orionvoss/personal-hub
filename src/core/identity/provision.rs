@@ -1,83 +1,57 @@
 use rusqlite::{Connection, TransactionBehavior};
-use std::{
-    fs::{self, OpenOptions},
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
-    path::{Path, PathBuf},
-};
 
-// If any file write/SQL/commit fails, remove only the file created by this operation.
-// A process crash before DB commit can leave an unusable header file; never overwrite it.
-struct PendingFile {
-    path: PathBuf,
-    committed: bool,
-}
-
-impl Drop for PendingFile {
-    fn drop(&mut self) {
-        if !self.committed {
-            let _ = fs::remove_file(&self.path);
+pub(super) fn initialize(
+    connection: &mut Connection,
+    username: &str,
+    password: &str,
+    replace: bool,
+) -> Result<(), String> {
+    if !super::password::valid_username(username) {
+        return Err("invalid_username".into());
+    }
+    let mut salt = [0; 16];
+    getrandom::fill(&mut salt).map_err(|_| "secure_random_unavailable")?;
+    let verifier = super::password::derive(password, &salt)?;
+    let tx = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| "owner_transaction_unavailable")?;
+    let exists: bool = tx
+        .query_row("SELECT EXISTS(SELECT 1 FROM owner_account)", [], |r| {
+            r.get(0)
+        })
+        .map_err(|_| "owner_state_unavailable")?;
+    if exists != replace {
+        return Err(if exists {
+            "owner_already_initialized"
+        } else {
+            "owner_not_initialized"
         }
+        .into());
     }
-}
-
-pub(super) fn add(connection: &mut Connection, device_id: &str, path: &Path) -> Result<(), String> {
-    let transaction = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|_| "cannot begin device registration")?;
-    let exists: bool = transaction
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM devices WHERE id=?1)",
-            [device_id],
-            |row| row.get(0),
-        )
-        .map_err(|_| "cannot inspect device registration")?;
-    if exists {
-        return Err(
-            "device ID already exists (including revoked devices); use a new ID".to_owned(),
-        );
+    tx.execute("INSERT INTO owner_account(singleton,username,salt,verifier,epoch) VALUES(1,?1,?2,?3,1) ON CONFLICT(singleton) DO UPDATE SET username=excluded.username,salt=excluded.salt,verifier=excluded.verifier,epoch=owner_account.epoch+1",rusqlite::params![username,salt.as_slice(),verifier.as_slice()]).map_err(|_|"owner_write_unavailable")?;
+    if replace {
+        tx.execute("UPDATE owner_sessions SET revoked=1", [])
+            .map_err(|_| "session_revoke_failed")?;
     }
-    let mut bytes = [0_u8; 32];
-    getrandom::fill(&mut bytes).map_err(|_| "secure random source unavailable")?;
-    let secret: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    let token = format!("phub1.{device_id}.{secret}");
-
-    // create_new refuses existing paths and symlinks; no credential is sent to stdout.
-    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
-        .map_err(|_| "cannot create new credential file; parent must exist and destination must be unused")?;
-    let mut pending = PendingFile {
-        path: path.to_owned(),
-        committed: false,
-    };
-    writeln!(file, "Authorization: Bearer {token}")
-        .and_then(|()| file.sync_all())
-        .map_err(|_| "cannot persist credential file")?;
-    transaction
-        .execute(
-            "INSERT INTO devices (id, token_hash, baseline_required)
-             SELECT ?1, ?2, restored_from_generation IS NOT NULL FROM sync_history WHERE singleton=1",
-            (device_id, super::digest(&token).as_slice()),
-        )
-        .map_err(|_| "cannot persist device registration")?;
-    transaction
-        .commit()
-        .map_err(|_| "cannot commit device registration")?;
-    pending.committed = true;
-    Ok(())
+    tx.execute("UPDATE owner_login_limit SET attempts=0,window_start=0", [])
+        .map_err(|_| "login_limit_reset_failed")?;
+    tx.commit().map_err(|_| "owner_commit_failed".into())
 }
-
 pub(super) fn revoke(connection: &mut Connection, device_id: &str) -> Result<(), String> {
-    let transaction = connection
+    let tx = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|_| "cannot begin device revocation")?;
-    let count = transaction
+        .map_err(|_| "cannot begin client revocation")?;
+    if tx
         .execute("UPDATE devices SET revoked=1 WHERE id=?1", [device_id])
-        .map_err(|_| "cannot revoke device")?;
-    if count == 0 {
-        return Err("unknown device ID".to_owned());
+        .map_err(|_| "cannot revoke client")?
+        == 0
+    {
+        return Err("unknown client ID".into());
     }
-    transaction
-        .commit()
-        .map_err(|_| "cannot commit device revocation")?;
-    Ok(())
+    tx.execute(
+        "UPDATE owner_sessions SET revoked=1 WHERE client_id=?1",
+        [device_id],
+    )
+    .map_err(|_| "cannot revoke sessions")?;
+    tx.commit().map_err(|_| "cannot commit revocation".into())
 }

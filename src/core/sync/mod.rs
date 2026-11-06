@@ -1,5 +1,6 @@
 //! Shared protocol, legacy writes and delivery of the unified history.
 mod changes;
+pub(crate) mod conflicts;
 pub(crate) mod http;
 mod model;
 mod protocol;

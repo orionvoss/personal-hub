@@ -115,7 +115,7 @@ export function createTodos({ io, time, getCalendar }) {
       list.append(row);
     });
     if (!todos.length)
-      list.append(node("p", loaded ? "此筛选下没有待办。" : "连接设备后查看待办。", "empty"));
+      list.append(node("p", loaded ? "此筛选下没有待办。" : "登录后查看待办。", "empty"));
   }
   function todoKindChanged() {
     const kind = $("todo-kind").value;

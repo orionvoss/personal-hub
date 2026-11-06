@@ -1,6 +1,6 @@
 import { $, bindErrors } from "/assets/shared/dom.js";
 const errors = {
-  version_conflict: "版本冲突，输入已保留。请载入最新版本后重新编辑。",
+  version_conflict: "双方候选已保留，请到“并发修改待确认”比较后手动决定。",
   stale_finance_balance: "余额或开账设置已变化，输入已保留。请载入最新版本后确认目标余额。",
   finance_refresh_required: "读取期间数据已变化。请刷新第一页，重新取得完整明细与每日合计。",
   finance_deleted: "该记录已永久删除，不能恢复这个 ID。",
@@ -19,8 +19,8 @@ const errors = {
   internal_error: "服务未确认保存结果，请重试冻结的原请求。",
   baseline_required: "请先重建完整恢复基线。",
   sync_protocol_upgrade_required: "请重新载入最新页面；服务要求同步协议 8。",
-  unauthorized: "设备凭据已失效，请重新授权。",
-  sync_generation_mismatch: "服务已恢复到新世代，请用新授权的设备重新连接。",
+  unauthorized: "登录已失效或接入已撤销，请重新使用账号密码登录。未确认操作仍保留。",
+  sync_generation_mismatch: "服务已恢复到新世代。请登录后明确重新接入此页面；旧上下文和未确认操作会保留供核对。",
   idempotency_key_reused: "此请求键已用于其他内容，请重新打开表单。",
   use_finance_adjustment: "余额调整必须通过专用入口编辑。",
   money_overflow: "金额超出可表示范围。",

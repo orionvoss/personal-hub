@@ -5,11 +5,11 @@ use std::sync::Arc;
 use subtle::ConstantTimeEq;
 
 impl Credential {
-    fn authenticate(&self, transaction: &Transaction<'_>) -> Result<Device, ApiError> {
+    pub(super) fn authenticate(&self, transaction: &Transaction<'_>) -> Result<Device, ApiError> {
         let stored = transaction
             .query_row(
-                "SELECT token_hash, revoked, acknowledged_cursor, baseline_required, baseline_seen_cursor FROM devices WHERE id=?1",
-                [&self.device_id],
+                "SELECT s.token_hash, (s.revoked OR d.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3 OR s.last_seen<=?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END OR s.program!=?4), d.acknowledged_cursor, d.baseline_required, d.baseline_seen_cursor, s.csrf FROM owner_sessions s JOIN devices d ON d.id=s.client_id JOIN owner_account o ON o.singleton=1 WHERE d.id=?1 AND s.token_hash=?2",
+                rusqlite::params![&self.device_id,self.digest.as_slice(),super::password::now(),self.program],
                 |row| {
                     Ok((
                         row.get::<_, Vec<u8>>(0)?,
@@ -17,19 +17,51 @@ impl Credential {
                         row.get::<_, i64>(2)?,
                         row.get::<_, bool>(3)?,
                         row.get::<_, i64>(4)?,
+                        row.get::<_, String>(5)?,
                     ))
                 },
             )
             .optional()?;
         // Always compare a fixed-size digest; never compare a raw bearer secret.
-        let (expected, revoked, cursor, baseline_required, baseline_seen_cursor) =
-            stored.unwrap_or((vec![0; 32], true, 0, true, -1));
+        let (expected, revoked, cursor, baseline_required, baseline_seen_cursor, csrf) =
+            stored.unwrap_or((vec![0; 32], true, 0, true, -1, String::new()));
         let matches = bool::from(expected.as_slice().ct_eq(self.digest.as_slice()));
         if !matches || revoked {
             return Err(ApiError::unauthorized());
         }
+        if !self.program
+            && !self.discovery
+            && !bool::from(
+                csrf.as_bytes()
+                    .ct_eq(self.csrf.as_deref().unwrap_or("").as_bytes()),
+            )
+        {
+            return Err(ApiError::unauthorized());
+        }
+        transaction.execute(
+            "UPDATE owner_sessions SET last_seen=max(last_seen,?1) WHERE token_hash=?2",
+            rusqlite::params![super::password::now(), self.digest.as_slice()],
+        )?;
+        let (client_id, cursor, baseline_required, baseline_seen_cursor) = if let Some((
+            id,
+            proof,
+        )) = &self.context
+        {
+            let data=transaction.query_row("SELECT token_hash,revoked,acknowledged_cursor,baseline_required,baseline_seen_cursor FROM devices WHERE id=?1",[id],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,bool>(1)?,r.get::<_,i64>(2)?,r.get::<_,bool>(3)?,r.get::<_,i64>(4)?))).optional()?.ok_or_else(ApiError::unauthorized)?;
+            if data.1 || !bool::from(data.0.as_slice().ct_eq(proof)) {
+                return Err(ApiError::unauthorized());
+            }
+            (id.clone(), data.2, data.3, data.4)
+        } else {
+            (
+                self.device_id.clone(),
+                cursor,
+                baseline_required,
+                baseline_seen_cursor,
+            )
+        };
         Ok(Device {
-            device_id: self.device_id.clone(),
+            device_id: client_id,
             acknowledged_cursor: cursor,
             sync_generation: transaction.query_row(
                 "SELECT generation FROM sync_history WHERE singleton=1",

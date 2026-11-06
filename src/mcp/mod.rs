@@ -2,6 +2,8 @@
 mod baseline;
 mod client;
 mod config;
+mod login;
+pub(crate) use login::run as login;
 mod reads;
 mod schema;
 mod session;

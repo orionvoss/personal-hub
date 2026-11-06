@@ -1,8 +1,11 @@
 // One page-owned lifecycle and write coordinator. Features never hold credentials or a queue.
 import { $ } from "/assets/shared/dom.js";
-import { applyChanges } from "/assets/shared/sync.js";
+import { applyChanges, validateLinks } from "/assets/shared/sync.js";
+import { createAccess } from "/assets/shared/access.js";
+import { mountConflicts } from "/assets/shared/conflicts.js";
 import { ApiFailure, safeInteger, message, messages, notice, showError, on } from "./ui.js";
 export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
+  const access = createAccess("time");
   const io = {
     session: null,
     pending: null,
@@ -25,7 +28,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
     $("baseline").disabled = io.busy || io.preparing || io.loading || !!io.pending;
     lockFeatures();
   }
-  function disconnect(text = "已退出连接。内存凭据、当前数据和未确认请求已清除。") {
+  function disconnect(text = "已退出登录。未确认操作仍保存在此浏览器，重新登录后可核对和原样重试。") {
     io.serial++;
     io.loadSerial++;
     io.editSerial++;
@@ -36,17 +39,19 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
     io.loading = false;
     io.busy = false;
     reset();
-    $("credential-file").value = "";
     $("logout").hidden = true;
-    $("connection-label").textContent = "连接你的设备";
+    $("login-form").hidden = false;
+    for (const id of ["login-username","login-password"]) $(id).parentElement.hidden = false;
+    $("connect").hidden = false;
+    $("connection-label").textContent = "登录 Personal Hub";
     $("connection-help").textContent =
-      "选择本机 device add 生成的凭据文件。仅在此页面内存使用，关闭或退出即清除。";
+      "使用你的账号密码。未确认操作和冲突候选会保留。";
     lock();
     notice(text);
   }
   async function api(path, method = "GET", body, own = io.session, discovery = false) {
     if (!own || io.session !== own) throw new ApiFailure("cancelled");
-    const headers = { Authorization: own.authorization };
+    const headers = access.headers();
     if (!discovery) {
       headers["X-Personal-Hub-Generation"] = own.generation;
       headers["X-Personal-Hub-Sync-Protocol"] = "8";
@@ -59,7 +64,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         cache: "no-store",
-        credentials: "omit",
+        credentials: "same-origin",
         redirect: "error",
         mode: "same-origin",
         signal: own.controller.signal,
@@ -77,6 +82,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
     }
     if (!response.ok) {
       const failure = new ApiFailure(data.error, response.status);
+      failure.data = data;
       if (
         ["unauthorized", "sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(
           data.error,
@@ -91,44 +97,33 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
     }
     return data;
   }
-  async function connect() {
-    const file = $("credential-file").files[0];
-    if (!file) return;
-    io.disconnect("正在验证设备…");
-    const token = io.serial;
-    if (file.size > 1024) throw new Error("凭据文件格式无效。");
-    const text = await file.text();
-    if (token !== io.serial) return;
-    const match = /^Authorization: (Bearer phub1\.[A-Za-z0-9_-]{1,64}\.[0-9a-f]{64})\r?\n?$/.exec(
-      text,
-    );
-    if (!match) throw new Error("凭据文件格式无效。请直接选择 device add 生成的文件。");
-    const own = {
-      authorization: match[1],
-      generation: null,
-      baseline: true,
-      controller: new AbortController(),
-      state: new Map(),
-    };
+  async function activate(saved) {
+    const own = { generation: null, baseline: true, controller: new AbortController(), state: new Map(saved.snapshots) };
     io.session = own;
-    try {
-      const me = await io.api("/devices/me", "GET", undefined, own, true);
-      if (me.sync_protocol !== 8) throw new ApiFailure("sync_protocol_upgrade_required");
-      safeInteger(me.acknowledged_cursor);
-      own.generation = me.sync_generation;
-      own.baseline = me.baseline_required;
-      $("credential-file").value = "";
-      $("logout").hidden = false;
-      $("connection-label").textContent = "设备 " + me.device_id + " 已连接";
-      $("connection-help").textContent =
-        "凭据仅保存在本页内存。刷新页面需重新选择文件；退出会清除凭据。";
-      io.lock();
-      await io.refresh();
-      if (own.baseline) notice("这是恢复后的新授权设备。请点“重建恢复基线”，完成后即可保存。");
-    } catch (e) {
-      if (io.session === own) io.disconnect(message(e));
-      throw e;
-    }
+    const me = await io.api("/devices/me", "GET", undefined, own, true);
+    if (me.sync_protocol !== 8) throw new ApiFailure("sync_protocol_upgrade_required");
+    if (saved.generation && saved.generation !== me.sync_generation) throw new ApiFailure("sync_generation_mismatch");
+    own.generation = me.sync_generation;
+    own.baseline = me.baseline_required;
+    own.cursor = saved.cursor;
+    await access.save({ generation: own.generation });
+    if (saved.pending) io.pending = { ...saved.pending, own, success: () => io.refresh() };
+    $("logout").hidden = false;
+    for (const id of ["login-username","login-password"]) $(id).parentElement.hidden = true;
+    $("connect").hidden = true;
+    own.clientId = me.device_id;
+    $("connection-label").textContent = "已登录 Personal Hub";
+    $("connection-help").textContent = "日程使用独立同步进度。账号登录状态可跨页面保持。";
+    io.lock();
+    if (!io.pending) await io.refresh();
+    else notice("上次保存结果尚未确认，请先原样重试。", true);
+  }
+  async function connect(event) {
+    event?.preventDefault();
+    const password = $("login-password").value;
+    $("login-password").value = "";
+    try { await activate(await access.login($("login-username").value, password)); }
+    catch (e) { io.disconnect(message(e)); showError(e); }
   }
   async function commit(path, method, body, success) {
     if (!io.session || io.session.baseline || io.pending || io.busy || io.preparing || io.loading)
@@ -141,12 +136,14 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
       generation: io.session.generation,
       success,
     };
+    await access.save({ pending: { path, method, body: structuredClone(body), generation: io.session.generation } });
     io.lock();
-    await io.sendPending();
+    return io.sendPending();
   }
   async function sendPending() {
     const item = io.pending;
     if (!item || io.busy || io.session !== item.own) return;
+    await access.save({ pending: { path: item.path, method: item.method, body: structuredClone(item.body), generation: item.generation } });
     if (item.generation !== io.session.generation) {
       io.disconnect(messages.sync_generation_mismatch);
       return;
@@ -156,6 +153,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
     try {
       const result = await io.api(item.path, item.method, item.body, item.own);
       if (result.sequence !== undefined) safeInteger(result.sequence);
+      await access.save({ pending: null });
       io.pending = null;
       io.busy = false;
       io.lock();
@@ -168,9 +166,11 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
             : "已保存。",
         refreshed === false,
       );
+      return result;
     } catch (e) {
       if (io.session !== item.own) return;
-      if (e.status >= 400 && e.status < 500) {
+      if (e.status >= 400 && e.status < 500 && ![401,408,429].includes(e.status)) {
+        await access.save({ pending: null });
         io.pending = null;
         conflict(e, item);
       }
@@ -190,7 +190,8 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
       if (me.sync_generation !== own.generation) throw new ApiFailure("sync_generation_mismatch");
       // Resume only this new device's confirmed baseline pages. The retained map
       // is for this online page, never an offline database or background queue.
-      cursor = me.acknowledged_cursor;
+      cursor = own.cursor || 0;
+      if (me.acknowledged_cursor > cursor) throw new Error("服务端进度领先本地状态；请恢复原状态或明确重新接入。");
       safeInteger(cursor);
       notice("正在读取并确认所有类型的恢复基线…");
       while (true) {
@@ -200,12 +201,15 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
           undefined,
           own,
         );
-        applyChanges(page, own.state, safeInteger, (code) => new ApiFailure(code));
+        applyChanges(page, own.state, safeInteger, (code) => new ApiFailure(code), cursor);
         safeInteger(page.next_cursor);
+        await access.save({ cursor: page.next_cursor, snapshots: [...own.state] });
         await io.api("/sync/ack", "POST", { cursor: page.next_cursor }, own);
         cursor = page.next_cursor;
+        own.cursor = cursor;
         if (!page.has_more) break;
       }
+      validateLinks(own.state);
       const after = await io.api("/devices/me", "GET", undefined, own, true);
       own.baseline = after.baseline_required;
       if (own.baseline) throw new ApiFailure("baseline_required");
@@ -221,10 +225,13 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
     }
   }
   Object.assign(io, { api, lock, disconnect, commit, sendPending });
-  on("credential-file", "change", connect);
-  on("logout", "click", () => disconnect());
+  on("login-form", "submit", connect);
+  on("retained-export", "click", async () => { try { await access.exportRetained(); } catch(e) { showError(e); } });
+  on("reconnect", "click", async () => { if (!confirm("将保留旧上下文和未确认操作供核对，再建立独立的新同步上下文。旧操作不会在新身份下重发。继续重新接入？")) return; try { io.disconnect(); await activate(await access.reconnect()); } catch(e) { showError(e); } });
+  on("logout", "click", async () => { try { await access.logout(); disconnect(); } catch (e) { showError(e); } });
   on("baseline", "click", rebuild);
   on("retry", "click", sendPending);
   window.addEventListener("pagehide", () => disconnect());
+  setTimeout(async () => { mountConflicts(io); try { await activate(await access.restore()); } catch (e) { io.disconnect(); if (e.status !== 401) showError(e); } }, 0);
   return io;
 }
