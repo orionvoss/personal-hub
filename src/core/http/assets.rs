@@ -32,6 +32,10 @@ pub(crate) fn routes() -> axum::Router<std::sync::Arc<crate::core::storage::Data
             include_str!("../../../web/shared/dom.js"),
         ),
         (
+            "/assets/shared/requests.js",
+            include_str!("../../../web/shared/requests.js"),
+        ),
+        (
             "/assets/shared/sync.js",
             include_str!("../../../web/shared/sync.js"),
         ),

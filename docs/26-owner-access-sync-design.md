@@ -1,6 +1,6 @@
 # 单所有者认证与同步冲突合同
 
-当前合同，2026-11-06，Asia/Hong_Kong。用户已确认：账号密码登录，不兼容旧版凭据文件登录；同一对象的所有并发修改保留候选，由所有者手动确认。实测与交付见[本轮报告](27-owner-access-sync-delivery.md)。历史报告 08–25 保留当时事实。
+当前合同。用户已确认使用账号密码登录并停用旧版凭据文件登录。同一对象的所有并发修改保留候选，由所有者手动确认。初次交付与本阶段实测分别见[接入报告](27-owner-access-sync-delivery.md)和[工程整理报告](28-engineering-consolidation.md)。
 
 ## 范围与决策
 
@@ -26,7 +26,7 @@
 
 owner init 只接受显式 PERSONAL_HUB_DB_PATH，不允许公网抢先初始化。密码从隐藏终端或 --password-stdin 读取，12–1024 UTF-8 字节；账号最多 64 字节。密码不进参数、日志或配置，服务端仅保存随机 16 字节 salt 和 Argon2id v19 验证值，固定 19 MiB、2 次、并行度 1、输出 32 字节。
 
-POST /auth/login 建立随机会话；网页 Cookie 为 HttpOnly、SameSite=Strict、Path=/，绝对 30 天、闲置 7 天。显式 HTTPS PUBLIC_ORIGIN 启用 __Host- 与 Secure。GET /auth/session 返回状态及绑定 CSRF。网页业务请求执行会话、CSRF、同源和 Fetch Metadata 检查，拒绝重复/混合 Cookie/Bearer，不开放 CORS。登录限持久的全局每分钟 30 次尝试及两个并发哈希槽，错误账号也执行哈希，沿用请求大小限制。
+POST /auth/login 检查 Origin 和显式登录标记后建立随机会话。网页 Cookie 为 HttpOnly、SameSite=Strict、Path=/，绝对 30 天、闲置 7 天。显式 HTTPS PUBLIC_ORIGIN 启用 __Host- 与 Secure。GET /auth/session 返回状态及绑定 CSRF。网页业务请求验证会话、绑定的 CSRF 和 Fetch Metadata，拒绝重复或混合 Cookie/Bearer，接口不开放 CORS。登录限制为持久的全局每分钟 30 次尝试和两个并发哈希槽。错误账号也执行哈希，请求取消后由仍在运行的哈希任务持有槽位。
 
 后端只允许回环监听。未来 TLS 代理须通过受控 HTTPS origin 转发到回环，显式设置 PERSONAL_HUB_PUBLIC_ORIGIN，不把任意 Forwarded 头当可信配置。本轮没有公网接入验收；模板见[运行指南](operations.md)。
 
@@ -49,7 +49,9 @@ MCP 的 mcp login 自动创建独立上下文及程序会话，绝对 90 天、�
 | 已发送、结果未知 | 原收据与结果 | 冻结客户端、request_id、实体 ID、base_version、世代、完整正文，只核对或原样重试 |
 | 已应用并确认位置 | 逐客户端 cursor 与 baseline | 只确认完整保存的 next_cursor，不跳 high_watermark，跨页关联齐全后才完成 |
 
-网页 IndexedDB 保存日程/记账各自上下文、已应用快照和一个未确认槽；没有 Service Worker/离线业务入口。刷新、切换、退出不删除原请求，重新登录后先核对/重试，再开放新写入。MCP 明确区分未发送草稿与已发送未知。
+网页 IndexedDB 保存日程和记账各自的上下文、已应用快照和一个未确认槽。页面在开始保存原请求前取得写入锁，持久保存后发送。可核对的成功回执或明确拒绝才会清除未确认槽。刷新、切换、退出后原请求可用原同步身份核对和重试。MCP 明确区分未发送草稿与已发送未知。
+
+恢复时，网页先持久保存整页及 next_cursor，再确认这一页。确认结果未知时先对照服务端游标，补确认已保存的精确位置后续读。最后一页先核对跨页关联再保存和确认。浏览器本地格式 1 增加可选的 `baselinePending` 标记，区分中间页和最终页。服务端达到恢复水位后，浏览器在最后一页完成前仍锁定写入。旧上下文没有该标记时按现有游标、门禁和快照关联检查接入。
 
 世代改变、上下文失效或状态损坏时不自动换身份继续。网页“重新接入此页面”先验证登录，原子归档旧上下文和请求，再建立新上下文；“导出保留操作供核对”仅下载本机 JSON。旧操作不会在新身份下重放。MCP 世代/状态变化须保留原目录核对后另选新目录；普通会话到期则使用原目录登录。
 
@@ -79,10 +81,14 @@ bill_period 永久处理事实不得改写或重开；确认/跳过竞争保留�
 
 按用户决定，旧 .header、phub1 Bearer、device add、MCP credential_file 不再可用；不读取或删除旧本地材料，也不自动把旧未知操作换身份发送。旧业务权威/历史/收据和幂等命名空间保留；有旧未知请求须先人工核对实体历史/原收据，不能新登录就重复创建。新版会话到期后重新登录则保留原身份与日志，原样恢复已发送请求。
 
-全量快照形状不改，同步协议保持 8；新冲突接口单独版本 1。备份格式 1 严格支持 schema 4–13；旧版本按各自结构和操作验证，只在已验证私有恢复副本升级。schema 13 另核对候选/决定与原收据/历史。恢复产生新世代，撤销全部会话及客户端；新登录、独立新上下文完成全部五类型/五记账 kind 的关联基线后才可写入，旧候选只供核对。
+全量快照使用同步协议 8，冲突接口独立使用版本 1。备份格式 1 严格支持 schema 4–13。旧版本按各自结构和操作验证，只在已验证私有恢复副本升级。schema 13 共用运行时决定校验，核对候选及结果与原收据和历史，并要求已解决候选恰有一次成功决定。恢复产生新世代并撤销全部会话及客户端。新登录与独立上下文完成全部五类型、五种记账 kind 的关联基线后才可写入。旧候选只供核对。
 
 继续一个 Cargo package、正式领域规则和认证事务。权威、派生索引、历史、序号、原收据、候选和决定结果同事务提交/回滚。金额精确 10^-8、记账 Asia/Hong_Kong/实际交易拒绝未来、UTC 纳秒/IANA/DST/全天半开、重复位置、月账期与永久事实均保持。
 
 ## 安全依据
 
-本轮核对 [RustCrypto Argon2 0.5.3](https://docs.rs/argon2/0.5.3/argon2/) 与 [rpassword 7.5.4](https://docs.rs/rpassword/7.5.4/rpassword/)。服务端会话与失效控制参考 [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)，绑定 CSRF/同源限制参考 [CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)，登录与密码存储参考 [Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) 和 [Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)。这些措施不代表生产部署已完成。
+密码验证与输入沿用锁定组件。[RustCrypto Argon2 0.5.3](https://docs.rs/argon2/0.5.3/argon2/)、[rpassword 7.5.4](https://docs.rs/rpassword/7.5.4/rpassword/)
+
+会话失效、绑定 CSRF 和密码存储遵循相应安全边界。[OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)、[CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)、[Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html)、[Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+
+哈希槽跟随阻塞任务的生命周期，浏览器在 IndexedDB 事务完成后才推进内存中的持久位置。[Tokio spawn_blocking](https://docs.rs/tokio/1.54.1/tokio/task/fn.spawn_blocking.html)、[IndexedDB 事务规范](https://www.w3.org/TR/IndexedDB/#transaction-lifecycle)

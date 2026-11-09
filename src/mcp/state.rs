@@ -6,7 +6,7 @@ use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::Write,
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -95,6 +95,27 @@ impl State {
     }
 }
 
+// Serialize credential publication and adapter startup, even before adapter.lock exists.
+// The adapter then holds its existing journal lock for the lifetime of the stdio session.
+pub(super) fn lock_directory(path: &Path, in_use: &str) -> Result<File, String> {
+    let directory = OpenOptions::new()
+        .read(true)
+        .custom_flags((rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::NOFOLLOW).bits() as i32)
+        .open(path)
+        .map_err(|_| "state_directory_unavailable")?;
+    let metadata = directory
+        .metadata()
+        .map_err(|_| "state_directory_unavailable")?;
+    if !metadata.is_dir()
+        || metadata.mode() & 0o077 != 0
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+    {
+        return Err("private_state_directory_required".into());
+    }
+    directory.try_lock().map_err(|_| in_use)?;
+    Ok(directory)
+}
+
 pub(super) struct Journal {
     directory: PathBuf,
     _lock: File,
@@ -102,22 +123,12 @@ pub(super) struct Journal {
 }
 
 impl Journal {
-    pub fn open(directory: &Path, binding: String) -> Result<Self, String> {
-        if !directory.exists() {
-            fs::DirBuilder::new()
-                .recursive(false)
-                .mode(0o700)
-                .create(directory)
-                .map_err(|_| "state_directory_unavailable")?;
-        }
-        let metadata =
-            fs::symlink_metadata(directory).map_err(|_| "state_directory_unavailable")?;
-        if !metadata.is_dir()
-            || metadata.mode() & 0o077 != 0
-            || metadata.uid() != rustix::process::geteuid().as_raw()
-        {
-            return Err("private_state_directory_required".into());
-        }
+    pub fn open(
+        directory: &Path,
+        binding: String,
+        _directory_guard: &File,
+        in_use: &str,
+    ) -> Result<Self, String> {
         let previously_initialized = directory.join("adapter.lock").exists();
         if previously_initialized && !directory.join("state.json").exists() {
             return Err("adapter_state_missing_unknown_results".into());
@@ -131,19 +142,18 @@ impl Journal {
             .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
             .open(directory.join("adapter.lock"))
             .map_err(|_| "state_lock_unavailable")?;
-        if lock
-            .metadata()
-            .map_err(|_| "state_lock_unavailable")?
-            .mode()
-            & 0o077
-            != 0
+        let metadata = lock.metadata().map_err(|_| "state_lock_unavailable")?;
+        if !metadata.is_file()
+            || metadata.mode() & 0o077 != 0
+            || metadata.nlink() != 1
+            || metadata.uid() != rustix::process::geteuid().as_raw()
         {
             return Err("private_state_lock_required".into());
         }
-        lock.try_lock()
-            .map_err(|_| "adapter_context_already_in_use")?;
+        lock.try_lock().map_err(|_| in_use)?;
         let path = directory.join("state.json");
-        let state = if path.exists() {
+        let exists = path.exists();
+        let state = if exists {
             let state: State =
                 serde_json::from_slice(&super::config::private_file(&path, 256 * 1024 * 1024)?)
                     .map_err(|_| "invalid_adapter_state")?;
@@ -171,30 +181,37 @@ impl Journal {
             _lock: lock,
             state,
         };
-        journal.save()?;
+        if !exists {
+            journal.save()?;
+        }
         Ok(journal)
     }
 
     pub fn save(&self) -> Result<(), String> {
         let mut state = self.state.clone();
         state.integrity = state.digest()?;
-        let mut temporary =
-            tempfile::NamedTempFile::new_in(&self.directory).map_err(|_| "journal_unavailable")?;
-        temporary
-            .as_file()
-            .set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(|_| "journal_unavailable")?;
-        serde_json::to_writer(&mut temporary, &state).map_err(|_| "journal_unavailable")?;
-        temporary.flush().map_err(|_| "journal_unavailable")?;
-        temporary
-            .as_file()
-            .sync_all()
-            .map_err(|_| "journal_unavailable")?;
-        temporary
-            .persist(self.directory.join("state.json"))
-            .map_err(|_| "journal_unavailable")?;
-        File::open(&self.directory)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|_| "journal_unavailable".to_owned())
+        publish(&self.directory, "state.json", &state, "journal_unavailable")
     }
+}
+
+pub(super) fn publish(
+    directory: &Path,
+    name: &str,
+    value: &impl Serialize,
+    error: &'static str,
+) -> Result<(), String> {
+    let mut temporary = tempfile::NamedTempFile::new_in(directory).map_err(|_| error)?;
+    temporary
+        .as_file()
+        .set_permissions(fs::Permissions::from_mode(0o600))
+        .map_err(|_| error)?;
+    serde_json::to_writer(&mut temporary, value).map_err(|_| error)?;
+    temporary
+        .flush()
+        .and_then(|()| temporary.as_file().sync_all())
+        .map_err(|_| error)?;
+    temporary.persist(directory.join(name)).map_err(|_| error)?;
+    File::open(directory)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|_| error.to_owned())
 }

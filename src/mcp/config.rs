@@ -29,6 +29,37 @@ pub(super) struct LoginState {
     pub client_secret: String,
     pub session_token: String,
 }
+
+impl LoginState {
+    pub fn validate(&self, service_url: &str) -> Result<(), String> {
+        if self.format != 1
+            || self.service_url != service_url
+            || !crate::core::identity::valid_id(&self.client_id)
+            || !crate::core::sync::valid_generation(&self.client_secret)
+            || !self
+                .session_token
+                .strip_prefix(&format!("phub2.{}.", self.client_id))
+                .is_some_and(crate::core::sync::valid_generation)
+        {
+            return Err("invalid_login_state".into());
+        }
+        Ok(())
+    }
+
+    pub fn binding(&self) -> String {
+        Sha256::digest(
+            format!(
+                "client-v1\0{}\0{}\0{}",
+                self.service_url, self.client_id, self.client_secret
+            )
+            .as_bytes(),
+        )
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+    }
+}
+
 pub(super) fn private_file(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     use std::{io::Read, os::unix::fs::OpenOptionsExt};
     if !path.is_absolute() {
@@ -102,31 +133,11 @@ impl Config {
         let a: LoginState =
             serde_json::from_slice(&private_file(&self.state_dir.join("login.json"), 8192)?)
                 .map_err(|_| "login_required")?;
-        if a.format != 1
-            || a.service_url != self.service_url
-            || !crate::core::identity::valid_id(&a.client_id)
-            || !crate::core::sync::valid_generation(&a.client_secret)
-            || !a
-                .session_token
-                .strip_prefix(&format!("phub2.{}.", a.client_id))
-                .is_some_and(crate::core::sync::valid_generation)
-        {
-            return Err("invalid_login_state".into());
-        }
+        a.validate(&self.service_url)?;
         Ok(a)
     }
     pub fn client(&self) -> Result<(reqwest::Client, String), String> {
         let a = self.login_state()?;
-        let binding = Sha256::digest(
-            format!(
-                "client-v1\0{}\0{}\0{}",
-                self.service_url, a.client_id, a.client_secret
-            )
-            .as_bytes(),
-        )
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-        Ok((self.http(Some(&a.session_token))?, binding))
+        Ok((self.http(Some(&a.session_token))?, a.binding()))
     }
 }

@@ -3,7 +3,7 @@ use super::{
     client::{Client, Fault},
     config::Config,
     schema,
-    state::{Frozen, Journal},
+    state::{Frozen, Journal, lock_directory},
 };
 use serde_json::{Value, json};
 
@@ -15,8 +15,10 @@ pub(super) struct Session {
 }
 impl Session {
     pub fn open(config: Config) -> Result<Self, String> {
+        let in_use = "adapter_context_already_in_use";
+        let directory = lock_directory(&config.state_dir, in_use)?;
         let (client, binding) = Client::new(&config)?;
-        let journal = Journal::open(&config.state_dir, binding)?;
+        let journal = Journal::open(&config.state_dir, binding, &directory, in_use)?;
         Ok(Self {
             client,
             journal,

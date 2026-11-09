@@ -5,6 +5,12 @@ use rmcp::{
 };
 use std::io::{BufRead, BufReader};
 
+pub(crate) fn adapter_config(f: &Fixture, address: &str, name: &str, writes: bool) -> PathBuf {
+    let state = f.directory.path().join(format!("{name}-state"));
+    let body = json!({"service_url":format!("http://{address}"),"state_dir":state,"allow_writes":writes,"timeout_seconds":2});
+    f.header(&format!("{name}.json"), &body.to_string())
+}
+
 pub(crate) fn mcp_config(
     f: &Fixture,
     address: &str,
@@ -12,7 +18,6 @@ pub(crate) fn mcp_config(
     name: &str,
     writes: bool,
 ) -> PathBuf {
-    let path = f.directory.path().join(format!("{name}.json"));
     let state = f.directory.path().join(format!("{name}-state"));
     if !state.exists() {
         fs::create_dir(&state).unwrap();
@@ -34,15 +39,7 @@ pub(crate) fn mcp_config(
         .open(state.join("login.json"))
         .unwrap();
     auth_file.write_all(auth.to_string().as_bytes()).unwrap();
-    let body = json!({"service_url":format!("http://{address}"),"state_dir":state,"allow_writes":writes,"timeout_seconds":2});
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&path)
-        .unwrap();
-    file.write_all(body.to_string().as_bytes()).unwrap();
-    path
+    adapter_config(f, address, name, writes)
 }
 
 pub(crate) struct Mcp {
@@ -267,7 +264,7 @@ impl Drop for RawMcp {
 
 /// One-shot faults in a test-owned loopback proxy. Never part of production.
 /// 1=drop before forwarding, 2=lose response after commit, 3=hold response,
-/// 4=redirect to a receiver, 5=corrupt next baseline, 6=hold before forwarding.
+/// 4=redirect to a receiver, 5=corrupt next baseline, 6=hold a write or login before forwarding.
 type CapturedWrites = std::sync::Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 pub(crate) struct McpProxy {
     pub(crate) address: String,
@@ -347,13 +344,14 @@ impl McpProxy {
                     let first=headers.lines().next().unwrap();let parts=first.split_whitespace().collect::<Vec<_>>();let method=parts[0];let path=parts[1].to_owned();
                     if path=="/credential-collector" {redirected.store(true,Ordering::SeqCst);return;}
                     let business=method!="GET" && (path=="/finance/commands"||path.starts_with("/events")||path.starts_with("/todos")||path.starts_with("/event-series"));
+                    let login=method=="POST" && path=="/auth/login";
                     if business {writes.lock().unwrap().push((path.clone(),request[header_end..].to_vec()));}
-                    let active=if business||path.starts_with("/sync/changes") {fault.swap(0,Ordering::SeqCst)}else{0};
+                    let active=if business||login||path.starts_with("/sync/changes") {fault.swap(0,Ordering::SeqCst)}else{0};
                     if active==1&&business {return;}
                     if active==4&&business {
                         let response=format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{address}/credential-collector\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");let _=stream.write_all(response.as_bytes());return;
                     }
-                    if active==6&&business {
+                    if active==6&&(business||login) {
                         committed.store(true,Ordering::SeqCst);
                         let deadline=Instant::now()+Duration::from_secs(5);
                         while !release.load(Ordering::SeqCst)&&!stop.load(Ordering::SeqCst)&&Instant::now()<deadline{thread::sleep(Duration::from_millis(2));}

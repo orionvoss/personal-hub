@@ -16,6 +16,7 @@ const errors = {
   invalid_json: "字段或金额格式无效。金额最多八位有效小数，必须在规定范围内。",
   finance_endpoint_missing: "账户币种已移除或删除，请刷新后选择。",
   network: "连接失败，保存结果尚未确认。请重试冻结的原请求。",
+  invalid_write_receipt: "服务回执无法核对。请按原请求重试。",
   internal_error: "服务未确认保存结果，请重试冻结的原请求。",
   baseline_required: "请先重建完整恢复基线。",
   sync_protocol_upgrade_required: "请重新载入最新页面；服务要求同步协议 8。",

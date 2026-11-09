@@ -58,6 +58,7 @@ const messages = {
   invalid_json: "输入字段或类型无效，或者请求超过 32 KiB。",
   invalid_query: "日期范围或查询参数无效。",
   network: "连接失败，保存结果可能尚未确认。请检查服务并重试。",
+  invalid_write_receipt: "服务回执无法核对。请按原请求重试。",
   unsafe_number: "服务器版本或序号超出浏览器的精确整数范围，请使用支持完整整数的终端。",
   cancelled: "连接已结束。",
 };

@@ -44,11 +44,11 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/target/debug/personal-hub
 
 自动化可加 --password-stdin，密码只从受控标准输入传入，不写参数、配置或日志。登录成功后程序自动保存 login.json（0600），只含必要程序会话与客户端恢复证明，不保存密码；随后 mcp --config 无交互运行。不需要 device add、网页批准、手工分发或选择 .header 文件。
 
-登录失效、owner revoke-all 或密码重置后，先停止 MCP，再用原配置执行同一登录命令，保留原客户端 ID/证明/游标/冻结请求。只清除 unauthorized 停止状态，不清除世代/损坏错误。程序会话绝对 90 天、闲置 30 天。永久撤销同步上下文或恢复换世代时，不得改写旧状态重发；保留旧目录供核对，另选新目录登录。旧 credential_file 配置明确拒绝，旧版日志不自动迁移或换身份重放；这是用户选择的不兼容旧登录，业务历史与收据仍保留。
+登录失效、owner revoke-all 或密码重置后，先停止 MCP，再用原配置执行同一登录命令。重登先校验原目录和日志绑定，再更新程序会话并清除 unauthorized 停止状态，沿用客户端 ID、证明、游标和冻结请求。程序会话绝对 90 天、闲置 30 天。永久撤销同步上下文、恢复换世代或原日志损坏时，保留旧目录供核对，另选新目录登录。旧 credential_file 配置会被拒绝，旧业务历史和收据仍可按原合同核对。
 
 allow_writes 缺省 false，发现 22 个查询/基线工具；所有者明确允许 AI 操作后设 true，发现全部 53 个工具（原 49 个保留，加 4 个冲突工具）。隐藏写工具直接调用也被运行时拒绝。baseline_sync 会保存快照并 ack，因此 readOnlyHint=false，不能把 annotations 当授权规则。每笔动账仍须用户明确指令。
 
-state_dir 中 state.json 保存完整基线、未发送 drafts、冻结请求、结果和唯一未知槽；是敏感运行状态，不能当缓存删掉。发送前原子写完并同步，0600 文件/0700 目录、独占锁、完整性及类型检查保持。状态绑定服务 URL、客户端 ID/恢复证明及固定世代，访问会话更新不改变幂等身份；密码和访问令牌不进入业务日志。已有初始化标记却丢失 state.json 时拒绝启动。保留已完成操作用于跨重启原正文重放，不自动淘汰；状态上限 256 MiB、响应上限 64 MiB，超限明确失败。
+state_dir 中 state.json 保存完整基线、未发送 drafts、冻结请求、结果和唯一未知槽。发送前原子写完并同步。首次登录、重登和适配器启动互斥，stdio 运行期间持有原日志锁。文件 0600、目录 0700，状态绑定服务 URL、客户端 ID、恢复证明和固定世代。已有初始化标记却丢失 state.json 时拒绝启动。已完成操作保留供跨重启重放。状态上限 256 MiB，响应上限 64 MiB。
 ## Windows 启动与 Codex 模板
 
 先单独构建；AI 客户端配置直接启动二进制，不能使用 `cargo run` 或会向 stdout 输出的 Shell 启动脚本。MCP 子进程持续读取 stdin，手工运行后没有普通服务“就绪”输出属于正常现象：
@@ -174,6 +174,6 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。官方 SDK 实际 stdio/发现/业务读写/四个冲突工具、丢响应后撤销重登和原请求恢复都包含在完整验收；每次结果按实际 outputSchema 校验。故障仅在临时代理/SQL 中模拟，无生产入口。本轮证据见[交付报告](27-owner-access-sync-delivery.md)，[阶段 24](24-mcp-delivery.md)保留原交付事实。
+测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。完整验收包含官方 SDK 的真实 stdio、工具发现、业务读写、四个冲突工具、首次登录互斥以及丢响应后撤销重登与原请求恢复。SDK 调用按发现的 outputSchema 校验。故障在测试代理或临时库模拟。最新实测见[工程整理报告](28-engineering-consolidation.md)，历史交付见[单所有者接入报告](27-owner-access-sync-delivery.md)和[阶段 24](24-mcp-delivery.md)。
 
 Windows 启动桥接另可执行 `pwsh -File ./scripts/check-mcp-bridge.ps1`（PowerShell 7.3+，先正常构建）。探针只在私有 /tmp 目录生成自动登录状态夹具和明确不可达的 127.0.0.1:1 配置，验证 Windows → wsl.exe → 正常二进制的协议流、22 个只读工具、离线结果及 EOF 退出；断言未创建数据库后精确清理，不读取或配置用户生产凭据。该桥接探针不代替官方 SDK 的业务全链路验收。

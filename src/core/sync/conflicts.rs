@@ -3,8 +3,8 @@ use crate::core::{
     http::{ApiError, Reply},
     identity::{Device, valid_id},
 };
-use rusqlite::{Connection, OptionalExtension, Transaction};
-use serde::Deserialize;
+use rusqlite::{Connection, OptionalExtension, Row, Transaction};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -42,7 +42,7 @@ pub(crate) fn historical(
     .optional()?;
     Ok(row.map(|r| r[kind].clone()).unwrap_or(Value::Null))
 }
-pub(crate) fn entity_id<'a>(kind: &str, r: &'a Value) -> Option<&'a str> {
+fn entity_id<'a>(kind: &str, r: &'a Value) -> Option<&'a str> {
     r[match kind {
         "record" => "record_id",
         "todo" => "todo_id",
@@ -52,7 +52,7 @@ pub(crate) fn entity_id<'a>(kind: &str, r: &'a Value) -> Option<&'a str> {
     }]
     .as_str()
 }
-pub(crate) fn canonical_command(kind: &str, command: Value) -> Result<String, ApiError> {
+fn canonical_command(kind: &str, command: Value) -> Result<String, ApiError> {
     match kind {
         "record" => serde_json::to_string(
             &serde_json::from_value::<super::model::Push>(command)
@@ -66,7 +66,7 @@ pub(crate) fn canonical_command(kind: &str, command: Value) -> Result<String, Ap
         _ => Err(ApiError::bad_request("invalid_entity_type")),
     }
 }
-pub(crate) fn local_candidate(kind: &str, base: &Value, r: &Value) -> Value {
+fn local_candidate(kind: &str, base: &Value, r: &Value) -> Value {
     let mut local = base.clone();
     if local.is_null() {
         local = json!({"id":entity_id(kind,r),"version":r["base_version"],"deleted":false});
@@ -132,10 +132,7 @@ pub(crate) fn capture(
     let version = r["base_version"].as_i64().ok_or_else(ApiError::internal)?;
     let base = historical(tx, kind, id, Some(version))?;
     let local = local_candidate(kind, &base, &r);
-    let key = Sha256::digest(format!("conflict-v1\0{client}\0{kind}\0{request}").as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
+    let key = conflict_id(client, kind, request);
     let generation: String = tx.query_row(
         "SELECT generation FROM sync_history WHERE singleton=1",
         [],
@@ -144,14 +141,84 @@ pub(crate) fn capture(
     tx.execute("INSERT INTO sync_conflicts(id,client_id,entity_type,entity_id,request_id,generation,base_version,base_json,request_json,local_json,remote_json,reason) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",rusqlite::params![key,client,kind,id,request,generation,version,base.to_string(),canonical,local.to_string(),reply.body["current"].to_string(),reply.body["error"].as_str().unwrap_or("business_conflict")])?;
     Ok(())
 }
-pub(crate) fn get(c: &Connection, id: &str) -> Result<Value, ApiError> {
-    if !valid_id(id) {
-        return Err(ApiError::bad_request("invalid_conflict_id"));
+fn conflict_id(client: &str, kind: &str, request: &str) -> String {
+    Sha256::digest(format!("conflict-v1\0{client}\0{kind}\0{request}").as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[derive(Serialize)]
+pub(crate) struct Conflict {
+    pub id: String,
+    pub client_id: String,
+    pub entity_type: String,
+    pub entity_id: String,
+    pub request_id: String,
+    pub generation: String,
+    pub base_version: i64,
+    pub base: Value,
+    pub command: Value,
+    pub local: Value,
+    pub remote: Value,
+    pub reason: String,
+    pub resolved: bool,
+}
+
+impl Conflict {
+    fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            client_id: row.get(1)?,
+            entity_type: row.get(2)?,
+            entity_id: row.get(3)?,
+            request_id: row.get(4)?,
+            generation: row.get(5)?,
+            base_version: row.get(6)?,
+            base: parse(row.get(7)?)?,
+            command: parse(row.get(8)?)?,
+            local: parse(row.get(9)?)?,
+            remote: parse(row.get(10)?)?,
+            reason: row.get(11)?,
+            resolved: row.get(12)?,
+        })
     }
-    let row=c.query_row("SELECT id,client_id,entity_type,entity_id,request_id,generation,base_version,base_json,request_json,local_json,remote_json,reason,resolved FROM sync_conflicts WHERE id=?1",[id],|r|{
-        Ok(json!({"id":r.get::<_,String>(0)?,"client_id":r.get::<_,String>(1)?,"entity_type":r.get::<_,String>(2)?,"entity_id":r.get::<_,String>(3)?,"request_id":r.get::<_,String>(4)?,"generation":r.get::<_,String>(5)?,"base_version":r.get::<_,i64>(6)?,"base":parse(r.get(7)?)?,"command":parse(r.get(8)?)?,"local":parse(r.get(9)?)?,"remote":parse(r.get(10)?)?,"reason":r.get::<_,String>(11)?,"resolved":r.get::<_,bool>(12)?}))
-    }).optional()?.ok_or_else(||ApiError::not_found("conflict_not_found"))?;
-    Ok(row)
+
+    pub(crate) fn read(connection: &Connection, id: &str) -> Result<Self, ApiError> {
+        if !valid_id(id) {
+            return Err(ApiError::bad_request("invalid_conflict_id"));
+        }
+        connection
+            .query_row(
+                "SELECT id,client_id,entity_type,entity_id,request_id,generation,base_version,
+                    base_json,request_json,local_json,remote_json,reason,resolved
+             FROM sync_conflicts WHERE id=?1",
+                [id],
+                Self::from_row,
+            )
+            .optional()?
+            .ok_or_else(|| ApiError::not_found("conflict_not_found"))
+    }
+
+    fn base_available(&self) -> bool {
+        self.base_version == 0 || !self.base.is_null()
+    }
+
+    pub(crate) fn snapshot(&self, c: &Connection, version: Option<i64>) -> Result<Value, ApiError> {
+        historical(c, &self.entity_type, &self.entity_id, version)
+    }
+
+    pub(crate) fn matches_receipt(&self, command: &Value, response: &Value, base: &Value) -> bool {
+        self.id == conflict_id(&self.client_id, &self.entity_type, &self.request_id)
+            && entity_id(&self.entity_type, command) == Some(self.entity_id.as_str())
+            && command["base_version"] == self.base_version
+            && command["request_id"] == self.request_id
+            && self.command == *command
+            && self.remote == response["current"]
+            && self.reason == response["error"]
+            && self.base == *base
+            && self.local == local_candidate(&self.entity_type, base, command)
+    }
 }
 fn parse(s: String) -> rusqlite::Result<Value> {
     serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery)
@@ -177,16 +244,12 @@ pub(super) fn list(tx: &Transaction<'_>, q: List) -> Result<Reply, ApiError> {
     ))
 }
 pub(super) fn detail(tx: &Transaction<'_>, id: &str) -> Result<Reply, ApiError> {
-    let mut row = get(tx, id)?;
-    row["current"] = historical(
-        tx,
-        row["entity_type"].as_str().unwrap(),
-        row["entity_id"].as_str().unwrap(),
-        None,
-    )?;
+    let conflict = Conflict::read(tx, id)?;
+    let mut row = json!(&conflict);
+    row["current"] = conflict.snapshot(tx, None)?;
     let mut stmt=tx.prepare("SELECT id,client_id,decision_json,result_status,result_json FROM sync_decisions WHERE conflict_id=?1 ORDER BY client_id,id")?;
     row["decisions"]=json!(stmt.query_map([id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"client_id":r.get::<_,String>(1)?,"decision":parse(r.get(2)?)?,"status":r.get::<_,Option<u16>>(3)?,"result":r.get::<_,Option<String>>(4)?.map(parse).transpose()?})))?.collect::<rusqlite::Result<Vec<_>>>()?);
-    row["base_available"] = json!(row["base_version"] == 0 || !row["base"].is_null());
+    row["base_available"] = json!(conflict.base_available());
     Ok(Reply::ok(json!({"conflict_api_version":1,"conflict":row})))
 }
 #[derive(Deserialize, serde::Serialize)]
@@ -199,60 +262,70 @@ pub(crate) struct Decision {
     pub command: Option<Value>,
     pub confirm: bool,
 }
+impl Decision {
+    pub(crate) fn validate_form(&self) -> Result<(), ApiError> {
+        if !valid_id(&self.decision_id)
+            || self.expected_version < 0
+            || !self.confirm
+            || !matches!(self.action.as_str(), "keep_remote" | "submit" | "recreate")
+        {
+            return Err(ApiError::bad_request("invalid_conflict_decision"));
+        }
+        Ok(())
+    }
+
+    // Validate the original decision envelope without rewriting its embedded command.
+    // The canonical domain form is used to verify any eventual business receipt.
+    pub(crate) fn validated_command(
+        &self,
+        conflict: &Conflict,
+    ) -> Result<Option<String>, ApiError> {
+        if self.decision_id == conflict.request_id {
+            return Err(ApiError::bad_request("new_decision_request_id_required"));
+        }
+        if self.action == "keep_remote" {
+            if self.command.is_some() {
+                return Err(ApiError::bad_request("unexpected_command"));
+            }
+            return Ok(None);
+        }
+        if !conflict.base_available() {
+            return Err(ApiError::conflict("common_base_unavailable"));
+        }
+        let command = self
+            .command
+            .as_ref()
+            .ok_or_else(|| ApiError::bad_request("decision_command_required"))?;
+        let kind = &conflict.entity_type;
+        let target = entity_id(kind, command)
+            .ok_or_else(|| ApiError::bad_request("invalid_decision_command"))?;
+        let canonical = canonical_command(kind, command.clone())?;
+        let recreate = self.action == "recreate";
+        let version = if recreate { 0 } else { self.expected_version };
+        if command["request_id"] != self.decision_id || command["base_version"] != version {
+            return Err(ApiError::bad_request("decision_identity_mismatch"));
+        }
+        if recreate && target == conflict.entity_id {
+            return Err(ApiError::bad_request("new_entity_id_required"));
+        }
+        if !recreate && target != conflict.entity_id {
+            return Err(ApiError::bad_request("decision_entity_mismatch"));
+        }
+        Ok(Some(canonical))
+    }
+}
 pub(super) fn decide(
     tx: &Transaction<'_>,
     device: &Device,
     id: &str,
     d: Decision,
 ) -> Result<Reply, ApiError> {
-    if !valid_id(&d.decision_id)
-        || d.expected_version < 0
-        || !d.confirm
-        || !matches!(d.action.as_str(), "keep_remote" | "submit" | "recreate")
-    {
-        return Err(ApiError::bad_request("invalid_conflict_decision"));
-    }
-    let conflict = get(tx, id)?;
-    if conflict["generation"] != device.sync_generation {
+    d.validate_form()?;
+    let conflict = Conflict::read(tx, id)?;
+    if conflict.generation != device.sync_generation {
         return Err(ApiError::conflict("conflict_generation_mismatch"));
     }
-    if d.decision_id == conflict["request_id"] {
-        return Err(ApiError::bad_request("new_decision_request_id_required"));
-    }
-    let kind = conflict["entity_type"].as_str().unwrap();
-    if d.action == "keep_remote" {
-        if d.command.is_some() {
-            return Err(ApiError::bad_request("unexpected_command"));
-        }
-    } else {
-        if conflict["base_version"] != 0 && conflict["base"].is_null() {
-            return Err(ApiError::conflict("common_base_unavailable"));
-        }
-        let command = d
-            .command
-            .as_ref()
-            .ok_or_else(|| ApiError::bad_request("decision_command_required"))?;
-        let target = entity_id(kind, command)
-            .ok_or_else(|| ApiError::bad_request("invalid_decision_command"))?;
-        canonical_command(kind, command.clone())?;
-        if command["request_id"] != d.decision_id
-            || command["base_version"]
-                != if d.action == "recreate" {
-                    0
-                } else {
-                    d.expected_version
-                }
-        {
-            return Err(ApiError::bad_request("decision_identity_mismatch"));
-        }
-        if d.action == "recreate" {
-            if target == conflict["entity_id"] {
-                return Err(ApiError::bad_request("new_entity_id_required"));
-            }
-        } else if target != conflict["entity_id"] {
-            return Err(ApiError::bad_request("decision_entity_mismatch"));
-        }
-    }
+    d.validated_command(&conflict)?;
     let canonical = serde_json::to_string(&d).map_err(|_| ApiError::internal())?;
     let prior: Option<(String, String)> = tx
         .query_row(
@@ -266,7 +339,7 @@ pub(super) fn decide(
             return Err(ApiError::conflict("idempotency_key_reused"));
         }
     } else {
-        if conflict["resolved"] == true {
+        if conflict.resolved {
             return Err(ApiError::conflict("conflict_already_resolved"));
         }
         tx.execute("INSERT INTO sync_decisions(id,conflict_id,client_id,generation,decision_json) VALUES(?1,?2,?3,?4,?5)",(&d.decision_id,id,&device.device_id,&device.sync_generation,canonical))?;
@@ -286,23 +359,23 @@ pub(super) fn apply(
     id: &str,
     a: Apply,
 ) -> Result<Reply, ApiError> {
-    let conflict = get(tx, id)?;
+    let conflict = Conflict::read(tx, id)?;
     let (generation,body,status,result):(String,String,Option<u16>,Option<String>)=tx.query_row("SELECT generation,decision_json,result_status,result_json FROM sync_decisions WHERE client_id=?1 AND id=?2 AND conflict_id=?3",(&device.device_id,&a.decision_id,id),|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or_else(||ApiError::not_found("decision_not_found"))?;
-    if generation != device.sync_generation || conflict["generation"] != device.sync_generation {
+    if generation != device.sync_generation || conflict.generation != device.sync_generation {
         return Err(ApiError::conflict("conflict_generation_mismatch"));
     }
     if let Some(status) = status {
         return Reply::from_cached(status, result.as_deref().ok_or_else(ApiError::internal)?);
     }
-    if conflict["resolved"] == true {
+    if conflict.resolved {
         return Err(ApiError::conflict("conflict_already_resolved"));
     }
     if device.baseline_required {
         return Err(ApiError::conflict("baseline_required"));
     }
     let d: Decision = serde_json::from_str(&body).map_err(|_| ApiError::internal())?;
-    let kind = conflict["entity_type"].as_str().unwrap();
-    let current = historical(tx, kind, conflict["entity_id"].as_str().unwrap(), None)?;
+    let kind = conflict.entity_type.as_str();
+    let current = conflict.snapshot(tx, None)?;
     let reply = if current["version"].as_i64().unwrap_or(0) != d.expected_version {
         Reply::conflict(
             json!({"error":"conflict_remote_changed","current":current,"decision_id":d.decision_id}),

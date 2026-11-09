@@ -41,7 +41,7 @@ web/
   time/                    # 页面/样式、日历视图、事件、待办、系列、会话及时间显示
   finance/                 # 页面/样式、账户、交易、预算、会话、统一模态框
     bills/                 # 计划管理、账期处理与分页
-  shared/                  # DOM、账密接入、独立持久上下文、冲突面板、五类型基线
+  shared/                  # DOM、账密与持久上下文、HTTP 与冻结请求、冲突面板、五类型基线
 tests/device_sync.rs       # 单一进程/HTTP 测试二进制的模块入口
 tests/device_sync/
   mcp/                     # 官方 SDK 真实 stdio、写入/故障/取消/恢复及独立 HTTP 读回
@@ -57,15 +57,15 @@ mod.rs 仅声明模块与必要导出。没有多 package workspace、通用实�
 
 `app/cli.rs` 在身份/备份/服务配置之前识别 `mcp --config`，runtime 立即移交 `mcp::run`；不会触碰默认数据库、迁移或服务监听，也不安装会记录 SDK 正文的日志订阅器。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 集中 53 个任务工具及输入合同，schema/output.rs 定义按工具区分的响应模型，reads.rs/writes.rs 只映射有限正式 API。client.rs 固定所有者配置的回环 HTTP 地址，禁代理、重定向和自动重试，访问由服务端所有者会话认证，同步身份另行验证。没有直接 SQLite、第二份账本或业务事务。
 
-session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。修改先读版本、只合并一次 patch；state.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果，跨重启只重试原键/版本/正文。私有日志做完整性检查和独占锁定；损坏、丢失、身份/世代改变时不重建旧请求。日志不是业务权威，也不提供正式离线写入。
+session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。writes.rs 在指定版本展开一次 patch 或准备明确的冲突决定。state.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果。登录和启动共用目录锁，适配器运行期间持有原日志锁。普通重登先核对日志绑定，再更新程序会话。完整接入和故障恢复规则见 [MCP 合同](mcp.md)。
 
 baseline.rs 处理并保存全部五种领域及五种记账 kind，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](24-mcp-delivery.md)。
 
 ## 数据权威和依赖方向
 
-系统只有一个所有者，各端共享同一份逻辑数据。identity/login.rs 提供账密登录、会话发现、退出和独立客户端上下文；本机 owner 命令初始化/重置/撤销。Cookie/程序会话决定访问权限，devices 继续承载逐客户端游标和幂等身份，不将统一登录实现为共用设备 ID。MCP login 自动管理程序会话，不再发放/选择 .header；普通重登不改变日志绑定。安全属性、期限和部署边界见[认证合同](26-owner-access-sync-design.md)。
+系统只有一个所有者，各端共享同一份逻辑数据。identity/http.rs 管理登录标记、Origin、Cookie 和 HTTP 响应，login.rs 校验密码并签发会话，context.rs 复用客户端证明的校验与注册。credentials.rs 和 transaction.rs 在正式请求内验证会话和选定的同步上下文。本机 owner 命令负责初始化、重置和撤销。devices 承载各客户端的游标与幂等身份。安全属性、期限和部署边界见[认证合同](26-owner-access-sync-design.md)。
 
-sync/conflicts.rs 在正式领域产生持久 409 时保存共同基准、本地候选和冲突时远端；所有同对象并发修改均手动确认，没有字段或文本自动合并。新决定保存查看版本，apply 重新核对后调用领域内有限 sync.rs 适配，继续使用传入事务和正式规则，不建立第二套业务权威。第三次修改、永久删除、基准缺失和未知结果的路径见[冲突合同](26-owner-access-sync-design.md)。
+sync/conflicts.rs 在正式领域产生持久 409 时保存共同基准、本地候选和冲突时远端。运行时与 schema 13 备份校验共用候选标识、历史投影和决定校验。决定保存查看版本，apply 再次核对后调用领域内有限的 sync.rs 适配，在传入事务内执行正式规则。第三次修改、永久删除、基准缺失和未知结果的路径见[冲突合同](26-owner-access-sync-design.md)。
 
 todos、events 分别保持原待办和单次事件权威；新增 calendar_series 保存整个重复聚合的当前权威。一个系列包含默认事件、规则和按原位置排序的独立 Exception 记录。实例键为（系列 ID，零基 position）；显示 ID 为 s:<系列 ID>:<position>。未修改实例按规则重建；单次修改/取消必须保存权威例外，查询投影本身不能写入或同步成另一套权威。
 
@@ -113,13 +113,13 @@ SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准
 
 记账页面的 accounts.js 拥有账户与端点清单，transactions.js 拥有交易表单、调整、分类和冻结的筛选/分页，budgets.js 拥有月视图，bills/{plans,periods}.js 分别拥有计划与账期状态。editor.js 统一拥有模态框编辑身份、关闭与删除确认；各功能只提供 operation/reload。finance/session.js 独占连接和未确认请求，冻结正文、键、版本、原会话与世代。读取或连接的旧异步清理只可释放自己的会话状态。
 
-shared/access.js 管理同源登录与 IndexedDB 独立上下文，Web Locks 防止同页多标签争用；shared/conflicts.js 提供手动比较、选择、保存决定与恢复。两个页面仍各自协调业务队列，发送前持久保存完整原请求，刷新/退出不丢未知结果。shared/sync.js 有限适配五类型，先验证整页连续序号/实体版本，再应用并持久保存，随后 ack；两个页面均从各自已保存 cursor 续读，最后检查跨页关联及服务端基线。没有第二套页面框架或正式离线写入口。
+shared/access.js 管理 Cookie、IndexedDB 独立上下文与 Web Locks。shared/requests.js 共用 HTTP、冻结请求及回执检查，页面协调器从持久化开始持有原写入锁。shared/conflicts.js 通过所属协调器保存和应用决定。shared/sync.js 验证整页并持久保存快照与 next_cursor，再确认该页。确认响应丢失时，先核对已保存位置，再续读。日程和记账分别保有自己的状态、编辑票据和界面锁定。恢复及确认规则见[认证与冲突合同](26-owner-access-sync-design.md)。
 
 ## 页面、验收与后续入口
 
 页面由当前二进制内置，访问会话用 HttpOnly Cookie，同源正式接口、无运行时 CDN/Service Worker/完整离线队列。月/周/议程、待办、单次/整组等业务入口保持。冲突候选与决定服务端持久保存，网络/500 的冻结原请求另在本地持久保存；两者不能混为确定失败或完整离线同步。
 
-使用、配置、页面和 API 维护在[运行指南](operations.md)，验证、测试支持及脚本调用关系维护在[开发指南](development.md)。当前源码整理及覆盖映射见[阶段 23](23-domain-organization.md)，日历后历史整理见[阶段 20](20-repository-organization.md)，日历交付时的实测仍保留在[历史报告](19-calendar-completion.md)。产品完成边界及后续顺序维护在[产品范围](01-product-scope.md)。
+使用、配置、页面和 API 维护在[运行指南](operations.md)，验证、测试支持及脚本调用关系维护在[开发指南](development.md)。本阶段修复和实测见[工程整理报告](28-engineering-consolidation.md)，原领域目录映射与当时的验收见[阶段 23](23-domain-organization.md)。产品完成边界维护在[产品范围](01-product-scope.md)。
 
 
 ## 截止分类、显示和资源边界

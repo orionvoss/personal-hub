@@ -1,42 +1,34 @@
 use super::{
     config::{Config, LoginState},
-    state::Journal,
+    state::{Journal, lock_directory, publish},
 };
 use serde_json::{Value, json};
-use std::{
-    fs::{self, File, OpenOptions},
-    io::Write,
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
-    path::Path,
-};
+use std::{fs, io::ErrorKind, os::unix::fs::DirBuilderExt, path::Path};
 
 pub(crate) async fn run(path: &Path, username: String, stdin: bool) -> Result<(), String> {
     let config = Config::load(path)?;
-    if !config.state_dir.exists() {
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&config.state_dir)
-            .map_err(|_| "state_directory_unavailable")?;
+    match fs::DirBuilder::new().mode(0o700).create(&config.state_dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+        Err(_) => return Err("state_directory_unavailable".into()),
     }
-    let m = fs::symlink_metadata(&config.state_dir).map_err(|_| "state_directory_unavailable")?;
-    if !m.is_dir() || m.mode() & 0o077 != 0 || m.uid() != rustix::process::geteuid().as_raw() {
-        return Err("private_state_directory_required".into());
-    }
-    let lock_path = config.state_dir.join("adapter.lock");
-    let _lock = if lock_path.exists() {
-        let f = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(lock_path)
-            .map_err(|_| "state_lock_unavailable")?;
-        f.try_lock().map_err(|_| "stop_mcp_before_login")?;
-        Some(f)
+    let in_use = "stop_mcp_before_login";
+    let directory = lock_directory(&config.state_dir, in_use)?;
+    let previous = if config.state_dir.join("login.json").exists() {
+        Some(config.login_state()?)
     } else {
         None
     };
-    let previous = if config.state_dir.join("login.json").exists() {
-        Some(config.login_state()?)
+    let mut journal = if config.state_dir.join("adapter.lock").exists()
+        || config.state_dir.join("state.json").exists()
+    {
+        let binding = previous.as_ref().ok_or("login_required")?.binding();
+        Some(Journal::open(
+            &config.state_dir,
+            binding,
+            &directory,
+            in_use,
+        )?)
     } else {
         None
     };
@@ -79,35 +71,26 @@ pub(crate) async fn run(path: &Path, username: String, stdin: bool) -> Result<()
             .ok_or("invalid_login_response")?
             .into(),
     };
+    a.validate(&config.service_url)
+        .map_err(|_| "invalid_login_response")?;
     if previous
         .as_ref()
         .is_some_and(|old| old.client_id != a.client_id || old.client_secret != a.client_secret)
     {
         return Err("login_client_identity_changed".into());
     }
-    let mut temp = tempfile::NamedTempFile::new_in(&config.state_dir)
-        .map_err(|_| "login_state_unavailable")?;
-    temp.as_file()
-        .set_permissions(fs::Permissions::from_mode(0o600))
-        .map_err(|_| "login_state_unavailable")?;
-    serde_json::to_writer(&mut temp, &a).map_err(|_| "login_state_unavailable")?;
-    temp.flush()
-        .and_then(|()| temp.as_file().sync_all())
-        .map_err(|_| "login_state_unavailable")?;
-    temp.persist(config.state_dir.join("login.json"))
-        .map_err(|_| "login_state_unavailable")?;
-    File::open(&config.state_dir)
-        .and_then(|f| f.sync_all())
-        .map_err(|_| "login_state_unavailable")?;
+    publish(
+        &config.state_dir,
+        "login.json",
+        &a,
+        "login_state_unavailable",
+    )?;
     // A new login may clear only access expiry, never a generation/state failure.
-    drop(_lock);
-    if config.state_dir.join("state.json").exists() {
-        let (_, binding) = config.client()?;
-        let mut journal = Journal::open(&config.state_dir, binding)?;
-        if journal.state.stopped.as_deref() == Some("unauthorized") {
-            journal.state.stopped = None;
-            journal.save()?;
-        }
+    if let Some(journal) = &mut journal
+        && journal.state.stopped.as_deref() == Some("unauthorized")
+    {
+        journal.state.stopped = None;
+        journal.save()?;
     }
     eprintln!(
         "Login saved. MCP will use this client's existing progress and original pending operations."

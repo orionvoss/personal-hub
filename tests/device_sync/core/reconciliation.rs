@@ -553,6 +553,15 @@ fn reconciliation_candidate_receipt_and_decision_sql_failures_roll_back_and_reha
             "decision",
             "UPDATE sync_decisions SET decision_json=json_set(decision_json,'$.command.operation.content','forged')",
         ),
+        (
+            "second-success",
+            "INSERT INTO sync_decisions
+             SELECT 'also-approved',id,client_id,generation,
+                json_object('decision_id','also-approved','expected_version',2,'action','keep_remote','confirm',json('true')),
+                200,json_object('conflict_id',id,'decision_id','also-approved','result',
+                    json_object('kept_remote',json('true'),'current',json(remote_json),'decision_id','also-approved'))
+             FROM sync_conflicts",
+        ),
         ("limit", "DELETE FROM owner_login_limit"),
         ("username", "UPDATE owner_account SET username=' invalid '"),
     ] {

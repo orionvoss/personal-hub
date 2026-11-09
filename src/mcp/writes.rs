@@ -3,7 +3,9 @@ use super::{client::Fault, schema, session::Session};
 use serde_json::{Value, json};
 
 pub(super) fn reread(tool: &str) -> &'static str {
-    if tool.starts_with("todo_") {
+    if matches!(tool, "conflict_decide" | "conflict_apply") {
+        "conflict_get"
+    } else if tool.starts_with("todo_") {
         "todo_get"
     } else if tool.starts_with("event_") {
         "event_get"
@@ -22,14 +24,95 @@ fn conflict(current: Value, tool: &str) -> Fault {
         data: json!({"current":current,"reread_tool":reread(tool)}),
     }
 }
+
+// Prepare an owner-selected whole candidate. Arbitrary field combinations remain
+// on the existing domain tools, and the server rechecks the saved viewing version.
+fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
+    let current = &candidate["current"];
+    if current["version"].as_i64().unwrap_or(0) != args["expected_version"].as_i64().unwrap() {
+        return Err(conflict(current.clone(), "conflict_decide"));
+    }
+    let action = match args["choice"].as_str().unwrap() {
+        "keep_remote" => "keep_remote",
+        "use_local" => "submit",
+        "recreate_local" => "recreate",
+        _ => return Err(Fault::local("invalid_arguments")),
+    };
+    let mut decision = json!({
+        "decision_id":args["request_id"], "expected_version":args["expected_version"],
+        "action":action, "confirm":true
+    });
+    if action == "keep_remote" {
+        return Ok(decision);
+    }
+    let kind = candidate["entity_type"]
+        .as_str()
+        .ok_or_else(|| Fault::local("invalid_conflict_response"))?;
+    let local = &candidate["local"];
+    let explicit = !local["candidate_kind"].is_null();
+    let mut command = candidate["command"].clone();
+    command["request_id"] = args["request_id"].clone();
+    if action == "recreate" {
+        if current["deleted"] != true {
+            return Err(Fault::local("recreate_requires_tombstone"));
+        }
+        if local["deleted"] == true
+            || explicit
+            || (kind == "todo" && local["completed"] == true)
+            || (kind == "series"
+                && local["data"]["exceptions"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty()))
+            || (kind == "finance" && local["kind"] == "account")
+        {
+            return Err(Fault::local("candidate_requires_explicit_new_record"));
+        }
+        let field = match kind {
+            "record" => "record_id",
+            "todo" => "todo_id",
+            "event" => "event_id",
+            "series" => "series_id",
+            "finance" => "id",
+            _ => return Err(Fault::local("invalid_conflict_response")),
+        };
+        command[field] = args["new_id"].clone();
+        command["base_version"] = json!(0);
+        match kind {
+            "event" | "series" => command["operation"]["type"] = json!("create"),
+            "todo" => {
+                command["operation"] = if !local["plan"].is_null() {
+                    json!({"type":"create_with_plan","title":local["title"],"deadline":local["deadline"],"plan":local["plan"]})
+                } else if !local["deadline"].is_null() {
+                    json!({"type":"create_with_deadline","title":local["title"],"deadline":local["deadline"]})
+                } else {
+                    json!({"type":"create","title":local["title"]})
+                };
+            }
+            _ => {}
+        }
+    } else {
+        if current["deleted"] == true {
+            return Err(Fault::local("deleted_entity_requires_new_id"));
+        }
+        command["base_version"] = args["expected_version"].clone();
+        if local["deleted"] != true && !explicit {
+            if kind == "todo" {
+                command["operation"] = json!({
+                    "type":"set_planned_details","title":local["title"],"completed":local["completed"],
+                    "deadline":local["deadline"],"plan":local["plan"]
+                });
+            } else if matches!(kind, "event" | "series") && command["operation"]["type"] == "create"
+            {
+                command["operation"]["type"] = json!("replace");
+            }
+        }
+    }
+    decision["command"] = command;
+    Ok(decision)
+}
+
 impl Session {
-    async fn current(
-        &mut self,
-        path: &str,
-        field: &str,
-        a: &Value,
-        _tool: &str,
-    ) -> Result<Value, Fault> {
+    async fn current(&mut self, path: &str, field: &str, a: &Value) -> Result<Value, Fault> {
         let response = match self.http("GET", path, &[], None).await {
             Ok(v) => v,
             Err(f) if f.status == Some(404) => Value::Null,
@@ -37,17 +120,11 @@ impl Session {
         };
         let current = response[field].clone();
         if current["version"] != a["base_version"] {
-            let kind = match field {
-                "todo" => "todo",
-                "event" => "event",
-                "series" => "series",
-                _ => "finance",
-            };
             let id = a["id"].as_str().unwrap();
             let base = self
                 .http(
                     "GET",
-                    &format!("/sync/history/{kind}/{id}"),
+                    &format!("/sync/history/{field}/{id}"),
                     &[("version".into(), a["base_version"].to_string())],
                     None,
                 )
@@ -75,86 +152,14 @@ impl Session {
             ));
         }
         if tool == "conflict_decide" {
+            let path = format!("/sync/conflicts/{id}/decision");
             let review = self
                 .http("GET", &format!("/sync/conflicts/{id}"), &[], None)
                 .await?;
-            let c = &review["conflict"];
-            if c["current"]["version"].as_i64().unwrap_or(0)
-                != a["expected_version"].as_i64().unwrap()
-            {
-                return Err(conflict(c["current"].clone(), tool));
-            }
-            let action = match a["choice"].as_str().unwrap() {
-                "keep_remote" => "keep_remote",
-                "use_local" => "submit",
-                _ => "recreate",
-            };
-            let mut body = json!({"decision_id":a["request_id"],"expected_version":a["expected_version"],"action":action,"confirm":true});
-            if action != "keep_remote" {
-                let mut command = c["command"].clone();
-                let kind = c["entity_type"]
-                    .as_str()
-                    .ok_or_else(|| Fault::local("invalid_conflict_response"))?;
-                let local = &c["local"];
-                if action == "submit"
-                    && local["deleted"] != true
-                    && local["candidate_kind"].is_null()
-                {
-                    if kind == "todo" {
-                        command["operation"] = json!({"type":"set_planned_details","title":local["title"],"completed":local["completed"],"deadline":local["deadline"],"plan":local["plan"]});
-                    } else if matches!(kind, "event" | "series")
-                        && command["operation"]["type"] == "create"
-                    {
-                        command["operation"]["type"] = json!("replace");
-                    }
-                }
-                command["request_id"] = a["request_id"].clone();
-                command["base_version"] = if action == "recreate" {
-                    json!(0)
-                } else {
-                    a["expected_version"].clone()
-                };
-                if action == "recreate" {
-                    if local["deleted"] == true
-                        || !local["candidate_kind"].is_null()
-                        || (kind == "todo" && local["completed"] == true)
-                        || (kind == "series"
-                            && local["data"]["exceptions"]
-                                .as_array()
-                                .is_some_and(|a| !a.is_empty()))
-                        || (kind == "finance" && local["kind"] == "account")
-                    {
-                        return Err(Fault::local("candidate_requires_explicit_new_record"));
-                    }
-                    let field = match kind {
-                        "record" => "record_id",
-                        "todo" => "todo_id",
-                        "event" => "event_id",
-                        "series" => "series_id",
-                        "finance" => "id",
-                        _ => return Err(Fault::local("invalid_conflict_response")),
-                    };
-                    command[field] = a["new_id"].clone();
-                    if matches!(kind, "event" | "series") {
-                        command["operation"]["type"] = json!("create");
-                    }
-                    if kind == "todo" {
-                        let local = &c["local"];
-                        command["operation"] = if !local["plan"].is_null() {
-                            json!({"type":"create_with_plan","title":local["title"],"deadline":local["deadline"],"plan":local["plan"]})
-                        } else if !local["deadline"].is_null() {
-                            json!({"type":"create_with_deadline","title":local["title"],"deadline":local["deadline"]})
-                        } else {
-                            json!({"type":"create","title":local["title"]})
-                        };
-                    }
-                }
-                body["command"] = command;
-            }
             return Ok((
                 "POST".into(),
-                format!("/sync/conflicts/{id}/decision"),
-                body,
+                path,
+                prepare_decision(&review["conflict"], a)?,
             ));
         }
         let mut body = json!({"request_id":a["request_id"],"base_version":a["base_version"]});
@@ -185,7 +190,7 @@ impl Session {
                     }
                 }
                 "event_update" | "todo_update" | "series_update" => {
-                    let current = self.current(&target, field, a, tool).await?;
+                    let current = self.current(&target, field, a).await?;
                     method = "PUT";
                     path = if tool == "todo_update" {
                         format!("{target}/details")
@@ -212,7 +217,7 @@ impl Session {
                     }
                 }
                 "series_instance_update" => {
-                    self.current(&target, "series", a, tool).await?;
+                    self.current(&target, "series", a).await?;
                     path = format!("{target}/instances/{}", a["position"]);
                     let projection = self.http("GET", &path, &[], None).await?;
                     if projection["instance"]["version"] != a["base_version"] {
@@ -222,7 +227,7 @@ impl Session {
                     body["data"] = schema::merge(&projection["instance"]["data"], &a["patch"]);
                 }
                 "series_instance_cancel" | "series_instance_restore" => {
-                    self.current(&target, "series", a, tool).await?;
+                    self.current(&target, "series", a).await?;
                     path = format!(
                         "{target}/instances/{}{}",
                         a["position"],
@@ -239,7 +244,7 @@ impl Session {
                     };
                 }
                 "event_delete" | "todo_delete" | "series_delete" => {
-                    self.current(&target, field, a, tool).await?;
+                    self.current(&target, field, a).await?;
                     method = "DELETE";
                     path = target;
                 }
@@ -250,7 +255,7 @@ impl Session {
             body["id"] = a["id"].clone();
             let creating = a["base_version"] == 0;
             let current = if !creating {
-                self.current(&format!("/finance/entries/{id}"), "finance", a, tool)
+                self.current(&format!("/finance/entries/{id}"), "finance", a)
                     .await?
             } else {
                 Value::Null
@@ -360,7 +365,7 @@ pub(super) fn valid_receipt(request: &super::state::Frozen, data: &Value) -> boo
             && changes[0]["sequence"]
                 .as_i64()
                 .zip(changes[1]["sequence"].as_i64())
-                .is_some_and(|(a, b)| a > 0 && b == a + 1)
+                .is_some_and(|(a, b)| a > 0 && a.checked_add(1) == Some(b))
             && data["sequence"] == changes[1]["sequence"]
             && data["finance"] == changes[1]["finance"]
             && data["finance"]["id"] == request.arguments["id"]

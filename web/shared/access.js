@@ -1,4 +1,25 @@
-// Account login is shared by Cookie. Each page keeps its own durable sync context.
+// Cookie access is shared across pages. Each page holds one durable sync context.
+import { $ } from "/assets/shared/dom.js";
+import { requestJSON } from "/assets/shared/requests.js";
+
+function freshState() {
+  return { format: 1, client: null, generation: null, cursor: 0, snapshots: [], pending: null };
+}
+
+function validClient(client) {
+  return typeof client?.id === "string" && /^[\w-]{1,64}$/.test(client.id)
+    && typeof client.secret === "string" && /^[0-9a-f]{64}$/.test(client.secret);
+}
+
+function authFailure(code, status = 0) {
+  const text = status === 401
+    ? "请使用账号密码登录。"
+    : status === 429
+      ? "登录尝试过多，请稍后再试。"
+      : "无法接入：" + code;
+  return Object.assign(new Error(text), { status, code });
+}
+
 export function createAccess(area) {
   let csrf = null, state = null, release = null, held = false;
   const ready = new Promise((resolve, reject) => {
@@ -8,94 +29,172 @@ export function createAccess(area) {
       held = true;
       resolve();
       await new Promise((done) => { release = done; });
-      held = false;
     }).catch(reject);
   });
   ready.catch(() => {});
-  window.addEventListener("pagehide", () => release?.(), { once: true });
+  window.addEventListener("pagehide", () => { held = false; release?.(); }, { once: true });
   window.addEventListener("pageshow", (event) => { if (event.persisted) window.location.reload(); });
+
   const db = new Promise((resolve, reject) => {
     const request = indexedDB.open("personal-hub-client", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("contexts");
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(new Error("无法打开本地同步状态；请勿清空待确认操作后重试。"));
   });
-  async function transaction(write, value) {
+  db.catch(() => {});
+
+  async function transaction(mode, operate) {
     const database = await db;
+    if (mode === "readwrite" && !held) throw authFailure("cancelled");
     return new Promise((resolve, reject) => {
-      const tx = database.transaction("contexts", write ? "readwrite" : "readonly", { durability: "strict" });
-      const request = write ? tx.objectStore("contexts").put(value, area) : tx.objectStore("contexts").get(area);
-      tx.oncomplete = () => resolve(write ? value : request.result);
-      tx.onerror = tx.onabort = () => reject(new Error("无法保存本地同步状态。操作未发送；请保留此页面。"));
+      const tx = database.transaction("contexts", mode, { durability: "strict" });
+      const result = operate(tx.objectStore("contexts"));
+      tx.oncomplete = () => resolve(result?.());
+      tx.onabort = () => reject(new Error("无法完成本地同步状态操作。请保留此页面并重试。"));
     });
   }
+
   async function load() {
     await ready;
     if (!held) throw new Error("页面同步上下文已关闭，请刷新。");
-    if (!state) state = await transaction(false) || { format: 1, client: null, generation: null, cursor: 0, snapshots: [], pending: null };
-    if (state.format !== 1 || !Number.isSafeInteger(state.cursor) || state.cursor < 0 || !Array.isArray(state.snapshots))
+    if (!state) {
+      const saved = await transaction("readonly", (store) => {
+        const request = store.get(area);
+        return () => request.result;
+      });
+      state = saved ?? freshState();
+    }
+    const pending = state.pending;
+    if (state.format !== 1 || !Number.isSafeInteger(state.cursor) || state.cursor < 0
+        || !Array.isArray(state.snapshots) || (state.client !== null && !validClient(state.client))
+        || (state.baselinePending !== undefined && typeof state.baselinePending !== "boolean")
+        || (state.cursor > 0 && !state.snapshots.length)
+        || (pending !== null && (!state.client || typeof pending?.path !== "string"
+          || !pending.path.startsWith("/") || !["POST", "PUT", "DELETE"].includes(pending.method)
+          || typeof pending.generation !== "string" || !pending.body || typeof pending.body !== "object"))) {
       throw new Error("本地同步状态损坏。请恢复原状态或核对未确认操作，不能猜测继续。");
+    }
     return state;
   }
-  async function raw(path, method = "GET", body) {
+
+  async function writeState(next) {
+    await transaction("readwrite", (store) => { store.put(next, area); });
+    state = next;
+  }
+
+  function raw(path, method = "GET", body) {
     const headers = {};
     if (csrf) headers["X-Personal-Hub-CSRF"] = csrf;
     if (path === "/auth/login") headers["X-Personal-Hub-Login"] = "1";
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store" });
-    const data = await response.json();
-    if (!response.ok) throw Object.assign(new Error(response.status === 401 ? "请使用账号密码登录。" : response.status === 429 ? "登录尝试过多，请稍后再试。" : "无法接入：" + data.error), { status: response.status, code: data.error });
-    return data;
+    return requestJSON(path, { method, headers, body }, authFailure);
   }
-  async function restore() {
-    await load();
+
+  async function sessionProof() {
     const session = await raw("/auth/session");
+    if (typeof session.csrf !== "string") throw authFailure("invalid_session_response");
     csrf = session.csrf;
-    const context = await raw("/auth/client", "POST", state.client);
-    if (state.client && state.client.id !== context.client.id) throw new Error("同步身份发生变化，已停止接入。");
-    state.client = context.client;
-    await transaction(true, state);
+  }
+
+  async function restore() {
+    const saved = await load();
+    await sessionProof();
+    const { client } = await raw("/auth/client", "POST", saved.client);
+    if (!validClient(client) || (saved.client && (saved.client.id !== client.id || saved.client.secret !== client.secret))) {
+      throw new Error("同步身份发生变化，已停止接入。");
+    }
+    await writeState({ ...saved, client });
     return state;
   }
+
   async function login(username, password) {
     await load();
     await raw("/auth/login", "POST", { username, password });
     return restore();
   }
-  async function save(values) {
-    await load();
-    state = { ...state, ...structuredClone(values) };
-    await transaction(true, state);
+
+  async function save(values, clientId) {
+    const saved = await load();
+    if (saved.client?.id !== clientId) throw authFailure("cancelled");
+    await writeState({ ...saved, ...values });
   }
-  function headers() {
-    if (!csrf || !state?.client) throw new Error("请先登录。");
-    return { "X-Personal-Hub-CSRF": csrf, "X-Personal-Hub-Client": state.client.id, "X-Personal-Hub-Client-Proof": state.client.secret };
+
+  function headers(clientId) {
+    if (!csrf || !state?.client || state.client.id !== clientId) throw authFailure("cancelled");
+    return {
+      "X-Personal-Hub-CSRF": csrf,
+      "X-Personal-Hub-Client": state.client.id,
+      "X-Personal-Hub-Client-Proof": state.client.secret,
+    };
   }
-  async function logout() { await raw("/auth/logout", "POST", {}); csrf = null; }
+
+  async function logout() {
+    await raw("/auth/logout", "POST", {});
+    csrf = null;
+  }
+
   async function reconnect() {
-    const session=await raw("/auth/session");
-    csrf=session.csrf;
-    await load();
-    const database=await db;
-    await new Promise((resolve,reject)=>{
-      const tx=database.transaction("contexts","readwrite",{durability:"strict"});
-      tx.objectStore("contexts").put(state,area+":retained:"+(state.client?.id||crypto.randomUUID()));
-      const fresh={format:1,client:null,generation:null,cursor:0,snapshots:[],pending:null};
-      tx.objectStore("contexts").put(fresh,area);
-      tx.oncomplete=()=>{state=fresh;resolve();};tx.onabort=tx.onerror=()=>reject(new Error("无法保留旧上下文，已停止重新接入。"));
+    await sessionProof();
+    const saved = await load();
+    const fresh = freshState();
+    await transaction("readwrite", (store) => {
+      store.put(saved, area + ":retained:" + (saved.client?.id || crypto.randomUUID()));
+      store.put(fresh, area);
     });
+    state = fresh;
     return restore();
   }
+
   async function exportRetained() {
     await raw("/auth/session");
-    const database=await db;
-    const retained=await new Promise((resolve,reject)=>{
-      const tx=database.transaction("contexts","readonly"), store=tx.objectStore("contexts"), keys=store.getAllKeys(), values=store.getAll();
-      tx.oncomplete=()=>resolve(values.result.filter((_,index)=>String(keys.result[index]).startsWith(area+":retained:")));
-      tx.onerror=()=>reject(new Error("无法读取保留的上下文。"));
+    const retained = await transaction("readonly", (store) => {
+      const keys = store.getAllKeys(), values = store.getAll();
+      return () => values.result.filter((_, index) => String(keys.result[index]).startsWith(area + ":retained:"));
     });
-    const link=document.createElement("a"), url=URL.createObjectURL(new Blob([JSON.stringify({format:1,area,retained},null,2)],{type:"application/json"}));
-    link.href=url;link.download="personal-hub-"+area+"-retained.json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ format: 1, area, retained }, null, 2)], { type: "application/json" }));
+    link.href = url;
+    link.download = "personal-hub-" + area + "-retained.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+
   return { restore, login, save, load, headers, logout, reconnect, exportRetained };
+}
+
+export function bindAccessControls(io, access, activate, on, show) {
+  async function run(action, { connecting = false, silentUnauthorized = false } = {}) {
+    if (io.accessing || io.busy) return;
+    io.accessing = true;
+    io.lock();
+    try {
+      await action();
+    } catch (error) {
+      if (connecting) io.disconnect();
+      if (!silentUnauthorized || error.status !== 401) show(error);
+    } finally {
+      io.accessing = false;
+      io.lock();
+    }
+  }
+
+  on("login-form", "submit", (event) => {
+    event.preventDefault();
+    return run(async () => {
+      const password = $("login-password").value;
+      $("login-password").value = "";
+      await activate(await access.login($("login-username").value, password));
+    }, { connecting: true });
+  });
+  on("logout", "click", () => run(async () => { await access.logout(); io.disconnect(); }));
+  on("reconnect", "click", () => {
+    if (io.accessing || io.busy) return;
+    if (!confirm("将保留旧上下文和未确认操作供核对，再建立独立的新同步上下文。旧操作不会在新身份下重发。继续重新接入？")) return;
+    return run(async () => { io.disconnect(); await activate(await access.reconnect()); }, { connecting: true });
+  });
+  on("retained-export", "click", () => access.exportRetained());
+  window.addEventListener("pagehide", () => io.disconnect());
+  setTimeout(() => run(async () => activate(await access.restore()), {
+    connecting: true, silentUnauthorized: true,
+  }), 0);
 }

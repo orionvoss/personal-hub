@@ -1,8 +1,6 @@
 # 开发与验证
 
-当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见 [Git 工作流](10-git-workflow.md)。当前源码组织、覆盖与实测见[阶段 23](23-domain-organization.md)，周期账单业务交付见[阶段 22](22-recurring-bills-delivery.md)，记账基础及整理成绩保留在[阶段 21](21-finance-delivery.md)和[阶段 20](20-repository-organization.md)。历史验收见[路线图](06-phase-one.md)链接的原报告。
-
-MCP 当前工具/配置见 [mcp.md](mcp.md)。本轮账密登录、持久模拟端与手动冲突的合同见[认证与冲突](26-owner-access-sync-design.md)，真实客户端和验收证据见[本轮报告](27-owner-access-sync-delivery.md)；[阶段 24](24-mcp-delivery.md)保留原 MCP 交付事实。
+当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)。本阶段的回归和真实客户端实测见[工程整理报告](28-engineering-consolidation.md)，历史验收见[路线索引](06-phase-one.md)。
 
 正式模块名称为**日程、记账**，技术目录及测试前缀继续使用 `time`、`finance`。项目与子任务属于日程的既定未完成范围；现有基础能力或 MCP 测试通过只验证对应子范围，不能用作整个日程模块完成的证明。当前需求与状态见[产品范围](01-product-scope.md)，本次澄清见[记录](25-product-scope-clarification.md)。
 
@@ -29,10 +27,10 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 | 场景位置（tests/device_sync/） | 覆盖 |
 |---|---|
-| mcp/{lifecycle,time,finance,failures,recovery,journal,account}.rs | 官方 rmcp 真实 stdio、两版生命周期、53/22 工具及实际 outputSchema、账密 CLI 登录、四个冲突工具、完整候选、未知结果撤销/重登后原样恢复、原有业务与故障/基线合同 |
+| mcp/{lifecycle,time,finance,failures,recovery,journal,account}.rs | 官方 rmcp 真实 stdio、两版生命周期、53/22 工具及实际 outputSchema、首次登录互斥、旧配置拒绝与有效新身份无法套用旧日志、四个冲突工具、未知结果撤销及重登恢复、原业务与故障/基线 |
 | core/identity_sync.rs | 模拟会话/撤销、record 门禁、幂等、分页/确认、竞争、SQL 回滚与新进程重放 |
-| core/owner_access.rs | 真实 CLI 初始化/密码登录、Cookie/CSRF/同源、独立上下文、刷新/退出/失效、旧登录拒绝、持久限速/密码重置/撤销 |
-| core/reconciliation.rs | 两个持久模拟端离线/在线独立增量、五类型/五记账 kind、同对象全手动候选、文本/删除竞争、决定重启与第三次修改、SQL 整体回滚、严格备份损坏拒绝 |
+| core/owner_access.rs | 真实 CLI 初始化与密码登录、Cookie/CSRF/同源、独立上下文和错误恢复证明、刷新/退出/失效、旧登录拒绝、持久限速/密码重置/撤销 |
+| core/reconciliation.rs | 两个持久模拟端离线和在线独立增量、五类型/五记账 kind、同对象手动候选、文本及删除竞争、决定重启与第三次修改、SQL 整体回滚、备份中的候选及决定损坏拒绝 |
 | core/backup/{baselines,wal,io,legacy}.rs | 恢复身份/完整基线、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
 | core/{startup,assets}.rs | 默认/显式配置、路径与退出、真实迁移；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
 | time/todos/{lifecycle,inputs,concurrency,restart,recovery,wal,legacy}.rs | 待办权威、严格门禁、版本/幂等/删除、SQL 回滚、新进程、schema 4 与恢复 |
@@ -42,7 +40,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 | finance/{entries,queries,recovery}.rs | 八位金额、八币种、交易/调整/预算、引用/日期/日末溢出、筛选/完整汇总/读取基准、竞争/重放/回滚、旧 schema 与严格损坏拒绝 |
 | finance/bills/{lifecycle,confirmation,concurrency,queries,gates,recovery}.rs | 月末/身份/下月编辑/生命周期、精确确认、版本/重放、三处回滚、长期待处理/分页、schema 11、WAL/跨页关联基线和损坏拒绝 |
 
-各领域 fixtures.rs 只保存该领域的规范请求构造和特有断言，继续调用 tests/support。mod.rs 只声明与导入；一个完整合同场景不跨文件拆碎。当前测试名保持，模块前缀改变；按原场景名筛选仍可使用。阶段 23 对照原 109 个场景的实际主体，保留原规范 JSON、SQL 布局、收据和所有独立断言，只有资源合同按原生模块风险加强。
+各领域 fixtures.rs 保存该领域的规范请求和特有断言，继续调用 tests/support。mod.rs 负责模块声明与导入。原场景名可继续用于筛选。阶段 23 的模块迁移与当时覆盖映射见[领域整理报告](23-domain-organization.md)。
 
 测试只创建私有临时数据库、模拟凭据和进程；curl 显式 --noproxy '*'，凭据从临时文件读入，不记录正文或认证头。停止前核对 PID、可执行文件及精确数据库路径，正常退出断言与失败清理共用支持模块。默认地址测试的 3000 端口须空闲；遇到占用先调查，不停止其他服务。10 轮 × 每轮 8 个认证 keep-alive 的退出/重启回归保留在 time/todos/deadlines.rs。
 
@@ -66,7 +64,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 web/time/、web/finance/ 是领域主目录，页面/样式和功能实现集中于各自目录。根目录两个 *.js 只启动 page.js；finance-snapshot.js 保留原 URL 的显式导出。没有新增包管理清单、前端构建系统或运行时依赖。修改内置资源后须正常 cargo build 并重启隔离夹具，再重新加载浏览器；当前服务不是从磁盘热读 web。
 
-每页仅由 session.js 协调连接、未知结果、禁写和原请求重试；功能不得绕过 commit/sendPending 写业务或冲突决定。shared/access.js 管理 Cookie 登录和每页独立 IndexedDB/Web Locks，shared/conflicts.js 复用同一写协调器，shared/sync.js 先完整验证页面再应用/持久保存/ack。新增资源须登记内置路由；core/assets 遍历全部 web 文件与 import，验证 MIME、安全头及缓存。
+每个页面的 session.js 拥有连接、编辑票据和界面锁，业务和冲突写入都走 commit/sendPending。shared/access.js 管理 Cookie 登录、每页独立 IndexedDB 与 Web Locks。shared/requests.js 统一请求发送、回执分类及持久槽更新。shared/sync.js 按整页验证、持久保存、确认顺序恢复，并处理游标已保存但确认丢失的续接。新增资源须登记内置路由。core/assets 遍历 web 文件与 import，验证 MIME、安全头及缓存。
 
 ## 浏览器与性能
 
@@ -76,7 +74,7 @@ wsl.exe -d Project -- /root/Project/scripts/calendar-browser-fixture.sh
 
 在 http://127.0.0.1:3307/calendar 使用脚本输出的模拟账号密码登录。其他程序通过同一账号密码创建独立上下文，不能复用浏览器的 ID/游标。按变化范围验证业务、刷新/页面切换/退出、候选刷新恢复和人工决定、第三次修改、原请求未知结果、390 像素与键盘。夹具换新临时库时世代改变，先登录再明确重新接入，不清掉旧请求来绕过。结束核对可执行文件身份与精确临时 DB 后停止，自建脚本清理其目录。
 
-同一夹具的 /finance 用于周期账单创建/编辑、未来/待处理/已处理、手动确认、关联交易编辑删除、跳过/结束/删除及双设备冲突。未知结果仅通过本临时页面 DevTools 的 Fetch 资源拦截模拟，完成后清除拦截及视口覆盖；不增加生产故障或改时入口。窄屏同时检查文档和对话框 scrollWidth，长交易 ID 须换行。
+同一夹具的 /finance 用于周期账单创建/编辑、未来/待处理/已处理、手动确认、关联交易编辑删除、跳过/结束/删除及双设备冲突。未知结果在临时页面使用 DevTools Fetch 资源拦截模拟，结束后清除拦截及视口覆盖。恢复用例使用私有恢复副本，分别截断尚未到达服务端的 ack 和已返回 200 的 ack，核对下次请求的游标及写入门禁。可把成功写回执替换为缺失字段的 JSON，确认刷新后按原正文重试只产生一笔变更。窄屏同时检查文档和冲突面板的 scrollWidth。
 
 ~~~powershell
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-baseline.sh

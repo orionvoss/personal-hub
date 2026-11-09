@@ -1,12 +1,7 @@
 use super::*;
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after_relogin() {
-    let f = Fixture::new();
-    initialize_owner(&f);
-    let mut s = Server::start(&f);
-    let proxy = McpProxy::start(&s.address);
-    let config=f.header("account-mcp.json",&json!({"service_url":format!("http://{}",proxy.address),"state_dir":f.directory.path().join("account-state"),"allow_writes":true,"timeout_seconds":2}).to_string());
-    let args = [
+
+fn login_args(config: &Path) -> [&str; 7] {
+    [
         "mcp",
         "login",
         "--config",
@@ -14,7 +9,50 @@ async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after
         "--username",
         "owner",
         "--password-stdin",
-    ];
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_first_login_is_exclusive_before_any_journal_exists() {
+    use std::sync::atomic::Ordering;
+
+    let f = Fixture::new();
+    initialize_owner(&f);
+    let mut s = Server::start(&f);
+    let proxy = McpProxy::start(&s.address);
+    let config = adapter_config(&f, &proxy.address, "exclusive", true);
+    let args = login_args(&config);
+    proxy.arm(6);
+    let (first, competing) = thread::scope(|scope| {
+        let first = scope.spawn(|| password_command(&f, &args, OWNER_PASSWORD));
+        proxy.wait_commit();
+        let competing = password_command(&f, &args, OWNER_PASSWORD);
+        proxy.release.store(true, Ordering::SeqCst);
+        (first.join().unwrap(), competing)
+    });
+    assert!(first.status.success());
+    assert!(!competing.status.success());
+    assert!(competing.stdout.is_empty());
+    assert_eq!(f.count("SELECT count(*) FROM devices"), 1);
+    let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
+    m.baseline().await;
+    let occupied = password_command(&f, &args, OWNER_PASSWORD);
+    assert!(!occupied.status.success());
+    assert!(occupied.stdout.is_empty());
+    assert_eq!(f.count("SELECT attempts FROM owner_login_limit"), 1);
+    m.ok("connection_status", json!({})).await;
+    m.close().await;
+    s.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after_relogin() {
+    let f = Fixture::new();
+    initialize_owner(&f);
+    let mut s = Server::start(&f);
+    let proxy = McpProxy::start(&s.address);
+    let config = adapter_config(&f, &proxy.address, "account", true);
+    let args = login_args(&config);
     assert!(password_command(&f, &args, OWNER_PASSWORD).status.success());
     let login_path = f.directory.path().join("account-state/login.json");
     let login: Value = serde_json::from_slice(&fs::read(&login_path).unwrap()).unwrap();
@@ -53,6 +91,11 @@ async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after
     let id = list["conflicts"][0]["id"].clone();
     let review = m.ok("conflict_get", json!({"id":id})).await;
     assert_eq!(review["conflict"]["local"]["data"]["title"], "local title");
+    let stale = m.call("conflict_decide",json!({"request_id":"stale-review","id":id,"expected_version":1,"choice":"use_local","confirm":true})).await;
+    assert_eq!(stale["error"], "version_conflict");
+    assert_eq!(stale["data"]["reread_tool"], "conflict_get");
+    let live = m.call("conflict_decide",json!({"request_id":"live-recreate","id":id,"expected_version":2,"choice":"recreate_local","new_id":"new-meeting","confirm":true})).await;
+    assert_eq!(live["error"], "recreate_requires_tombstone");
     assert_eq!(m.call("conflict_decide",json!({"request_id":"bad","id":id,"expected_version":2,"choice":"use_local","confirm":false})).await["error"],"invalid_arguments");
     m.ok("conflict_decide",json!({"request_id":"choose-local","id":id,"expected_version":2,"choice":"use_local","confirm":true})).await;
     assert_eq!(f.count("SELECT version FROM events WHERE id='meeting'"), 2);

@@ -1,5 +1,6 @@
 //! Single-owner login; client progress and idempotency outlive access sessions.
 mod commands;
+mod context;
 mod credentials;
 pub(crate) mod http;
 mod login;

@@ -76,9 +76,7 @@ impl Credential {
             (Some(id), Some(proof)) if !program => {
                 let id = id.to_str().map_err(|_| ApiError::unauthorized())?;
                 let proof = proof.to_str().map_err(|_| ApiError::unauthorized())?;
-                if !valid_id(id)
-                    || !crate::core::sync::valid_generation(proof)
-                    || headers.get_all("x-personal-hub-client").iter().count() != 1
+                if headers.get_all("x-personal-hub-client").iter().count() != 1
                     || headers
                         .get_all("x-personal-hub-client-proof")
                         .iter()
@@ -87,7 +85,9 @@ impl Credential {
                 {
                     return Err(ApiError::unauthorized());
                 }
-                Some((id.to_owned(), digest(&format!("client-v1\0{id}\0{proof}"))))
+                let proof =
+                    super::context::proof_digest(id, proof).ok_or_else(ApiError::unauthorized)?;
+                Some((id.to_owned(), proof))
             }
             _ => return Err(ApiError::unauthorized()),
         };

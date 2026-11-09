@@ -44,6 +44,25 @@ fn owner_account_initialization_cookie_csrf_independent_contexts_logout_and_expi
     assert_eq!(time.status, 200);
     assert_eq!(finance.status, 200);
     assert_ne!(time.body["client"]["id"], finance.body["client"]["id"]);
+    let incorrect_proof = json!({"id":time.body["client"]["id"],"secret":"0".repeat(64)});
+    let unavailable = call(
+        &f,
+        &s,
+        &cookie,
+        "POST",
+        "/auth/client",
+        Some(&incorrect_proof),
+    );
+    assert_eq!(unavailable.status, 409);
+    assert_eq!(unavailable.body["error"], "client_context_unavailable");
+    let unavailable = account_login(&f, &s, Some(incorrect_proof.clone()), true);
+    assert_eq!(unavailable.status, 409);
+    assert_eq!(unavailable.body["error"], "client_context_unavailable");
+    let incorrect = cookie_header(&f, &login, true, Some(&incorrect_proof));
+    assert_eq!(
+        call(&f, &s, &incorrect, "GET", "/devices/me", None).status,
+        401
+    );
     let a = cookie_header(&f, &login, true, Some(&time.body["client"]));
     let b = cookie_header(&f, &login, true, Some(&finance.body["client"]));
     assert_ne!(
