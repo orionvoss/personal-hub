@@ -1,6 +1,6 @@
 //! Authentication state and manual candidates are checked against original receipts.
 use crate::core::{
-    identity::{valid_id, valid_username},
+    identity::valid_id,
     sync::{
         self,
         conflicts::{Conflict, Decision},
@@ -13,22 +13,38 @@ fn invalid() -> String {
     "invalid owner/session/conflict state".into()
 }
 
-pub(super) fn validate(c: &Connection) -> Result<(), String> {
-    let username: Option<String> = c
-        .query_row(
-            "SELECT username FROM owner_account WHERE singleton=1",
-            [],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(|_| invalid())?;
-    if username.is_some_and(|name| !valid_username(&name)) {
-        return Err(invalid());
-    }
+pub(super) fn validate(c: &Connection, version: i32) -> Result<(), String> {
+    let invalid_owner = if version == 13 {
+        // Schema 13 artifacts still require their original username and session checks.
+        let username: Option<String> = c
+            .query_row(
+                "SELECT username FROM owner_account WHERE singleton=1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| invalid())?;
+        if username.is_some_and(|name| {
+            name.is_empty()
+                || name.len() > 64
+                || name.trim() != name
+                || name.chars().any(char::is_control)
+        }) {
+            return Err(invalid());
+        }
+        "NOT EXISTS(SELECT 1 FROM owner_account) OR epoch>(SELECT epoch FROM owner_account WHERE singleton=1)"
+    } else {
+        "NOT EXISTS(SELECT 1 FROM owner_access)
+         OR epoch>(SELECT epoch FROM owner_access WHERE singleton=1)
+         OR (revoked=0 AND NOT EXISTS(
+             SELECT 1 FROM owner_access AS owner WHERE owner.verifier IS NOT NULL AND owner.epoch=owner_sessions.epoch))"
+    };
     super::database::no_violations(c, "SELECT abs(count(*)-1) FROM owner_login_limit")?;
     super::database::no_violations(
         c,
-        "SELECT count(*) FROM owner_sessions WHERE NOT EXISTS(SELECT 1 FROM owner_account) OR epoch>(SELECT epoch FROM owner_account WHERE singleton=1) OR last_seen<created_at OR expires_at<=created_at",
+        &format!(
+            "SELECT count(*) FROM owner_sessions WHERE {invalid_owner} OR last_seen<created_at OR expires_at<=created_at"
+        ),
     )?;
     let ids = c
         .prepare("SELECT id FROM sync_conflicts ORDER BY id")

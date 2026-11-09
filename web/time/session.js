@@ -49,10 +49,8 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
     conflicts.reset();
     $("logout").hidden = true;
     $("login-form").hidden = false;
-    for (const id of ["login-username", "login-password"]) $(id).parentElement.hidden = false;
-    $("connect").hidden = false;
     $("connection-label").textContent = "登录 Personal Hub";
-    $("connection-help").textContent = "使用你的账号密码。未确认操作和冲突候选会保留。";
+    $("connection-help").textContent = "粘贴访问密钥。未确认操作和冲突候选会保留。";
     lock();
     notice(text);
   }
@@ -61,10 +59,9 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
     const own = await activateSync(io, access, saved, safeInteger, failure);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("logout").hidden = false;
-    for (const id of ["login-username", "login-password"]) $(id).parentElement.hidden = true;
-    $("connect").hidden = true;
+    $("login-form").hidden = true;
     $("connection-label").textContent = "已登录 Personal Hub";
-    $("connection-help").textContent = "日程使用独立同步进度。账号登录状态可跨页面保持。";
+    $("connection-help").textContent = "日程使用独立同步进度。登录状态可跨页面保持。";
     lock();
     if (!io.pending) await io.refresh();
     else notice("上次保存结果尚未确认，请先原样重试。", true);

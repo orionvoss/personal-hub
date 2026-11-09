@@ -80,6 +80,31 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             "embedded asset differs from web/: {path}"
         );
         assert!(!source.contains(credential.trim()));
+        if matches!(path.as_str(), "/calendar" | "/finance") {
+            let login = source
+                .split_once("<form id=\"login-form\"")
+                .unwrap()
+                .1
+                .split_once("</form>")
+                .unwrap()
+                .0;
+            assert_eq!(login.matches("<input ").count(), 1, "{path}");
+            assert!(
+                login.contains("访问密钥") && login.contains("id=\"login-key\" type=\"password\"")
+            );
+            assert!(login.contains("autocomplete=\"off\"") && !login.contains("name="));
+        }
+        if path == "/finance" {
+            assert!(source.contains("id=\"editor\" aria-labelledby=\"editor-title\""));
+        }
+        if matches!(
+            path.as_str(),
+            "/assets/finance/accounts.js"
+                | "/assets/finance/transactions.js"
+                | "/assets/finance/budgets.js"
+        ) {
+            assert!(source.contains("formatAmount(") && !source.contains(".display"));
+        }
         assert!(
             !source.contains("https://") && !source.contains("http://"),
             "runtime resources must stay local"

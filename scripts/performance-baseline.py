@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import shlex
 import signal
 import sqlite3
 import subprocess
@@ -320,13 +321,14 @@ def profile(binary, plan_helper, name, args):
         db = root / "fixture.sqlite3"
         env = dict(os.environ, PERSONAL_HUB_DB_PATH=str(db), PERSONAL_HUB_BIND="127.0.0.1:0")
         header = root / "perf.header"
-        # This private benchmark creates a real mock account and an independent
+        # This private benchmark creates a real mock access key and an independent
         # synthetic HTTP session; no product credential-file provisioning exists.
-        initialized = subprocess.run([str(binary), "owner", "init", "performance", "--password-stdin"],
-                                     input=b"performance-test-password-2026", env=env,
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
-        if initialized.returncode != 0:
-            raise RuntimeError("isolated account initialization failed")
+        command = shlex.join([str(binary), "owner", "init"])
+        initialized = subprocess.run(["script", "-qec", command, "/dev/null"], env=env,
+                                     stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        keys = [line for line in initialized.stdout.splitlines() if line.startswith("phubk1_")]
+        if initialized.returncode != 0 or len(keys) != 1 or len(keys[0]) != 71:
+            raise RuntimeError("isolated access key initialization failed")
         token = "phub2.perf." + os.urandom(32).hex()
         with sqlite3.connect(db) as access:
             access.execute("INSERT INTO devices(id,token_hash) VALUES('perf',?)", (hashlib.sha256(os.urandom(32)).digest(),))
@@ -383,7 +385,7 @@ def profile(binary, plan_helper, name, args):
             host, port = address.rsplit(":", 1)
 
             if args.serve_browser:
-                print(f"Isolated browser fixture: {root}; mock account performance / performance-test-password-2026; http://{address}/calendar", flush=True)
+                print(f"Isolated browser fixture: {root}; mock access key: {keys[0]}; http://{address}/calendar", flush=True)
                 while process.poll() is None:
                     time.sleep(.25)
                 return None

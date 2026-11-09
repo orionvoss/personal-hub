@@ -15,13 +15,13 @@ AI 客户端通过 **本地 stdio** 启动 Personal Hub 适配器。Windows 使�
 | Windows 启动 | AI 客户端直接启动 personal-hub.exe mcp |
 | 领域 HTTP 客户端 | reqwest 0.13.5，固定 HTTPS origin，使用系统信任证书与 TLS 1.2 或更高版本。开发回环 HTTP 仍可用。禁代理、重定向和自动重试 |
 | Schema | JSON Schema 2020-12，jsonschema 0.60.2 执行验证，关闭 HTTP/文件 schema 获取；不只是说明文字 |
-| Personal Hub 同步 | 协议 **8**，与 MCP 日期版本无关；schema **13**，备份格式 **1/schema 4–13** 保持 |
+| Personal Hub 同步 | 协议 **8**，与 MCP 日期版本独立。schema **14**，备份格式 **1/schema 4–14** |
 
 SDK 当前也支持更新的规范，但本适配器仅声明上述实际验收的两种日期版本，不据此宣称支持 2026 规范的无会话发现等新行为。未声明 prompts/resources/sampling/tasks，未开放通用调用器。来源：[MCP 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[工具与结构化结果](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[取消](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)、[官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。
 
 ## 所有者配置与登录
 
-先按[运行指南](operations.md)在明确数据库上初始化唯一账号、启动实例。网页和 MCP 使用同一账号密码，各自后台维护独立同步身份。一个 MCP 实例使用一个 state_dir，不能与网页或其他适配器共享 ID、游标、未确认目录。allow_writes=false 是本地限制，不是服务端角色权限。
+先在实例主机为明确的数据库生成访问密钥并启动实例。网页和 MCP 使用同一密钥，各自维护独立同步身份。一个 MCP 实例使用一个 state_dir，保存自己的 ID、游标与未确认请求。allow_writes=false 限制本地适配器的写操作。 [运行指南](operations.md)
 
 把配置以 UTF-8 保存到客户端本机的私有目录。Windows 示例中的域名和路径需要替换为实际值。
 
@@ -34,7 +34,7 @@ SDK 当前也支持更新的规范，但本适配器仅声明上述实际验收�
 }
 ~~~
 
-service_url 使用服务端配置的 HTTPS origin，例如 https://hub.example.invalid。配置禁止用户名、密码、路径前缀、查询和片段。HTTPS 校验证书链及主机名。开发时也接受带显式端口的回环数字 IP，例如 http://127.0.0.1:3000 或 http://[::1]:3000。timeout_seconds 为 1–120，默认 15。[reqwest TLS 配置](https://docs.rs/reqwest/0.13.5/reqwest/struct.ClientBuilder.html#method.tls_backend_native)
+service_url 使用服务端配置的 HTTPS origin，例如 https://hub.example.invalid。配置禁止用户名、密码、路径前缀、查询和片段。HTTPS 校验证书链及主机名。本机试用使用 http://127.0.0.1:3001，其他开发实例也可使用带显式端口的回环数字 IP。timeout_seconds 为 1–120，默认 15。[reqwest TLS 配置](https://docs.rs/reqwest/0.13.5/reqwest/struct.ClientBuilder.html#method.tls_backend_native)
 
 state_dir 使用绝对路径，程序可在已存在的私有父目录下创建末级。Linux 下配置及状态文件权限为 0600，目录为 0700。Windows 下把配置和状态放在本机固定磁盘的私有目录，ACL 只允许当前用户、SYSTEM 和本机 Administrators 访问。目录和文件须为普通对象，文件只能有一个硬链接。以下命令在 Windows 为当前用户创建新的私有目录，再把配置文件保存到该目录。
 
@@ -50,15 +50,15 @@ $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
 Set-Acl -LiteralPath $private -AclObject $acl -ErrorAction Stop
 ~~~
 
-在 AI 启动 MCP 前，用已构建的本机适配器执行一次登录。终端会隐藏输入的密码。
+在 AI 启动 MCP 前，用已构建的本机适配器执行一次登录。在提示处粘贴访问密钥，终端隐藏输入。
 
 ~~~powershell
-& 'C:\Tools\PersonalHub\personal-hub.exe' mcp login --config (Join-Path $private 'mcp.local.json') --username owner
+& 'C:\Tools\PersonalHub\personal-hub.exe' mcp login --config (Join-Path $private 'mcp.local.json')
 ~~~
 
-Linux 客户端用 personal-hub mcp login --config /absolute/private/mcp.local.json --username owner，配置中的 state_dir 相应使用 Linux 绝对路径。自动化可加 --password-stdin，从受控标准输入传入密码。程序自动在状态目录保存 login.json，只含必要程序会话与客户端恢复证明。之后 mcp --config 无交互运行。
+Linux 客户端用 `personal-hub mcp login --config /absolute/private/mcp.local.json`，配置中的 state_dir 相应使用 Linux 绝对路径。自动化可加 `--access-key-stdin`，经受控标准输入传入密钥。原始密钥只用于登录，配置文件仅保存连接信息，私有状态目录中的 login.json 保存程序会话与客户端恢复证明。之后 `mcp --config` 无交互运行。
 
-登录失效、owner revoke-all 或密码重置后，先停止 MCP，再用原配置执行同一登录命令。重登先校验原目录和日志绑定，再更新程序会话并清除 unauthorized 停止状态，沿用客户端 ID、证明、游标和冻结请求。程序会话绝对 90 天、闲置 30 天。永久撤销同步上下文、恢复换世代或原日志损坏时，保留旧目录供核对，另选新目录登录。旧 credential_file 配置会被拒绝，旧业务历史和收据仍可按原合同核对。
+登录失效、`owner revoke-all` 或密钥轮换后，先停止 MCP，再用原配置执行同一登录命令。重登先校验原目录和日志绑定，再更新程序会话并清除 unauthorized 停止状态，沿用客户端 ID、证明、游标和冻结请求。程序会话绝对 90 天、闲置 30 天。永久撤销同步上下文、恢复换世代或原日志损坏时，保留旧目录供核对，另选新目录登录。旧 `credential_file` 配置会被拒绝，旧业务历史和收据仍可按原合同核对。
 
 allow_writes 缺省 false，发现 22 个查询/基线工具；所有者明确允许 AI 操作后设 true，发现全部 53 个工具（原 49 个保留，加 4 个冲突工具）。隐藏写工具直接调用也被运行时拒绝。baseline_sync 会保存快照并 ack，因此 readOnlyHint=false，不能把 annotations 当授权规则。每笔动账仍须用户明确指令。
 

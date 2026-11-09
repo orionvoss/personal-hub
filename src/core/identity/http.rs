@@ -1,4 +1,6 @@
-use super::{self as auth, Credential, context::ClientContext, login};
+use super::{
+    self as auth, Credential, context::ClientContext, credentials::browser_cookie_name, login,
+};
 use crate::core::{
     http::{ApiError, Reply},
     storage::Database,
@@ -6,10 +8,11 @@ use crate::core::{
 };
 use axum::{
     Json, Router,
-    extract::{State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, State, rejection::JsonRejection},
     http::{
         HeaderMap,
         header::{CACHE_CONTROL, HOST, ORIGIN, SET_COOKIE},
+        uri::Authority,
     },
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -20,7 +23,10 @@ use std::sync::Arc;
 pub(crate) fn routes() -> Router<Arc<Database>> {
     Router::new()
         .route("/devices/me", get(device))
-        .route("/auth/login", post(login))
+        .route(
+            "/auth/login",
+            post(login).layer(DefaultBodyLimit::max(1024)),
+        )
         .route("/auth/session", get(session))
         .route("/auth/logout", post(logout))
         .route("/auth/client", post(client))
@@ -30,11 +36,15 @@ async fn login(
     headers: HeaderMap,
     body: Result<Json<login::Login>, JsonRejection>,
 ) -> Result<Response, ApiError> {
-    let Json(body) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
-    if !same_origin(&headers) || headers.get("x-personal-hub-login").is_none_or(|v| v != "1") {
+    let mut markers = headers.get_all("x-personal-hub-login").iter();
+    if markers.next().is_none_or(|v| v != "1") || markers.next().is_some() {
         return Err(ApiError::unauthorized());
     }
+    let Json(body) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
     let program = body.program;
+    if !same_origin(&headers, program) {
+        return Err(ApiError::unauthorized());
+    }
     let session = login::login(db, body).await?;
     let mut data = json!({"authenticated":true,"client":session.client,"csrf":session.csrf});
     if program {
@@ -102,52 +112,47 @@ async fn device(
     .await
 }
 
-fn same_origin(headers: &HeaderMap) -> bool {
-    let Some(host) = headers.get(HOST).and_then(|v| v.to_str().ok()) else {
+fn same_origin(headers: &HeaderMap, program: bool) -> bool {
+    let mut hosts = headers.get_all(HOST).iter();
+    let Some(host) = hosts.next().and_then(|v| v.to_str().ok()) else {
         return false;
     };
-    let Ok(url) = reqwest::Url::parse(&format!("http://{host}")) else {
+    if hosts.next().is_some() || host.contains('@') {
         return false;
-    };
-    let loopback = url.host_str().is_some_and(|h| {
-        h == "localhost"
-            || h.trim_matches(['[', ']'])
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|v| v.is_loopback())
-    });
-    let configured = std::env::var("PERSONAL_HUB_PUBLIC_ORIGIN").ok();
-    let target = configured.as_deref().unwrap_or("");
-    if !loopback
-        && !(target.starts_with("https://")
-            && reqwest::Url::parse(target).is_ok_and(|u| u.host_str() == url.host_str()))
+    }
+    let mut origins = headers.get_all(ORIGIN).iter();
+    let origin = origins.next();
+    if origins.next().is_some()
+        || headers
+            .get("sec-fetch-site")
+            .is_some_and(|v| v == "cross-site")
     {
         return false;
     }
-    if headers.get_all(ORIGIN).iter().count() > 1 {
+    if let Ok(public) = std::env::var("PERSONAL_HUB_PUBLIC_ORIGIN") {
+        return public.strip_prefix("https://") == Some(host)
+            && origin.is_some_and(|value| value == public.as_str());
+    }
+    let Ok(authority) = host.parse::<Authority>() else {
         return false;
-    }
-    match headers.get(ORIGIN).and_then(|v| v.to_str().ok()) {
-        Some(origin) => {
-            origin == format!("http://{host}") && loopback
-                || (!target.is_empty() && origin == target)
-        }
-        None => headers
-            .get("x-personal-hub-login")
-            .is_some_and(|v| v == "1"),
-    }
+    };
+    let hostname = authority.host().trim_matches(['[', ']']);
+    let loopback = hostname.eq_ignore_ascii_case("localhost")
+        || hostname
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    loopback && origin.map_or(program, |value| value == format!("http://{host}").as_str())
 }
 fn cookie(token: &str, clear: bool) -> String {
-    let secure =
-        std::env::var("PERSONAL_HUB_PUBLIC_ORIGIN").is_ok_and(|v| v.starts_with("https://"));
+    let name = browser_cookie_name();
     format!(
-        "{}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{}",
-        if secure {
-            "__Host-phub_session"
-        } else {
-            "phub_session"
-        },
+        "{name}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{}",
         if clear { 0 } else { login::BROWSER_MAX_AGE },
-        if secure { "; Secure" } else { "" }
+        if name.starts_with("__Host-") {
+            "; Secure"
+        } else {
+            ""
+        }
     )
 }
 fn response(body: Value, session_cookie: Option<String>) -> Response {

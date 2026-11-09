@@ -6,19 +6,16 @@ pub(crate) async fn entry(arguments: &[OsString]) -> ExitCode {
             super::run(Path::new(path)).await,
             "MCP stopped: check the configuration, private state or transport. See docs/mcp.md.",
         ),
-        [_, action, flag, path, user, username, rest @ ..]
+        [_, action, flag, path, rest @ ..]
             if action == "login"
                 && flag == "--config"
-                && user == "--username"
-                && (rest.is_empty() || matches!(rest, [input] if input == "--password-stdin")) =>
+                && !path.is_empty()
+                && (rest.is_empty()
+                    || matches!(rest, [input] if input == "--access-key-stdin")) =>
         {
-            let Some(username) = username.to_str() else {
-                eprintln!("MCP configuration rejected; see docs/mcp.md");
-                return ExitCode::FAILURE;
-            };
             (
-                super::login::run(Path::new(path), username.into(), !rest.is_empty()).await,
-                "Login failed: check the account, service URL and private state. Pending requests were retained.",
+                super::login::run(Path::new(path), !rest.is_empty()).await,
+                "Login failed: check the access key, service URL, rate limit and private state. Pending requests were retained.",
             )
         }
         _ => {

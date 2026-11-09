@@ -8,8 +8,8 @@ impl Credential {
     pub(super) fn authenticate(&self, transaction: &Transaction<'_>) -> Result<Device, ApiError> {
         let stored = transaction
             .query_row(
-                "SELECT s.token_hash, (s.revoked OR d.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3 OR s.last_seen<=?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END OR s.program!=?4), d.acknowledged_cursor, d.baseline_required, d.baseline_seen_cursor, s.csrf FROM owner_sessions s JOIN devices d ON d.id=s.client_id JOIN owner_account o ON o.singleton=1 WHERE d.id=?1 AND s.token_hash=?2",
-                rusqlite::params![&self.device_id,self.digest.as_slice(),super::password::now(),self.program],
+                "SELECT s.token_hash, (s.revoked OR d.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3 OR s.last_seen<=?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END OR s.program!=?4), d.acknowledged_cursor, d.baseline_required, d.baseline_seen_cursor, s.csrf FROM owner_sessions s JOIN devices d ON d.id=s.client_id JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL WHERE d.id=?1 AND s.token_hash=?2",
+                rusqlite::params![&self.device_id,self.digest.as_slice(),super::now(),self.program],
                 |row| {
                     Ok((
                         row.get::<_, Vec<u8>>(0)?,
@@ -40,7 +40,7 @@ impl Credential {
         }
         transaction.execute(
             "UPDATE owner_sessions SET last_seen=max(last_seen,?1) WHERE token_hash=?2",
-            rusqlite::params![super::password::now(), self.digest.as_slice()],
+            rusqlite::params![super::now(), self.digest.as_slice()],
         )?;
         let (client_id, cursor, baseline_required, baseline_seen_cursor) = if let Some((
             id,

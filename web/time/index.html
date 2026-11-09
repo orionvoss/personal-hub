@@ -19,23 +19,24 @@
     <main>
       <section class="intro">
         <div>
-          <p class="eyebrow">TIME / 时间</p>
+          <p class="eyebrow">SCHEDULE / 日程</p>
           <h1>日历</h1>
           <p class="muted">为重要的事，留出时间。</p>
         </div>
         <button id="new-event" class="primary" data-write disabled>＋ 新建事件</button>
       </section>
       <section class="auth-panel" aria-label="所有者登录">
-        <div><strong id="connection-label">登录 Personal Hub</strong><p id="connection-help">使用你的账号密码。登录后可在日程和记账之间切换。</p></div>
-        <form id="login-form" class="auth-actions">
-          <label>账号<input id="login-username" autocomplete="username" required maxlength="64" /></label>
-          <label>密码<input id="login-password" type="password" autocomplete="current-password" required maxlength="1024" /></label>
+        <div><strong id="connection-label">登录 Personal Hub</strong><p id="connection-help">粘贴在实例主机生成的访问密钥。登录后可在日程和记账之间切换。</p></div>
+        <form id="login-form" method="post" autocomplete="off">
+          <label>访问密钥<input id="login-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" required /></label>
           <button id="connect" type="submit">登录</button>
+        </form>
+        <div class="auth-actions">
           <button id="logout" type="button" hidden>退出登录</button>
           <button id="retained-export" type="button">导出保留操作供核对</button>
           <button id="reconnect" type="button">重新接入此页面</button>
           <button id="baseline" type="button" hidden>重建恢复基线</button>
-        </form>
+        </div>
       </section>
       <div id="status" class="status" role="status" aria-live="polite">
         尚未连接。日历和待办将在连接后加载。

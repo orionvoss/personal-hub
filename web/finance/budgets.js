@@ -1,7 +1,7 @@
 import { $, node } from "/assets/shared/dom.js";
 import { on } from "./ui.js";
 import { moneyField, button } from "./forms.js";
-import { labels, rounded } from "./presentation.js";
+import { formatAmount, labels } from "./presentation.js";
 export function createBudgets({ io, editor }) {
   let summary = null;
   async function loadMonth() {
@@ -16,19 +16,19 @@ export function createBudgets({ io, editor }) {
           "strong",
           c.currency +
             " · 收入 " +
-            c.income.display +
+            formatAmount(c.income.exact) +
             " · 支出 " +
-            c.expense.display +
+            formatAmount(c.expense.exact) +
             " · 结余 " +
-            c.net.display,
+            formatAmount(c.net.exact),
         ),
         node(
           "p",
           "预算 " +
-            (c.budget ? rounded(c.budget.data.limit) : "未设置") +
+            (c.budget ? formatAmount(c.budget.data.limit) : "未设置") +
             " · 已用 " +
-            c.budget_used.display +
-            (c.remaining ? " · 剩余 " + c.remaining.display : ""),
+            formatAmount(c.budget_used.exact) +
+            (c.remaining ? " · 剩余 " + formatAmount(c.remaining.exact) : ""),
         ),
         button(c.budget ? "编辑预算" : "设置预算", () => openBudget(c)),
       );
@@ -45,7 +45,7 @@ export function createBudgets({ io, editor }) {
             " / " +
             (c.category || "未分类") +
             " " +
-            c.amount.display,
+            formatAmount(c.amount.exact),
         ),
       );
   }

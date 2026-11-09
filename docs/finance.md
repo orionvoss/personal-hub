@@ -8,7 +8,7 @@ AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通
 
 金额是固定 10^-8 的有符号 i64 单位，范围 -92233720368.54775808 至 92233720368.54775807。持久当前数据和历史快照 JSON 的金额字段编码为 i64 整数单位，finance_postings.delta 是 SQLite STRICT INTEGER；API 的 initial/amount/limit、余额及汇总均为十进制字符串。接受普通十进制和可选正负号，拒绝科学计数、空白、溢出及超过八位有效小数；多余尾零可消去。规范输出无正号、前导零、无意义尾零或负零。幂等比较使用类型化解析、金额规范输出和按端点 ID 排序的账户配置；文字不偷偷裁剪或重解释。
 
-中间累计用受检 i128，不把跨多笔的总额压回 i64。普通概览在精确求和后以两位 HALF_UP 显示；详情、编辑和 API exact 保留有效精度。amount 对象形如 {"exact":"0.008","display":"0.01"}，display 不能回写。页面金额只经过字符串和 BigInt，不经过 JavaScript Number。八币种为 CNY、GBP、USD、EUR、JPY、HKD、SGD、AUD；不同币种独立累计，不自动折算。
+中间累计用受检 i128，跨多笔的总额也保持精确。API 金额对象仍同时返回精确 `exact` 和两位 HALF_UP 舍入的 `display`，例如 `{"exact":"0.008","display":"0.01"}`。页面的账户余额、账单明细、每日及月汇总显示精确值，少于两位小数时补零。金额由十进制字符串呈现。八币种为 CNY、GBP、USD、EUR、JPY、HKD、SGD、AUD，各币种独立累计。
 
 记账参考日期是服务端按 Asia/Hong_Kong 计算的今天，使用同一服务端采样的 UTC as_of 转换，与 OS 本地时区及日历显示时区无关。交易创建和编辑都拒绝未来业务日期；分钟 HH:MM 独立保存，不额外禁止今天较晚的分钟。created_at/updated_at 是规范 UTC 纳秒审计时间，编辑保留创建时间。响应 reference 明示该口径；跨午夜后再次读取即可取得新日期，没有生产改时开关。
 
@@ -33,7 +33,7 @@ AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通
 
 ## HTTP
 
-沿用[所有者账密登录和独立客户端上下文](operations.md)，要求固定世代和同步协议 8。正文上限仍为 32 KiB。写入统一 POST /finance/commands：
+沿用[所有者访问密钥和独立客户端上下文](operations.md)，要求固定世代和同步协议 8。正文上限仍为 32 KiB。统一使用 POST /finance/commands 写入。
 
 ~~~json
 {"request_id":"unique-key","id":"stable-id","base_version":0,"operation":{"type":"put","data":{"type":"account","name":"示例账户","currencies":[{"id":"cny-endpoint","currency":"CNY","initial":"0","start_date":"2026-10-01"}]}}}
@@ -65,11 +65,11 @@ offset 页使用第一次响应的 reference_sequence 作为 at_sequence；后�
 
 ## 页面与恢复
 
-同服务 /finance 页面覆盖账户开账配置、账单新建/直接编辑/确认删除、专用调整和月预算。详情显示精确输入；列表金额两位。账单分页冻结已应用筛选，改控件后需应用；查询失败隐藏旧明细与合计，不能把旧结果冒充新条件。并发修改后须刷新第一页。账户清单按有界页读取并核对参考序号；页面最多加载 10000 个父账户，超限明确报错。
+同服务 /finance 页面覆盖账户开账配置、账单新建／编辑／确认删除、专用调整和月预算。编辑器标题可通过辅助技术识别。日期越界时在表单内显示记账参考日期，窄屏编辑器的操作区随对话框保持可达。账单分页冻结已应用筛选，改控件后需应用。查询失败隐藏旧明细与合计，并发修改后须刷新第一页。账户清单按有界页读取并核对参考序号，页面最多加载 10000 个父账户。
 
 日程和记账共享所有者登录，各有独立同步上下文。记账编辑器与冲突面板共用页面的持久请求协调器，网络中断、500、超时或回执无法核对时保留原请求。账户币种配置、交易经济字段成组选择，结果仍由正式记账规则校验。登录、续接和手动决定见[认证与冲突合同](26-owner-access-sync-design.md)。
 
-恢复后页面应用并确认 record/todo/event/series/finance 五种完整快照；finance 的 kind 为 account/transaction/budget/bill_plan/bill_period，转账两端同一快照。协议仍为 8，旧协议拒绝。迁移 13 保留世代、原客户端进度与业务收据，按用户决定停止支持旧登录。备份格式 1 严格支持 schema 4–13；schema 4–10 私有升级后记账为空，schema 11 的周期账单为空。备份按全局序号和每笔收据参考序号重放全部记账规则，对照当前权威、端点及 postings；schema 13 再核对冲突候选/决定。恢复产生新世代并撤销旧客户端和会话，新登录与独立上下文完成完整基线后才开放写入；不另建记账备份或 AccountingApp 导入。
+恢复后页面应用并确认 record/todo/event/series/finance 五种完整快照。finance 的 kind 为 account/transaction/budget/bill_plan/bill_period，转账两端同一快照。协议仍为 8。正常密钥转换保留世代、原客户端进度与业务收据。备份格式 1 严格支持 schema 4–14，schema 4–10 私有升级后记账为空，schema 11 的周期账单为空。备份按全局序号和每笔收据参考序号重放记账规则，对照当前权威、端点及 postings。schema 13 起核对冲突候选和决定。恢复产生新世代并撤销旧客户端和会话，新登录与独立上下文完成完整基线后才开放写入。
 
 ## 周期账单：已确认的首期范围
 

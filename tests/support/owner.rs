@@ -1,10 +1,12 @@
-//! Actual account/password CLI and HTTP acceptance, using only private mock secrets.
+//! Actual access-key CLI and HTTP acceptance, using only private mock secrets.
 use super::*;
-pub(crate) const OWNER_PASSWORD: &str = "test-only-password-2026";
-pub(crate) fn password_command(f: &Fixture, args: &[&str], password: &str) -> Output {
-    password_command_with(f.command(), args, password)
+pub(crate) const WRONG_KEY: &str =
+    "phubk1_0000000000000000000000000000000000000000000000000000000000000000";
+
+pub(crate) fn login_command(f: &Fixture, args: &[&str], key: &str) -> Output {
+    login_command_with(f.command(), args, key)
 }
-pub(crate) fn password_command_with(mut command: Command, args: &[&str], password: &str) -> Output {
+pub(crate) fn login_command_with(mut command: Command, args: &[&str], key: &str) -> Output {
     let mut child = command
         .args(args)
         .stdin(Stdio::piped())
@@ -16,27 +18,43 @@ pub(crate) fn password_command_with(mut command: Command, args: &[&str], passwor
         .stdin
         .take()
         .unwrap()
-        .write_all(password.as_bytes())
+        .write_all(key.as_bytes())
         .unwrap();
     let out = child.wait_with_output().unwrap();
-    assert!(!String::from_utf8_lossy(&out.stdout).contains(password));
-    assert!(!String::from_utf8_lossy(&out.stderr).contains(password));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains(key));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains(key));
     out
 }
-pub(crate) fn initialize_owner(f: &Fixture) {
-    assert!(
-        password_command(
-            f,
-            &["owner", "init", "owner", "--password-stdin"],
-            OWNER_PASSWORD
-        )
-        .status
-        .success()
-    );
+pub(crate) fn owner_terminal(f: &Fixture, action: &str) -> Output {
+    Command::new("script")
+        .args([
+            "-qec",
+            "exec \"$PHUB_TEST_BINARY\" owner \"$PHUB_TEST_ACTION\"",
+            "/dev/null",
+        ])
+        .current_dir(f.directory.path())
+        .env("PHUB_TEST_BINARY", BINARY)
+        .env("PHUB_TEST_ACTION", action)
+        .env("PERSONAL_HUB_DB_PATH", &f.db)
+        .env("PERSONAL_HUB_BIND", "127.0.0.1:0")
+        .output()
+        .unwrap()
 }
-pub(crate) fn account_login(
+pub(crate) fn owner_key(f: &Fixture, action: &str) -> String {
+    let output = owner_terminal(f, action);
+    assert!(output.status.success(), "owner {action} failed");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let mut lines = text.lines().filter(|line| line.starts_with("phubk1_"));
+    let key = lines.next().expect("terminal returned no access key");
+    assert!(lines.next().is_none() && key.len() == 71);
+    assert_eq!(text.matches(key).count(), 1);
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(key));
+    key.to_owned()
+}
+pub(crate) fn key_login(
     f: &Fixture,
     s: &Server,
+    key: &str,
     client: Option<Value>,
     program: bool,
 ) -> Response {
@@ -44,7 +62,7 @@ pub(crate) fn account_login(
         &format!("login-{}.headers", process::random_hex()),
         &format!("X-Personal-Hub-Login: 1\nOrigin: http://{}\n", s.address),
     );
-    let mut body = json!({"username":"owner","password":OWNER_PASSWORD,"program":program});
+    let mut body = json!({"access_key":key,"program":program});
     if let Some(c) = client {
         body["client"] = c;
     }

@@ -123,11 +123,11 @@ fn conflict_id(f: &Fixture, s: &Server, h: &Path, request: &str) -> String {
 #[test]
 fn reconciliation_two_durable_offline_online_replicas_keep_all_independent_deltas_and_all_types() {
     let f = Fixture::new();
-    initialize_owner(&f);
+    let key = owner_key(&f, "init");
     let mut s = Server::start(&f);
-    let al = account_login(&f, &s, None, true);
+    let al = key_login(&f, &s, &key, None, true);
     let ah = program_header(&f, &al);
-    let bl = account_login(&f, &s, None, true);
+    let bl = key_login(&f, &s, &key, None, true);
     let bh = program_header(&f, &bl);
     let wallet = spec("account", "wallet", "wallet", 0, "wallet");
     assert_eq!(
@@ -563,7 +563,7 @@ fn reconciliation_candidate_receipt_and_decision_sql_failures_roll_back_and_reha
              FROM sync_conflicts",
         ),
         ("limit", "DELETE FROM owner_login_limit"),
-        ("username", "UPDATE owner_account SET username=' invalid '"),
+        ("owner-epoch", "UPDATE owner_access SET epoch=epoch+1"),
     ] {
         let bad = f.directory.path().join(name);
         fs::create_dir(&bad).unwrap();

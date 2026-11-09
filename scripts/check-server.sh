@@ -8,7 +8,7 @@ project_root=$(cd -- "$script_dir/.." && pwd -P)
 exec "$script_dir/dev-env.sh" /bin/bash -s -- "$project_root" <<'CHECK'
 set -euo pipefail
 cd -- "$1"
-for tool in curl timeout; do
+for tool in curl timeout script; do
     command -v "$tool" >/dev/null || { printf 'Missing acceptance tool: %s\n' "$tool" >&2; exit 1; }
 done
 printf 'Acceptance UTC: %s\n' "$(date -u +%FT%TZ)"

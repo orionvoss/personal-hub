@@ -388,7 +388,7 @@ fn rejects_current_version_with_missing_sync_schema_without_repairing_it() {
     assert!(
         open_file(&path)
             .unwrap_err()
-            .contains("schema does not match database version 13")
+            .contains("schema does not match database version 14")
     );
     assert_eq!(fs::read(&path).unwrap(), before);
 }
@@ -554,7 +554,7 @@ fn owner_migration_thirteen_failure_is_atomic_and_normal_upgrade_keeps_generatio
         assert_eq!(version(&c), from as i32);
         assert_eq!(super::schema::schema_objects(&c).unwrap(), schema);
         assert_eq!(fs::read(&path).unwrap(), before);
-        migrate(&mut c, &MIGRATIONS).unwrap();
+        migrate(&mut c, &MIGRATIONS[..13]).unwrap();
         assert_eq!(version(&c), 13);
         assert_eq!(
             c.query_row(

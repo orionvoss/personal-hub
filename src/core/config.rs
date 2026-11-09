@@ -22,7 +22,7 @@ impl Config {
         // This stage supplies a loopback backend. Public TLS termination is a
         // separately configured ingress, never inferred from forwarded headers.
         if !bind.ip().is_loopback() {
-            return Err("account login requires a loopback backend; configure an explicit TLS ingress before external deployment".into());
+            return Err("owner access requires a loopback backend; configure an explicit TLS ingress before external deployment".into());
         }
         if let Some(origin) = env::var_os("PERSONAL_HUB_PUBLIC_ORIGIN") {
             let origin = origin

@@ -6,7 +6,7 @@ use super::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-pub(crate) async fn run(path: &Path, username: String, stdin: bool) -> Result<(), String> {
+pub(crate) async fn run(path: &Path, stdin: bool) -> Result<(), String> {
     let config = Config::load(path)?;
     private_fs::create_directory(&config.state_dir)?;
     let in_use = "stop_mcp_before_login";
@@ -29,8 +29,8 @@ pub(crate) async fn run(path: &Path, username: String, stdin: bool) -> Result<()
     } else {
         None
     };
-    let password = crate::core::identity::read_password(stdin)?;
-    let mut body = json!({"username":username,"password":password,"program":true});
+    let access_key = crate::core::identity::read_access_key(stdin)?;
+    let mut body = json!({"access_key":access_key,"program":true});
     if let Some(a) = &previous {
         body["client"] = json!({"id":a.client_id,"secret":a.client_secret});
     }
@@ -49,7 +49,7 @@ pub(crate) async fn run(path: &Path, username: String, stdin: bool) -> Result<()
         .await
         .map_err(|_| "login_service_unavailable")?;
     if !response.status().is_success() {
-        return Err("login_rejected; verify account/password or retry after rate limit".into());
+        return Err("login_rejected".into());
     }
     let data: Value = response
         .json()

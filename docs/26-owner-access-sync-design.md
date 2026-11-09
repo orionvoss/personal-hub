@@ -1,6 +1,6 @@
 # 单所有者认证与同步冲突合同
 
-当前合同。用户已确认使用账号密码登录并停用旧版凭据文件登录。同一对象的所有并发修改保留候选，由所有者手动确认。初次交付与本阶段实测分别见[接入报告](27-owner-access-sync-delivery.md)和[工程整理报告](28-engineering-consolidation.md)。
+网页与本机 MCP 使用同一把所有者访问密钥换取会话。同一对象的所有并发修改保留候选，由所有者手动确认。访问密钥与浏览器实测见[本机试用报告](29-access-key-preview.md)。
 
 ## 范围与决策
 
@@ -8,10 +8,10 @@
 
 | 事项 | 已确认要求与本轮实现 | 建议或尚待决定 |
 |---|---|---|
-| 部署 | 本轮使用隔离回环实例，没有生产地址/TLS/公网配置 | 用户表示尚未进入部署阶段，未来再定入口与代理 |
-| 初始化、登录 | 明确数据库的本机 CLI 初始化唯一账号密码；网页登录并保持 Cookie 会话 | 无注册或匿名 HTTP 初始化 |
-| MCP | mcp login 用同一账号密码；自动保存程序会话，以后 stdio 无交互运行 | 不需要网页批准、设备码或手工分发文件 |
-| 旧接入 | 移除 device add、旧 Bearer、credential_file；明确拒绝旧登录 | 用户明确不要求兼容，不是后台换名隐藏旧文件 |
+| 部署 | Windows 浏览器与本机 MCP 使用回环试用入口 | 正式域名与部署另定 |
+| 初始化、登录 | 实例主机在明确数据库上生成访问密钥，网页粘贴后保持 Cookie 会话 | 初始化入口为本机 CLI |
+| MCP | mcp login 用同一访问密钥，自动保存程序会话，后续以本机 stdio 启动 | 每个适配器有独立私有状态目录 |
+| 旧接入 | 旧账号密码、.header、phub1、device add 和 credential_file 均停用 | 旧账号库由实例主机执行转换 |
 | 独立新增 | A、B 后甲新增 C、乙新增 D，保留 A、B、C、D | 实体和操作 ID 发送前稳定，不全库覆盖 |
 | 不同对象修改 | 均经正式领域 API，保留两项；引用/余额等约束仍执行 | 约束冲突明确失败，不静默丢增量 |
 | 同对象不同字段 | 保留共同旧值、本地候选、冲突时远端及最新远端，手动决定 | 不自动组合“安全字段” |
@@ -24,17 +24,17 @@
 
 ## 认证与同步身份
 
-owner init 只接受显式 PERSONAL_HUB_DB_PATH，不允许公网抢先初始化。密码从隐藏终端或 --password-stdin 读取，12–1024 UTF-8 字节；账号最多 64 字节。密码不进参数、日志或配置，服务端仅保存随机 16 字节 salt 和 Argon2id v19 验证值，固定 19 MiB、2 次、并行度 1、输出 32 字节。
+`owner init`、`owner convert` 和 `owner rotate` 要求显式 `PERSONAL_HUB_DB_PATH` 与本机输出终端。密钥由系统 CSPRNG 生成 32 字节随机数，带 `phubk1_` 前缀和 64 个小写十六进制字符。服务端只保存 SHA-256 验证值并以固定长度比较。原始密钥仅在本机初始化、转换或轮换时显示一次，登录通过 POST 正文传输。
 
-POST /auth/login 检查 Origin 和显式登录标记后建立随机会话。网页 Cookie 为 HttpOnly、SameSite=Strict、Path=/，绝对 30 天、闲置 7 天。显式 HTTPS PUBLIC_ORIGIN 启用 __Host- 与 Secure。GET /auth/session 返回状态及绑定 CSRF。网页业务请求验证会话、绑定的 CSRF 和 Fetch Metadata，拒绝重复或混合 Cookie/Bearer，接口不开放 CORS。登录限制为持久的全局每分钟 30 次尝试和两个并发哈希槽。错误账号也执行哈希，请求取消后由仍在运行的哈希任务持有槽位。
+POST /auth/login 接收 `access_key`，检查 Origin 和唯一的 `X-Personal-Hub-Login: 1` 标记后签发随机会话。网页 Cookie 为 HttpOnly、SameSite=Strict、Path=/，绝对 30 天、闲置 7 天。HTTPS 使用独立的 `__Host-phub_session` Secure Cookie。GET /auth/session 返回会话绑定的 CSRF。网页业务请求验证会话、CSRF 和 Fetch Metadata，拒绝重复或混合 Cookie/Bearer，接口不开放 CORS。每库固定一分钟窗口最多 30 次登录尝试，每进程最多两个登录工作槽。密钥校验与签发使用同一写事务。
 
-后端只允许回环监听。TLS 代理以 PERSONAL_HUB_PUBLIC_ORIGIN 配置的域名转发请求，服务端使用显式配置核对 origin。网页与本地 MCP 使用同一个 HTTPS 入口，适配器对程序登录也发送该 origin。部署模板见[运行指南](operations.md)。
+后端只允许回环监听。回环 HTTP 校验网页的同源 Origin，本机程序请求可省略 Origin。配置 PERSONAL_HUB_PUBLIC_ORIGIN 后，登录必须匹配 HTTPS 入口的 Host 和 Origin，反向代理保留这两个请求头。部署模板见[运行指南](operations.md)。
 
-退出立即撤销当前会话。owner reset-password / revoke-all 撤销旧会话，缓存与重试也先重新认证。重新登录恢复原同步身份，不重置游标、幂等空间或未知请求。device revoke <client-id> 永久撤销指定上下文及直接会话，不删历史；原未知请求须保留核对，不能换新身份重发。
+退出立即撤销当前会话。`owner rotate` 在同一事务更换验证值、推进密钥 epoch 并撤销全部会话。`owner revoke-all` 只撤销会话。缓存与重试先重新认证。重新登录恢复原同步身份、游标、幂等空间和未知请求。`device revoke <client-id>` 永久撤销指定上下文及直接会话，保留原历史供核对。
 
 网页 Cookie 跨页面保持；后台 /auth/client 为日程、记账分别管理 ID 与随机恢复证明，各有独立 cursor 和未确认槽。恢复证明本身不能读取业务，必须先验证所有者会话。Web Locks 防止两个标签争用同一页面上下文。
 
-MCP 的 mcp login 自动创建独立上下文及程序会话，绝对 90 天、闲置 30 天。state_dir/login.json 是程序自动维护的私有运行状态，不存账号密码，不由用户逐设备分发/选择；普通重登保留原 ID 和日志。每个 MCP 实例使用独立 state_dir，不复制网页身份。详见[MCP 合同](mcp.md)。
+MCP 的 `mcp login` 使用隐藏输入换取独立程序会话，绝对 90 天、闲置 30 天。`state_dir/login.json` 只保存程序会话与恢复证明，普通重登保留原 ID 和日志。每个 MCP 实例使用独立 state_dir。详见[MCP 合同](mcp.md)。
 
 ## 状态归属和持久顺序
 
@@ -77,18 +77,18 @@ bill_period 永久处理事实不得改写或重开；确认/跳过竞争保留�
 
 ## 迁移和兼容边界
 
-追加原子迁移 13，增加唯一所有者、会话、限制、候选和决定；迁移 1–12、业务请求/收据字节、全局序号、原设备 ID/游标/世代均不改，失败整体回滚。
+迁移 14 保留迁移 1–13。打开旧库时，原子移除旧账号及密码验证表、撤销旧会话，并为已有所有者保留待转换标记。实例主机通过 `owner convert` 生成新验证值。正常转换和轮换保留原客户端、游标、世代、候选、决定、业务历史和原请求／收据字节。
 
 按用户决定，旧 .header、phub1 Bearer、device add、MCP credential_file 不再可用；不读取或删除旧本地材料，也不自动把旧未知操作换身份发送。旧业务权威/历史/收据和幂等命名空间保留；有旧未知请求须先人工核对实体历史/原收据，不能新登录就重复创建。新版会话到期后重新登录则保留原身份与日志，原样恢复已发送请求。
 
-全量快照使用同步协议 8，冲突接口独立使用版本 1。备份格式 1 严格支持 schema 4–13。旧版本按各自结构和操作验证，只在已验证私有恢复副本升级。schema 13 共用运行时决定校验，核对候选及结果与原收据和历史，并要求已解决候选恰有一次成功决定。恢复产生新世代并撤销全部会话及客户端。新登录与独立上下文完成全部五类型、五种记账 kind 的关联基线后才可写入。旧候选只供核对。
+全量快照使用同步协议 8，冲突接口独立使用版本 1。备份格式 1 严格支持 schema 4–14。旧原件按相应版本结构与操作严格校验，升级作用于经验证的恢复副本。schema 13 起核对候选、决定与原收据和历史。schema 14 再核对会话 epoch 与有效密钥。恢复产生新世代并撤销全部会话及客户端。新登录与独立上下文完成全部五类型、五种记账 kind 的关联基线后才可写入。旧候选只供核对。
 
 继续一个 Cargo package、正式领域规则和认证事务。权威、派生索引、历史、序号、原收据、候选和决定结果同事务提交/回滚。金额精确 10^-8、记账 Asia/Hong_Kong/实际交易拒绝未来、UTC 纳秒/IANA/DST/全天半开、重复位置、月账期与永久事实均保持。
 
 ## 安全依据
 
-密码验证与输入沿用锁定组件。[RustCrypto Argon2 0.5.3](https://docs.rs/argon2/0.5.3/argon2/)、[rpassword 7.5.4](https://docs.rs/rpassword/7.5.4/rpassword/)
+密钥生成使用系统随机数，终端输入沿用隐藏输入组件。[getrandom](https://docs.rs/getrandom/0.4/getrandom/)、[rpassword 7.5.4](https://docs.rs/rpassword/7.5.4/rpassword/)
 
-会话失效、绑定 CSRF 和密码存储遵循相应安全边界。[OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)、[CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)、[Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html)、[Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+会话失效及绑定 CSRF 依据相应安全边界。[OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)、[CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
 
-哈希槽跟随阻塞任务的生命周期，浏览器在 IndexedDB 事务完成后才推进内存中的持久位置。[Tokio spawn_blocking](https://docs.rs/tokio/1.54.1/tokio/task/fn.spawn_blocking.html)、[IndexedDB 事务规范](https://www.w3.org/TR/IndexedDB/#transaction-lifecycle)
+登录工作槽跟随阻塞任务的生命周期，浏览器在 IndexedDB 事务完成后才推进内存中的持久位置。[Tokio spawn_blocking](https://docs.rs/tokio/1.54.1/tokio/task/fn.spawn_blocking.html)、[IndexedDB 事务规范](https://www.w3.org/TR/IndexedDB/#transaction-lifecycle)

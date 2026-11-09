@@ -1,6 +1,6 @@
 # 开发与验证
 
-当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)。本阶段的回归和真实客户端实测见[工程整理报告](28-engineering-consolidation.md)，历史验收见[路线索引](06-phase-one.md)。
+当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)。回归和真实客户端实测见[访问密钥与本机试用](29-access-key-preview.md)，历史验收见[路线索引](06-phase-one.md)。
 
 正式模块名称为**日程、记账**，技术目录及测试前缀继续使用 `time`、`finance`。项目与子任务属于日程的既定未完成范围；现有基础能力或 MCP 测试通过只验证对应子范围，不能用作整个日程模块完成的证明。当前需求与状态见[产品范围](01-product-scope.md)，本次澄清见[记录](25-product-scope-clarification.md)。
 
@@ -29,7 +29,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 |---|---|
 | mcp/{lifecycle,time,finance,failures,recovery,journal,account,https}.rs | 官方 rmcp 真实 stdio、两版生命周期、53/22 工具及实际 outputSchema、首次登录互斥、旧配置拒绝与有效新身份无法套用旧日志、四个冲突工具、未知结果撤销及重登恢复、原业务与故障/基线、真实 TLS 登录及写入、证书和主机名失败 |
 | core/identity_sync.rs | 模拟会话/撤销、record 门禁、幂等、分页/确认、竞争、SQL 回滚与新进程重放 |
-| core/owner_access.rs | 真实 CLI 初始化与密码登录、Cookie/CSRF/同源、独立上下文和错误恢复证明、刷新/退出/失效、旧登录拒绝、持久限速/密码重置/撤销 |
+| core/owner_access.rs | 真实 CLI 生成密钥、Cookie/CSRF/同源、独立上下文、退出/到期、持久限速/轮换/撤销、schema 13 转换及原收据、严格旧备份与恢复 |
 | core/reconciliation.rs | 两个持久模拟端离线和在线独立增量、五类型/五记账 kind、同对象手动候选、文本及删除竞争、决定重启与第三次修改、SQL 整体回滚、备份中的候选及决定损坏拒绝 |
 | core/backup/{baselines,wal,io,legacy}.rs | 恢复身份/完整基线、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
 | core/{startup,assets}.rs | 默认/显式配置、路径与退出、真实迁移；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
@@ -50,7 +50,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 |---|---|
 | scripts/check-server.sh | 唯一完整验收入口；编排唯一质量门禁；进程及资源测试在 core/，继续复用 support |
 | scripts/dev-env.sh | 所有 WSL 开发入口使用，仅向子进程补现有 PATH/代理默认值 |
-| scripts/calendar-browser-fixture.sh | 正常二进制、模拟账号密码和私有库；浏览器/其他程序各自账密登录，完整自动化入口不调用；退出前核对可执行 inode 和精确 DB 路径 |
+| scripts/calendar-browser-fixture.sh | 正常二进制、私有库和模拟访问密钥。使用 util-linux 的 script 在伪终端生成模拟密钥。退出前核对可执行 inode 和精确 DB 路径 |
 | scripts/performance-baseline.sh | 可选 release 构建/运行入口；必要时用现有 uv 准备临时 Python |
 | scripts/performance-baseline.py | 上一入口的实际数据生成、HTTP/CLI/并发计时及清理；Python 标准库 |
 | scripts/performance-query-plan.rs | Python 用 rustc 链接同版本 bundled SQLite，取得真实查询计划；非第二套性能入口 |
@@ -68,10 +68,10 @@ web/time/、web/finance/ 是领域主目录，页面/样式和功能实现集中
 ## 浏览器与性能
 
 ~~~powershell
-wsl.exe -d Project -- /root/Project/scripts/calendar-browser-fixture.sh
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PHUB_BROWSER_PORT=3307 /root/Project/scripts/calendar-browser-fixture.sh
 ~~~
 
-在 http://127.0.0.1:3307/calendar 使用脚本输出的模拟账号密码登录。其他程序通过同一账号密码创建独立上下文，不能复用浏览器的 ID/游标。按变化范围验证业务、刷新/页面切换/退出、候选刷新恢复和人工决定、第三次修改、原请求未知结果、390 像素与键盘。夹具换新临时库时世代改变，先登录再明确重新接入，不清掉旧请求来绕过。结束核对可执行文件身份与精确临时 DB 后停止，自建脚本清理其目录。
+在 http://127.0.0.1:3307/calendar 或 /finance 使用脚本输出的模拟访问密钥登录。先核对 Windows 和 WSL 端口，验收使用独立浏览器状态。其他程序以同一密钥创建自己的同步上下文。按改动范围验证刷新、页面切换、原请求恢复以及桌面和 390 像素交互。重用验收端口时，新的临时库有不同世代，需在登录后明确重新接入。夹具核对可执行文件身份和精确临时 DB 后退出并清理目录。
 
 同一夹具的 /finance 用于周期账单创建/编辑、未来/待处理/已处理、手动确认、关联交易编辑删除、跳过/结束/删除及双设备冲突。未知结果在临时页面使用 DevTools Fetch 资源拦截模拟，结束后清除拦截及视口覆盖。恢复用例使用私有恢复副本，分别截断尚未到达服务端的 ack 和已返回 200 的 ack，核对下次请求的游标及写入门禁。可把成功写回执替换为缺失字段的 JSON，确认刷新后按原正文重试只产生一笔变更。窄屏同时检查文档和冲突面板的 scrollWidth。
 
@@ -83,6 +83,6 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-basel
 
 不为纯文档或路径整理机械重跑完整浏览器/性能矩阵。变更可能影响查询、展开、校验或渲染时，使用相同数据与方法比较。日志和截图只留本地忽略目录；正常进程、SQL/I/O 回归不构成断电或硬件故障证明。
 
-MCP 自动化仍登记在 tests/device_sync.rs，复用原 Fixture/Server/HTTP/备份和进程核对。owner.rs 封装真实账号 CLI/HTTP，replica.rs 在原 support 上增加持久模拟端，分别保存远端、原共同基准、脏项/冻结操作与决定。默认完整验收执行全部 Linux MCP 场景。Windows 适配器的构建和本机启动配置见[MCP 合同](mcp.md)。
+MCP 自动化仍登记在 tests/device_sync.rs，复用原 Fixture/Server/HTTP/备份和进程核对。owner.rs 封装真实密钥 CLI 和 HTTP 换取会话，replica.rs 维护原持久模拟端。默认完整验收执行全部 Linux MCP 场景。Windows 适配器的构建和本机启动配置见[MCP 合同](mcp.md)。
 
 周期账单规模数据继续使用同一性能入口：daily/large/near 另含 16/250/900 个计划，各有 24 个处理事实（跳过/确认各半）。公元 1 年开始的长期欠期与 9999 年窗口直接定位；复合成功收据由运行时夹具生成并经正常严格备份校验。指标包含计划、待处理、已处理页、远期窗口/详情、完整已处理分页和“读取详情+手动确认”的两次 HTTP 总耗时。阶段 22 记录 daily/large 的实际数量、P50/P95 与候选检查数，未运行 near。

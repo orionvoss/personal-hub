@@ -71,7 +71,7 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
         r.periods.length +
         " 期" +
         (r.has_more ? "，还有下一页；这不是全部结果。" : "，已到末页。") +
-        " · 财务今天 " +
+        " · 记账参考日期 " +
         r.reference.today +
         " · 范围 " +
         r.bounds.start_date +

@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
 pub(crate) const APPLICATION_ID: i32 = 0x5048_5542;
-pub(crate) const SCHEMA_VERSION: i32 = 13;
+pub(crate) const SCHEMA_VERSION: i32 = 14;
 
 pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
     if version > 0 {
@@ -110,8 +110,13 @@ pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(
         }
     }
     if version >= 13 {
+        let owner = if version == 13 {
+            "SELECT username,salt,verifier,epoch FROM owner_account LIMIT 0"
+        } else {
+            "SELECT verifier,epoch FROM owner_access LIMIT 0"
+        };
         for sql in [
-            "SELECT username,salt,verifier,epoch FROM owner_account LIMIT 0",
+            owner,
             "SELECT window_start,attempts FROM owner_login_limit WHERE singleton=1",
             "SELECT token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at,revoked FROM owner_sessions LIMIT 0",
             "SELECT id,client_id,entity_type,entity_id,request_id,generation,base_version,base_json,request_json,local_json,remote_json,reason,resolved FROM sync_conflicts LIMIT 0",

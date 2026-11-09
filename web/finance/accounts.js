@@ -1,6 +1,7 @@
 import { $, node } from "/assets/shared/dom.js";
 import { failure, safe, on } from "./ui.js";
 import { field, moneyField, option, selectCodes, button } from "./forms.js";
+import { formatAmount } from "./presentation.js";
 
 export function createAccounts({ io, editor, openAdjust }) {
   let accounts = [],
@@ -52,7 +53,8 @@ export function createAccounts({ io, editor, openAdjust }) {
       for (const c of a.data.currencies) {
         const p = node(
           "p",
-          c.currency + " " + (balances[c.id]?.display ?? "余额未知") + " · 起始 " + c.start_date,
+          c.currency + " " + (balances[c.id] ? formatAmount(balances[c.id].exact) : "余额未知") +
+            " · 起始 " + c.start_date,
         );
         p.append(button("余额调整", () => openAdjust(null, c.id)));
         card.append(p);

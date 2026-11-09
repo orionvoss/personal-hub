@@ -384,7 +384,7 @@ fn planning_schema_eight_originals_readonly_restore_exact_old_receipts_and_old_d
     let original = artifact_bytes(&artifact);
     for i in 0..2 {
         let restored = restore_fixture(&artifact, &format!("restore-{i}"));
-        assert_eq!(restored.count("PRAGMA user_version"), 13);
+        assert_eq!(restored.count("PRAGMA user_version"), 14);
         assert_eq!(
             restored.count("SELECT count(*) FROM todos WHERE plan IS NOT NULL"),
             0
@@ -416,7 +416,7 @@ fn planning_schema_eight_originals_readonly_restore_exact_old_receipts_and_old_d
         assert_no_pending(&restored);
     }
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 13);
+    assert_eq!(f.count("PRAGMA user_version"), 14);
     f.reauthorize_mock(&a);
     let old = json!({"request_id":"old-details","base_version":4,"title":"details","deadline":{"type":"date","date":"2026-10-26"},"completed":false});
     let stale = json!({"request_id":"old-conflict","base_version":4,"title":"stale","deadline":null,"completed":true});

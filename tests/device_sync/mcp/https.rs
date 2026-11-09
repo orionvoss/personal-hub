@@ -48,7 +48,7 @@ fn tls_edge(f: &Fixture) -> (SslAcceptor, PathBuf) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_uses_https_origin_with_certificate_and_hostname_verification() {
     let f = Fixture::new();
-    initialize_owner(&f);
+    let key = owner_key(&f, "init");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let origin = format!("https://localhost:{port}");
@@ -72,14 +72,52 @@ async fn mcp_uses_https_origin_with_certificate_and_hostname_verification() {
         command
     };
     for (command, config) in [(f.command(), &config), (trusted(), &wrong_host)] {
-        let login = password_command_with(command, &account::login_args(config), OWNER_PASSWORD);
+        let login = login_command_with(command, &account::login_args(config), &key);
         assert!(!login.status.success());
         assert!(login.stdout.is_empty());
     }
     assert_eq!(handshakes.load(Ordering::SeqCst), 0);
     assert_eq!(f.count("SELECT attempts FROM owner_login_limit"), 0);
+    let body = json!({"access_key":key});
+    let loopback = f.header(
+        "http-login.headers",
+        &format!("Origin: http://{}\nX-Personal-Hub-Login: 1\n", s.address),
+    );
+    assert_eq!(
+        call(&f, &s, &loopback, "POST", "/auth/login", Some(&body)).status,
+        401
+    );
+    let cert = reqwest::Certificate::from_pem(&fs::read(&trust).unwrap()).unwrap();
+    let client = reqwest::Client::builder()
+        .tls_backend_native()
+        .tls_certs_merge([cert])
+        .no_proxy()
+        .build()
+        .unwrap();
+    let browser = client
+        .post(format!("{origin}/auth/login"))
+        .header("Origin", &origin)
+        .header("X-Personal-Hub-Login", "1")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert!(browser.status().is_success());
+    let cookie = browser.headers()["set-cookie"].to_str().unwrap();
+    assert!(cookie.starts_with("__Host-phub_session="));
+    for flag in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/"] {
+        assert!(cookie.contains(flag));
+    }
     assert!(
-        password_command_with(trusted(), &account::login_args(&config), OWNER_PASSWORD)
+        browser
+            .json::<Value>()
+            .await
+            .unwrap()
+            .get("session_token")
+            .is_none()
+    );
+    assert!(
+        login_command_with(trusted(), &account::login_args(&config), &key)
             .status
             .success()
     );

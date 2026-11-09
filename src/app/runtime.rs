@@ -53,10 +53,13 @@ async fn run(selected: super::cli::Command) -> Result<(), Box<dyn Error>> {
         super::cli::Command::Backup(command) => {
             return backup::run(command).await.map_err(Into::into);
         }
-        super::cli::Command::Device(command) => Some(command),
+        super::cli::Command::Owner(command) => Some(command),
         super::cli::Command::Serve => None,
     };
     let config = config::Config::from_env()?;
+    if let Some(command) = &command {
+        command.preflight(&config.db_path)?;
+    }
 
     // Register SIGINT before announcing readiness, including when a shell launches us.
     let interrupt = signal(SignalKind::interrupt()).map_err(|error| {

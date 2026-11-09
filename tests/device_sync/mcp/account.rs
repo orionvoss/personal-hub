@@ -1,14 +1,12 @@
 use super::*;
 
-pub(super) fn login_args(config: &Path) -> [&str; 7] {
+pub(super) fn login_args(config: &Path) -> [&str; 5] {
     [
         "mcp",
         "login",
         "--config",
         config.to_str().unwrap(),
-        "--username",
-        "owner",
-        "--password-stdin",
+        "--access-key-stdin",
     ]
 }
 
@@ -17,16 +15,16 @@ async fn mcp_first_login_is_exclusive_before_any_journal_exists() {
     use std::sync::atomic::Ordering;
 
     let f = Fixture::new();
-    initialize_owner(&f);
+    let key = owner_key(&f, "init");
     let mut s = Server::start(&f);
     let proxy = McpProxy::start(&s.address);
     let config = adapter_config(&f, &proxy.address, "exclusive", true);
     let args = login_args(&config);
     proxy.arm(6);
     let (first, competing) = thread::scope(|scope| {
-        let first = scope.spawn(|| password_command(&f, &args, OWNER_PASSWORD));
+        let first = scope.spawn(|| login_command(&f, &args, &key));
         proxy.wait_commit();
-        let competing = password_command(&f, &args, OWNER_PASSWORD);
+        let competing = login_command(&f, &args, &key);
         proxy.release.store(true, Ordering::SeqCst);
         (first.join().unwrap(), competing)
     });
@@ -36,7 +34,7 @@ async fn mcp_first_login_is_exclusive_before_any_journal_exists() {
     assert_eq!(f.count("SELECT count(*) FROM devices"), 1);
     let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
     m.baseline().await;
-    let occupied = password_command(&f, &args, OWNER_PASSWORD);
+    let occupied = login_command(&f, &args, &key);
     assert!(!occupied.status.success());
     assert!(occupied.stdout.is_empty());
     assert_eq!(f.count("SELECT attempts FROM owner_login_limit"), 1);
@@ -48,19 +46,15 @@ async fn mcp_first_login_is_exclusive_before_any_journal_exists() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after_relogin() {
     let f = Fixture::new();
-    initialize_owner(&f);
+    let key = owner_key(&f, "init");
     let mut s = Server::start(&f);
     let proxy = McpProxy::start(&s.address);
     let config = adapter_config(&f, &proxy.address, "account", true);
     let args = login_args(&config);
-    assert!(password_command(&f, &args, OWNER_PASSWORD).status.success());
+    assert!(login_command(&f, &args, &key).status.success());
     let login_path = f.directory.path().join("account-state/login.json");
     let login: Value = serde_json::from_slice(&fs::read(&login_path).unwrap()).unwrap();
-    assert!(
-        !fs::read_to_string(&login_path)
-            .unwrap()
-            .contains(OWNER_PASSWORD)
-    );
+    assert!(!fs::read_to_string(&login_path).unwrap().contains(&key));
     let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
     m.baseline().await;
     m.ok(
@@ -68,7 +62,7 @@ async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after
         json!({"request_id":"seed","id":"meeting","base_version":0,"data":event("old")}),
     )
     .await;
-    let other_login = account_login(&f, &s, None, true);
+    let other_login = key_login(&f, &s, &key, None, true);
     let other = program_header(&f, &other_login);
     let mut remote = event("old");
     remote["location"] = json!("online location");
@@ -224,14 +218,13 @@ async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after
         "unauthorized"
     );
     m.close().await;
-    assert!(
-        !password_command(&f, &args, "incorrect-test-password")
-            .status
-            .success()
-    );
-    assert!(password_command(&f, &args, OWNER_PASSWORD).status.success());
+    assert!(!login_command(&f, &args, WRONG_KEY).status.success());
+    let rotated = owner_key(&f, "rotate");
+    assert!(!login_command(&f, &args, &key).status.success());
+    assert!(login_command(&f, &args, &rotated).status.success());
     let current: Value = serde_json::from_slice(&fs::read(&login_path).unwrap()).unwrap();
     assert_eq!(current["client_id"], login["client_id"]);
+    assert_eq!(current["client_secret"], login["client_secret"]);
     assert_ne!(current["session_token"], login["session_token"]);
     let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
     let retried = m

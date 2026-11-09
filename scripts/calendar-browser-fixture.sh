@@ -9,6 +9,15 @@ set -euo pipefail
 umask 077
 project_root=$1
 cd -- "$project_root"
+port=${PHUB_BROWSER_PORT:-3307}
+if ! [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
+    printf 'Invalid PHUB_BROWSER_PORT.\n' >&2
+    exit 64
+fi
+if [[ -n "$(ss -H -ltn "sport = :$port")" ]]; then
+    printf 'Browser fixture port is already in use: %s\n' "$port" >&2
+    exit 1
+fi
 cargo build --locked
 fixture_dir=$(mktemp -d /tmp/personal-hub-calendar-browser.XXXXXXXX)
 server_pid=
@@ -30,10 +39,13 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 export PERSONAL_HUB_DB_PATH="$fixture_dir/calendar.sqlite3"
-export PERSONAL_HUB_BIND=127.0.0.1:3307
+export PERSONAL_HUB_BIND="127.0.0.1:$port"
+unset PERSONAL_HUB_PUBLIC_ORIGIN
 binary="$project_root/target/debug/personal-hub"
-printf '%s' 'browser-test-password-2026' | "$binary" owner init browser --password-stdin
-printf 'Browser fixture: %s\nOpen http://127.0.0.1:3307/calendar\nMock account: browser\nMock password: browser-test-password-2026\n' "$fixture_dir"
+export PHUB_FIXTURE_BINARY="$binary"
+mock_key=$(script -qec 'exec "$PHUB_FIXTURE_BINARY" owner init' /dev/null </dev/null | tr -d '\r' | grep -Ex 'phubk1_[0-9a-f]{64}')
+printf 'Browser fixture: %s\nOpen http://127.0.0.1:%s/calendar\nMock access key: %s\n' "$fixture_dir" "$port" "$mock_key"
+unset mock_key PHUB_FIXTURE_BINARY
 binary_identity=$(stat -Lc '%d:%i' "$binary")
 "$binary" &
 server_pid=$!

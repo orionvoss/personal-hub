@@ -20,6 +20,20 @@ pub(super) fn digest(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
 
+pub(super) fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+pub(super) fn browser_cookie_name() -> &'static str {
+    if std::env::var_os("PERSONAL_HUB_PUBLIC_ORIGIN").is_some() {
+        "__Host-phub_session"
+    } else {
+        "phub_session"
+    }
+}
+
 impl Credential {
     pub(crate) fn from_headers(headers: &HeaderMap) -> Result<Self, ApiError> {
         Self::parse(headers, false)
@@ -29,13 +43,14 @@ impl Credential {
     }
     fn parse(headers: &HeaderMap, discovery: bool) -> Result<Self, ApiError> {
         let authorizations: Vec<_> = headers.get_all(AUTHORIZATION).iter().collect();
+        let cookie_name = browser_cookie_name();
         let cookies: Vec<_> = headers
             .get_all(COOKIE)
             .iter()
             .filter_map(|v| v.to_str().ok())
             .flat_map(|v| v.split(';'))
             .filter_map(|v| v.trim().split_once('='))
-            .filter(|(name, _)| matches!(*name, "phub_session" | "__Host-phub_session"))
+            .filter(|(name, _)| *name == cookie_name)
             .map(|(_, value)| value)
             .collect();
         let (program, token) = match (authorizations.as_slice(), cookies.as_slice()) {

@@ -12,8 +12,10 @@ function validClient(client) {
 }
 
 function authFailure(code, status = 0) {
-  const text = status === 401
-    ? "请使用账号密码登录。"
+  const text = code === "invalid_access_key"
+    ? "登录失败。请核对访问密钥后重试。"
+    : status === 401
+    ? "登录已失效。请粘贴访问密钥。"
     : status === 429
       ? "登录尝试过多，请稍后再试。"
       : "无法接入：" + code;
@@ -87,7 +89,8 @@ export function createAccess(area) {
     if (csrf) headers["X-Personal-Hub-CSRF"] = csrf;
     if (path === "/auth/login") headers["X-Personal-Hub-Login"] = "1";
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    return requestJSON(path, { method, headers, body }, authFailure);
+    return requestJSON(path, { method, headers, body }, (code, status) =>
+      authFailure(path === "/auth/login" && status === 401 ? "invalid_access_key" : code, status));
   }
 
   async function sessionProof() {
@@ -107,9 +110,9 @@ export function createAccess(area) {
     return state;
   }
 
-  async function login(username, password) {
+  async function login(key) {
     await load();
-    await raw("/auth/login", "POST", { username, password });
+    await raw("/auth/login", "POST", { access_key: key });
     return restore();
   }
 
@@ -129,7 +132,11 @@ export function createAccess(area) {
   }
 
   async function logout() {
-    await raw("/auth/logout", "POST", {});
+    try {
+      await raw("/auth/logout", "POST", {});
+    } catch (error) {
+      if (error.status !== 401) throw error;
+    }
     csrf = null;
   }
 
@@ -170,7 +177,7 @@ export function bindAccessControls(io, access, activate, on, show) {
     try {
       await action();
     } catch (error) {
-      if (connecting) io.disconnect();
+      if (connecting && !(silentUnauthorized && error.status === 401)) io.disconnect();
       if (!silentUnauthorized || error.status !== 401) show(error);
     } finally {
       io.accessing = false;
@@ -181,9 +188,10 @@ export function bindAccessControls(io, access, activate, on, show) {
   on("login-form", "submit", (event) => {
     event.preventDefault();
     return run(async () => {
-      const password = $("login-password").value;
-      $("login-password").value = "";
-      await activate(await access.login($("login-username").value, password));
+      const field = $("login-key");
+      const key = field.value.trim();
+      field.value = "";
+      await activate(await access.login(key));
     }, { connecting: true });
   });
   on("logout", "click", () => run(async () => { await access.logout(); io.disconnect(); }));

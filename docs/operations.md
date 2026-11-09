@@ -6,47 +6,41 @@
 
 ## 本地 AI / MCP 接入
 
-本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用账号密码执行一次 mcp login，程序自动保存会话。配置、53 个工具、独立状态、只读开关、完整基线及原请求重试见[MCP 合同](mcp.md)。
+本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用访问密钥执行一次 `mcp login`，程序自动保存程序会话。配置、53 个工具、独立状态、只读开关、完整基线及原请求重试见[MCP 合同](mcp.md)。
 
-## 从新 Windows/WSL 进程开始
+## Windows 本机试用
 
-先选择实际数据库；下例绝对路径是占位符，不能直接当作现有体验库执行。管理命令要求显式 PERSONAL_HUB_DB_PATH，密码在终端隐藏输入，不放命令参数：
+新试用库使用 `/root/Project/data/key-preview/personal-hub.sqlite3`，只监听 `127.0.0.1:3001`。打开[日程](http://127.0.0.1:3001/calendar)或[记账](http://127.0.0.1:3001/finance)。
+
+首次使用时，在实例主机的交互式 PowerShell 终端执行以下命令。若试用服务已运行，只执行 `owner init` 那一行。否则先准备目录和构建，再初始化并启动。启动前核对端口空闲。
 
 ~~~powershell
-$selectedDb = '/absolute/selected/personal-hub.sqlite3'
+$previewDb = '/root/Project/data/key-preview/personal-hub.sqlite3'
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh install -d -m 700 /root/Project/data/key-preview
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo build --locked
-wsl.exe -d Project --cd /root/Project -- env "PERSONAL_HUB_DB_PATH=$selectedDb" /root/Project/target/debug/personal-hub owner init owner
-wsl.exe -d Project --cd /root/Project -- env "PERSONAL_HUB_DB_PATH=$selectedDb" /root/Project/scripts/dev-env.sh target/debug/personal-hub
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "PERSONAL_HUB_DB_PATH=$previewDb" /root/Project/target/debug/personal-hub owner init
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u PERSONAL_HUB_PUBLIC_ORIGIN "PERSONAL_HUB_DB_PATH=$previewDb" PERSONAL_HUB_BIND=127.0.0.1:3001 /root/Project/target/debug/personal-hub
 ~~~
 
-WSL 对应方式：
+`owner init` 生成带前缀的 256 位随机访问密钥，仅在命令提交成功后向本机终端显示一次。直接复制整串到页面的「访问密钥」输入框，并由所有者保管。避免录制终端或将密钥重定向到日志。服务端只保存验证值。网页刷新和日程／记账切换共用 Cookie 会话，两个页面分别维护自己的同步上下文。
 
-~~~bash
-cd /root/Project
-export PERSONAL_HUB_DB_PATH=/absolute/selected/personal-hub.sqlite3
-./scripts/dev-env.sh cargo build --locked
-target/debug/personal-hub owner init owner
-./scripts/dev-env.sh target/debug/personal-hub
-~~~
+## 本机密钥管理与旧库转换
 
-打开[日程](http://127.0.0.1:3000/calendar)或[记账](http://127.0.0.1:3000/finance)，使用同一账号密码。刷新及页面切换会恢复登录；两个页面后台保存各自独立同步身份。没有 device add 或旧 .header 登录。所有设备代表同一所有者，业务数据没有设备隔离。没有 HTTP 注册/初始化入口，外部访问者不能抢先建立所有者。
+管理命令均要求显式 `PERSONAL_HUB_DB_PATH`。将上例可执行文件后的参数替换为所需命令。
 
-账号非空且最多 64 UTF-8 字节，不能有首尾空白或控制字符；密码 12–1024 字节，不能含换行/NUL。程序自动会话是必要运行状态，不需要日常手工管理。非交互初始化/登录可用 --password-stdin，从受控标准输入传入；不要把真实密码写入脚本、参数、Shell 历史或仓库。
+| 命令 | 作用 |
+|---|---|
+| `owner status` | 打开选定库并报告密钥状态。首次打开旧库会应用 schema 迁移 |
+| `owner init` | 为尚无所有者的库生成密钥 |
+| `owner convert` | 在旧账号留下待转换标记的库生成首把访问密钥 |
+| `owner rotate` | 更换密钥、撤销全部会话、保留原同步上下文与收据 |
+| `owner revoke-all` | 撤销全部会话，继续使用同一密钥登录 |
+| `device revoke <client-id>` | 永久撤销指定同步上下文与直接会话，保留历史 |
 
-以下管理命令也须传入同一明确数据库路径：
+切换已有账号密码实例前，核对实际监听、PID、可执行文件和精确数据库路径。获得该实例的切换授权后，先对选定库执行下文的 `backup create` 和 `backup check`。确认旧版本进程已停止，再用新版本对同一明确路径执行 `owner convert`。随后以新版本启动，在原浏览器源和 MCP 状态目录用新密钥重新登录。原库转换保留世代、客户端、游标、业务数据和原收据。恢复备份使用下文的独立换世代流程。
 
-~~~text
-personal-hub owner status
-personal-hub owner reset-password <username>
-personal-hub owner revoke-all
-personal-hub device revoke <client-id>
-~~~
+网页退出撤销当前会话。普通重新登录继续使用 IndexedDB 和 MCP 私有目录中的原上下文、游标及未确认请求。网页会话绝对／闲置期限为 30／7 天，MCP 为 90／30 天。网页「重新接入此页面」用于上下文永久撤销、恢复换世代等需要明确新身份的情况，先归档旧状态供核对。MCP 此时使用新状态目录。两端都保留旧未知结果供核对。
 
-reset-password 可更改唯一账号名与密码，撤销所有会话；revoke-all 撤销全部会话；普通重新登录保留客户端进度与原未知请求。网页“退出登录”撤销当前会话，保留 IndexedDB 原请求，重新登录后原样核对/重试。会话绝对/闲置期限：网页 30/7 天、MCP 90/30 天。
-
-device revoke 永久撤销指定同步上下文，不删历史；不能重新启用该 ID。先保留并核对未知结果，再明确建立新上下文。网页“重新接入此页面”会先验证当前登录，原子归档旧上下文和未确认操作，再建立新身份；“导出保留操作供核对”下载本机 JSON。它不把旧请求换身份重发。MCP 使用新 state_dir，旧目录保留供核对。普通会话到期只需在原目录重新登录。
-
-本轮所有测试均为模拟秘密和私有临时库；没有初始化、启动或迁移 /root/Project/data/local-preview/personal-hub.sqlite3，也没有读取旧凭据正文。
 ## 日程页面实际操作
 
 - 用“月 / 周”切换视图；“今天”、上一/下一周期或日期选择器导航。点击日期查看该日日议程。窄窗口可横向滚动日历，议程排列在下方。
@@ -67,7 +61,7 @@ device revoke 永久撤销指定同步上下文，不删历史；不能重新启
 
 ## 记账入口
 
-打开同一服务的 /finance（例如 http://127.0.0.1:3000/finance），使用同一账号密码登录。账户、周期计划与手动入账、全部账单、月汇总/预算及精确金额、未来日期、分页刷新、专用余额调整和 API 的唯一合同见[记账使用与接口](finance.md)。日历与记账页面都处理包含记账的完整恢复基线；账号会话跨页面保持，同步上下文分别持久保存。
+打开同一服务的 /finance，使用同一访问密钥登录。账户、周期计划与手动入账、全部账单、月汇总／预算及 API 见[记账使用与接口](finance.md)。日程与记账页面都处理完整恢复基线，登录会话跨页保持，同步上下文分别持久保存。
 
 ## 配置与健康
 
@@ -88,18 +82,18 @@ device revoke 永久撤销指定同步上下文，不删历史；不能重新启
 
 ~~~powershell
 $dbPath = '/root/Project/data/selected.sqlite3'
-wsl.exe -d Project --cd /root/Project -- env "PERSONAL_HUB_DB_PATH=$dbPath" PERSONAL_HUB_BIND=127.0.0.1:3100 /root/Project/scripts/dev-env.sh target/debug/personal-hub
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "PERSONAL_HUB_DB_PATH=$dbPath" PERSONAL_HUB_BIND=127.0.0.1:3100 target/debug/personal-hub
 ~~~
 
 此时浏览器访问 http://127.0.0.1:3100/calendar。另一新进程可验证这个实例的健康：
 
 ~~~powershell
-wsl.exe -d Project -- curl --noproxy '*' -fsS -i http://127.0.0.1:3100/health
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh curl --noproxy 127.0.0.1 -fsS -i http://127.0.0.1:3100/health
 ~~~
 
 GET /health 保持 200、application/json、精确 15 字节 {"status":"ok"}，仅表示进程存活。
 
-Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设置 PERSONAL_HUB_PUBLIC_ORIGIN=https://hub.example.invalid（用实际域名替换）。DNS 指向服务器 IP，TLS 反向代理使用该域名的可信证书并保留原 Host 和 Origin。代理限制请求大小并对会话接口禁用缓存，明文后端仅在服务器回环监听。网页 URL 与 MCP 的 service_url 使用同一 HTTPS origin。生产域名和代理由部署时配置。
+Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设置 PERSONAL_HUB_PUBLIC_ORIGIN=https://hub.example.invalid（用实际域名替换）。DNS 指向服务器 IP，TLS 反向代理使用该域名的可信证书并保留原 Host 和 Origin。代理限制请求大小并对会话接口禁用缓存，明文后端仅在服务器回环监听。网页登录与 MCP 登录的 Host 和 Origin 必须与配置的 HTTPS 入口匹配。生产域名和代理由部署时配置。
 
 ## 正式业务与同步
 
@@ -149,9 +143,9 @@ categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重�
 
 写入成功返回 200 和对应快照、sequence。新键同状态仍 version+1；同键同规范内容重放首次收据，同键不同内容为 409 idempotency_key_reused。版本竞争只有一个成功；删除留下永久标记，新键不能复活。系列、单次事件、待办、旧记录的 ID/幂等命名空间隔离；系列和单次操作共享系列 version，每次都原子推进。状态、变更、版本、收据、序号同事务提交。
 
-程序访问使用 POST /auth/login（username、password、program:true）取得不透明 session_token 与独立 client；后续以 Bearer 发送，重登时带原 client 恢复同一幂等空间。不要打印登录响应或认证头，不把秘密放 URL/日志。现成自动管理入口是 mcp login；不再提供手工 .header 分发流程。
+程序访问使用 POST /auth/login（`access_key`、`program:true`）取得不透明 session_token 与独立 client，后续以 Bearer 发送，重登时带原 client 恢复同一幂等空间。`mcp login` 自动管理该流程，原始密钥只在登录请求正文中传输。
 
-网页登录接口同一账号密码，program 缺省 false，返回 HttpOnly Cookie；GET /auth/session 返回会话绑定 csrf，POST /auth/client 由已登录页面建立/恢复独立同步上下文。后续使用 Cookie、X-Personal-Hub-CSRF，以及独立上下文的 X-Personal-Hub-Client / X-Personal-Hub-Client-Proof。恢复证明不能代替访问认证。POST /auth/logout 撤销会话。
+网页登录提交 `access_key`，program 缺省 false，返回 HttpOnly Cookie。GET /auth/session 返回会话绑定 csrf，POST /auth/client 由已登录页面建立／恢复独立同步上下文。后续使用 Cookie、X-Personal-Hub-CSRF，以及独立上下文的 X-Personal-Hub-Client / X-Personal-Hub-Client-Proof。恢复证明必须配合有效会话。POST /auth/logout 撤销会话。
 
 每个客户端逐页按 sequence 应用所有类型/删除标记，持久保存后 POST /sync/ack {"cursor":next_cursor}，再用 next_cursor 继续；不能拿 high_watermark 跳页。limit 默认 100、1–200，终端键为（类型，ID）。远端快照不能覆盖本地未上传修改。旧 /sync/push 只服务独立 record 载体，不是全部业务通用写入口。
 
@@ -168,21 +162,22 @@ personal-hub backup restore <backup-directory> <new-restore-directory>
 
 | 格式 1 来源 | create / check | restore |
 |---|---|---|
-| schema 4 | 精确旧结构、记录/设备/日志/收据/序号严格检查 | 同一已验证私有副本升级至 13；无待办、事件、系列 |
-| schema 5 | 再检查待办规则、历史和幂等一致性 | 私有升级至 13；待办保留、事件和系列为空 |
-| schema 6 | 再检查全部单次事件时间/历史/幂等 | 私有升级至 13；旧业务保留、系列为空 |
-| schema 7 | 再检查系列、规则、单次状态和所有转换/收据 | 私有升级至 13；旧待办无截止，完整保留历史 |
-| schema 8 | 再检查截止规范、每次转换、清除/删除和旧详情收据 | 私有升级至 13，旧状态与历史没有计划字段 |
-| schema 9 | 再检查计划规范、独立清除、完整转换、当前/历史及新旧收据；禁止新增恢复操作 | 私有升级至 13，旧操作与收据原文保留 |
-| schema 10 | 同布局，允许并严格核对 restore_instance 前态/成功/冲突 | 私有升级至 13；日程权威/历史完整保留，记账为空 |
-| schema 11 | 新增记账整数金额、永久端点、全局时序重放、日末余额、投影、成功/冲突/零差额收据严格校验 | 私有升级至 13；记账保留，周期账单为空 |
+| schema 4 | 精确旧结构、记录/设备/日志/收据/序号严格检查 | 同一已验证私有副本升级至 14，待办、事件、系列为空 |
+| schema 5 | 再检查待办规则、历史和幂等一致性 | 私有升级至 14，待办保留，事件和系列为空 |
+| schema 6 | 再检查全部单次事件时间/历史/幂等 | 私有升级至 14，旧业务保留，系列为空 |
+| schema 7 | 再检查系列、规则、单次状态和所有转换/收据 | 私有升级至 14，保留无截止的旧待办及其历史 |
+| schema 8 | 再检查截止规范、每次转换、清除/删除和旧详情收据 | 私有升级至 14，保留无计划字段的旧状态与历史 |
+| schema 9 | 再检查计划规范、独立清除、完整转换、当前/历史及新旧收据；禁止新增恢复操作 | 私有升级至 14，旧操作与收据原文保留 |
+| schema 10 | 同布局，允许并严格核对 restore_instance 前态/成功/冲突 | 私有升级至 14，日程权威与历史完整保留，记账为空 |
+| schema 11 | 新增记账整数金额、永久端点、全局时序重放、日末余额、投影、成功/冲突/零差额收据严格校验 | 私有升级至 14，记账保留，周期账单为空 |
 | schema 12 | 再核对月规则、稳定账期、跳过/确认事实、首次与当前交易关联，以及全部多快照和无变更收据 | 恢复日程与五种记账权威，建立新世代 |
-| schema 13 | 再核对唯一所有者、会话/登录限制、冲突候选、决定及结果与原收据/历史的严格一致性 | 保留候选供核对，撤销全部会话和客户端，新登录及新上下文重建基线 |
+| schema 13 | 再核对旧账号、会话/登录限制、冲突候选、决定及结果与原收据/历史的一致性 | 升级至 14，旧账号须在恢复副本上执行 `owner convert` |
+| schema 14 | 核对密钥验证值、会话 epoch、限速及原业务和冲突状态 | 保留密钥状态，撤销全部会话和客户端，重建完整基线 |
 | 其他/未知 | 拒绝 | 拒绝 |
 
 SQLite Backup API 包含已提交 WAL 状态；快照时点是首笔成功读取。固定快照之后的写入不在备份内。目录 0700、快照/清单 0600；私有准备、拒绝覆盖的安全发布。check 不迁移或修改原件，restore 使用实际校验的同一份私有内容。
 
-必须显式选择已存在来源和新目标，父目录须存在；不覆盖、不原地热恢复、不自动停止或切换服务。失败/参数错误不打开默认数据库。恢复产生新世代、撤销全部会话和旧客户端、清零确认。schema 4–12 来源恢复后先用明确目标路径 owner init；schema 13 沿用备份中的账号密码，遗失时用本机 reset-password。网页登录后明确“重新接入此页面”，MCP 选新状态目录登录，从零完成全类型基线。旧世代候选只供核对；不能借旧收据、旧游标或碰巧匹配的版本绕过认证/世代门禁。
+必须显式选择已存在来源和新目标，目标父目录须存在。恢复在新路径建立新世代，撤销全部会话和旧客户端，并清零确认。先在明确的恢复库路径执行 `owner status`。按状态使用 `owner init`、`owner convert` 或备份对应的访问密钥。有效密钥遗失时在本机执行 `owner rotate`。网页登录后明确「重新接入此页面」，MCP 选新状态目录登录，从零完成全类型基线。旧世代候选只供核对。
 
 Windows 示例（由所有者选择实际已存在来源）：
 
@@ -190,13 +185,13 @@ Windows 示例（由所有者选择实际已存在来源）：
 $sourceDb = '/root/Project/data/personal-hub.sqlite3'
 $backupDir = '/root/Project/backups/manual-001'
 $restoreDir = '/root/Project/restores/recovery-001'
-wsl.exe -d Project --cd /root/Project -- install -d -m 700 backups restores
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh install -d -m 700 backups restores
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh target/debug/personal-hub backup create "$sourceDb" "$backupDir"
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh target/debug/personal-hub backup check "$backupDir"
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh target/debug/personal-hub backup restore "$backupDir" "$restoreDir"
 $restoredDb = "$restoreDir/database.sqlite3"
-wsl.exe -d Project --cd /root/Project -- env "PERSONAL_HUB_DB_PATH=$restoredDb" /root/Project/target/debug/personal-hub owner status
-wsl.exe -d Project --cd /root/Project -- env "PERSONAL_HUB_DB_PATH=$restoredDb" PERSONAL_HUB_BIND=127.0.0.1:3100 /root/Project/scripts/dev-env.sh target/debug/personal-hub
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "PERSONAL_HUB_DB_PATH=$restoredDb" /root/Project/target/debug/personal-hub owner status
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "PERSONAL_HUB_DB_PATH=$restoredDb" PERSONAL_HUB_BIND=127.0.0.1:3100 target/debug/personal-hub
 ~~~
 
-按 owner status 判断是否需初始化账号，再在 3100 登录、明确重新接入并点“重建恢复基线”。备份是完整本地敏感制品，含账号验证值、同步与冲突内容；摘要只检查损坏，没有加密或签名。详细文件/失败边界保留在[历史阶段 4 报告](12-backup-restore-foundation.md)，当前迁移与认证边界见[认证合同](26-owner-access-sync-design.md)。
+按 `owner status` 的结果完成本机密钥接入，再在 3100 登录，明确重新接入并点击「重建恢复基线」。备份是完整本地敏感制品，含验证值、同步与冲突内容。摘要用于检测损坏，备份本身为明文。详细文件与失败边界见[历史阶段 4 报告](12-backup-restore-foundation.md)，当前迁移与认证边界见[认证合同](26-owner-access-sync-design.md)。

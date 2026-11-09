@@ -1,5 +1,5 @@
 //! A recovery proof selects a sync identity after owner authentication.
-use super::{digest, password, valid_id};
+use super::{digest, key, valid_id};
 use crate::core::{http::ApiError, sync::valid_generation};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -22,8 +22,8 @@ impl ClientContext {
         let context = match input {
             Some(context) => context,
             None => Self {
-                id: password::random().map_err(|_| ApiError::internal())?,
-                secret: password::random().map_err(|_| ApiError::internal())?,
+                id: key::random().map_err(|_| ApiError::internal())?,
+                secret: key::random().map_err(|_| ApiError::internal())?,
             },
         };
         if !valid_id(&context.id) || !valid_generation(&context.secret) {

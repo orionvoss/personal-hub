@@ -3,7 +3,7 @@ use std::ffi::OsString;
 
 pub(super) enum Command {
     Serve,
-    Device(identity::Command),
+    Owner(identity::Command),
     Backup(backup::Command),
 }
 
@@ -16,7 +16,7 @@ pub(super) fn parse(arguments: Vec<OsString>) -> Result<Command, String> {
         return backup::Command::parse(arguments).map(Command::Backup);
     }
     Ok(match identity::Command::parse(arguments)? {
-        Some(command) => Command::Device(command),
+        Some(command) => Command::Owner(command),
         None => Command::Serve,
     })
 }

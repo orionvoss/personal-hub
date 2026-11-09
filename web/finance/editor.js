@@ -12,6 +12,7 @@ export function createEditor({ io, operation, reload }) {
     $("delete").textContent = "删除";
     $("fields").replaceChildren();
     $("form-error").textContent = "";
+    $("reload").hidden = !snapshot && !["adjust", "bill-period", "budget"].includes(mode);
     $("editor-title").textContent = title;
     $("save").textContent = "保存";
     if (!$("editor").open) $("editor").showModal();
@@ -38,6 +39,15 @@ export function createEditor({ io, operation, reload }) {
       (editing?.mode === "bill" && !!editing.snapshot?.data.ended_on);
   }
   function mount() {
+    const form = $("edit-form");
+    form.addEventListener("invalid", (event) => {
+      if ($("form-error").textContent) return;
+      const field = event.target;
+      $("form-error").textContent = field.id === "date" && field.validity.rangeOverflow
+        ? "实际交易日期不能晚于 " + field.max + "（Asia/Hong_Kong）。"
+        : field.validationMessage;
+    }, true);
+    form.addEventListener("input", () => { $("form-error").textContent = ""; });
     on("edit-form", "submit", async (e) => {
       e.preventDefault();
       if (!$("save").hidden && $("edit-form").reportValidity()) await io.submit(operation());
@@ -59,6 +69,9 @@ export function createEditor({ io, operation, reload }) {
     on("retry-editor", "click", io.sendPending);
     $("editor").addEventListener("cancel", (e) => {
       if (io.pending || io.busy) e.preventDefault();
+    });
+    $("editor").addEventListener("close", () => {
+      if (!$("editor").open) editing = null;
     });
   }
   return {

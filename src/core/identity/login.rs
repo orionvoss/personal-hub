@@ -1,5 +1,5 @@
-//! Password verification and issuance of an owner session.
-use super::{context::ClientContext, digest, password};
+//! Exchange the owner's high-entropy key for a revocable session.
+use super::{context::ClientContext, digest, key, now};
 use crate::core::{http::ApiError, storage::Database};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
@@ -7,15 +7,14 @@ use std::sync::Arc;
 use subtle::ConstantTimeEq;
 use tokio::sync::Semaphore;
 
-static HASH_WORKERS: Semaphore = Semaphore::const_new(2);
+static LOGIN_WORKERS: Semaphore = Semaphore::const_new(2);
 pub(super) const BROWSER_MAX_AGE: i64 = 2_592_000;
 const PROGRAM_MAX_AGE: i64 = 7_776_000;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Login {
-    username: String,
-    password: String,
+    access_key: String,
     #[serde(default)]
     client: Option<ClientContext>,
     #[serde(default)]
@@ -29,96 +28,58 @@ pub(super) struct Session {
 }
 
 pub(super) async fn login(database: Arc<Database>, input: Login) -> Result<Session, ApiError> {
-    let Login {
-        username,
-        password,
-        client,
-        program,
-    } = input;
-    if !password::valid_username(&username) || password.len() > 1024 {
-        return Err(ApiError::unauthorized());
-    }
-    let permit = HASH_WORKERS
+    let permit = LOGIN_WORKERS
         .try_acquire()
         .map_err(|_| ApiError::limited())?;
-    let (attempts, account) = database
-        .call("reserve login attempt", |connection| {
+    database
+        .call("exchange owner access key", move |connection| {
+            let _permit = permit;
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            tx.execute(
-                "UPDATE owner_login_limit SET
-                    attempts=CASE WHEN window_start<=?1-60 THEN 1 ELSE attempts+1 END,
-                    window_start=CASE WHEN window_start<=?1-60 THEN ?1 ELSE window_start END",
-                [password::now()],
-            )?;
+            let now = now();
             let attempts: i64 = tx.query_row(
-                "SELECT attempts FROM owner_login_limit WHERE singleton=1",
-                [],
+                "UPDATE owner_login_limit SET
+                    attempts=CASE WHEN window_start<=?1-60 THEN 1 WHEN attempts<31 THEN attempts+1 ELSE attempts END,
+                    window_start=CASE WHEN window_start<=?1-60 THEN ?1 ELSE window_start END
+                 WHERE singleton=1 RETURNING attempts",
+                [now],
                 |row| row.get(0),
             )?;
-            let account = tx
+            // Count attempts even if the supplied client context cannot be used.
+            tx.commit()?;
+            if attempts > 30 {
+                return Ok(Err(ApiError::limited()));
+            }
+            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let verifier = tx
                 .query_row(
-                    "SELECT username,salt,verifier,epoch FROM owner_account WHERE singleton=1",
+                    "SELECT verifier,epoch FROM owner_access WHERE singleton=1 AND verifier IS NOT NULL",
                     [],
-                    |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, Vec<u8>>(1)?,
-                            row.get::<_, Vec<u8>>(2)?,
-                            row.get::<_, i64>(3)?,
-                        ))
-                    },
+                    |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?)),
                 )
                 .optional()?;
-            tx.commit()?;
-            Ok((attempts, account))
-        })
-        .await
-        .map_err(|_| ApiError::internal())?;
-    if attempts > 30 {
-        return Err(ApiError::limited());
-    }
-    let Some((owner, salt, verifier, epoch)) = account else {
-        return Err(ApiError::unauthorized());
-    };
-    let matches = tokio::task::spawn_blocking(move || {
-        // A disconnect can drop the HTTP future while the hash continues.
-        let _permit = permit;
-        let actual = password::derive(&password, &salt).map_err(|_| ApiError::internal())?;
-        Ok::<_, ApiError>(
-            bool::from(actual.as_slice().ct_eq(&verifier))
-                & bool::from(owner.as_bytes().ct_eq(username.as_bytes())),
-        )
-    })
-    .await
-    .map_err(|_| ApiError::internal())??;
-    if !matches {
-        return Err(ApiError::unauthorized());
-    }
-    let client = ClientContext::resolve(client)?;
-    let token = format!(
-        "phub2.{}.{}",
-        client.id,
-        password::random().map_err(|_| ApiError::internal())?,
-    );
-    let csrf = password::random().map_err(|_| ApiError::internal())?;
-    let session = Session {
-        client,
-        token,
-        csrf,
-    };
-    database
-        .call("complete owner login", move |connection| {
-            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let current: i64 = tx.query_row(
-                "SELECT epoch FROM owner_account WHERE singleton=1", [], |row| row.get(0),
-            )?;
-            if current != epoch {
+            let epoch = verifier.and_then(|(expected, epoch)| {
+                let matches = bool::from(expected.as_slice().ct_eq(&digest(&input.access_key)));
+                (matches && key::valid(&input.access_key)).then_some(epoch)
+            });
+            let Some(epoch) = epoch else {
                 return Ok(Err(ApiError::unauthorized()));
-            }
-            if let Err(error) = session.client.register(&tx) {
+            };
+            let client = match ClientContext::resolve(input.client) {
+                Ok(client) => client,
+                Err(error) => return Ok(Err(error)),
+            };
+            if let Err(error) = client.register(&tx) {
                 return Ok(Err(error));
             }
-            let now = password::now();
+            let (Ok(secret), Ok(csrf)) = (key::random(), key::random()) else {
+                return Ok(Err(ApiError::internal()));
+            };
+            let session = Session {
+                token: format!("phub2.{}.{secret}", client.id),
+                csrf,
+                client,
+            };
+            let program = input.program;
             let expires = now + if program { PROGRAM_MAX_AGE } else { BROWSER_MAX_AGE };
             tx.execute(
                 "INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at)

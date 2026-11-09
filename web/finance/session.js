@@ -34,8 +34,6 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor }
     io.busy = false;
     io.reference = null;
     $("login-form").hidden = false;
-    for (const id of ["login-username", "login-password"]) $(id).parentElement.hidden = false;
-    $("connect").hidden = false;
     $("logout").hidden = true;
     reset();
     conflicts.reset();
@@ -46,8 +44,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor }
   async function activate(saved) {
     const own = await activateSync(io, access, saved, safe, failure);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
-    for (const id of ["login-username", "login-password"]) $(id).parentElement.hidden = true;
-    $("connect").hidden = true;
+    $("login-form").hidden = true;
     $("logout").hidden = false;
     lock();
     if (!io.pending) await refresh();

@@ -32,7 +32,7 @@ const messages = {
     "查询超过 1000 个活系列、10000 个结果或 50000 个展开位置的上限。未返回不完整结果；请缩小范围或减少活系列。",
   recurrence_exception_limit: "系列单次状态已达 256 条或总数据 256 KiB 上限，未保存。",
   recurrence_out_of_range: "重复实例超出公历 0001–9999 年的可表示范围，请调整查询或系列。",
-  unauthorized: "登录已失效或接入已撤销，请重新使用账号密码登录。未确认操作仍保留。",
+  unauthorized: "登录已失效或接入已撤销，请重新粘贴访问密钥。未确认操作仍保留。",
   sync_generation_mismatch:
     "服务历史已变化。请登录后明确重新接入此页面并重建基线；旧上下文和未确认操作会保留供核对。",
   sync_protocol_upgrade_required: "页面与服务同步协议不兼容。请重新加载最新页面后连接。",

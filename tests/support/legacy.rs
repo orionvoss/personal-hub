@@ -188,7 +188,7 @@ pub(crate) fn pre_finance_schema(f: &Fixture, version: i32) {
     }
     let mut c = f.connection();
     let tx = c.transaction().unwrap();
-    tx.execute_batch("DROP TABLE sync_decisions; DROP TABLE sync_conflicts; DROP TABLE owner_sessions; DROP TABLE owner_login_limit; DROP TABLE owner_account; DROP TABLE finance_requests; DROP TABLE finance_postings; DROP TABLE finance_endpoints; DROP TABLE finance_entries;").unwrap();
+    tx.execute_batch("DROP TABLE sync_decisions; DROP TABLE sync_conflicts; DROP TABLE owner_sessions; DROP TABLE owner_login_limit; DROP TABLE owner_access; DROP TABLE finance_requests; DROP TABLE finance_postings; DROP TABLE finance_endpoints; DROP TABLE finance_entries;").unwrap();
     let create: String = old
         .query_row(
             "SELECT sql FROM sqlite_schema WHERE name='sync_changes'",

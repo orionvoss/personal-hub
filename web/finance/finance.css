@@ -104,7 +104,9 @@ dialog {
   border-radius: 14px;
   width: min(680px, 94vw);
   max-height: 90vh;
+  max-height: 90dvh;
   overflow: auto;
+  scroll-padding-bottom: 7rem;
 }
 dialog::backdrop {
   background: #18302977;
@@ -116,6 +118,29 @@ dialog::backdrop {
 }
 .error {
   color: #a02022;
+}
+.editor-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: white;
+  border-top: 1px solid #cedbd2;
+  padding-top: .35rem;
+}
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.editor-actions button {
+  margin: 0;
+}
+#form-error {
+  margin: 0 0 .35rem;
+  color: #a02022;
+}
+#form-error:empty {
+  margin: 0;
 }
 #daily {
   background: #edf5ef;

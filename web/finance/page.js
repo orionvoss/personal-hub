@@ -58,7 +58,7 @@ export function startFinancePage() {
       await budgets.load();
       await plans.load(false);
       await periods.load(false);
-      status("数据已更新 · 财务今天 " + io.reference.today + " · " + io.reference.time_zone);
+      status("数据已更新 · 记账参考日期 " + io.reference.today + " · " + io.reference.time_zone);
     } finally {
       if (own === io.session) {
         io.busy = false;

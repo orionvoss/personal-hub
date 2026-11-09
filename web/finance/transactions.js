@@ -1,7 +1,7 @@
 import { $, node } from "/assets/shared/dom.js";
 import { show, safe, on } from "./ui.js";
 import { field, moneyField, option, selectCodes, button } from "./forms.js";
-import { labels, rounded } from "./presentation.js";
+import { formatAmount, labels } from "./presentation.js";
 export function createTransactions({ io, editor, accounts }) {
   let categories = [],
     offset = 0,
@@ -54,7 +54,7 @@ export function createTransactions({ io, editor, accounts }) {
       " 笔 · 每日合计覆盖全部匹配记录；有并发变更须刷新 · 读取序号 " +
       stamp;
     $("transactions").replaceChildren();
-    $("daily").textContent = "财务今天 " + r.reference.today + " · " + r.reference.time_zone;
+    $("daily").textContent = "记账参考日期 " + r.reference.today + " · " + r.reference.time_zone;
     let date = null;
     for (const s of r.transactions) {
       safe(s.version);
@@ -65,8 +65,8 @@ export function createTransactions({ io, editor, accounts }) {
         let title = date;
         for (const c of d?.currencies || []) {
           title += " · " + c.currency;
-          if (c.income) title += " 收入 " + c.income.display;
-          if (c.expense) title += " 支出 " + c.expense.display;
+          if (c.income) title += " 收入 " + formatAmount(c.income.exact);
+          if (c.expense) title += " 支出 " + formatAmount(c.expense.exact);
         }
         $("transactions").append(node("h3", title));
       }
@@ -80,7 +80,7 @@ export function createTransactions({ io, editor, accounts }) {
             (k === "from" ? "付 " : "收 ") +
             accounts.text(t[k].endpoint) +
             " " +
-            rounded(t[k].amount);
+            formatAmount(t[k].amount);
       card.append(
         node("strong", text),
         node("p", t.note),
