@@ -1,10 +1,10 @@
-//! Fixed-origin HTTP only. Redirects, proxies, automatic retries and TLS are off.
+//! Fixed-origin HTTPS, plus loopback HTTP for local development.
 use super::{config::Config, schema::envelope};
 use serde_json::{Value, json};
 
 pub(super) struct Client {
     http: reqwest::Client,
-    base: String,
+    origin: reqwest::Url,
 }
 pub(super) struct Fault {
     pub code: String,
@@ -45,7 +45,7 @@ impl Client {
         Ok((
             Self {
                 http,
-                base: config.service_url.trim_end_matches('/').into(),
+                origin: config.origin()?,
             },
             binding,
         ))
@@ -61,9 +61,14 @@ impl Client {
         let method = method
             .parse::<reqwest::Method>()
             .map_err(|_| Fault::local("invalid_adapter_request"))?;
+        if !path.starts_with('/') || path.starts_with("//") || path.contains('\\') {
+            return Err(Fault::local("invalid_adapter_request"));
+        }
+        let mut url = self.origin.clone();
+        url.set_path(path);
         let mut request = self
             .http
-            .request(method, format!("{}{path}", self.base))
+            .request(method, url)
             .query(query)
             .header("X-Personal-Hub-Sync-Protocol", "8");
         if let Some(generation) = generation {

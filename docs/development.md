@@ -27,7 +27,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 | 场景位置（tests/device_sync/） | 覆盖 |
 |---|---|
-| mcp/{lifecycle,time,finance,failures,recovery,journal,account}.rs | 官方 rmcp 真实 stdio、两版生命周期、53/22 工具及实际 outputSchema、首次登录互斥、旧配置拒绝与有效新身份无法套用旧日志、四个冲突工具、未知结果撤销及重登恢复、原业务与故障/基线 |
+| mcp/{lifecycle,time,finance,failures,recovery,journal,account,https}.rs | 官方 rmcp 真实 stdio、两版生命周期、53/22 工具及实际 outputSchema、首次登录互斥、旧配置拒绝与有效新身份无法套用旧日志、四个冲突工具、未知结果撤销及重登恢复、原业务与故障/基线、真实 TLS 登录及写入、证书和主机名失败 |
 | core/identity_sync.rs | 模拟会话/撤销、record 门禁、幂等、分页/确认、竞争、SQL 回滚与新进程重放 |
 | core/owner_access.rs | 真实 CLI 初始化与密码登录、Cookie/CSRF/同源、独立上下文和错误恢复证明、刷新/退出/失效、旧登录拒绝、持久限速/密码重置/撤销 |
 | core/reconciliation.rs | 两个持久模拟端离线和在线独立增量、五类型/五记账 kind、同对象手动候选、文本及删除竞争、决定重启与第三次修改、SQL 整体回滚、备份中的候选及决定损坏拒绝 |
@@ -49,7 +49,6 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 | 路径 | 调用关系与保留理由 |
 |---|---|
 | scripts/check-server.sh | 唯一完整验收入口；编排唯一质量门禁；进程及资源测试在 core/，继续复用 support |
-| scripts/check-mcp-bridge.ps1 | Windows PowerShell 7.3+ stdio 桥接；私有 /tmp 自动登录状态夹具、不可达端口、无账本，验证 wsl.exe/22 个只读工具/stdout/退出；不替代 SDK 业务验收 |
 | scripts/dev-env.sh | 所有 WSL 开发入口使用，仅向子进程补现有 PATH/代理默认值 |
 | scripts/calendar-browser-fixture.sh | 正常二进制、模拟账号密码和私有库；浏览器/其他程序各自账密登录，完整自动化入口不调用；退出前核对可执行 inode 和精确 DB 路径 |
 | scripts/performance-baseline.sh | 可选 release 构建/运行入口；必要时用现有 uv 准备临时 Python |
@@ -84,6 +83,6 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-basel
 
 不为纯文档或路径整理机械重跑完整浏览器/性能矩阵。变更可能影响查询、展开、校验或渲染时，使用相同数据与方法比较。日志和截图只留本地忽略目录；正常进程、SQL/I/O 回归不构成断电或硬件故障证明。
 
-MCP 自动化仍登记在 tests/device_sync.rs，复用原 Fixture/Server/HTTP/备份和进程核对。owner.rs 仅封装真实账号 CLI/HTTP，replica.rs 在原 support 上增加持久模拟端，分别保存远端、原共同基准、脏项/冻结操作与决定，不复制进程或账本框架。默认完整验收执行全部 MCP 场景。Windows 桥接可执行 `pwsh -File ./scripts/check-mcp-bridge.ps1`，不连接真实实例。性能只对实际变化的基线页验证/应用和新增历史/候选查询做必要检查，不机械扩展业务查询矩阵。
+MCP 自动化仍登记在 tests/device_sync.rs，复用原 Fixture/Server/HTTP/备份和进程核对。owner.rs 封装真实账号 CLI/HTTP，replica.rs 在原 support 上增加持久模拟端，分别保存远端、原共同基准、脏项/冻结操作与决定。默认完整验收执行全部 Linux MCP 场景。Windows 适配器的构建和本机启动配置见[MCP 合同](mcp.md)。
 
 周期账单规模数据继续使用同一性能入口：daily/large/near 另含 16/250/900 个计划，各有 24 个处理事实（跳过/确认各半）。公元 1 年开始的长期欠期与 9999 年窗口直接定位；复合成功收据由运行时夹具生成并经正常严格备份校验。指标包含计划、待处理、已处理页、远期窗口/详情、完整已处理分页和“读取详情+手动确认”的两次 HTTP 总耗时。阶段 22 记录 daily/large 的实际数量、P50/P95 与候选检查数，未运行 near。

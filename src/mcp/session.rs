@@ -2,12 +2,14 @@
 use super::{
     client::{Client, Fault},
     config::Config,
+    private_fs::{DirectoryLock, lock_directory},
     schema,
-    state::{Frozen, Journal, lock_directory},
+    state::{Frozen, Journal},
 };
 use serde_json::{Value, json};
 
 pub(super) struct Session {
+    _directory: DirectoryLock,
     pub client: Client,
     pub journal: Journal,
     pub allow_writes: bool,
@@ -20,6 +22,7 @@ impl Session {
         let (client, binding) = Client::new(&config)?;
         let journal = Journal::open(&config.state_dir, binding, &directory, in_use)?;
         Ok(Self {
+            _directory: directory,
             client,
             journal,
             allow_writes: config.allow_writes,

@@ -28,7 +28,7 @@ owner init 只接受显式 PERSONAL_HUB_DB_PATH，不允许公网抢先初始化
 
 POST /auth/login 检查 Origin 和显式登录标记后建立随机会话。网页 Cookie 为 HttpOnly、SameSite=Strict、Path=/，绝对 30 天、闲置 7 天。显式 HTTPS PUBLIC_ORIGIN 启用 __Host- 与 Secure。GET /auth/session 返回状态及绑定 CSRF。网页业务请求验证会话、绑定的 CSRF 和 Fetch Metadata，拒绝重复或混合 Cookie/Bearer，接口不开放 CORS。登录限制为持久的全局每分钟 30 次尝试和两个并发哈希槽。错误账号也执行哈希，请求取消后由仍在运行的哈希任务持有槽位。
 
-后端只允许回环监听。未来 TLS 代理须通过受控 HTTPS origin 转发到回环，显式设置 PERSONAL_HUB_PUBLIC_ORIGIN，不把任意 Forwarded 头当可信配置。本轮没有公网接入验收；模板见[运行指南](operations.md)。
+后端只允许回环监听。TLS 代理以 PERSONAL_HUB_PUBLIC_ORIGIN 配置的域名转发请求，服务端使用显式配置核对 origin。网页与本地 MCP 使用同一个 HTTPS 入口，适配器对程序登录也发送该 origin。部署模板见[运行指南](operations.md)。
 
 退出立即撤销当前会话。owner reset-password / revoke-all 撤销旧会话，缓存与重试也先重新认证。重新登录恢复原同步身份，不重置游标、幂等空间或未知请求。device revoke <client-id> 永久撤销指定上下文及直接会话，不删历史；原未知请求须保留核对，不能换新身份重发。
 

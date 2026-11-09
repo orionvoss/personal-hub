@@ -1,6 +1,6 @@
 use super::*;
 
-fn login_args(config: &Path) -> [&str; 7] {
+pub(super) fn login_args(config: &Path) -> [&str; 7] {
     [
         "mcp",
         "login",

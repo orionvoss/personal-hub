@@ -1,9 +1,8 @@
 //! Configuration has no password or manually managed credential-file path.
+use super::private_fs;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fs,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -60,58 +59,49 @@ impl LoginState {
     }
 }
 
-pub(super) fn private_file(path: &Path, max: u64) -> Result<Vec<u8>, String> {
-    use std::{io::Read, os::unix::fs::OpenOptionsExt};
-    if !path.is_absolute() {
-        return Err("absolute_private_path_required".into());
-    }
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(path)
-        .map_err(|_| "private_file_unavailable")?;
-    let m = file.metadata().map_err(|_| "private_file_unavailable")?;
-    if !m.is_file()
-        || m.mode() & 0o077 != 0
-        || m.nlink() != 1
-        || m.uid() != rustix::process::geteuid().as_raw()
-        || m.len() > max
-    {
-        return Err("private_file_permissions_required".into());
-    }
-    let mut bytes = Vec::new();
-    file.by_ref()
-        .take(max + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "private_file_unavailable")?;
-    if bytes.len() as u64 > max {
-        return Err("private_file_too_large".into());
-    }
-    Ok(bytes)
-}
 impl Config {
     pub fn load(path: &Path) -> Result<Self, String> {
-        let config: Self = serde_json::from_slice(&private_file(path, 16384)?)
+        let config: Self = serde_json::from_slice(&private_fs::read(path, 16384)?)
             .map_err(|_| "invalid_mcp_configuration")?;
-        let u = reqwest::Url::parse(&config.service_url).map_err(|_| "invalid_service_url")?;
-        let host = u
-            .host_str()
-            .and_then(|s| s.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok());
-        if u.scheme() != "http"
-            || !host.is_some_and(|ip| ip.is_loopback())
-            || !u.username().is_empty()
-            || u.password().is_some()
-            || u.path() != "/"
-            || u.query().is_some()
-            || u.fragment().is_some()
-            || u.port().is_none()
-            || !config.state_dir.is_absolute()
+        config.origin()?;
+        if !private_fs::absolute_local_path(&config.state_dir)
             || !(1..=120).contains(&config.timeout_seconds)
         {
-            return Err("explicit_loopback_configuration_required".into());
+            return Err("invalid_mcp_configuration".into());
         }
         Ok(config)
     }
+
+    pub fn origin(&self) -> Result<reqwest::Url, String> {
+        let url = reqwest::Url::parse(&self.service_url).map_err(|_| "invalid_service_url")?;
+        let loopback = url
+            .host_str()
+            .and_then(|s| s.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok())
+            .is_some_and(|ip| ip.is_loopback());
+        let allowed = match url.scheme() {
+            "http" => loopback && url.port().is_some(),
+            "https" => {
+                url.host_str().is_some()
+                    && self
+                        .service_url
+                        .strip_suffix('/')
+                        .unwrap_or(&self.service_url)
+                        == url.origin().ascii_serialization()
+            }
+            _ => false,
+        };
+        if !allowed
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.path() != "/"
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("https_origin_or_explicit_loopback_required".into());
+        }
+        Ok(url)
+    }
+
     pub fn http(&self, token: Option<&str>) -> Result<reqwest::Client, String> {
         let mut headers = reqwest::header::HeaderMap::new();
         if let Some(token) = token {
@@ -122,6 +112,9 @@ impl Config {
         }
         reqwest::Client::builder()
             .default_headers(headers)
+            .tls_backend_native()
+            .tls_version_min(reqwest::tls::Version::TLS_1_2)
+            .https_only(self.origin()?.scheme() == "https")
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .retry(reqwest::retry::never())
@@ -131,7 +124,7 @@ impl Config {
     }
     pub fn login_state(&self) -> Result<LoginState, String> {
         let a: LoginState =
-            serde_json::from_slice(&private_file(&self.state_dir.join("login.json"), 8192)?)
+            serde_json::from_slice(&private_fs::read(&self.state_dir.join("login.json"), 8192)?)
                 .map_err(|_| "login_required")?;
         a.validate(&self.service_url)?;
         Ok(a)

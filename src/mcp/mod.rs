@@ -1,14 +1,16 @@
 //! MCP boundary: protocol/Schema, fixed HTTP client, baseline cache and write journal.
 mod baseline;
+mod cli;
 mod client;
 mod config;
 mod login;
-pub(crate) use login::run as login;
+mod private_fs;
 mod reads;
 mod schema;
 mod session;
 mod state;
 mod writes;
+pub(crate) use cli::entry;
 
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, model::*, service::RequestContext};
 use serde_json::{Value, json};
@@ -103,7 +105,7 @@ impl ServerHandler for Adapter {
     }
 }
 
-pub(crate) async fn run(path: &Path) -> Result<(), String> {
+async fn run(path: &Path) -> Result<(), String> {
     let config = config::Config::load(path)?;
     let allow_writes = config.allow_writes;
     let adapter = Arc::new(Adapter {

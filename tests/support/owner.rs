@@ -2,8 +2,10 @@
 use super::*;
 pub(crate) const OWNER_PASSWORD: &str = "test-only-password-2026";
 pub(crate) fn password_command(f: &Fixture, args: &[&str], password: &str) -> Output {
-    let mut child = f
-        .command()
+    password_command_with(f.command(), args, password)
+}
+pub(crate) fn password_command_with(mut command: Command, args: &[&str], password: &str) -> Output {
+    let mut child = command
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -1,4 +1,5 @@
 //! One process/HTTP test binary, organized by domain and contract.
+#![cfg(target_os = "linux")]
 mod support;
 use support::*;
 

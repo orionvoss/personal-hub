@@ -6,7 +6,7 @@
 
 ## 本地 AI / MCP 接入
 
-同一二进制的 mcp 模式由本机 AI 经 stdio 启动，只连接明确指定的已运行回环 HTTP 实例，不初始化账本。先用账号密码执行一次 mcp login，以后程序自动使用会话，无须选择或分发凭据文件。53 个工具、独立状态、只读开关、完整基线及原请求重试见[MCP 合同](mcp.md)。本轮没有修改用户全局客户端配置或完成生产连接。
+本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用账号密码执行一次 mcp login，程序自动保存会话。配置、53 个工具、独立状态、只读开关、完整基线及原请求重试见[MCP 合同](mcp.md)。
 
 ## 从新 Windows/WSL 进程开始
 
@@ -99,7 +99,7 @@ wsl.exe -d Project -- curl --noproxy '*' -fsS -i http://127.0.0.1:3100/health
 
 GET /health 保持 200、application/json、精确 15 字节 {"status":"ok"}，仅表示进程存活。
 
-未来部署模板：后端 PERSONAL_HUB_BIND=127.0.0.1:3000；受控 TLS 代理的唯一入口设为 PERSONAL_HUB_PUBLIC_ORIGIN=https://hub.example.invalid（占位符）。代理须保留正确 Host/Origin、限制请求大小、禁止直接暴露明文后端；会话接口不缓存。没有实际域名/TLS 边界时不要直接配置公网监听。本轮没有修改反向代理、公网、SSH、代理或系统设置，也没有验收该生产模板。
+Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设置 PERSONAL_HUB_PUBLIC_ORIGIN=https://hub.example.invalid（用实际域名替换）。DNS 指向服务器 IP，TLS 反向代理使用该域名的可信证书并保留原 Host 和 Origin。代理限制请求大小并对会话接口禁用缓存，明文后端仅在服务器回环监听。网页 URL 与 MCP 的 service_url 使用同一 HTTPS origin。生产域名和代理由部署时配置。
 
 ## 正式业务与同步
 

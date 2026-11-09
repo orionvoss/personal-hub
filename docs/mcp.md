@@ -1,6 +1,6 @@
 # MCP 使用与工具合同
 
-Personal Hub 增加同一二进制的 `mcp --config /absolute/private/config.json` 命令。它是已运行实例的正式 HTTP 客户端，不打开 SQLite，不启动服务，不初始化或迁移默认数据库。首期按用户确认使用 **本地 stdio**；不开发 Personal Hub 独立客户端，不提供云端/任意远程 MCP 接入。
+AI 客户端通过 **本地 stdio** 启动 Personal Hub 适配器。Windows 使用原生 personal-hub.exe，Linux 使用 personal-hub。适配器通过配置的 HTTPS 域名连接已运行的 Linux 服务器，和网页访问同一入口。SQLite 及业务写入事务由服务端持有。
 
 工具覆盖已实现的**日程、记账**能力。**项目与子任务属于日程模块的既定范围，尚未实现，也未被下表工具覆盖；现有 MCP 接入验收不代表日程整体完成。** 完整状态见[产品范围](01-product-scope.md)，术语与范围澄清见[记录](25-product-scope-clarification.md)。每笔动账均由用户自己操作，或由 AI 按用户明确指令操作。
 
@@ -12,8 +12,8 @@ Personal Hub 增加同一二进制的 `mcp --config /absolute/private/config.jso
 | MCP 规范 | `2025-06-18`、`2025-11-25`；首选后者，生命周期和版本协商由 SDK 执行 |
 | MCP 传输 | stdio，新行分隔 UTF-8 JSON-RPC；stdout 只有协议，诊断只能 stderr |
 | 实际验收客户端 | 官方 rmcp 3.8.0 客户端，真实子进程 stdio，两个协议版本均完成 initialize/initialized、发现和调用；另有逐行协议对端验证取消与 stdout |
-| Windows 接法 | Windows AI 软件启动 wsl.exe → WSL Project 中 personal-hub mcp → 指定 WSL 回环 HTTP 服务 |
-| 领域 HTTP 客户端 | reqwest 0.13.5，无默认 TLS/系统代理特性；禁代理、禁重定向、禁自动重试，固定回环 IP/显式端口 |
+| Windows 启动 | AI 客户端直接启动 personal-hub.exe mcp |
+| 领域 HTTP 客户端 | reqwest 0.13.5，固定 HTTPS origin，使用系统信任证书与 TLS 1.2 或更高版本。开发回环 HTTP 仍可用。禁代理、重定向和自动重试 |
 | Schema | JSON Schema 2020-12，jsonschema 0.60.2 执行验证，关闭 HTTP/文件 schema 获取；不只是说明文字 |
 | Personal Hub 同步 | 协议 **8**，与 MCP 日期版本无关；schema **13**，备份格式 **1/schema 4–13** 保持 |
 
@@ -23,51 +23,62 @@ SDK 当前也支持更新的规范，但本适配器仅声明上述实际验收�
 
 先按[运行指南](operations.md)在明确数据库上初始化唯一账号、启动实例。网页和 MCP 使用同一账号密码，各自后台维护独立同步身份。一个 MCP 实例使用一个 state_dir，不能与网页或其他适配器共享 ID、游标、未确认目录。allow_writes=false 是本地限制，不是服务端角色权限。
 
-创建所有者拥有的私有目录和 0600 普通配置文件，无符号链接/额外硬链接。例如 /absolute/private/mcp.local.json（占位符，须替换）：
+把配置以 UTF-8 保存到客户端本机的私有目录。Windows 示例中的域名和路径需要替换为实际值。
 
 ~~~json
 {
-  "service_url": "http://127.0.0.1:3000",
-  "state_dir": "/absolute/private/mcp-state",
+  "service_url": "https://hub.example.invalid",
+  "state_dir": "C:\\Users\\YOU\\AppData\\Local\\PersonalHub-MCP\\state",
   "allow_writes": false,
   "timeout_seconds": 15
 }
 ~~~
 
-配置不含密码、令牌或 credential_file。state_dir 为绝对路径、所有者拥有的 0700 目录，父目录须已存在，程序可创建末级。HTTP 只接受回环数字 IP 与显式端口，拒绝 DNS、用户名/密码、路径前缀、查询、片段；IPv6 可用 http://[::1]:3000。禁代理、重定向与自动重试。timeout_seconds 为 1–120，默认 15。
+service_url 使用服务端配置的 HTTPS origin，例如 https://hub.example.invalid。配置禁止用户名、密码、路径前缀、查询和片段。HTTPS 校验证书链及主机名。开发时也接受带显式端口的回环数字 IP，例如 http://127.0.0.1:3000 或 http://[::1]:3000。timeout_seconds 为 1–120，默认 15。[reqwest TLS 配置](https://docs.rs/reqwest/0.13.5/reqwest/struct.ClientBuilder.html#method.tls_backend_native)
 
-在 AI 启动 MCP 前，先执行一次登录，密码在终端隐藏输入：
+state_dir 使用绝对路径，程序可在已存在的私有父目录下创建末级。Linux 下配置及状态文件权限为 0600，目录为 0700。Windows 下把配置和状态放在本机固定磁盘的私有目录，ACL 只允许当前用户、SYSTEM 和本机 Administrators 访问。目录和文件须为普通对象，文件只能有一个硬链接。以下命令在 Windows 为当前用户创建新的私有目录，再把配置文件保存到该目录。
 
 ~~~powershell
-wsl.exe -d Project --cd /root/Project -- /root/Project/target/debug/personal-hub mcp login --config /absolute/private/mcp.local.json --username owner
+$private = Join-Path $env:LOCALAPPDATA 'PersonalHub-MCP'
+New-Item -ItemType Directory -Path $private -ErrorAction Stop | Out-Null
+$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$acl = [System.Security.AccessControl.DirectorySecurity]::new()
+$acl.SetOwner($user)
+$acl.SetAccessRuleProtection($true, $false)
+$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+    $user, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+Set-Acl -LiteralPath $private -AclObject $acl -ErrorAction Stop
 ~~~
 
-自动化可加 --password-stdin，密码只从受控标准输入传入，不写参数、配置或日志。登录成功后程序自动保存 login.json（0600），只含必要程序会话与客户端恢复证明，不保存密码；随后 mcp --config 无交互运行。不需要 device add、网页批准、手工分发或选择 .header 文件。
+在 AI 启动 MCP 前，用已构建的本机适配器执行一次登录。终端会隐藏输入的密码。
+
+~~~powershell
+& 'C:\Tools\PersonalHub\personal-hub.exe' mcp login --config (Join-Path $private 'mcp.local.json') --username owner
+~~~
+
+Linux 客户端用 personal-hub mcp login --config /absolute/private/mcp.local.json --username owner，配置中的 state_dir 相应使用 Linux 绝对路径。自动化可加 --password-stdin，从受控标准输入传入密码。程序自动在状态目录保存 login.json，只含必要程序会话与客户端恢复证明。之后 mcp --config 无交互运行。
 
 登录失效、owner revoke-all 或密码重置后，先停止 MCP，再用原配置执行同一登录命令。重登先校验原目录和日志绑定，再更新程序会话并清除 unauthorized 停止状态，沿用客户端 ID、证明、游标和冻结请求。程序会话绝对 90 天、闲置 30 天。永久撤销同步上下文、恢复换世代或原日志损坏时，保留旧目录供核对，另选新目录登录。旧 credential_file 配置会被拒绝，旧业务历史和收据仍可按原合同核对。
 
 allow_writes 缺省 false，发现 22 个查询/基线工具；所有者明确允许 AI 操作后设 true，发现全部 53 个工具（原 49 个保留，加 4 个冲突工具）。隐藏写工具直接调用也被运行时拒绝。baseline_sync 会保存快照并 ack，因此 readOnlyHint=false，不能把 annotations 当授权规则。每笔动账仍须用户明确指令。
 
-state_dir 中 state.json 保存完整基线、未发送 drafts、冻结请求、结果和唯一未知槽。发送前原子写完并同步。首次登录、重登和适配器启动互斥，stdio 运行期间持有原日志锁。文件 0600、目录 0700，状态绑定服务 URL、客户端 ID、恢复证明和固定世代。已有初始化标记却丢失 state.json 时拒绝启动。已完成操作保留供跨重启重放。状态上限 256 MiB，响应上限 64 MiB。
-## Windows 启动与 Codex 模板
+state_dir 中 state.json 保存完整基线、未发送 drafts、冻结请求、结果和唯一未知槽。发送前原子写完并同步。首次登录、重登和适配器启动互斥，stdio 运行期间持有原日志锁。状态绑定配置中的服务 URL、客户端 ID、恢复证明和固定世代。旧回环地址换成正式域名时，为新 URL 使用新目录，保留旧目录中的请求供核对。已有初始化标记却丢失 state.json 时拒绝启动。已完成操作保留供跨重启重放。状态上限 256 MiB，响应上限 64 MiB。
 
-先单独构建；AI 客户端配置直接启动二进制，不能使用 `cargo run` 或会向 stdout 输出的 Shell 启动脚本。MCP 子进程持续读取 stdin，手工运行后没有普通服务“就绪”输出属于正常现象：
+## 启动配置
 
-~~~powershell
-wsl.exe -d Project --cd /root/Project -- /root/Project/target/debug/personal-hub mcp --config /absolute/private/mcp.local.json
-~~~
+在带 Rust 和对应 C 工具链的环境构建目标平台的二进制。Windows 可在已配置 Rust MSVC 工具链的 Windows 开发环境运行 `cargo build --release --locked --target x86_64-pc-windows-msvc`，也可使用带 MinGW C 工具链的 Windows GNU 目标交叉构建。Windows 启动时把产出的 personal-hub.exe 放在本机并填写完整路径。Linux 使用 `cargo build --release --locked` 产出的 personal-hub，构建时需要 OpenSSL 开发库，运行时需要与构建产物匹配的 OpenSSL 共享库和系统信任证书。[Rust Windows GNU 目标](https://doc.rust-lang.org/rustc/platform-support/windows-gnu.html)
 
-Codex 的 TOML 配置模板如下。它只提供启动命令和私有配置路径，不包含设备凭据；本轮不会自动修改用户全局配置。所有者在实际客户端的 MCP 设置中填写同样的 command/args，或自行添加此段并重启该连接：
+在 AI 客户端的本地 MCP 设置中填写二进制命令及参数。下面是 Codex 的 TOML 示例，路径与私有配置文件须替换为实际值。
 
 ~~~toml
 [mcp_servers.personal_hub]
-command = "C:\\Windows\\System32\\wsl.exe"
-args = ["-d", "Project", "--cd", "/root/Project", "--", "/root/Project/target/debug/personal-hub", "mcp", "--config", "/absolute/private/mcp.local.json"]
+command = "C:\\Tools\\PersonalHub\\personal-hub.exe"
+args = ["mcp", "--config", "C:\\Users\\YOU\\AppData\\Local\\PersonalHub-MCP\\mcp.local.json"]
 startup_timeout_sec = 20
 tool_timeout_sec = 30
 ~~~
 
-Codex 允许命令式 STDIO 配置，具体设置入口见[官方 MCP 文档](https://developers.openai.com/codex/mcp)。这份模板不等于已把用户生产设备接入 Codex；本轮实测的是隔离实例与官方 SDK 客户端。选择 release 二进制时先 `cargo build --release --locked` 并相应替换路径。Windows 和 WSL 中的服务监听并不是任意远端可达性证明。
+stdio 的 stdout 仅输出 MCP 协议，诊断写入 stderr。启动子进程后由 AI 客户端发送 initialize。[Codex MCP 配置](https://developers.openai.com/codex/mcp)
 
 ## 连接、恢复与未确认结果
 
@@ -174,6 +185,8 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。完整验收包含官方 SDK 的真实 stdio、工具发现、业务读写、四个冲突工具、首次登录互斥以及丢响应后撤销重登与原请求恢复。SDK 调用按发现的 outputSchema 校验。故障在测试代理或临时库模拟。最新实测见[工程整理报告](28-engineering-consolidation.md)，历史交付见[单所有者接入报告](27-owner-access-sync-delivery.md)和[阶段 24](24-mcp-delivery.md)。
+测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。完整验收包含官方 SDK 的真实 stdio、工具发现、业务读写、四个冲突工具、首次登录互斥以及丢响应后撤销重登与原请求恢复。SDK 调用按发现的 outputSchema 校验。故障在测试代理或临时库模拟。历史验收见[工程整理报告](28-engineering-consolidation.md)、[单所有者接入报告](27-owner-access-sync-delivery.md)和[阶段 24](24-mcp-delivery.md)。
 
-Windows 启动桥接另可执行 `pwsh -File ./scripts/check-mcp-bridge.ps1`（PowerShell 7.3+，先正常构建）。探针只在私有 /tmp 目录生成自动登录状态夹具和明确不可达的 127.0.0.1:1 配置，验证 Windows → wsl.exe → 正常二进制的协议流、22 个只读工具、离线结果及 EOF 退出；断言未创建数据库后精确清理，不读取或配置用户生产凭据。该桥接探针不代替官方 SDK 的业务全链路验收。
+2026-11-09 01:41 UTC 的完整验收通过 67 个单元测试和 135 个进程/HTTP 场景，其中 MCP 场景 19 个。HTTPS 回归使用隔离 TLS 代理与配置公开 origin 的 Linux 服务，验证登录、工具输出、基线及正式写入，且不受信证书和域名不匹配均在握手时失败。
+
+同日用 `cargo build --release --locked --target x86_64-pc-windows-gnu` 构建 Windows 版，并对同一目标运行全目标严格 Clippy。官方 rmcp 3.8.0 客户端在 Windows 本机直接启动发布版 .exe，经临时回环实例实测 53/22 工具发现、实际输出 Schema、登录与重登、日志互斥、基线、写入及原收据重放。过宽 ACL 和额外硬链接配置均被拒绝，适配器没有创建数据库。HTTPS 回归与 Windows 本机验收均使用隔离实例。

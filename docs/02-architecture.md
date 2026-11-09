@@ -55,9 +55,9 @@ mod.rs 仅声明模块与必要导出。没有多 package workspace、通用实�
 
 ## MCP 适配边界
 
-`app/cli.rs` 在身份/备份/服务配置之前识别 `mcp --config`，runtime 立即移交 `mcp::run`；不会触碰默认数据库、迁移或服务监听，也不安装会记录 SDK 正文的日志订阅器。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 集中 53 个任务工具及输入合同，schema/output.rs 定义按工具区分的响应模型，reads.rs/writes.rs 只映射有限正式 API。client.rs 固定所有者配置的回环 HTTP 地址，禁代理、重定向和自动重试，访问由服务端所有者会话认证，同步身份另行验证。没有直接 SQLite、第二份账本或业务事务。
+`main.rs` 在 Linux 服务配置之前将 MCP 命令交给 mcp/cli.rs。Windows 可构建同一 Cargo package 的本机适配器，服务器运行入口在 Linux。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 集中 53 个任务工具及输入合同，schema/output.rs 定义按工具区分的响应模型，reads.rs/writes.rs 只映射有限正式 API。client.rs 固定所有者配置的 HTTPS origin 或开发回环 HTTP 地址，禁代理、重定向和自动重试。服务端以所有者会话认证访问并独立核对同步身份。
 
-session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。writes.rs 在指定版本展开一次 patch 或准备明确的冲突决定。state.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果。登录和启动共用目录锁，适配器运行期间持有原日志锁。普通重登先核对日志绑定，再更新程序会话。完整接入和故障恢复规则见 [MCP 合同](mcp.md)。
+session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。writes.rs 在指定版本展开一次 patch 或准备明确的冲突决定。state.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果。private_fs 提供两端的私有文件校验、启动和日志互斥及状态发布。Linux 使用 Unix 权限和目录同步，Windows 使用本机 ACL 和写穿透替换。普通重登先核对日志绑定，再更新程序会话。完整接入和故障恢复规则见 [MCP 合同](mcp.md)。
 
 baseline.rs 处理并保存全部五种领域及五种记账 kind，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](24-mcp-delivery.md)。
 

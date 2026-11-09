@@ -2,6 +2,7 @@ use crate::core::{backup, config, identity, storage};
 
 use std::{
     error::Error,
+    ffi::OsString,
     io,
     process::ExitCode,
     sync::Arc,
@@ -14,48 +15,14 @@ use tokio::{
 };
 use tracing::{error, info};
 
-pub(crate) async fn entry() -> ExitCode {
-    // MCP is a client of an explicitly selected server. Dispatch before tracing,
-    // Config::from_env, signals, or any default database initialization.
-    let command = match super::cli::parse(std::env::args_os().skip(1).collect()) {
+pub(crate) async fn entry(arguments: Vec<OsString>) -> ExitCode {
+    let command = match super::cli::parse(arguments) {
         Ok(command) => command,
-        Err(_) if std::env::args_os().nth(1).is_some_and(|arg| arg == "mcp") => {
-            eprintln!("MCP configuration rejected; see docs/mcp.md");
-            return ExitCode::FAILURE;
-        }
         Err(error) => {
             eprintln!("{error}");
             return ExitCode::FAILURE;
         }
     };
-    if let super::cli::Command::McpLogin {
-        path,
-        username,
-        stdin,
-    } = command
-    {
-        return match crate::mcp::login(&path, username, stdin).await {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(_) => {
-                eprintln!(
-                    "Login failed; check account/password, service and private state. No pending requests were discarded."
-                );
-                ExitCode::FAILURE
-            }
-        };
-    }
-    if let super::cli::Command::Mcp(path) = command {
-        return match crate::mcp::run(&path).await {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(_) => {
-                // Never format library errors, config, credentials, or tool input.
-                eprintln!(
-                    "MCP stopped; configuration, state or transport unavailable; see docs/mcp.md"
-                );
-                ExitCode::FAILURE
-            }
-        };
-    }
     if let Err(error) = tracing_subscriber::fmt()
         .with_writer(io::stderr)
         .with_ansi(false)
@@ -88,9 +55,6 @@ async fn run(selected: super::cli::Command) -> Result<(), Box<dyn Error>> {
         }
         super::cli::Command::Device(command) => Some(command),
         super::cli::Command::Serve => None,
-        super::cli::Command::Mcp(_) | super::cli::Command::McpLogin { .. } => {
-            unreachable!("MCP was dispatched before server configuration")
-        }
     };
     let config = config::Config::from_env()?;
 

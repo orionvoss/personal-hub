@@ -6,8 +6,13 @@ use rmcp::{
 use std::io::{BufRead, BufReader};
 
 pub(crate) fn adapter_config(f: &Fixture, address: &str, name: &str, writes: bool) -> PathBuf {
+    adapter_config_for(f, &format!("http://{address}"), name, writes)
+}
+
+pub(crate) fn adapter_config_for(f: &Fixture, origin: &str, name: &str, writes: bool) -> PathBuf {
     let state = f.directory.path().join(format!("{name}-state"));
-    let body = json!({"service_url":format!("http://{address}"),"state_dir":state,"allow_writes":writes,"timeout_seconds":2});
+    let body =
+        json!({"service_url":origin,"state_dir":state,"allow_writes":writes,"timeout_seconds":2});
     f.header(&format!("{name}.json"), &body.to_string())
 }
 
@@ -51,12 +56,21 @@ pub(crate) struct Mcp {
 }
 impl Mcp {
     pub(crate) async fn start(f: &Fixture, config: &Path, version: ProtocolVersion) -> Self {
+        Self::start_command(f, config, version, f.command()).await
+    }
+
+    pub(crate) async fn start_command(
+        f: &Fixture,
+        config: &Path,
+        version: ProtocolVersion,
+        command: Command,
+    ) -> Self {
         let log = NamedTempFile::new_in(f.directory.path())
             .unwrap()
             .keep()
             .unwrap()
             .1;
-        let mut command = tokio::process::Command::from(f.command());
+        let mut command = tokio::process::Command::from(command);
         command.args(["mcp", "--config"]).arg(config);
         let (transport, _) = TokioChildProcess::builder(command)
             .stderr(File::create(&log).unwrap())
@@ -278,15 +292,26 @@ pub(crate) struct McpProxy {
 }
 impl McpProxy {
     pub(crate) fn start(target: &str) -> Self {
+        Self::start_on(
+            std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+            target,
+            Some,
+        )
+    }
+
+    pub(crate) fn start_on<S: std::io::Read + std::io::Write>(
+        listener: std::net::TcpListener,
+        target: &str,
+        wrap: impl Fn(std::net::TcpStream) -> Option<S> + Clone + Send + 'static,
+    ) -> Self {
         use std::{
             io::Read,
-            net::{TcpListener, TcpStream},
+            net::TcpStream,
             sync::{
                 Arc,
                 atomic::{AtomicBool, AtomicUsize, Ordering},
             },
         };
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let target = target.to_owned();
@@ -308,7 +333,7 @@ impl McpProxy {
         let worker = thread::spawn(move || {
             let mut children = Vec::new();
             while !t_stop.load(Ordering::SeqCst) {
-                let (mut stream, _) = match listener.accept() {
+                let (stream, _) = match listener.accept() {
                     Ok(pair) => pair,
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(2));
@@ -326,8 +351,10 @@ impl McpProxy {
                     t_redirected.clone(),
                     t_address.clone(),
                 );
+                let wrap = wrap.clone();
                 children.push(thread::spawn(move||{
                     stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    let Some(mut stream) = wrap(stream) else { return; };
                     let mut request=Vec::new();let mut header_end=None;let mut expected=0;
                     loop {
                         let mut buffer=[0;4096];let count=match stream.read(&mut buffer){Ok(0)|Err(_)=>return,Ok(n)=>n};request.extend_from_slice(&buffer[..count]);

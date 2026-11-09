@@ -3,6 +3,7 @@ use rmcp::model::ProtocolVersion;
 mod account;
 mod failures;
 mod finance;
+mod https;
 mod journal;
 mod lifecycle;
 mod recovery;

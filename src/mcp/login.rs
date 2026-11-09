@@ -1,26 +1,23 @@
 use super::{
     config::{Config, LoginState},
-    state::{Journal, lock_directory, publish},
+    private_fs,
+    state::Journal,
 };
 use serde_json::{Value, json};
-use std::{fs, io::ErrorKind, os::unix::fs::DirBuilderExt, path::Path};
+use std::path::Path;
 
 pub(crate) async fn run(path: &Path, username: String, stdin: bool) -> Result<(), String> {
     let config = Config::load(path)?;
-    match fs::DirBuilder::new().mode(0o700).create(&config.state_dir) {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-        Err(_) => return Err("state_directory_unavailable".into()),
-    }
+    private_fs::create_directory(&config.state_dir)?;
     let in_use = "stop_mcp_before_login";
-    let directory = lock_directory(&config.state_dir, in_use)?;
-    let previous = if config.state_dir.join("login.json").exists() {
+    let directory = private_fs::lock_directory(&config.state_dir, in_use)?;
+    let previous = if private_fs::exists(&config.state_dir.join("login.json"))? {
         Some(config.login_state()?)
     } else {
         None
     };
-    let mut journal = if config.state_dir.join("adapter.lock").exists()
-        || config.state_dir.join("state.json").exists()
+    let mut journal = if private_fs::exists(&config.state_dir.join("adapter.lock"))?
+        || private_fs::exists(&config.state_dir.join("state.json"))?
     {
         let binding = previous.as_ref().ok_or("login_required")?.binding();
         Some(Journal::open(
@@ -37,13 +34,16 @@ pub(crate) async fn run(path: &Path, username: String, stdin: bool) -> Result<()
     if let Some(a) = &previous {
         body["client"] = json!({"id":a.client_id,"secret":a.client_secret});
     }
-    let response = config
+    let mut url = config.origin()?;
+    url.set_path("/auth/login");
+    let mut request = config
         .http(None)?
-        .post(format!(
-            "{}/auth/login",
-            config.service_url.trim_end_matches('/')
-        ))
-        .header("X-Personal-Hub-Login", "1")
+        .post(url.clone())
+        .header("X-Personal-Hub-Login", "1");
+    if url.scheme() == "https" {
+        request = request.header(reqwest::header::ORIGIN, url.origin().ascii_serialization());
+    }
+    let response = request
         .json(&body)
         .send()
         .await
@@ -79,7 +79,7 @@ pub(crate) async fn run(path: &Path, username: String, stdin: bool) -> Result<()
     {
         return Err("login_client_identity_changed".into());
     }
-    publish(
+    private_fs::publish(
         &config.state_dir,
         "login.json",
         &a,

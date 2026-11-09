@@ -137,7 +137,11 @@ fn mcp_configuration_rejects_unsafe_origins_permissions_and_state_aliasing() {
         "http://127.0.0.1:3000/path",
         "http://user:secret@127.0.0.1:3000",
         "http://127.0.0.1:3000?token=secret",
-        "https://127.0.0.1:3000",
+        "https://hub.example.invalid/path",
+        "https://hub.example.invalid/a/..",
+        "https://user:secret@hub.example.invalid",
+        "https://hub.example.invalid?token=secret",
+        "https://hub.example.invalid#fragment",
         "http://localhost:3000",
     ] {
         let mut changed = original.clone();
