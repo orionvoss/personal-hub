@@ -1,12 +1,14 @@
 # 财务首个闭环交付报告
 
+> 历史交付记录，以下命令、版本与验收成绩保留当时事实。当前使用见[运行指南](../operations.md)，文档分类见[阶段索引](../06-phase-one.md)。
+
 日期：2026-10-27（Asia/Hong_Kong，UTC+08:00）。
 
 ## 现场基线与范围
 
 接手时 main 干净，HEAD 为 470815a6c3b9a5597a03d8aef343e8730f438d6b，origin 是 git@github.com:orionvoss/personal-hub.git。联网 fetch --prune origin、pull --ff-only 均成功，无新提交；在同一 WSL Project 的 /root/Project 建立 feat/finance-core。没有回退提交、stash、reset、强推、另建 Windows 工作副本或更改全局配置。
 
-按已确认范围完成多币种账户、收支、同/跨币种转账、专用余额调整、编辑删除、简单月预算、组合筛选及完整每日收支合计。当前合同唯一维护在[财务合同](finance.md)，产品完成边界见[产品范围](01-product-scope.md)。本轮没有重新研究或运行 AccountingApp，没有访问实际账本、备份或凭据；cloud-mail 未触碰。日历业务不扩展。
+按已确认范围完成多币种账户、收支、同/跨币种转账、专用余额调整、编辑删除、简单月预算、组合筛选及完整每日收支合计。当前合同唯一维护在[财务合同](../finance.md)，产品完成边界见[产品范围](../01-product-scope.md)。本轮没有重新研究或运行 AccountingApp，没有访问实际账本、备份或凭据；cloud-mail 未触碰。日历业务不扩展。
 
 ## 权威和兼容
 

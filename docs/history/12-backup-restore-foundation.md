@@ -1,5 +1,7 @@
 # 阶段 4：基本备份恢复底座
 
+> 历史交付记录，以下命令、版本与验收成绩保留当时事实。当前使用见[运行指南](../operations.md)，文档分类见[阶段索引](../06-phase-one.md)。
+
 日期：2026-10-23（Asia/Hong_Kong，UTC+08:00）。
 
 ## 交付和边界
@@ -33,7 +35,7 @@ personal-hub backup restore <backup-directory> <new-restore-directory>
 
 备份命令不初始化、不迁移、不修复来源；schema 3 或更早的运行库须先通过正常启动/设备管理升级。检查旧备份原件不等于正常启动，不能靠启动原件“完成校验”。
 
-Windows/WSL 的完整备份、检查、恢复、重新登记与启动命令见 [README](../README.md#本机备份校验和恢复)。恢复实例显式设置 PERSONAL_HUB_DB_PATH=<恢复目录>/database.sqlite3，并选择新监听地址；不会自动切换或停止原实例。
+Windows/WSL 的完整备份、检查、恢复、重新登记与启动命令见 [运行指南](../operations.md#本机备份校验和恢复)。恢复实例显式设置 PERSONAL_HUB_DB_PATH=<恢复目录>/database.sqlite3，并选择新监听地址；不会自动切换或停止原实例。
 
 ## 一致性方案与依赖选择
 

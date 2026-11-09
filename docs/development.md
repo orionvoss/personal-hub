@@ -1,6 +1,6 @@
 # 开发与验证
 
-当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)。回归和真实客户端实测见[访问密钥与本机试用](29-access-key-preview.md)，历史验收见[路线索引](06-phase-one.md)。
+当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)。回归和真实客户端实测见[访问密钥与本机试用](history/29-access-key-preview.md)，历史验收见[路线索引](06-phase-one.md)。
 
 正式模块名称为**日程、记账**，技术目录及测试前缀继续使用 `time`、`finance`。项目与子任务属于日程的既定未完成范围；现有基础能力或 MCP 测试通过只验证对应子范围，不能用作整个日程模块完成的证明。当前需求与状态见[产品范围](01-product-scope.md)，本次澄清见[记录](25-product-scope-clarification.md)。
 
@@ -23,7 +23,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync mcp:: -- --nocapture
 ~~~
 
-原命令的 calendar 名称筛选仍匹配各场景原测试名。tests/device_sync.rs 只登记模块；tests/device_sync/{core,time,finance}/ 按领域保存实际合同场景；tests/support/ 管理私有目录与模拟设备、受控进程、curl 请求、完整分页终端、SQL 快照、备份及显式旧 schema 夹具。测试支持不依赖生产内部私有模块，也不向生产添加故障或改时入口。
+tests/device_sync.rs 只登记模块；tests/device_sync/{core,time,finance,mcp}/ 按领域保存实际合同场景；tests/support/ 管理私有目录与模拟设备、受控进程、curl 请求、完整分页终端、SQL 快照、备份及显式旧 schema 夹具。测试支持不依赖生产内部私有模块，也不向生产添加故障或改时入口。
 
 | 场景位置（tests/device_sync/） | 覆盖 |
 |---|---|
@@ -40,7 +40,22 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 | finance/{entries,queries,recovery}.rs | 八位金额、八币种、交易/调整/预算、引用/日期/日末溢出、筛选/完整汇总/读取基准、竞争/重放/回滚、旧 schema 与严格损坏拒绝 |
 | finance/bills/{lifecycle,confirmation,concurrency,queries,gates,recovery}.rs | 月末/身份/下月编辑/生命周期、精确确认、版本/重放、三处回滚、长期待处理/分页、schema 11、WAL/跨页关联基线和损坏拒绝 |
 
-各领域 fixtures.rs 保存该领域的规范请求和特有断言，继续调用 tests/support。mod.rs 负责模块声明与导入。原场景名可继续用于筛选。阶段 23 的模块迁移与当时覆盖映射见[领域整理报告](23-domain-organization.md)。
+各领域 fixtures.rs 保存该领域的规范请求和特有断言，继续调用 tests/support。mod.rs 负责模块声明与导入。原场景名可继续用于筛选。阶段 23 的模块迁移与当时覆盖映射见[领域整理报告](history/23-domain-organization.md)。
+
+## 测试责任与删减依据
+
+按可观察行为和独立失败条件保留测试。纯解析的边界放在单元测试；配置生效、HTTP、持久化与重启放在真实进程测试。不同领域的事务、旧收据和恢复场景即使结构相近，也验证各自的权威与历史，不能仅因代码相似而删去。
+
+本次删除 9 个重复或已由业务覆盖替代的早期单元测试，进程／HTTP 场景保留：
+
+| 删除内容 | 保留的验证位置与理由 |
+|---|---|
+| app/routes/tests.rs 的健康检查、404、405 三项 | core/startup.rs 已通过实际 HTTP 核对精确 JSON、Content-Type 和状态码；同时验证配置、重启和退出。删除独立 oneshot 夹具及仅供它使用的直接 tower 开发依赖 |
+| config/tests.rs 的默认监听、端口 0、默认数据库路径三项 | core/startup.rs 验证默认 127.0.0.1:3000、动态端口、启动目录下的默认库和相对路径；IPv4/IPv6、空白和其他非法输入仍由纯解析矩阵验证 |
+| config/tests.rs 的非 Unicode 环境值一项 | core/startup.rs 分别向两个真实环境变量传入非法字节，检查退出失败且未创建数据库 |
+| storage/tests.rs 的探针表 CRUD 和手写 SQL 事务回滚两项 | 这些测试直接调用 rusqlite，不经过业务命令。core/identity_sync.rs 及 time/finance 的生命周期、重启和真实 SQL 故障场景验证产品实际写入、历史、收据与原子性；存储连接设置、阻塞线程、迁移和损坏拒绝单元测试仍保留 |
+
+本次整理前完整验收为 67 个单元测试、136 个进程／HTTP 场景；整理后为 58 和 136，均无失败或忽略，fmt、严格 Clippy 和正常构建通过。测试数量变化只反映上述删减，覆盖依据是表中保留的行为断言。
 
 测试只创建私有临时数据库、模拟凭据和进程；curl 显式 --noproxy '*'，凭据从临时文件读入，不记录正文或认证头。停止前核对 PID、可执行文件及精确数据库路径，正常退出断言与失败清理共用支持模块。默认地址测试的 3000 端口须空闲；遇到占用先调查，不停止其他服务。10 轮 × 每轮 8 个认证 keep-alive 的退出/重启回归保留在 time/todos/deadlines.rs。
 
@@ -57,7 +72,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 | scripts/performance-browser-probe.js | 仅供隔离页 DevTools，点击到完成状态后双 rAF；正式页面不引用，stop 后移除 |
 | scripts/check-environment.sh | 独立工具链/代理/依赖下载诊断，使用临时 Cargo 缓存；不是应用验收重复项 |
 
-已检查 Cargo、源码、脚本和文档引用。未发现无调用、无文档用途的孤立脚本。性能 Rust 辅助程序与浏览器探针测量对象不同，环境检查有意使用空缓存验证依赖下载，不并入日常验收，也不因日常无需运行而删除。
+性能 Rust 辅助程序与浏览器探针测量对象不同，环境检查使用空缓存验证依赖下载，不并入日常验收。清理脚本前同时检查源码调用和本表的手工入口，不能把未被 check-server.sh 调用视为无用。
 
 ## 原生前端维护
 
@@ -79,7 +94,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PH
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-baseline.sh
 ~~~
 
-固定 release --locked；daily/large/near 三档模拟数据（包含 400/8000/18000 笔记账交易，部分分布于不同历史日期，以验证增量重放）；HTTP 包括 JSON 解码，页面绘制单独测量。默认暖查询 25 次，完整基线/全部摘要分页各 5 次，备份 create/check 各 3 次；P50/P95 最近秩，小样本不能证明吞吐上限。不清 OS 缓存，不设置脆弱 CI 时间阈值。可用 --profiles daily large 缩小复测；--serve-browser large 提供同数据的独立页面夹具。记账查询/写入、分类索引 seek、账户余额与严格备份也使用同一入口；记账币种/金额由运行时精确整数夹具生成，备份严格检查其全部收据。查询计划使用同一个 bundled SQLite，记账日期和端点必须走对应索引。新记账验收只使用临时数据，不执行 AccountingApp 的构建或测试。性能方法原始结果见[截止](17-todo-deadlines.md)、[计划](18-todo-planning.md)、[日历基础](19-calendar-completion.md)历史报告。
+固定 release --locked；daily/large/near 三档模拟数据（包含 400/8000/18000 笔记账交易，部分分布于不同历史日期，以验证增量重放）；HTTP 包括 JSON 解码，页面绘制单独测量。默认暖查询 25 次，完整基线/全部摘要分页各 5 次，备份 create/check 各 3 次；P50/P95 最近秩，小样本不能证明吞吐上限。不清 OS 缓存，不设置脆弱 CI 时间阈值。可用 --profiles daily large 缩小复测；--serve-browser large 提供同数据的独立页面夹具。记账查询/写入、分类索引 seek、账户余额与严格备份也使用同一入口；记账币种/金额由运行时精确整数夹具生成，备份严格检查其全部收据。查询计划使用同一个 bundled SQLite，记账日期和端点必须走对应索引。新记账验收只使用临时数据，不执行 AccountingApp 的构建或测试。性能方法原始结果见[截止](history/17-todo-deadlines.md)、[计划](history/18-todo-planning.md)、[日历基础](history/19-calendar-completion.md)历史报告。
 
 不为纯文档或路径整理机械重跑完整浏览器/性能矩阵。变更可能影响查询、展开、校验或渲染时，使用相同数据与方法比较。日志和截图只留本地忽略目录；正常进程、SQL/I/O 回归不构成断电或硬件故障证明。
 

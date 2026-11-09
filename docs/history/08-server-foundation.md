@@ -1,5 +1,7 @@
 # 阶段 1：最小可运行服务器
 
+> 历史交付记录，以下命令、版本与验收成绩保留当时事实。当前使用见[运行指南](../operations.md)，文档分类见[阶段索引](../06-phase-one.md)。
+
 日期：2026-10-23（Asia/Hong_Kong，UTC+08:00）。
 
 ## 交付结果与范围
@@ -68,7 +70,7 @@ INFO Personal Hub stopped
 
 ## 实际执行与验证结果
 
-所有项目构建和 HTTP 检查均通过 Windows 桌面侧调用目标 WSL。完整使用命令见[README](../README.md)。
+所有项目构建和 HTTP 检查均通过 Windows 桌面侧调用目标 WSL。完整使用命令见[README](../../README.md)。
 
 | 检查 | 实际结果 |
 |---|---|

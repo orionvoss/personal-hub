@@ -135,7 +135,7 @@ X-Personal-Hub-Sync-Protocol: 8
 | PUT /todos/{id}/completion | request_id、base_version、completed: true/false |
 | DELETE /todos/{id} | request_id、base_version |
 
-事件 data 为 title、可选 description/location、带类型的 time。定时使用明确偏移/Z，持久化和返回统一为纳秒位固定 9 位的 UTC Z；事件时区用于本地输入/编辑，显示时区用于投影。全天独立保存 [start_date,end_date)，不伪装为 UTC 零点。查询包含单次与重复的全部实际重叠项；最多 1000 活系列、50000 候选/例外检查，以及事件、截止投影和计划投影合计 10000 项（同一待办双角色计两项）；待办清单也最多 10000 项，超限明确报错，无隐式截断。原事件规则、身份和排序见[重复事件协议](16-recurring-events.md)。截止严格形状为 {"type":"date","date":"2026-10-26"} 或 {"type":"instant","at":"2026-10-26T10:00:00.123456789Z","time_zone":"UTC"}；清除后快照省略 deadline，以保留旧历史形状。新筛选排序为显示日期、日期型先于时间点、规范 UTC 时间点、ID BINARY，无截止最后；旧 status-only 查询继续按 ID 排序。计划严格形状为 {"start_at":"2026-10-26T09:00:00.000000000Z","end_at":"2026-10-26T10:00:00.000000000Z","time_zone":"UTC"}；固定纳秒、UTC 结束严格晚于开始、真实重叠查询。plan=today 优先按开始 UTC、结束 UTC、ID BINARY 排序，其他筛选保留原排序。完整边界见[计划合同](18-todo-planning.md)。
+事件 data 为 title、可选 description/location、带类型的 time。定时使用明确偏移/Z，持久化和返回统一为纳秒位固定 9 位的 UTC Z；事件时区用于本地输入/编辑，显示时区用于投影。全天独立保存 [start_date,end_date)，不伪装为 UTC 零点。查询包含单次与重复的全部实际重叠项；最多 1000 活系列、50000 候选/例外检查，以及事件、截止投影和计划投影合计 10000 项（同一待办双角色计两项）；待办清单也最多 10000 项，超限明确报错，无隐式截断。原事件规则、身份和排序见[重复事件协议](history/16-recurring-events.md)。截止严格形状为 {"type":"date","date":"2026-10-26"} 或 {"type":"instant","at":"2026-10-26T10:00:00.123456789Z","time_zone":"UTC"}；清除后快照省略 deadline，以保留旧历史形状。新筛选排序为显示日期、日期型先于时间点、规范 UTC 时间点、ID BINARY，无截止最后；旧 status-only 查询继续按 ID 排序。计划严格形状为 {"start_at":"2026-10-26T09:00:00.000000000Z","end_at":"2026-10-26T10:00:00.000000000Z","time_zone":"UTC"}；固定纳秒、UTC 结束严格晚于开始、真实重叠查询。plan=today 优先按开始 UTC、结束 UTC、ID BINARY 排序，其他筛选保留原排序。完整边界见[计划合同](history/18-todo-planning.md)。
 
 categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重复组合，none 单独表示全部关闭，省略表示全选。q 最多 256 UTF-8 字节，无 NUL；Rust Unicode 首尾空白忽略，内部空白保留；字面子串、仅 ASCII 大小写不敏感，不做 Unicode 规范化或分词。范围、类别和 q 服务端 AND 组合，匹配在结果限额之前执行；重复实例用最终有效文字和实际改期位置。未选事件不展开重复系列，已选时即使关键词无结果也保留实际工作预算。查询拒绝未知、重复、非法百分号/UTF-8 和超过 2048 原始字节的参数串。省略新参数保留原数组、排序和响应含义；同步始终是完整流。
 
@@ -194,4 +194,4 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "P
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "PERSONAL_HUB_DB_PATH=$restoredDb" PERSONAL_HUB_BIND=127.0.0.1:3100 target/debug/personal-hub
 ~~~
 
-按 `owner status` 的结果完成本机密钥接入，再在 3100 登录，明确重新接入并点击「重建恢复基线」。备份是完整本地敏感制品，含验证值、同步与冲突内容。摘要用于检测损坏，备份本身为明文。详细文件与失败边界见[历史阶段 4 报告](12-backup-restore-foundation.md)，当前迁移与认证边界见[认证合同](26-owner-access-sync-design.md)。
+按 `owner status` 的结果完成本机密钥接入，再在 3100 登录，明确重新接入并点击「重建恢复基线」。备份是完整本地敏感制品，含验证值、同步与冲突内容。摘要用于检测损坏，备份本身为明文。详细文件与失败边界见[历史阶段 4 报告](history/12-backup-restore-foundation.md)，当前迁移与认证边界见[认证合同](26-owner-access-sync-design.md)。

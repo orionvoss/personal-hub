@@ -1,5 +1,7 @@
 # 日历核心业务与轻量可操作页面
 
+> 历史交付记录，以下命令、版本与验收成绩保留当时事实。当前使用见[运行指南](../operations.md)，文档分类见[阶段索引](../06-phase-one.md)。
+
 日期：2026-10-24（Asia/Hong_Kong）。当前：**schema 6 / 同步协议 3 / 备份格式 1**。
 
 ## 交付与现场基线
@@ -222,7 +224,7 @@ schema 6 新校验包括：
 
 ## 构建、验证与实际结果
 
-完整 Windows/WSL 构建、授权、启动、页面和备份命令见 [README](../README.md)。沿用现有 Windows → WSL Project /root/Project/scripts/dev-env.sh，无工具链重装或全局配置修改。
+完整 Windows/WSL 构建、授权、启动、页面和备份命令见 [README](../../README.md)。沿用现有 Windows → WSL Project /root/Project/scripts/dev-env.sh，无工具链重装或全局配置修改。
 
 ~~~powershell
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
@@ -290,6 +292,6 @@ wsl.exe -d Project -- /root/Project/scripts/calendar-browser-fixture.sh
 
 Cargo 仅新增 chrono、chrono-tz 和必要的 autocfg、num-traits、phf、phf_shared、siphasher，7 项新增；原 package/version/checksum 保持。没有新增前端包管理器或 JavaScript 运行依赖。
 
-无系统包/工具链安装升级，无全局 Git/SSH/代理/镜像/systemd/网络修改；未访问或修改 AccountingApp、cloud-mail。环境专用文档、阶段 0 报告和原始证据不上传。Git 依照 [工作流](10-git-workflow.md) 审核源码/页面/迁移/锁文件/脚本/正式文档后提交任务分支，再快进 main，独立核对远端完整 SHA。
+无系统包/工具链安装升级，无全局 Git/SSH/代理/镜像/systemd/网络修改；未访问或修改 AccountingApp、cloud-mail。环境专用文档、阶段 0 报告和原始证据不上传。Git 依照 [工作流](../10-git-workflow.md) 审核源码/页面/迁移/锁文件/脚本/正式文档后提交任务分支，再快进 main，独立核对远端完整 SHA。
 
 必要功能与验收没有遗留阻塞。边界：单所有者/单节点/串行 SQLite、范围全量返回、历史/收据永久保留、现代浏览器/在线页面、人工处理冲突；无重复/提醒/离线队列/其他领域/外部日历/TLS 部署/历史压缩。进程、事务、WAL 和 I/O 验证不构成断电或硬件故障证明。

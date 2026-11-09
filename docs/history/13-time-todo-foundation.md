@@ -1,5 +1,7 @@
 # 时间管理最小待办
 
+> 历史交付记录，以下命令、版本与验收成绩保留当时事实。当前使用见[运行指南](../operations.md)，文档分类见[阶段索引](../06-phase-one.md)。
+
 日期：2026-10-24（Asia/Hong_Kong，UTC+08:00）。
 
 ## 交付范围与核对
@@ -154,11 +156,11 @@ schema 5 还验证：
 
 schema 5 备份保留待办当前状态、完成值、版本、永久删除标记、全部变更和成功/冲突幂等历史；正常恢复只更换历史身份和设备安全状态。同一备份可恢复到两个不同新目标，得到独立世代。备份后的新建/修改不属于旧快照，不能声称会恢复。
 
-SQLite Backup API、一致读事务、WAL 已提交页、0700/0600、私有校验内容复用、NOREPLACE 原子发布、明确新恢复目标以及失败不打开默认库等原边界不变。恢复升级与安全事务发生在尚未发布的私有副本，任一步失败都不暴露中间结果。格式/文件/路径细节见 [README](../README.md#本机备份校验和恢复) 与保留历史事实的[阶段 4 报告](12-backup-restore-foundation.md)。
+SQLite Backup API、一致读事务、WAL 已提交页、0700/0600、私有校验内容复用、NOREPLACE 原子发布、明确新恢复目标以及失败不打开默认库等原边界不变。恢复升级与安全事务发生在尚未发布的私有副本，任一步失败都不暴露中间结果。格式/文件/路径细节见 [运行指南](../operations.md#本机备份校验和恢复) 与保留历史事实的[阶段 4 报告](12-backup-restore-foundation.md)。
 
 ## 构建、操作和可重复验收
 
-从新的 Windows/WSL 进程构建、发放受保护凭据、启动、手动调用及备份恢复的完整命令见 [README](../README.md)。当前不要求 Windows Rust 或 WSL Codex CLI；沿用 dev-env.sh 和原代理/SSH 路由。
+从新的 Windows/WSL 进程构建、发放受保护凭据、启动、手动调用及备份恢复的完整命令见 [README](../../README.md)。当前不要求 Windows Rust 或 WSL Codex CLI；沿用 dev-env.sh 和原代理/SSH 路由。
 
 ~~~powershell
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo build --locked
@@ -205,6 +207,6 @@ cd /root/Project
 
 本轮没有系统包、Rust 工具链、Cargo 依赖或锁文件变更，没有修改代理、SSH、镜像、systemd、网络基础配置、AccountingApp 或 cloud-mail。仅复用既有 Windows 桌面 → WSL Project 执行路径；文件补丁工具的 UNC 写入限制通过正常获准的项目文件接口处理，没有建立其他副本。
 
-源码交付按 [Git 工作流](10-git-workflow.md)：feat/time-todos 验收、逐项审核 staged、提交推送，再快进合并 main、推送并独立核对远端完整 SHA。最终同步 SHA 与工作区状态在交付消息中报告。历史报告、原迁移 1–4、Cargo.toml/Cargo.lock 保留。
+源码交付按 [Git 工作流](../10-git-workflow.md)：feat/time-todos 验收、逐项审核 staged、提交推送，再快进合并 main、推送并独立核对远端完整 SHA。最终同步 SHA 与工作区状态在交付消息中报告。历史报告、原迁移 1–4、Cargo.toml/Cargo.lock 保留。
 
 本阶段必要验收均已通过。边界包括：单所有者/单节点/串行 SQLite、列表不分页、完整历史/幂等保留且未压缩；无真实离线客户端、CRDT、自动冲突合并、日期提醒、完整时间领域、其他领域、TLS 部署、云/增量/加密备份。正常进程、事务和 I/O 测试不构成断电/硬件故障可靠性证明。

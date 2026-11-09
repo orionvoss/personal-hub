@@ -185,7 +185,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。完整验收包含官方 SDK 的真实 stdio、工具发现、业务读写、四个冲突工具、首次登录互斥以及丢响应后撤销重登与原请求恢复。SDK 调用按发现的 outputSchema 校验。故障在测试代理或临时库模拟。历史验收见[工程整理报告](28-engineering-consolidation.md)、[单所有者接入报告](27-owner-access-sync-delivery.md)和[阶段 24](24-mcp-delivery.md)。
+测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。完整验收包含官方 SDK 的真实 stdio、工具发现、业务读写、四个冲突工具、首次登录互斥以及丢响应后撤销重登与原请求恢复。SDK 调用按发现的 outputSchema 校验。故障在测试代理或临时库模拟。历史验收见[工程整理报告](history/28-engineering-consolidation.md)、[单所有者接入报告](history/27-owner-access-sync-delivery.md)和[阶段 24](history/24-mcp-delivery.md)。
 
 2026-11-09 01:41 UTC 的完整验收通过 67 个单元测试和 135 个进程/HTTP 场景，其中 MCP 场景 19 个。HTTPS 回归使用隔离 TLS 代理与配置公开 origin 的 Linux 服务，验证登录、工具输出、基线及正式写入，且不受信证书和域名不匹配均在握手时失败。
 

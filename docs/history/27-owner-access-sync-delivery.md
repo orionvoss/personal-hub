@@ -1,6 +1,8 @@
 # 单所有者接入与手动冲突交付
 
-交付日期：2026-11-06，Asia/Hong_Kong。本报告记录本轮实际实现与验收，不改写历史报告 08–25。当前规则在[认证与同步冲突合同](26-owner-access-sync-design.md)，接入步骤在[运行指南](operations.md)和[MCP 合同](mcp.md)。
+> 历史交付记录，以下命令、版本与验收成绩保留当时事实。当前使用见[运行指南](../operations.md)，文档分类见[阶段索引](../06-phase-one.md)。
+
+交付日期：2026-11-06，Asia/Hong_Kong。本报告记录本轮实际实现与验收，不改写历史报告 08–25。当前规则在[认证与同步冲突合同](../26-owner-access-sync-design.md)，接入步骤在[运行指南](../operations.md)和[MCP 合同](../mcp.md)。
 
 ## 现场、用户选择与范围
 
@@ -18,7 +20,7 @@ device add、旧 phub1 Bearer 和 MCP credential_file 配置已移除；网页�
 
 访问会话与同步身份分开。网页两个页面分别用 IndexedDB/Web Locks 保存独立客户端、进度和未确认槽；每个 MCP 使用独立 state_dir。会话重登保持原客户端、游标、幂等空间和未知请求，不共用设备 ID 来实现统一登录。永久撤销/换世代时保留原上下文供核对，明确建立新身份，不转发旧请求。
 
-密码使用锁定 Argon2id 组件和随机 salt；Cookie、绑定 CSRF、同源/Fetch Metadata、持久登录尝试限制及并发哈希限制均已实现。后端只允许回环监听；HTTPS origin/安全 Cookie 模板已提供，真实 TLS/公网入口未部署。依据与所选组件官方文档链接见[合同](26-owner-access-sync-design.md)。
+密码使用锁定 Argon2id 组件和随机 salt；Cookie、绑定 CSRF、同源/Fetch Metadata、持久登录尝试限制及并发哈希限制均已实现。后端只允许回环监听；HTTPS origin/安全 Cookie 模板已提供，真实 TLS/公网入口未部署。依据与所选组件官方文档链接见[合同](../26-owner-access-sync-design.md)。
 
 ## 同步与手动冲突
 

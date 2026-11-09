@@ -6,7 +6,7 @@ Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单�
 
 产品模块名称为 **日程、记账、资料、邮件、密码库**。已实现的日程代码在 `src/modules/time/`、页面在 `web/time/`；记账对应 `src/modules/finance/`、`web/finance/` 和 `/finance` API。目录、路由、同步类型及持久标识沿用技术名称，本次术语澄清不重命名它们。
 
-日程模块已交付带独立计划与截止信息的待办、单次日历事件和基础重复系列及单次例外。**项目/时期、层次结构与子任务属于该模块的既定范围，当前尚未实现，日程整体尚未完成。** 当前领域目录映射与页面拆分见[阶段 23](23-domain-organization.md)，日历后的历史整理见[阶段 20](20-repository-organization.md)。2026-10-25 的旧新目录映射保留在[源码组织报告](15-source-organization.md)；日历基础子范围的查询/恢复合同、兼容、性能和实测见[历史验收报告](19-calendar-completion.md)，阶段 9 保留在[待办计划报告](18-todo-planning.md)，截止历史保留在[阶段 8 报告](17-todo-deadlines.md)，重复业务原合同保留在[阶段 7 报告](16-recurring-events.md)。完整既定范围和状态见[产品范围](01-product-scope.md)。
+日程模块已交付带独立计划与截止信息的待办、单次日历事件和基础重复系列及单次例外。**项目/时期、层次结构与子任务属于该模块的既定范围，当前尚未实现，日程整体尚未完成。** 当前领域目录映射与页面拆分见[阶段 23](history/23-domain-organization.md)，日历后的历史整理见[阶段 20](history/20-repository-organization.md)。2026-10-25 的旧新目录映射保留在[源码组织报告](history/15-source-organization.md)；日历基础子范围的查询/恢复合同、兼容、性能和实测见[历史验收报告](history/19-calendar-completion.md)，阶段 9 保留在[待办计划报告](history/18-todo-planning.md)，截止历史保留在[阶段 8 报告](history/17-todo-deadlines.md)，重复业务原合同保留在[阶段 7 报告](history/16-recurring-events.md)。完整既定范围和状态见[产品范围](01-product-scope.md)。
 
 ~~~text
 src/
@@ -59,7 +59,7 @@ mod.rs 仅声明模块与必要导出。没有多 package workspace、通用实�
 
 session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。writes.rs 在指定版本展开一次 patch 或准备明确的冲突决定。state.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果。private_fs 提供两端的私有文件校验、启动和日志互斥及状态发布。Linux 使用 Unix 权限和目录同步，Windows 使用本机 ACL 和写穿透替换。普通重登先核对日志绑定，再更新程序会话。完整接入和故障恢复规则见 [MCP 合同](mcp.md)。
 
-baseline.rs 处理并保存全部五种领域及五种记账 kind，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](24-mcp-delivery.md)。
+baseline.rs 处理并保存全部五种领域及五种记账 kind，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](history/24-mcp-delivery.md)。
 
 ## 数据权威和依赖方向
 
@@ -121,7 +121,7 @@ shared/access.js 管理 Cookie、IndexedDB 独立上下文与 Web Locks。shared
 
 页面由当前二进制内置，访问会话用 HttpOnly Cookie，同源正式接口、无运行时 CDN/Service Worker/完整离线队列。月/周/议程、待办、单次/整组等业务入口保持。冲突候选与决定服务端持久保存，网络/500 的冻结原请求另在本地持久保存；两者不能混为确定失败或完整离线同步。
 
-使用、配置、页面和 API 维护在[运行指南](operations.md)，验证、测试支持及脚本调用关系维护在[开发指南](development.md)。本阶段修复和实测见[工程整理报告](28-engineering-consolidation.md)，原领域目录映射与当时的验收见[阶段 23](23-domain-organization.md)。产品完成边界维护在[产品范围](01-product-scope.md)。
+使用、配置、页面和 API 维护在[运行指南](operations.md)，验证、测试支持及脚本调用关系维护在[开发指南](development.md)。本阶段修复和实测见[工程整理报告](history/28-engineering-consolidation.md)，原领域目录映射与当时的验收见[阶段 23](history/23-domain-organization.md)。产品完成边界维护在[产品范围](01-product-scope.md)。
 
 
 ## 截止分类、显示和资源边界
@@ -162,4 +162,4 @@ finance/{money,model,rules} 持有定点金额、明确模型及纯业务约束�
 
 迁移 12 扩展有限 kind 与账期/关联唯一索引，原子重建记账及其引用表，旧数据、全局序号、原请求和收据原文保留。bill_plan 保存规则段，bill_period 仅保存跳过/确认的事实；未处理期按稳定月份键只读推导，不使用日程模块的重复系列作记账权威。bills/{model,schedule,rules,queries,http} 分别负责模型验证、直接月份定位、命令效果和只读页面适配。
 
-手动确认返回两个有序完整快照（交易、账期），在传入的公共认证事务内提交两个连续全局序号；不在领域内另开事务。新账单成功收据增加 changes 数组，统一覆盖逐个序号核对，旧单快照与 null sequence 收据形状不改。严格重放重新求出全部效果，再逐项验证历史；处理事实含原规则信息和首次实际交易，关联交易后续修改/删除不重开账期。新协议 8、两页记账校验和共享模拟终端理解所有五种记账 kind；正常升级保留世代和设备。格式 1 严格支持 schema 4–14，恢复仍为新世代及完整五类型基线。完整业务合同只维护在[记账合同](finance.md)，实测见[周期账单报告](22-recurring-bills-delivery.md)。
+手动确认返回两个有序完整快照（交易、账期），在传入的公共认证事务内提交两个连续全局序号；不在领域内另开事务。新账单成功收据增加 changes 数组，统一覆盖逐个序号核对，旧单快照与 null sequence 收据形状不改。严格重放重新求出全部效果，再逐项验证历史；处理事实含原规则信息和首次实际交易，关联交易后续修改/删除不重开账期。新协议 8、两页记账校验和共享模拟终端理解所有五种记账 kind；正常升级保留世代和设备。格式 1 严格支持 schema 4–14，恢复仍为新世代及完整五类型基线。完整业务合同只维护在[记账合同](finance.md)，实测见[周期账单报告](history/22-recurring-bills-delivery.md)。

@@ -1,6 +1,8 @@
 # 领域源码职责整理
 
-日期：2026-10-29（Asia/Hong_Kong，UTC+08:00）。本轮完成源码、原生前端和集成测试的领域组织，业务合同继续由当前架构、时间规则及唯一 [finance.md](finance.md) 维护。
+> 历史交付记录，以下命令、版本与验收成绩保留当时事实。当前使用见[运行指南](../operations.md)，文档分类见[阶段索引](../06-phase-one.md)。
+
+日期：2026-10-29（Asia/Hong_Kong，UTC+08:00）。本轮完成源码、原生前端和集成测试的领域组织，业务合同继续由当前架构、时间规则及唯一 [finance.md](../finance.md) 维护。
 
 ## 现场与范围
 
@@ -31,7 +33,7 @@
 | finance.rs、finance_queries/recovery.rs | finance/{entries,queries,recovery}.rs 与该领域 fixtures.rs |
 | finance_bills.rs、finance_bills_recovery.rs | finance/bills/{lifecycle,confirmation,concurrency,queries,gates,recovery}.rs 与本领域规范请求夹具 |
 
-完整源码导航见 [02-architecture.md](02-architecture.md)，具体场景及命令见 [development.md](development.md)。tests/device_sync.rs 和各 mod.rs 只登记模块、导入/导出；仍只有一个集成测试二进制。一个完整的恢复或竞争场景没有拆到多个文件。
+完整源码导航见 [02-architecture.md](../02-architecture.md)，具体场景及命令见 [development.md](../development.md)。tests/device_sync.rs 和各 mod.rs 只登记模块、导入/导出；仍只有一个集成测试二进制。一个完整的恢复或竞争场景没有拆到多个文件。
 
 ## 状态、依赖与真实收敛
 

@@ -1,10 +1,12 @@
 # 访问密钥与本机试用验收
 
+> 历史交付记录，以下命令、版本与验收成绩保留当时事实。当前使用见[运行指南](../operations.md)，文档分类见[阶段索引](../06-phase-one.md)。
+
 ## 试用入口
 
-Windows 通过回环打开日程和记账。WSL 服务于 2026-11-09 23:44（香港时间）启动，运行版本为 Personal Hub 0.1.0、schema 14。新试用库为 `/root/Project/data/key-preview/personal-hub.sqlite3`，目录和数据库权限分别为 0700、0600。服务已从 Windows 通过健康检查，等所有者在实例主机执行 `owner init` 后首次登录。验收写入均使用独立临时库。 [日程](http://127.0.0.1:3001/calendar) · [记账](http://127.0.0.1:3001/finance) · [运行指南](operations.md)
+Windows 通过回环打开日程和记账。WSL 服务于 2026-11-09 23:44（香港时间）启动，运行版本为 Personal Hub 0.1.0、schema 14。新试用库为 `/root/Project/data/key-preview/personal-hub.sqlite3`，目录和数据库权限分别为 0700、0600。服务已从 Windows 通过健康检查，等所有者在实例主机执行 `owner init` 后首次登录。验收写入均使用独立临时库。 [日程](http://127.0.0.1:3001/calendar) · [记账](http://127.0.0.1:3001/finance) · [运行指南](../operations.md)
 
-既有 `data/local-preview/` 和 `credentials/local-preview.header` 为保护对象。将来如需切换旧实例，须授权选定数据库的备份、校验与转换。转换会撤销旧账号会话，保留业务数据、世代、同步状态和原收据。 [旧库转换步骤](operations.md#本机密钥管理与旧库转换)
+既有 `data/local-preview/` 和 `credentials/local-preview.header` 为保护对象。将来如需切换旧实例，须授权选定数据库的备份、校验与转换。转换会撤销旧账号会话，保留业务数据、世代、同步状态和原收据。 [旧库转换步骤](../operations.md#本机密钥管理与旧库转换)
 
 ## 验收记录
 
