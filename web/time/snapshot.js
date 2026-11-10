@@ -1,6 +1,11 @@
 // Domain shape validation stays independent of either page's lifecycle and error UI.
 export function validateTodo(todo, safeInteger, failure) {
   safeInteger(todo.version);
+  const extra = todo.extra_plans ?? [];
+  if (!Array.isArray(extra) || extra.length > 31 || (extra.length && !todo.plan)
+      || extra.some(p => !p || typeof p.start_at !== "string" || typeof p.end_at !== "string" || typeof p.time_zone !== "string")
+      || (todo.completed_at !== undefined && (todo.completed !== true || typeof todo.completed_at !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{9}Z$/.test(todo.completed_at)))
+      || (todo.deleted && (extra.length || todo.completed_at !== undefined))) throw failure("invalid_baseline");
   if(todo.relations) {
     const r=todo.relations;
     if(todo.deleted || !Array.isArray(r.project_ids) || r.project_ids.length>100

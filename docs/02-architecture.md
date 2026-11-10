@@ -2,11 +2,11 @@
 
 ## 当前实现
 
-Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 15、同步协议 9、冲突 API 1、备份格式 1**。同一二进制增加 MCP 命令模式，薄适配器作为已运行服务的 HTTP 客户端；rmcp 3.8.0、reqwest 0.13.5、jsonschema 0.60.2 保持；所有者访问密钥复用 getrandom 和 SHA-256，MCP 终端隐藏输入使用 rpassword 7.5.4。
+Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 16、同步协议 10、冲突 API 1、备份格式 1**。同一二进制增加 MCP 命令模式，薄适配器作为已运行服务的 HTTP 客户端；rmcp 3.8.0、reqwest 0.13.5、jsonschema 0.60.2 保持；所有者访问密钥复用 getrandom 和 SHA-256，MCP 终端隐藏输入使用 rpassword 7.5.4。
 
 产品模块名称为 **日程、记账、资料、邮件、密码库**。已实现的日程代码在 `src/modules/time/`、页面在 `web/time/`；记账对应 `src/modules/finance/`、`web/finance/` 和 `/finance` API。目录、路由、同步类型及持久标识沿用技术名称，本次术语澄清不重命名它们。
 
-日程模块已交付带独立计划与截止信息的待办、单次日历事件和基础重复系列及单次例外。**项目／时期、层次结构、任务主要归属与多关联、子任务已交付，日程整体尚未完成。** 当前关系规则见[日程关系合同](time-projects.md)。 当前领域目录映射与页面拆分见[阶段 23](history/23-domain-organization.md)，日历后的历史整理见[阶段 20](history/20-repository-organization.md)。2026-10-25 的旧新目录映射保留在[源码组织报告](history/15-source-organization.md)；日历基础子范围的查询/恢复合同、兼容、性能和实测见[历史验收报告](history/19-calendar-completion.md)，阶段 9 保留在[待办计划报告](history/18-todo-planning.md)，截止历史保留在[阶段 8 报告](history/17-todo-deadlines.md)，重复业务原合同保留在[阶段 7 报告](history/16-recurring-events.md)。完整既定范围和状态见[产品范围](01-product-scope.md)。
+日程模块已交付带独立计划与截止信息的待办、单次日历事件和基础重复系列及单次例外。**项目／时期、层次结构、任务主要归属与多关联、子任务已交付，日程整体尚未完成。** 当前关系规则见[日程关系合同](time-projects.md)。多执行时段、独立完成时间与追加迁移 16 见[执行时段合同](time-execution.md)。 当前领域目录映射与页面拆分见[阶段 23](history/23-domain-organization.md)，日历后的历史整理见[阶段 20](history/20-repository-organization.md)。2026-10-25 的旧新目录映射保留在[源码组织报告](history/15-source-organization.md)；日历基础子范围的查询/恢复合同、兼容、性能和实测见[历史验收报告](history/19-calendar-completion.md)，阶段 9 保留在[待办计划报告](history/18-todo-planning.md)，截止历史保留在[阶段 8 报告](history/17-todo-deadlines.md)，重复业务原合同保留在[阶段 7 报告](history/16-recurring-events.md)。完整既定范围和状态见[产品范围](01-product-scope.md)。
 
 ~~~text
 src/

@@ -9,7 +9,7 @@ use crate::{
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use rusqlite::{OptionalExtension, Row, Transaction};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::SystemTime;
 
 pub(super) const RESULT_LIMIT: usize = 10_000;
@@ -33,6 +33,12 @@ impl Todo {
             deleted: row.get(2)?,
             title: row.get(3)?,
             completed: row.get(4)?,
+            extra_plans: row
+                .get::<_, Option<String>>(8)?
+                .map(|s| serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery))
+                .transpose()?
+                .unwrap_or_default(),
+            completed_at: row.get(9)?,
             deadline,
             relations: row
                 .get::<_, Option<String>>(7)?
@@ -59,7 +65,7 @@ pub(super) fn read(tx: &Transaction<'_>, id: &str) -> Result<Reply, ApiError> {
         return Err(ApiError::bad_request("invalid_todo_id"));
     }
     let todo = tx.query_row(
-        "SELECT id,version,deleted,title,completed,deadline,plan,relations FROM todos WHERE id=?1 AND deleted=0",
+        "SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at FROM todos WHERE id=?1 AND deleted=0",
         [id], Todo::from_row,
     ).optional()?.ok_or_else(|| ApiError::not_found("todo_not_found"))?;
     Ok(Reply::ok(json!({"todo": todo})))
@@ -114,7 +120,7 @@ pub(super) fn list_at(
         }
         // Retain the old status-only ID ordering and response shape.
         let todos = tx.prepare(
-            "SELECT id,version,deleted,title,completed,deadline,plan,relations FROM todos
+            "SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at FROM todos
              WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND (?2 IS NULL OR json_extract(relations,'$.primary_project_id')=?2 OR EXISTS(SELECT 1 FROM json_each(relations,'$.project_ids') WHERE value=?2)) AND (?3 IS NULL OR json_extract(relations,'$.parent_id')=?3) ORDER BY id COLLATE BINARY LIMIT 10001"
         )?.query_map(rusqlite::params![query.status.completed(),query.project_id,query.parent_id], Todo::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
         return Ok(Reply::ok(json!({"todos": bounded(todos)?})));
@@ -159,10 +165,10 @@ pub(super) fn list_at(
         PlanFilter::All => "1",
         PlanFilter::None => "plan IS NULL",
         PlanFilter::Today => {
-            "(json_extract(plan,'$.start_at')<?5 AND json_extract(plan,'$.end_at')>?4)"
+            "((json_extract(plan,'$.start_at')<?5 AND json_extract(plan,'$.end_at')>?4) OR EXISTS(SELECT 1 FROM json_each(extra_plans) WHERE json_extract(value,'$.start_at')<?5 AND json_extract(value,'$.end_at')>?4))"
         }
     };
-    let sql = format!("SELECT id,version,deleted,title,completed,deadline,plan,relations FROM todos
+    let sql = format!("SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at FROM todos
         WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND ({predicate}) AND ({plan_predicate}) AND (?6 IS NULL OR json_extract(relations,'$.primary_project_id')=?6 OR EXISTS(SELECT 1 FROM json_each(relations,'$.project_ids') WHERE value=?6)) AND (?7 IS NULL OR json_extract(relations,'$.parent_id')=?7) ORDER BY id COLLATE BINARY LIMIT 10001");
     let mut statement = tx.prepare(&sql)?;
     // Predicates use different numbered parameters; bind each name only when present.
@@ -178,8 +184,8 @@ pub(super) fn list_at(
         ),
         ("?2", today.to_string().into()),
         ("?3", dates::utc(as_of).into()),
-        ("?4", from.into()),
-        ("?5", until.into()),
+        ("?4", from.clone().into()),
+        ("?5", until.clone().into()),
         (
             "?6",
             query
@@ -207,7 +213,13 @@ pub(super) fn list_at(
     )?;
     if planned_today {
         todos.sort_by_cached_key(|todo| {
-            let plan = todo.plan.as_ref().expect("plan predicate");
+            let plan = todo
+                .plan
+                .iter()
+                .chain(&todo.extra_plans)
+                .filter(|p| p.start_at < until && p.end_at > from)
+                .min_by_key(|p| (&p.start_at, &p.end_at))
+                .expect("plan predicate");
             (plan.start_at.clone(), plan.end_at.clone(), todo.id.clone())
         });
     } else {
@@ -230,7 +242,7 @@ pub(crate) fn range(
 ) -> Result<Vec<Todo>, ApiError> {
     let todos = tx
         .prepare(
-            "SELECT id,version,deleted,title,completed,deadline,plan,relations FROM todos WHERE deleted=0 AND (
+            "SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at FROM todos WHERE deleted=0 AND (
             (json_extract(deadline,'$.date')>=?1 AND json_extract(deadline,'$.date')<?2)
             OR (json_extract(deadline,'$.at')>=?3 AND json_extract(deadline,'$.at')<?4))
             AND instr(lower(title),?5)>0
@@ -246,18 +258,52 @@ pub(crate) fn range(
     Ok(todos)
 }
 
-// One interval projection per todo, even when it covers several displayed days.
+// Each matched execution slot is one projection; all slots still refer to the
+// same complete todo authority. Slot ordinal is not a second entity identity.
 pub(crate) fn plan_range(
     tx: &Transaction<'_>,
     from: &str,
     until: &str,
     search: &Search,
-) -> Result<Vec<Todo>, ApiError> {
+) -> Result<Vec<Value>, ApiError> {
     let todos = tx.prepare(
-        "SELECT id,version,deleted,title,completed,deadline,plan,relations FROM todos
-         WHERE deleted=0 AND json_extract(plan,'$.start_at')<?2 AND json_extract(plan,'$.end_at')>?1
+        "SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at FROM todos
+         WHERE deleted=0 AND ((json_extract(plan,'$.start_at')<?2 AND json_extract(plan,'$.end_at')>?1)
+         OR EXISTS(SELECT 1 FROM json_each(extra_plans) WHERE json_extract(value,'$.start_at')<?2 AND json_extract(value,'$.end_at')>?1))
          AND instr(lower(title),?3)>0
          ORDER BY json_extract(plan,'$.start_at') COLLATE BINARY, json_extract(plan,'$.end_at') COLLATE BINARY, id COLLATE BINARY LIMIT 10001"
     )?.query_map((from, until, search.text()), Todo::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-    bounded(todos)
+    let mut projections = Vec::new();
+    for todo in bounded(todos)? {
+        for (index, plan) in todo.plan.iter().chain(&todo.extra_plans).enumerate() {
+            if plan.start_at.as_str() >= until || plan.end_at.as_str() <= from {
+                continue;
+            }
+            let mut projection = serde_json::to_value(&todo).map_err(|_| ApiError::internal())?;
+            projection["plan_index"] = json!(index);
+            projection["execution_plan"] = json!(plan);
+            projections.push(projection);
+            if projections.len() > RESULT_LIMIT {
+                return Err(ApiError::bad_request("todo_query_limit"));
+            }
+        }
+    }
+    projections.sort_by(|a, b| {
+        let key = |v: &Value| {
+            (
+                v["execution_plan"]["start_at"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_owned(),
+                v["execution_plan"]["end_at"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_owned(),
+                v["id"].as_str().unwrap_or("").to_owned(),
+                v["plan_index"].as_u64().unwrap_or(0),
+            )
+        };
+        key(a).cmp(&key(b))
+    });
+    Ok(projections)
 }

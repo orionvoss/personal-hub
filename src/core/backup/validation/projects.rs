@@ -56,7 +56,15 @@ pub(super) fn validate(c: &Connection) -> Result<(), String> {
         c,
         "SELECT count(*) FROM time_projects p LEFT JOIN sync_changes s ON s.project_id=p.id AND s.version=p.version WHERE s.sequence IS NULL OR s.project_data IS NOT p.data OR s.deleted IS NOT p.deleted OR p.version!=(SELECT max(version) FROM sync_changes WHERE project_id=p.id)",
     )?;
-    let changes=c.prepare("SELECT sequence,entity_type,coalesce(project_id,todo_id),device_id,version,deleted,title,completed,deadline,plan,relations,project_data FROM sync_changes WHERE entity_type IN('project','todo') ORDER BY sequence").context("cannot read relation history")?
+    let schema: i32 = c
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .context("invalid schema version")?;
+    let execution_columns = if schema >= 16 {
+        "todo_extra_plans,todo_completed_at"
+    } else {
+        "NULL,NULL"
+    };
+    let changes=c.prepare(&format!("SELECT sequence,entity_type,coalesce(project_id,todo_id),device_id,version,deleted,title,completed,deadline,plan,relations,project_data,{execution_columns} FROM sync_changes WHERE entity_type IN('project','todo') ORDER BY sequence")).context("cannot read relation history")?
         .query_map([],|r|{
             let kind:String=r.get(1)?;
             let encoded:Option<String>=r.get(11)?;
@@ -70,6 +78,8 @@ pub(super) fn validate(c: &Connection) -> Result<(), String> {
                 };
                 let mut t=json!({"id":r.get::<_,String>(2)?,"version":r.get::<_,i64>(4)?,"deleted":r.get::<_,bool>(5)?,"title":r.get::<_,Option<String>>(6)?,"completed":r.get::<_,Option<bool>>(7)?});
                 for (i,key) in [(8,"deadline"),(9,"plan"),(10,"relations")] {let v=parse(i)?;if !v.is_null(){t[key]=v;}}
+                let extra_plans = parse(12)?; if !extra_plans.is_null() { t["extra_plans"] = extra_plans; }
+                if let Some(completed_at) = r.get::<_,Option<String>>(13)? { t["completed_at"] = json!(completed_at); }
                 t
             };
             Ok(Change{sequence:r.get(0)?,kind,id:r.get(2)?,device:r.get(3)?,snapshot})
@@ -122,6 +132,7 @@ pub(super) fn validate(c: &Connection) -> Result<(), String> {
                 serde_json::from_str(&canonical).context("invalid todo request")?;
             if !request.valid()
                 || request.request_id != key
+                || (schema < 16 && request.scheduled())
                 || serde_json::to_string(&request).context("invalid command")? != canonical
             {
                 return Err("invalid todo request".into());

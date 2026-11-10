@@ -29,6 +29,7 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         .route("/todos/{id}/details", put(planned_details))
         .route("/todos/{id}/relations", put(relations))
         .route("/todos/{id}/organized-details", put(organized_details))
+        .route("/todos/{id}/scheduled-details", put(scheduled_details))
         .route("/todos/{id}/title", put(title))
         .route("/todos/{id}/completion", put(completion))
 }
@@ -43,6 +44,19 @@ struct Create {
     deadline: Option<Deadline>,
     plan: Option<Plan>,
     relations: Option<Relations>,
+    #[serde(default, deserialize_with = "optional_plans")]
+    extra_plans: Option<Vec<Plan>>,
+    completed: Option<bool>,
+    #[serde(default, deserialize_with = "optional_completion_time")]
+    completed_at: Option<Option<String>>,
+}
+fn optional_plans<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<Plan>>, D::Error> {
+    Vec::deserialize(d).map(Some)
+}
+fn optional_completion_time<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(d).map(Some)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,7 +118,20 @@ async fn create(
                 request_id: request.request_id,
                 todo_id: request.id,
                 base_version: request.base_version,
-                operation: if let Some(relations) = request.relations {
+                operation: if request.extra_plans.is_some()
+                    || request.completed.is_some()
+                    || request.completed_at.is_some()
+                {
+                    Operation::CreateScheduled {
+                        title: request.title,
+                        deadline: request.deadline,
+                        plan: request.plan,
+                        extra_plans: request.extra_plans.unwrap_or_default(),
+                        completed: request.completed.unwrap_or(false),
+                        completed_at: request.completed_at.flatten(),
+                        relations: request.relations,
+                    }
+                } else if let Some(relations) = request.relations {
                     Operation::CreateOrganized {
                         title: request.title,
                         deadline: request.deadline,
@@ -450,6 +477,61 @@ async fn organized_details(
                     deadline: r.deadline,
                     plan: r.plan,
                     completed: r.completed,
+                    relations: r.relations,
+                },
+            },
+        )
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScheduledDetails {
+    request_id: String,
+    base_version: i64,
+    title: String,
+    completed: bool,
+    #[serde(deserialize_with = "required_completion_time")]
+    completed_at: Option<String>,
+    #[serde(deserialize_with = "required_deadline")]
+    deadline: Option<Deadline>,
+    #[serde(deserialize_with = "required_plan")]
+    plan: Option<Plan>,
+    extra_plans: Vec<Plan>,
+    #[serde(deserialize_with = "required_relations")]
+    relations: Option<Relations>,
+}
+fn required_completion_time<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<String>, D::Error> {
+    Option::deserialize(d)
+}
+async fn scheduled_details(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    id: Result<Path<String>, PathRejection>,
+    body: Result<Json<ScheduledDetails>, JsonRejection>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        sync::check_generation(&headers, &device)?;
+        let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
+        let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
+        super::mutate(
+            tx,
+            device,
+            Mutation {
+                request_id: r.request_id,
+                todo_id: id,
+                base_version: r.base_version,
+                operation: Operation::SetScheduledDetails {
+                    title: r.title,
+                    deadline: r.deadline,
+                    plan: r.plan,
+                    extra_plans: r.extra_plans,
+                    completed: r.completed,
+                    completed_at: r.completed_at,
                     relations: r.relations,
                 },
             },

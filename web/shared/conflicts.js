@@ -5,7 +5,7 @@ const labels = {
   relations:"父任务与项目关系",parent_id:"父级",primary_project_id:"主要归属",project_ids:"关联项目／时期",
   title: "标题", description: "描述", location: "地点", time: "时间区间",
   start_at: "开始", end_at: "结束", time_zone: "时区", start_date: "开始日期", end_date: "结束日期",
-  content: "内容", completed: "已完成", deadline: "截止", plan: "计划",
+  content: "内容", completed: "已完成", completed_at: "完成时间", extra_plans: "其他执行时段", deadline: "截止", plan: "第一个执行时段",
   name: "名称", currencies: "币种设置", initial: "开账金额", currency: "币种",
   kind: "类型", date: "日期", minute: "时间", from: "付款端", to: "收款端", endpoint: "账户端点",
   amount: "金额", category: "分类", note: "备注", included_in_budget: "计入预算",
@@ -15,7 +15,7 @@ const labels = {
 };
 const entityKeys = { record: "record_id", todo: "todo_id", event: "event_id", series: "series_id", finance: "id", project: "project_id" };
 const fieldGroups = {
-  todo: [["标题", ["title"]], ["完成状态", ["completed"]], ["截止信息", ["deadline"]], ["完整计划区间", ["plan"]], ["父任务与项目关系", ["relations"]]],
+  todo: [["标题", ["title"]], ["完成状态与时间", ["completed", "completed_at"]], ["截止信息", ["deadline"]], ["全部执行时段", ["plan", "extra_plans"]], ["父任务与项目关系", ["relations"]]],
   event: [["标题", ["title"]], ["描述", ["description"]], ["地点", ["location"]], ["完整时间区间与时区", ["time"]]],
   account: [["账户名称", ["name"]], ["币种、开账与起始日期", ["currencies"]]],
   transaction: [
@@ -39,14 +39,14 @@ function describe(value, level = 0) {
 
 function todoDetails(todo) {
   return {
-    type: "set_organized_details", title: todo.title, completed: todo.completed,
+    type: "set_scheduled_details", title: todo.title, completed: todo.completed,
+    completed_at: todo.completed_at ?? null, extra_plans: todo.extra_plans ?? [],
     deadline: todo.deadline ?? null, plan: todo.plan ?? null, relations:todo.relations ?? null,
   };
 }
 
 function canRecreate({ entity_type: kind, local }) {
   return !local.deleted && !local.candidate_kind
-    && !(kind === "todo" && local.completed)
     && !(kind === "series" && local.data?.exceptions?.length)
     && !(kind === "finance" && local.kind === "account");
 }
@@ -58,13 +58,7 @@ function candidateCommand(conflict, action) {
   if (action === "recreate") {
     command[entityKeys[kind]] = crypto.randomUUID();
     if (kind === "todo") {
-      command.operation = local.relations
-        ? {type:"create_organized",title:local.title,deadline:local.deadline??null,plan:local.plan??null,relations:local.relations}
-        : local.plan
-        ? { type: "create_with_plan", title: local.title, deadline: local.deadline ?? null, plan: local.plan }
-        : local.deadline
-          ? { type: "create_with_deadline", title: local.title, deadline: local.deadline }
-          : { type: "create", title: local.title };
+      command.operation = { ...todoDetails(local), type: "create_scheduled" };
     } else if (kind === "event" || kind === "series" || kind === "project") {
       command.operation.type = "create";
     }

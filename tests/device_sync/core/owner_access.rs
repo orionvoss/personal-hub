@@ -278,7 +278,7 @@ fn schema_thirteen_local_conversion_preserves_conflicts_progress_and_exact_recei
 
     let converted = owner_key(&f, "convert");
     assert!(!owner_terminal(&f, "convert").status.success());
-    assert_eq!(f.count("PRAGMA user_version"), 15);
+    assert_eq!(f.count("PRAGMA user_version"), 16);
     assert_eq!(f.count("SELECT epoch FROM owner_access"), 2);
     assert_eq!(
         f.count("SELECT count(*) FROM owner_sessions WHERE revoked=0"),

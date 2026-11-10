@@ -27,6 +27,12 @@ fn conflict(current: Value, tool: &str) -> Fault {
     }
 }
 
+fn todo_operation(todo: &Value, kind: &str) -> Value {
+    json!({"type":kind,"title":todo["title"],"completed":todo["completed"],
+        "completed_at":todo["completed_at"],"deadline":todo["deadline"],"plan":todo["plan"],
+        "extra_plans":todo.get("extra_plans").cloned().unwrap_or_else(||json!([])),"relations":todo["relations"]})
+}
+
 // Prepare an owner-selected whole candidate. Arbitrary field combinations remain
 // on the existing domain tools, and the server rechecks the saved viewing version.
 fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
@@ -60,7 +66,6 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
         }
         if local["deleted"] == true
             || explicit
-            || (kind == "todo" && local["completed"] == true)
             || (kind == "series"
                 && local["data"]["exceptions"]
                     .as_array()
@@ -83,15 +88,7 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
         match kind {
             "event" | "series" | "project" => command["operation"]["type"] = json!("create"),
             "todo" => {
-                command["operation"] = if !local["relations"].is_null() {
-                    json!({"type":"create_organized","title":local["title"],"deadline":local["deadline"],"plan":local["plan"],"relations":local["relations"]})
-                } else if !local["plan"].is_null() {
-                    json!({"type":"create_with_plan","title":local["title"],"deadline":local["deadline"],"plan":local["plan"]})
-                } else if !local["deadline"].is_null() {
-                    json!({"type":"create_with_deadline","title":local["title"],"deadline":local["deadline"]})
-                } else {
-                    json!({"type":"create","title":local["title"]})
-                };
+                command["operation"] = todo_operation(local, "create_scheduled");
             }
             _ => {}
         }
@@ -102,10 +99,7 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
         command["base_version"] = args["expected_version"].clone();
         if local["deleted"] != true && !explicit {
             if kind == "todo" {
-                command["operation"] = json!({
-                    "type":"set_organized_details","title":local["title"],"completed":local["completed"],
-                    "deadline":local["deadline"],"plan":local["plan"],"relations":local["relations"]
-                });
+                command["operation"] = todo_operation(local, "set_scheduled_details");
             } else if matches!(kind, "event" | "series" | "project")
                 && command["operation"]["type"] == "create"
             {
@@ -205,15 +199,37 @@ impl Session {
                     let current = self.current(&target, field, a).await?;
                     method = "PUT";
                     path = if tool == "todo_update" {
-                        format!("{target}/organized-details")
+                        format!("{target}/scheduled-details")
                     } else {
                         target
                     };
                     if tool == "todo_update" {
-                        let details = schema::merge(&current, &a["patch"]);
-                        for key in ["title", "completed", "plan", "deadline", "relations"] {
+                        let mut details = schema::merge(&current, &a["patch"]);
+                        // Explicit clears also clear the dependent part; never invent a completion instant.
+                        if a["patch"]["completed"] == false
+                            && a["patch"].get("completed_at").is_none()
+                        {
+                            details["completed_at"] = Value::Null;
+                        }
+                        if a["patch"].get("plan").is_some_and(Value::is_null)
+                            && a["patch"].get("extra_plans").is_none()
+                        {
+                            details["extra_plans"] = json!([]);
+                        }
+                        for key in [
+                            "title",
+                            "completed",
+                            "completed_at",
+                            "plan",
+                            "deadline",
+                            "relations",
+                        ] {
                             body[key] = details[key].clone();
                         }
+                        body["extra_plans"] = details
+                            .get("extra_plans")
+                            .cloned()
+                            .unwrap_or_else(|| json!([]));
                     } else if matches!(tool, "event_update" | "project_update") {
                         body["data"] = schema::merge(&current["data"], &a["patch"]);
                     } else {

@@ -384,7 +384,7 @@ fn planning_schema_eight_originals_readonly_restore_exact_old_receipts_and_old_d
     let original = artifact_bytes(&artifact);
     for i in 0..2 {
         let restored = restore_fixture(&artifact, &format!("restore-{i}"));
-        assert_eq!(restored.count("PRAGMA user_version"), 15);
+        assert_eq!(restored.count("PRAGMA user_version"), 16);
         assert_eq!(
             restored.count("SELECT count(*) FROM todos WHERE plan IS NOT NULL"),
             0
@@ -416,7 +416,7 @@ fn planning_schema_eight_originals_readonly_restore_exact_old_receipts_and_old_d
         assert_no_pending(&restored);
     }
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 15);
+    assert_eq!(f.count("PRAGMA user_version"), 16);
     f.reauthorize_mock(&a);
     let old = json!({"request_id":"old-details","base_version":4,"title":"details","deadline":{"type":"date","date":"2026-10-26"},"completed":false});
     let stale = json!({"request_id":"old-conflict","base_version":4,"title":"stale","deadline":null,"completed":true});
@@ -550,7 +550,7 @@ fn planning_strict_backup_rejects_rehashed_plan_state_history_operation_and_rece
         "DELETE FROM todo_requests WHERE request_id='move'",
         "UPDATE sync_changes SET plan='{}' WHERE todo_id='gone' AND deleted=1",
         "UPDATE sync_changes SET plan='{}' WHERE entity_type!='todo'",
-        "ALTER TABLE todos DROP COLUMN plan",
+        "ALTER TABLE todos DROP COLUMN extra_plans; ALTER TABLE todos DROP COLUMN plan",
     ].into_iter().enumerate() {
         if sql.contains("entity_type!='todo'") {continue;} // No such row in this fixture.
         let bad=f.directory.path().join(format!("bad-{i}"));fs::create_dir(&bad).unwrap();

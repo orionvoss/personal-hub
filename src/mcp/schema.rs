@@ -79,15 +79,9 @@ fn project(patch: bool) -> Value {
 }
 fn todo(patch: bool) -> Value {
     let mut schema = object(
-        json!({"title":string(),"completed":{"type":"boolean"},"deadline":nullable(deadline()),"plan":nullable(plan()),"relations":nullable(relations())}),
+        json!({"title":string(),"completed":{"type":"boolean"},"completed_at":nullable(string()),"deadline":nullable(deadline()),"plan":nullable(plan()),"extra_plans":{"type":"array","items":plan(),"maxItems":31},"relations":nullable(relations())}),
         if patch { &[] } else { &["title"] },
     );
-    if !patch {
-        schema["properties"]
-            .as_object_mut()
-            .unwrap()
-            .remove("completed");
-    }
     schema["minProperties"] = json!(1);
     schema
 }

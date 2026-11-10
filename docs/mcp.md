@@ -1,5 +1,7 @@
 # MCP 使用与工具合同
 
+当前增量：schema 16、同步协议 10；多执行时段、独立完成时间及对应 API／MCP／冲突／恢复规则见[执行时段合同](time-execution.md)。五模块网页产品正在按[固定进度清单](30-web-product-progress.md)继续实施。下文旧阶段数字与完成边界以该当前合同为准。
+
 AI 客户端通过 **本地 stdio** 启动 Personal Hub 适配器。Windows 使用原生 personal-hub.exe，Linux 使用 personal-hub。适配器通过配置的 HTTPS 域名连接已运行的 Linux 服务器，和网页访问同一入口。SQLite 及业务写入事务由服务端持有。
 
 工具覆盖已实现的**日程、记账**能力。**项目／时期、归属／关联与子任务已由下表正式工具覆盖；本子范围交付不代表日程整体完成。** 完整状态见[产品范围](01-product-scope.md)，术语与范围澄清见[记录](25-product-scope-clarification.md)。每笔动账均由用户自己操作，或由 AI 按用户明确指令操作。

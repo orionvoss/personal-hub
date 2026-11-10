@@ -123,7 +123,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
     return start.date <= day && end.date >= day && !(end.date === day && zero);
   }
   function dayPlans(day) {
-    return calendarPlans.filter((t) => coversDay(t.plan, day));
+    return calendarPlans.filter((t) => coversDay(t.execution_plan ?? t.plan, day));
   }
   function dayEvents(day) {
     return events.filter((e) => coversDay(e.data.time, day));

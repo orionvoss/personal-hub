@@ -274,11 +274,9 @@ fn rejects_current_version_with_missing_sync_schema_without_repairing_it() {
         .unwrap();
     connection.close().unwrap();
     let before = fs::read(&path).unwrap();
-    assert!(
-        open_file(&path)
-            .unwrap_err()
-            .contains("schema does not match database version 15")
-    );
+    assert!(open_file(&path).unwrap_err().contains(&format!(
+        "schema does not match database version {SCHEMA_VERSION}"
+    )));
     assert_eq!(fs::read(&path).unwrap(), before);
 }
 

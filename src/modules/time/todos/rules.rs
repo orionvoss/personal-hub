@@ -38,13 +38,33 @@ impl Plan {
         copy.normalize().is_ok() && copy == *self
     }
 }
+impl Todo {
+    pub(crate) fn valid_execution(&self) -> bool {
+        self.extra_plans.len() <= 31
+            && (self.extra_plans.is_empty() || (!self.deleted && self.plan.is_some()))
+            && self.extra_plans.iter().all(Plan::valid)
+            && self.completed_at.as_ref().is_none_or(|at| {
+                !self.deleted
+                    && self.completed == Some(true)
+                    && dates::instant(at).is_ok_and(|instant| dates::utc(instant) == *at)
+            })
+    }
+}
 impl Mutation {
+    pub(crate) fn scheduled(&self) -> bool {
+        matches!(
+            self.operation,
+            Operation::CreateScheduled { .. } | Operation::SetScheduledDetails { .. }
+        )
+    }
     pub(crate) fn organized(&self) -> bool {
         matches!(
             self.operation,
             Operation::CreateOrganized { .. }
                 | Operation::SetRelations { .. }
                 | Operation::SetOrganizedDetails { .. }
+                | Operation::CreateScheduled { .. }
+                | Operation::SetScheduledDetails { .. }
         )
     }
     pub(crate) fn planning(&self) -> bool {
@@ -69,6 +89,47 @@ impl Mutation {
             return Err("invalid_todo_mutation");
         }
         let title = match &mut self.operation {
+            Operation::CreateScheduled {
+                title,
+                deadline,
+                plan,
+                extra_plans,
+                completed,
+                completed_at,
+                relations,
+            }
+            | Operation::SetScheduledDetails {
+                title,
+                deadline,
+                plan,
+                extra_plans,
+                completed,
+                completed_at,
+                relations,
+            } => {
+                if extra_plans.len() > 31 || (plan.is_none() && !extra_plans.is_empty()) {
+                    return Err("invalid_todo_plans");
+                }
+                if let Some(r) = relations {
+                    r.normalize()?;
+                }
+                if let Some(d) = deadline {
+                    d.normalize()?;
+                }
+                if let Some(p) = plan {
+                    p.normalize()?;
+                }
+                for p in extra_plans {
+                    p.normalize()?;
+                }
+                if let Some(at) = completed_at {
+                    if !*completed {
+                        return Err("invalid_completion_time");
+                    }
+                    *at = dates::utc(dates::instant(at)?);
+                }
+                Some(title)
+            }
             Operation::CreateOrganized {
                 title,
                 deadline,
@@ -178,6 +239,9 @@ impl Mutation {
         if title.is_some_and(|title| !valid_title(title)) {
             return Err("invalid_todo_mutation");
         }
+        if matches!(self.operation, Operation::CreateScheduled { .. }) && self.base_version != 0 {
+            return Err("invalid_todo_mutation");
+        }
         Ok(())
     }
     pub(crate) fn valid(&self) -> bool {
@@ -197,6 +261,7 @@ impl Mutation {
                 | Operation::CreateWithDeadline { .. }
                 | Operation::CreateWithPlan { .. }
                 | Operation::CreateOrganized { .. }
+                | Operation::CreateScheduled { .. }
         );
         if current.map_or(0, |todo| todo.version) != self.base_version
             || (current.is_none() && !create)
@@ -217,8 +282,36 @@ impl Mutation {
             deadline: current.and_then(|t| t.deadline.clone()),
             plan: current.and_then(|t| t.plan.clone()),
             relations: current.and_then(|t| t.relations.clone()),
+            extra_plans: current.map_or_else(Vec::new, |t| t.extra_plans.clone()),
+            completed_at: current.and_then(|t| t.completed_at.clone()),
         };
         match &self.operation {
+            Operation::CreateScheduled {
+                title,
+                deadline,
+                plan,
+                extra_plans,
+                completed,
+                completed_at,
+                relations,
+            }
+            | Operation::SetScheduledDetails {
+                title,
+                deadline,
+                plan,
+                extra_plans,
+                completed,
+                completed_at,
+                relations,
+            } => {
+                todo.title = Some(title.clone());
+                todo.deadline = deadline.clone();
+                todo.plan = plan.clone();
+                todo.extra_plans = extra_plans.clone();
+                todo.completed = Some(*completed);
+                todo.completed_at = completed_at.clone();
+                todo.relations = relations.clone();
+            }
             Operation::CreateOrganized {
                 title,
                 deadline,
@@ -291,6 +384,12 @@ impl Mutation {
                 todo.plan = None;
                 todo.relations = None;
             }
+        }
+        if todo.plan.is_none() {
+            todo.extra_plans.clear();
+        }
+        if todo.completed != Some(true) {
+            todo.completed_at = None;
         }
         Ok(todo)
     }

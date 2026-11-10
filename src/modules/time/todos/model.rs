@@ -18,6 +18,10 @@ pub(crate) struct Todo {
     pub(crate) plan: Option<Plan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) relations: Option<Relations>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) extra_plans: Vec<Plan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) completed_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -47,6 +51,24 @@ pub(crate) struct Mutation {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Operation {
+    CreateScheduled {
+        title: String,
+        deadline: Option<Deadline>,
+        plan: Option<Plan>,
+        extra_plans: Vec<Plan>,
+        completed: bool,
+        completed_at: Option<String>,
+        relations: Option<Relations>,
+    },
+    SetScheduledDetails {
+        title: String,
+        deadline: Option<Deadline>,
+        plan: Option<Plan>,
+        extra_plans: Vec<Plan>,
+        completed: bool,
+        completed_at: Option<String>,
+        relations: Option<Relations>,
+    },
     CreateOrganized {
         title: String,
         deadline: Option<Deadline>,

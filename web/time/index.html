@@ -334,6 +334,16 @@
         <p id="todo-version" class="muted"></p>
         <label for="todo-title">标题</label><input id="todo-title" required autocomplete="off" />
         <label class="completion-field"><input id="todo-completed" type="checkbox" /> 已完成</label>
+        <div id="todo-completion-fields" hidden>
+          <div class="form-row">
+            <div><label for="todo-completed-at">完成时间（可留空）</label>
+              <input id="todo-completed-at" type="datetime-local" step="1" />
+              <select id="todo-completed-choice" aria-label="完成时间歧义偏移选择" hidden></select></div>
+            <div><label for="todo-completed-zone">完成时间的输入时区（IANA）</label>
+              <input id="todo-completed-zone" list="zones" spellcheck="false" /></div>
+          </div>
+          <p class="field-help">新勾选完成时预填当前时间，可改为实际完成时间。旧记录没有完成时间时保留空白，表示未记录。取消完成会清除完成时间；计划与截止保持独立。</p>
+        </div>
         <fieldset class="todo-relations"><legend>归属与子任务</legend>
           <label for="todo-parent">父任务</label><select id="todo-parent"></select>
           <button id="open-parent-todo" type="button" hidden>查看父任务</button>
@@ -344,12 +354,13 @@
           <p class="field-help">关联只引用同一任务。移动父任务或归属不会继承或改变日期、完成状态。父子独立完成；删除前须先移动或解除子任务。</p>
           <div id="todo-children"></div><button id="new-subtask" type="button" data-write hidden>＋ 新建子任务</button>
         </fieldset>
-        <label for="todo-plan-kind">计划执行区间</label
+        <label for="todo-plan-kind">计划执行时段</label
         ><select id="todo-plan-kind">
-          <option value="none">未安排 / 清除计划</option>
-          <option value="timed">安排一个定时区间</option>
+          <option value="none">未安排 / 清除所有执行时段</option>
+          <option value="timed">安排执行时段</option>
         </select>
         <div id="todo-plan-fields" hidden>
+          <h3>执行时段 1</h3>
           <label for="todo-plan-zone">计划输入与编辑时区（IANA）</label
           ><input id="todo-plan-zone" list="zones" spellcheck="false" />
           <div class="form-row">
@@ -374,6 +385,13 @@
             开始和结束分别选择 DST 偏移，按实际 UTC
             顺序校验。可跨日、与其他安排重叠或晚于截止；未改动端点保留纳秒。
           </p>
+          <button id="remove-first-todo-plan" type="button" data-write>移除此时段</button>
+        </div>
+        <div id="todo-extra-plan-fields" hidden>
+          <div id="todo-extra-plans"></div>
+          <button id="add-todo-plan" type="button" data-write>＋ 添加执行时段</button>
+          <p id="todo-plan-count" class="field-help" aria-live="polite"></p>
+          <p class="field-help">每个时段都显示在日历，始终属于同一任务。移除一个时段保留其他时段；选择“未安排”会清除全部时段。</p>
         </div>
         <label for="todo-kind">截止信息</label
         ><select id="todo-kind">
@@ -404,7 +422,7 @@
           </p>
         </div>
         <p class="field-help">
-          截止是最晚日期或一个时间点，不表示执行时段或完成时间。标题、计划、截止与完成状态一次保存。清除计划保留截止；清除截止保留计划。
+          截止是最晚日期或一个时间点，不表示执行时段或完成时间。标题、所有时段、截止与完成状态一次保存。清除计划保留截止；清除截止保留计划。
         </p>
         <p id="todo-error" class="form-error" role="alert"></p>
         <button id="retry-todo" type="button" hidden>重试此原请求</button

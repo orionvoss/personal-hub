@@ -70,7 +70,7 @@ impl Client {
             .http
             .request(method, url)
             .query(query)
-            .header("X-Personal-Hub-Sync-Protocol", "9");
+            .header("X-Personal-Hub-Sync-Protocol", "10");
         if let Some(generation) = generation {
             request = request.header("X-Personal-Hub-Generation", generation);
         }

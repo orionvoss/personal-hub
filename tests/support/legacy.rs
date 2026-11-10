@@ -14,10 +14,21 @@ pub(crate) fn schema_eleven_copy(source: &Fixture, target: &Path) {
 pub(crate) fn schema_fourteen_copy(source: &Fixture, target: &Path) {
     schema_prefix_copy(source, target, 14);
 }
+pub(crate) fn schema_fifteen_copy(source: &Fixture, target: &Path) {
+    schema_prefix_copy(source, target, 15);
+}
 fn schema_prefix_copy(source: &Fixture, target: &Path, version: i32) {
-    assert_eq!(source.count("SELECT count(*) FROM time_projects"), 0);
+    if version < 15 {
+        assert_eq!(source.count("SELECT count(*) FROM time_projects"), 0);
+        assert_eq!(
+            source.count("SELECT count(*) FROM todos WHERE relations IS NOT NULL"),
+            0
+        );
+    }
     assert_eq!(
-        source.count("SELECT count(*) FROM todos WHERE relations IS NOT NULL"),
+        source.count(
+            "SELECT count(*) FROM todos WHERE extra_plans IS NOT NULL OR completed_at IS NOT NULL"
+        ),
         0
     );
     let mut c = Connection::open(target).unwrap();
@@ -36,6 +47,7 @@ fn schema_prefix_copy(source: &Fixture, target: &Path, version: i32) {
         include_str!("../../migrations/0012_recurring_bills.sql"),
         include_str!("../../migrations/0013_owner_sessions_conflicts.sql"),
         include_str!("../../migrations/0014_owner_access_key.sql"),
+        include_str!("../../migrations/0015_time_projects_subtasks.sql"),
     ]
     .into_iter()
     .take(version as usize)

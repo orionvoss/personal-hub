@@ -881,6 +881,44 @@ dialog::backdrop {
   margin: 10px 0 5px;
 }
 
+#todo-completion-fields,
+#todo-extra-plan-fields {
+  margin: 12px 0;
+}
+.extra-plan {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 16px 0;
+}
+.extra-plan legend {
+  font-weight: 600;
+  padding: 0 5px;
+}
+.extra-plan > label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+.extra-plan > input {
+  width: 100%;
+  margin-bottom: 12px;
+}
+#todo-plan-fields > h3 {
+  font-size: 15px;
+  margin: 8px 0;
+}
+#todo-completion-fields .form-row > div,
+.extra-plan .form-row > div {
+  min-width: 0;
+}
+#todo-completion-fields .field-help,
+#todo-extra-plan-fields .field-help {
+  margin-top: 10px;
+}
+
 .calendar-filter {
   padding: 0 22px 14px;
 }

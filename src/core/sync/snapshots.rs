@@ -24,6 +24,19 @@ pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Value> {
             deleted: row.get(3)?,
             title: row.get(8)?,
             completed: row.get(9)?,
+            extra_plans: if row.as_ref().column_count() > 21 {
+                row.get::<_, Option<String>>(21)?
+                    .map(|s| serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery))
+                    .transpose()?
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            },
+            completed_at: if row.as_ref().column_count() > 22 {
+                row.get(22)?
+            } else {
+                None
+            },
             relations: if row.as_ref().column_count() > 20 {
                 row.get::<_, Option<String>>(20)?
                     .map(|s| serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery))

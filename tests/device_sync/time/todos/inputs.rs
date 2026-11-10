@@ -36,7 +36,7 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
         json!({"request_id":"i","id":"i","base_version":1,"title":"valid"}),
         json!({"request_id":"i","id":"i","base_version":0,"title":3}),
         json!({"request_id":"i","id":"i","base_version":0,"title":"valid","device_id":"B"}),
-        json!({"request_id":"i","id":"i","base_version":0,"title":"valid","completed":true}),
+        json!({"request_id":"i","id":"i","base_version":0,"title":"valid","completed":"true"}),
         json!({"request_id":"i","id":"i","base_version":0.5,"title":"valid"}),
     ] {
         assert_eq!(post(&f, &s, &a, &body).status, 400);

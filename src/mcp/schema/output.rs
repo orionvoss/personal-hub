@@ -66,6 +66,8 @@ fn time_snapshot(kind: &str) -> Value {
         props["completed"] = nullable(json!({"type":"boolean"}));
         props["deadline"] = deadline();
         props["plan"] = plan();
+        props["extra_plans"] = json!({"type":"array","items":plan(),"maxItems":31});
+        props["completed_at"] = string();
         props["relations"] = relations();
         object(props, &["id", "version", "deleted", "title", "completed"])
     } else {
@@ -88,6 +90,12 @@ fn time_snapshot(kind: &str) -> Value {
         }
         object(props, &["id", "version", "deleted", "data"])
     }
+}
+fn todo_plan_projection() -> Value {
+    let mut schema = time_snapshot("todo");
+    schema["properties"]["plan_index"] = integer(0, 31);
+    schema["properties"]["execution_plan"] = plan();
+    schema
 }
 fn period_projection() -> Value {
     object(
@@ -194,7 +202,7 @@ fn success_data(name: &str, writes: bool) -> Value {
     }
     match name {
         "connection_status" => object(
-            json!({"device":object(json!({"device_id":id(),"sync_generation":string(),"sync_protocol":{"const":9},"acknowledged_cursor":seq,"baseline_required":boolean}),&["device_id","sync_generation","sync_protocol","acknowledged_cursor","baseline_required"]),
+            json!({"device":object(json!({"device_id":id(),"sync_generation":string(),"sync_protocol":{"const":10},"acknowledged_cursor":seq,"baseline_required":boolean}),&["device_id","sync_generation","sync_protocol","acknowledged_cursor","baseline_required"]),
             "pinned_generation":string(),"reference":reference(),"reference_sequence":seq,"allow_writes":boolean,"writes_ready":boolean,"baseline_complete":boolean,"cursor":seq,"snapshot_count":seq,"pending_request_id":nullable(id())}),
             &[
                 "device",
@@ -225,7 +233,7 @@ fn success_data(name: &str, writes: bool) -> Value {
             &["candidates"],
         ),
         "calendar_query" => object(
-            json!({"events":array(time_snapshot("event")),"todos":array(time_snapshot("todo")),"todo_plans":array(time_snapshot("todo")),"start_date":date(),"end_date":date(),"time_zone":string()}),
+            json!({"events":array(time_snapshot("event")),"todos":array(time_snapshot("todo")),"todo_plans":array(todo_plan_projection()),"start_date":date(),"end_date":date(),"time_zone":string()}),
             &[
                 "events",
                 "todos",

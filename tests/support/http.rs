@@ -81,7 +81,7 @@ pub(crate) fn request_text_generation(
         method,
         path,
         body,
-        (generation, Some("9")),
+        (generation, Some("10")),
     )
 }
 

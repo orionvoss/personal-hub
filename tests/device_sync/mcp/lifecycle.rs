@@ -32,7 +32,7 @@ async fn mcp_sdk_protocol_discovery_strict_schemas_and_runtime_readonly() {
         );
     }
     let status = m.ok("connection_status", json!({})).await;
-    assert_eq!(status["device"]["sync_protocol"], 9);
+    assert_eq!(status["device"]["sync_protocol"], 10);
     assert_eq!(status["allow_writes"], false);
     assert_eq!(status["reference"]["time_zone"], "Asia/Hong_Kong");
     assert_eq!(

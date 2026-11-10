@@ -60,6 +60,8 @@ const messages = {
   invalid_event_title: "标题不能为空或纯空白，且最多 1024 UTF-8 字节。",
   invalid_event_text: "描述最多 8192、地点最多 1024 UTF-8 字节，不能包含 NUL。",
   invalid_plan_interval: "计划结束必须按实际 UTC 时间晚于开始。",
+  invalid_todo_plans: "每项任务最多 32 个执行时段；有额外时段时必须保留第一个时段。",
+  invalid_completion_time: "完成时间须为有效时间点；未完成任务不能设置完成时间。",
   invalid_event_interval: "结束必须晚于开始。全天结束日期不能早于开始日期。",
   invalid_date: "日期无效，请检查年月日。",
   invalid_instant: "时间必须是带明确偏移的有效时间点。",

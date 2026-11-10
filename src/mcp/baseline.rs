@@ -32,6 +32,8 @@ pub(super) fn valid(kind: &str, snapshot: &Value) -> bool {
                     && todo.deadline.is_none()
                     && todo.plan.is_none()
                     && todo.relations.is_none()
+                    && todo.extra_plans.is_empty()
+                    && todo.completed_at.is_none()
             } else {
                 todo.title
                     .as_ref()
@@ -40,6 +42,7 @@ pub(super) fn valid(kind: &str, snapshot: &Value) -> bool {
                     && todo.deadline.as_ref().is_none_or(|d| d.valid())
                     && todo.plan.as_ref().is_none_or(|p| p.valid())
                     && todo.relations.as_ref().is_none_or(|r| r.valid())
+                    && todo.valid_execution()
             }
         }),
         "project" => {

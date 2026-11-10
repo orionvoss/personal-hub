@@ -37,8 +37,13 @@ pub(crate) fn historical(
     } else {
         "NULL,NULL,NULL"
     };
+    let execution = if schema >= 16 {
+        "todo_extra_plans,todo_completed_at"
+    } else {
+        "NULL,NULL"
+    };
     let sql = format!(
-        "SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan,finance_id,finance_data,{extra} FROM sync_changes WHERE {column}=?1{predicate} ORDER BY version DESC LIMIT 1"
+        "SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan,finance_id,finance_data,{extra},{execution} FROM sync_changes WHERE {column}=?1{predicate} ORDER BY version DESC LIMIT 1"
     );
     let mut statement = c.prepare(&sql)?;
     let row = if let Some(version) = version {
@@ -105,14 +110,27 @@ fn local_candidate(kind: &str, base: &Value, r: &Value) -> Value {
                 local.as_object_mut().unwrap().remove("deadline");
                 local.as_object_mut().unwrap().remove("plan");
                 local.as_object_mut().unwrap().remove("relations");
+                local.as_object_mut().unwrap().remove("extra_plans");
+                local.as_object_mut().unwrap().remove("completed_at");
             } else {
                 local["data"] = Value::Null;
             }
         }
         _ if kind == "todo" => {
-            for name in ["title", "completed", "deadline", "plan", "relations"] {
+            for name in [
+                "title",
+                "completed",
+                "deadline",
+                "plan",
+                "relations",
+                "extra_plans",
+                "completed_at",
+            ] {
                 if let Some(value) = op.get(name) {
-                    if value.is_null() && matches!(name, "deadline" | "plan" | "relations") {
+                    if (value.is_null()
+                        && matches!(name, "deadline" | "plan" | "relations" | "completed_at"))
+                        || (name == "extra_plans" && value.as_array().is_some_and(Vec::is_empty))
+                    {
                         local.as_object_mut().unwrap().remove(name);
                     } else {
                         local[name] = value.clone();
@@ -121,6 +139,12 @@ fn local_candidate(kind: &str, base: &Value, r: &Value) -> Value {
             }
             if local.get("completed").is_none() {
                 local["completed"] = json!(false);
+            }
+            if local["completed"] == false {
+                local.as_object_mut().unwrap().remove("completed_at");
+            }
+            if op.get("plan").is_some_and(Value::is_null) {
+                local.as_object_mut().unwrap().remove("extra_plans");
             }
         }
         _ => return json!({"candidate_kind":"explicit_command","base":base,"operation":op}),

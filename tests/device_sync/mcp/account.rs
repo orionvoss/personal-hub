@@ -196,8 +196,12 @@ async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after
         409
     );
     let candidate = m.ok("conflict_list", json!({})).await["conflicts"][0]["id"].clone();
-    assert_eq!(m.call("conflict_decide",json!({"request_id":"do-not-drop-completion","id":candidate,"expected_version":5,"choice":"recreate_local","new_id":"new-todo","confirm":true})).await["error"],"candidate_requires_explicit_new_record");
-    assert_eq!(f.count("SELECT count(*) FROM todos WHERE id='new-todo'"), 0);
+    m.ok("conflict_decide",json!({"request_id":"do-not-drop-completion","id":candidate,"expected_version":5,"choice":"recreate_local","new_id":"new-todo","confirm":true})).await;
+    m.ok("conflict_apply",json!({"request_id":"apply-completed-copy","id":candidate,"decision_id":"do-not-drop-completion","confirm":true})).await;
+    let copy = m.ok("todo_get", json!({"id":"new-todo"})).await;
+    assert_eq!(copy["todo"]["completed"], true);
+    assert!(copy["todo"].get("completed_at").is_none());
+    assert_eq!(copy["todo"]["title"], "retain completion");
     // Existing owned proxy really discards the committed HTTP response.
     proxy.arm(2);
     let request = json!({"request_id":"unknown","id":"unknown","base_version":0,"data":event("must appear once")});

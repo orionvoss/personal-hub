@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
 pub(crate) const APPLICATION_ID: i32 = 0x5048_5542;
-pub(crate) const SCHEMA_VERSION: i32 = 15;
+pub(crate) const SCHEMA_VERSION: i32 = 16;
 
 pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
     if version > 0 {
@@ -138,6 +138,16 @@ pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(
             connection
                 .prepare(sql)
                 .map_err(|e| format!("invalid project/relations schema: {e}"))?;
+        }
+    }
+    if version >= 16 {
+        for sql in [
+            "SELECT extra_plans,completed_at FROM todos LIMIT 0",
+            "SELECT todo_extra_plans,todo_completed_at FROM sync_changes LIMIT 0",
+        ] {
+            connection
+                .prepare(sql)
+                .map_err(|e| format!("invalid todo execution schema: {e}"))?;
         }
     }
     Ok(())

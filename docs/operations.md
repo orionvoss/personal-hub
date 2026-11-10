@@ -1,5 +1,7 @@
 # 运行、页面与备份
 
+当前增量：schema 16、同步协议 10；多执行时段、独立完成时间及对应 API／MCP／冲突／恢复规则见[执行时段合同](time-execution.md)。五模块网页产品正在按[固定进度清单](30-web-product-progress.md)继续实施。下文旧阶段数字与完成边界以该当前合同为准。
+
 本文件维护当前操作与 API 入口。产品取舍见[产品范围](01-product-scope.md)，数据权威和持久合同见[架构](02-architecture.md)，开发与隔离验证见[开发指南](development.md)。历史报告中的命令与版本代表当时状态。
 
 正式模块名称为**日程、记账**；日历是日程的视图。以下操作只覆盖当前已实现能力，项目与子任务仍属日程既定待完成范围，尚无页面或 API；日程整体未完成。完整边界见[产品范围](01-product-scope.md)。`time`、`finance` 目录和既有 URL 保持。
@@ -97,11 +99,11 @@ Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设�
 
 ## 正式业务与同步
 
-先登录，再 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=9、acknowledged_cursor、baseline_required。所有 /finance/*、/events、/event-series、/calendar/resolve-time、/todos、/projects、/sync/* 均需认证和两个唯一请求头：
+先登录，再 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=10、acknowledged_cursor、baseline_required。所有 /finance/*、/events、/event-series、/calendar/resolve-time、/todos、/projects、/sync/* 均需认证和两个唯一请求头：
 
 ~~~text
 X-Personal-Hub-Generation: <已固定世代>
-X-Personal-Hub-Sync-Protocol: 9
+X-Personal-Hub-Sync-Protocol: 10
 ~~~
 
 认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 8 及更早客户端返回 409 sync_protocol_upgrade_required，不能忽略新增项目权威或任务关系后确认完整流。全部类型共享全局序号、游标和恢复基线。

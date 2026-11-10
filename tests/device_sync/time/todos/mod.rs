@@ -4,6 +4,7 @@ use fixtures::*;
 
 mod concurrency;
 mod deadlines;
+mod execution;
 mod inputs;
 mod legacy;
 mod lifecycle;

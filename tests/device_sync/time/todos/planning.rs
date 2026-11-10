@@ -50,9 +50,22 @@ fn planning_atomic_lifecycle_independent_deadline_completion_and_dual_projection
     let r = query(&f, &s, &a, "2026-10-26", "2026-10-27", "UTC");
     assert_eq!(projection_ids(&r, "todos"), ["one"]);
     assert_eq!(projection_ids(&r, "todo_plans"), ["one"]);
-    assert!(
-        r.body["todos"][0] == r.body["todo_plans"][0] && r.body["todos"][0] == first.body["todo"]
+    let mut projection_authority = r.body["todo_plans"][0].clone();
+    assert_eq!(projection_authority["plan_index"], 0);
+    assert_eq!(
+        projection_authority["execution_plan"],
+        first.body["todo"]["plan"]
     );
+    projection_authority
+        .as_object_mut()
+        .unwrap()
+        .remove("plan_index");
+    projection_authority
+        .as_object_mut()
+        .unwrap()
+        .remove("execution_plan");
+    assert_eq!(r.body["todos"][0], projection_authority);
+    assert_eq!(r.body["todos"][0], first.body["todo"]);
     assert_eq!(f.count("SELECT count(*) FROM events"), 0);
     assert_eq!(f.count("SELECT count(*) FROM calendar_series"), 0);
     let mut tb = Terminal::new(&f, &s, b);
