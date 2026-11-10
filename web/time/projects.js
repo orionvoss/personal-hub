@@ -1,9 +1,12 @@
 import { $, node } from "/assets/shared/dom.js";
 import { on, showError, safeInteger, ApiFailure } from "./ui.js";
 import { validateProject, validateTodo } from "./snapshot.js";
+import { fieldValues, restoreFields, bindDraftForm } from "./drafts.js";
 const uid=()=>crypto.randomUUID();
 export function createProjects({io,getTodos}) {
   let projects=[],tasks=[],selected=null,editing=null,armed=false;
+  let draftId=null,createId=null;
+  const draftFields=["project-title","project-kind","project-description","project-start","project-end","project-parent"];
   const title=id=>projects.find(p=>p.id===id)?.data.title||id;
   const taskTitle=id=>tasks.find(t=>t.id===id)?.title||id;
   const busy=()=>!io.session||io.pending||io.busy||io.preparing||io.loading;
@@ -68,6 +71,7 @@ export function createProjects({io,getTodos}) {
     io.lock();
   }
   function form(p=null,parent=null) {
+    io.drafts.autoSave("project");createId="p-"+uid();draftId="project:"+uid();
     io.editSerial++;editing=p;armed=false;$("project-form").reset();
     $("project-dialog-title").textContent=p?"项目／时期详情与编辑":"新建项目／时期";
     $("project-version").textContent=p?"服务器版本 "+p.version:"日期、父级和描述一起保存";
@@ -79,6 +83,7 @@ export function createProjects({io,getTodos}) {
     $("project-error").textContent="";$("reload-project").hidden=true;
     $("delete-project").hidden=!p;$("delete-project").textContent="删除项目／时期";
     io.lock();if(!$("project-dialog").open)$("project-dialog").showModal();$("project-title").focus();
+    io.drafts.begin("project");
   }
   async function open(id) {
     if(busy())return;
@@ -89,19 +94,33 @@ export function createProjects({io,getTodos}) {
   function newProject(parent=null){if(!busy())form(null,parent);}
   async function save(e) {
     e.preventDefault();if(busy())return;
+    if(await io.saveOfflineDraft("project",()=>$("project-dialog").close()))return;
     const data={kind:$("project-kind").value,title:$("project-title").value,description:$("project-description").value||null,start_date:$("project-start").value||null,end_date:$("project-end").value||null,parent_id:$("project-parent").value||null};
     const body={request_id:uid(),base_version:editing?.version||0,data};
-    if(!editing)body.id="p-"+uid();
-    await io.commit(editing?"/projects/"+editing.id:"/projects",editing?"PUT":"POST",body,async(result)=>{selected=result.project.id;$("project-dialog").close();return io.refresh();});
+    if(!editing)body.id=createId;
+    const own=io.session,ticket=io.editSerial,path=editing?"/projects/"+editing.id:"/projects",method=editing?"PUT":"POST";
+    io.preparing=true;io.lock();
+    try {
+      const draft=await io.drafts.saveCurrent("project");
+      if(own!==io.session||ticket!==io.editSerial||!$("project-dialog").open)throw new ApiFailure("cancelled");
+      io.preparing=false;
+      await io.commit(path,method,body,async(result)=>{selected=result.project.id;$("project-dialog").close();return io.refresh();},{draftId:draft.id,draftRevision:draft.revision});
+    } finally {if(own===io.session){io.preparing=false;io.lock();}}
   }
   function lock() {
     $("project-form").querySelectorAll("input,select,textarea").forEach(n=>n.disabled=!!io.pending||io.busy||io.preparing||io.loading);
     $("retry-project").hidden=!io.pending;$("retry-project").disabled=io.busy||!io.session;
   }
   function mount() {
+    io.drafts.register("project",{
+      label:record=>"项目／时期 · "+(record.form.values["project-title"]||"未命名"),
+      capture:()=>!$("project-dialog").open?null:({id:draftId,entityId:editing?.id||createId,createId,snapshot:editing,form:{values:fieldValues(draftFields)}}),
+      restore:record=>{form(record.snapshot);draftId=record.id;createId=record.createId;restoreFields(draftFields,record.form.values);io.lock();},
+    });
+    bindDraftForm(io,"project-form","project");
     on("new-project","click",()=>newProject());on("project-form","submit",save);
-    for(const id of ["close-project","cancel-project"])on(id,"click",()=>{io.editSerial++;$("project-dialog").close();});
-    $("project-dialog").addEventListener("cancel",()=>io.editSerial++);
+    for(const id of ["close-project","cancel-project"])on(id,"click",()=>{io.drafts.autoSave("project");io.editSerial++;$("project-dialog").close();});
+    $("project-dialog").addEventListener("cancel",()=>{io.drafts.autoSave("project");io.editSerial++;});
     on("retry-project","click",io.sendPending);on("reload-project","click",()=>open(editing.id));
     on("delete-project","click",async()=>{
       if(!editing||busy())return;

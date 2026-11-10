@@ -1,0 +1,13 @@
+.offline-panel { border: 1px solid #ccd9d1; border-radius: 12px; padding: 20px; margin: 24px 0; background: #fff; scroll-margin-top: 20px; }
+.offline-panel h2 { margin: 0 0 10px; font-size: 19px; }
+.offline-state { font-weight: 600; margin: 8px 0; overflow-wrap: anywhere; }
+.offline-help, .offline-draft-row small { color: #596d65; font-size: 12px; line-height: 1.6; }
+.offline-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+.offline-message { margin: 8px 0; overflow-wrap: anywhere; }
+.offline-message.error { color: #a33333; }
+.offline-draft-row { border-top: 1px solid #dce6df; padding: 12px 0 0; margin-top: 12px; overflow-wrap: anywhere; }
+.offline-draft-row strong, .offline-draft-row small { display: block; }
+.offline-panel button { white-space: normal; }
+.offline-shell-status { margin: 18px auto; padding: 12px 20px; max-width: 1440px; color: #405b50; font-size: 13px; }
+.offline-shell-status button { margin: 8px; }
+@media(max-width:600px) { .offline-panel { padding: 16px 12px; } .offline-controls { align-items: stretch; } }

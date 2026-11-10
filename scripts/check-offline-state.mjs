@@ -1,0 +1,259 @@
+// Representative local-state invariants; no browser, server, user profile or external dependency.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { Script, createContext } from "node:vm";
+import { pathToFileURL } from "node:url";
+import { webcrypto } from "node:crypto";
+
+const clone = (value) => structuredClone(value);
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+const failure = (code, status = 0) => Object.assign(new Error(code), { code, status });
+const generation = "a".repeat(64), client = { id: "test-client", secret: "b".repeat(64) };
+const initial = () => ({ format: 2, client, generation, cursor: 0, snapshots: [], pending: null,
+  drafts: [], views: [], localAccess: true, baselinePending: false, syncedAt: "2026-11-10T01:00:00.000Z" });
+
+function surface() {
+  const handlers = new Map();
+  return {
+    addEventListener(name, fn) { if (!handlers.has(name)) handlers.set(name, []); handlers.get(name).push(fn); },
+    dispatchEvent(event) { for (const fn of handlers.get(event.type) || []) fn(event); return true; },
+    location: { reload() {} },
+  };
+}
+function element(tag) {
+  return { tag, dataset: {}, children: [], classList: { toggle() {} },
+    setAttribute() {}, append(...children) { this.children.push(...children); },
+    insertBefore(child) { this.children.push(child); }, replaceChildren(...children) { this.children = children; },
+    querySelector() { return null; }, scrollIntoView() {}, addEventListener() {} };
+}
+function fakeDatabase(seed) {
+  const values = new Map([["test", clone(seed)]]);
+  const database = {
+    createObjectStore() {},
+    transaction() {
+      const operations = [], tx = {
+        objectStore: () => ({
+          get(key) { const request = {}; operations.push(() => { request.result = clone(values.get(key)); request.onsuccess?.(); }); return request; },
+          getAllKeys() { const request = {}; operations.push(() => { request.result = [...values.keys()]; request.onsuccess?.(); }); return request; },
+          getAll() { const request = {}; operations.push(() => { request.result = clone([...values.values()]); request.onsuccess?.(); }); return request; },
+          put(value, key) { const copied = clone(value); operations.push(() => values.set(key, copied)); },
+        }),
+      };
+      setTimeout(() => { for (const operation of operations) operation(); tx.oncomplete?.(); }, 1);
+      return tx;
+    },
+  };
+  return { values, indexedDB: { open() {
+    const request = { result: database };
+    queueMicrotask(() => request.onsuccess()); return request;
+  } } };
+}
+async function module(name, names, dependencies = {}) {
+  const source = await readFile(new URL("../web/shared/" + name + ".js", import.meta.url), "utf8");
+  const context = createContext({ structuredClone, TextEncoder, URL, AbortController, setTimeout, clearTimeout,
+    crypto: webcrypto, CustomEvent: class { constructor(type) { this.type = type; } }, ...dependencies });
+  new Script(source.replace(/^import .*;\r?$/gm, "").replace(/^export /gm, "") +
+    "\nglobalThis.exports = {" + names.join(",") + "};", { filename: name + ".js" }).runInContext(context);
+  return context.exports;
+}
+
+async function localRuntime(seed = initial(), options = {}) {
+  const window = surface(), database = options.database || fakeDatabase(seed), area = options.area || "test";
+  if (!database.values.has(area)) database.values.set(area, clone(seed));
+  const body = element("body"), document = { ...surface(), body, head: element("head"), visibilityState: "visible",
+    createElement: element, querySelector: (query) => query === "main" ? body : null };
+  let releases = 0;
+  const env = { window, document, location: { origin: "https://offline.example" }, ...database,
+    navigator: options.navigator || { locks: { request: async (_name, options, run) => {
+      const result = await (typeof options === "function" ? options : run)({}); releases++; return result;
+    } } }, BroadcastChannel: options.BroadcastChannel };
+  env.fetch = async () => { throw new Error("offline"); };
+  const offline = await module("offline", ["cacheableView", "cachedView", "rememberView", "isNetworkFailure", "offlineChanged"], env);
+  const requests = await module("requests", ["requestJSON", "createSyncApi", "createPendingWrites"], { ...env, ...offline,
+    fetch: (...args) => env.fetch(...args) });
+  const accessModule = await module("access", ["createAccess"], { ...env, ...offline, ...requests, registerOfflineShell() {} });
+  const access = accessModule.createAccess(area); await access.load();
+  const own = { clientId: client.id, generation, cursor: 0, state: new Map(), controller: new AbortController(), baseline: false, offline: false };
+  const io = { access, session: own, pending: null, busy: false, accessing: false, lock() {} };
+  const draftsModule = await module("drafts", ["createDraftManager"], { ...env,
+    node: (tag, text, className) => Object.assign(element(tag), { textContent: text, className }) });
+  return { env, io, access, offline, requests, draftsModule, get releases() { return releases; } };
+}
+
+export async function checkOfflineState() {
+  // Whole-state read/modify/write calls must compose, even before the first transaction completes.
+  const serial = await localRuntime();
+  await Promise.all([
+    serial.access.save({ cursor: 1, snapshots: [["todo:t", { id: "t", version: 1 }]] }, client.id),
+    serial.access.updateState((saved) => ({ ...saved, drafts: [...saved.drafts, { id: "kept" }] }), client.id),
+    serial.access.save({ pending: { path: "/todos/t", method: "PUT", body: {}, generation } }, client.id),
+  ]);
+  let saved = await serial.access.load();
+  assert.equal(saved.cursor, 1); assert.equal(saved.drafts[0].id, "kept"); assert.equal(saved.pending.path, "/todos/t");
+  const finishing = serial.access.save({ pending: null }, client.id);
+  let warned = false;
+  serial.env.window.dispatchEvent({ type: "beforeunload", preventDefault() { warned = true; } }); assert(warned);
+  serial.env.window.dispatchEvent({ type: "pagehide" }); assert.equal(serial.releases, 0);
+  await finishing; await tick(); assert.equal(serial.releases, 1);
+  assert.equal(serial.env.values.get("test").pending, null);
+  await assert.rejects(serial.access.save({ cursor: 99 }), (error) => error.code === "cancelled");
+
+  // Returning A -> B -> A must save A; separate edits preserve each original snapshot and exact raw time.
+  const state = await localRuntime(), { io, access } = state;
+  const manager = state.draftsModule.createDraftManager({ io, area: "test" });
+  let form = { id: "draft-a", entityId: "todo-a", snapshot: { id: "todo-a", version: 3 },
+    form: { title: "A", checked: false, instant: "2026-11-10T12:00:00.123456789Z" } };
+  manager.register("todo", { capture: () => form, restore: async (record) => {
+    form = clone(record); manager.begin("todo"); manager.autoSave("todo");
+  }, label: "测试待办" });
+  manager.begin("todo"); manager.autoSave("todo"); await manager.flush();
+  assert.equal((await manager.list()).length, 0, "Opening an unchanged form creates no draft");
+  form.form.title = "B"; manager.autoSave("todo"); form.form.title = "A"; manager.autoSave("todo");
+  await manager.flush(); saved = await access.load();
+  assert.equal(saved.drafts[0].form.title, "A"); assert.equal(saved.drafts[0].revision, 2);
+  const first = await manager.saveCurrent("todo"); manager.autoSave("todo"); await manager.flush();
+  assert.equal((await manager.list())[0].revision, first.revision, "Close after explicit save does not recreate the draft");
+  form = { id: "draft-b", entityId: "todo-b", snapshot: { id: "todo-b", version: 7 }, form: { title: "second", checked: true } };
+  manager.begin("todo"); await manager.saveCurrent("todo");
+  await manager.restore("draft-a");
+  assert.equal(form.snapshot.version, 3); assert.equal(form.form.instant, "2026-11-10T12:00:00.123456789Z");
+  assert.equal((await manager.list()).length, 2);
+  const beforeRestore = (await manager.list()).find((record) => record.id === "draft-a").revision;
+  manager.autoSave("todo"); await manager.flush();
+  assert.equal((await manager.list()).find((record) => record.id === "draft-a").revision, beforeRestore);
+  io.session = { ...io.session, generation: "c".repeat(64) };
+  assert.equal((await manager.list()).length, 0);
+  await assert.rejects(manager.saveCurrent("todo"), /世代/); io.session = { ...io.session, generation };
+
+  // A failed send keeps one frozen request. Confirmation removes only its exact draft revision.
+  const pending = await localRuntime(), pio = pending.io;
+  await pending.access.save({ drafts: [{ id: "draft-p", revision: 1 }] });
+  let confirmed = 0, synchronized;
+  pio.api = async () => { throw failure("network"); };
+  pio.sync = () => new Promise((resolve) => { synchronized = resolve; });
+  Object.assign(pio, pending.requests.createPendingWrites(pio, pending.access, {
+    failure, canCommit: () => true, confirmed: async () => { assert.equal(pio.busy, false); confirmed++; },
+    rejected() {}, show() {}, disconnect() {},
+  }));
+  const body = { id: "todo-p", base_version: 3, request_id: "request-p", title: "original" };
+  await pio.commit("/todos/todo-p", "PUT", body, undefined, { draftId: "draft-p", draftRevision: 1 });
+  body.title = "later";
+  assert.equal((await pending.access.load()).pending.body.title, "original");
+  await pending.access.save({ drafts: [{ id: "draft-p", revision: 2 }] });
+  const frozen = clone(pio.pending.body);
+  pio.api = async (_path, _method, sent) => {
+    assert.deepEqual(plain(sent), plain(frozen)); return { todo: { id: "todo-p", version: 4 }, sequence: 1 };
+  };
+  const retry = pio.sendPending();
+  while (!synchronized) await tick();
+  assert.equal(pio.busy, true, "Editor remains locked while confirmation sync runs");
+  synchronized(); await retry;
+  assert.equal(confirmed, 1); assert.equal((await pending.access.load()).pending, null);
+  assert.equal((await pending.access.load()).drafts[0].revision, 2);
+  pio.sync = async () => {};
+  await pio.commit("/todos/todo-p", "PUT", frozen, undefined, { draftId: "draft-p", draftRevision: 2 });
+  assert.equal((await pending.access.load()).drafts.length, 0);
+
+  // Concurrent refresh callers share one baseline pull and cannot apply the same cursor page twice.
+  const syncing = await localRuntime();
+  let pulls = 0;
+  syncing.io.api = async (path) => {
+    await tick();
+    if (path === "/devices/me") return { sync_protocol: 11, device_id: client.id, sync_generation: generation,
+      baseline_required: false, acknowledged_cursor: 0 };
+    if (path.startsWith("/sync/changes")) { pulls++; return { changes: [], has_more: false, next_cursor: 0, high_watermark: 0 }; }
+    if (path === "/sync/ack") return { acknowledged_cursor: 0 };
+    throw new Error("unexpected endpoint");
+  };
+  const syncModule = await module("sync", ["rebuildBaseline"], { ...syncing.env, ...syncing.offline,
+    validateFinance() {}, validateTodo() {}, validateProject() {}, validateTodoSeries() {} });
+  const firstSync = syncModule.rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure);
+  const secondSync = syncModule.rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure);
+  assert.equal(firstSync, secondSync); await Promise.all([firstSync, secondSync]);
+  assert.equal(pulls, 1); assert.equal(syncing.io.session.syncing, false);
+  syncing.io.session.state.set("todo:never-opened", { id: "never-opened", version: 1, deleted: false, title: "synced" });
+  syncing.io.api = async () => { throw failure("network"); };
+  await assert.rejects(syncModule.rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure),
+    (error) => error.code === "network");
+  assert.equal(syncing.io.session.syncIncomplete, false);
+  const firstOfflineDetail = await syncing.offline.cachedView(syncing.access, syncing.io.session,
+    "/todos/never-opened", "GET", undefined, failure);
+  assert.equal(firstOfflineDetail.todo.title, "synced", "Failed refresh preserves the last complete snapshot, including unopened details");
+
+  // Read cache is explicit and context-bound, and never treats an HTTP auth rejection as disconnection.
+  const cached = await localRuntime();
+  assert(!cached.offline.cacheableView("/auth/session")); assert(!cached.offline.cacheableView("/sync/changes"));
+  assert(!cached.offline.cacheableView("/finance/commands", "POST"));
+  assert(cached.offline.cacheableView("/calendar/resolve-time", "POST"));
+  cached.io.session.state.set("finance:f", { id: "f", kind: "account", version: 2, deleted: false });
+  const detail = await cached.offline.cachedView(cached.access, cached.io.session, "/finance/entries/f", "GET", undefined, failure);
+  assert.equal(detail.finance.version, 2); assert.equal(detail.balances, undefined);
+  cached.env.fetch = async () => new Response("not JSON", { status: 401 });
+  await assert.rejects(cached.requests.requestJSON("/auth/session", { method: "GET" }, failure),
+    (error) => error.code === "unauthorized" && error.status === 401);
+  await assert.rejects(cached.access.restore(), (error) => error.status === 401);
+  cached.env.fetch = async () => { throw new Error("offline"); };
+  await assert.rejects(cached.access.restore(), (error) => error.code === "unauthorized");
+  await assert.rejects(cached.access.assertAccess(), (error) => error.code === "unauthorized");
+  cached.env.fetch = async () => new Response("not JSON", { status: 200 });
+  await assert.rejects(cached.requests.requestJSON("/todos", { method: "GET" }, failure),
+    (error) => error.code === "invalid_response" && error.status === 200);
+  cached.env.fetch = async () => { throw new Error("offline"); };
+  assert.equal((await cached.access.logout()).remotePending, true);
+  assert.equal(cached.env.values.get("shared:access-gate").logoutPending, true);
+
+  // Exit and pending owner-cookie revocation span modules, while generation errors stay local.
+  const shared = { database: fakeDatabase(initial()) }, channels = new Set(), locks = new Map();
+  shared.BroadcastChannel = class {
+    constructor(name) { this.name = name; channels.add(this); }
+    close() { channels.delete(this); }
+    postMessage(data) {
+      assert.deepEqual(plain(data), { type: "blocked" }, "Broadcasts carry no credentials or business data");
+      for (const receiver of channels) if (receiver !== this && receiver.name === this.name)
+        queueMicrotask(() => receiver.onmessage?.({ data: clone(data) }));
+    }
+  };
+  shared.navigator = { locks: { request(name, options, run) {
+    const action = typeof options === "function" ? options : run;
+    if (options?.ifAvailable && locks.has(name)) return action(null);
+    const task = (locks.get(name) || Promise.resolve()).then(() => action({}));
+    const retained = task.catch(() => {}); locks.set(name, retained);
+    retained.finally(() => { if (locks.get(name) === retained) locks.delete(name); }); return task;
+  } } };
+  const time = await localRuntime({ ...initial(), drafts: [{ id: "time-kept" }] }, { ...shared, area: "time" });
+  const finance = await localRuntime({ ...initial(), drafts: [{ id: "finance-kept" }] }, { ...shared, area: "finance" });
+  let disconnectedTime = 0, disconnectedFinance = 0;
+  time.access.onBlocked(() => { disconnectedTime++; }); finance.access.onBlocked(() => { disconnectedFinance++; });
+  assert.equal((await finance.access.logout()).remotePending, true);
+  await tick(); assert(disconnectedTime > 0);
+  await assert.rejects(time.access.restore(), (error) => error.code === "network");
+  await assert.rejects(time.access.assertAccess(), (error) => error.code === "unauthorized");
+  const calls = [];
+  const connected = async (path) => {
+    calls.push(path);
+    const data = path === "/auth/session" ? { csrf: "test-csrf" } : path === "/auth/client" ? { client } : {};
+    return Response.json(data);
+  };
+  time.env.fetch = connected;
+  await assert.rejects(time.access.restore(), (error) => error.code === "unauthorized");
+  assert.deepEqual(calls, ["/auth/session", "/auth/logout"], "An existing cookie cannot bypass a blocked shared gate");
+  assert.equal(shared.database.values.get("shared:access-gate").logoutPending, false);
+  await time.access.invalidateLocal("sync_generation_mismatch");
+  finance.env.fetch = connected; await finance.access.login("synthetic-test-key");
+  await finance.access.assertAccess();
+  assert.equal((await time.access.load()).invalidReason, "sync_generation_mismatch");
+  time.env.fetch = async () => { throw new Error("offline"); };
+  await assert.rejects(time.access.restore(), (error) => error.code === "network");
+  await finance.access.assertAccess();
+  assert.equal((await time.access.load()).drafts[0].id, "time-kept");
+  assert.equal((await finance.access.load()).drafts[0].id, "finance-kept");
+  const before401 = disconnectedFinance;
+  await time.access.invalidateLocal("unauthorized"); await tick();
+  assert(disconnectedFinance > before401);
+  await assert.rejects(finance.access.assertAccess(), (error) => error.code === "unauthorized");
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await checkOfflineState(); console.log("offline-state-check=passed");
+}

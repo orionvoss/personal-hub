@@ -5,8 +5,16 @@ import { formatAmount, labels } from "./presentation.js";
 export function createBudgets({ io, editor }) {
   let summary = null;
   async function loadMonth() {
-    const r = await io.api("/finance/month?month=" + $("month-value").value);
+    let r;
+    try { r = await io.api("/finance/month?month=" + $("month-value").value); }
+    catch (error) {
+      reset();
+      $("month-cache").textContent = "所选月份不可用：" + error.message;
+      throw error;
+    }
     summary = r;
+    io.reference = r.reference || io.reference;
+    $("month-cache").textContent = io.cacheLabel("本月汇总与预算");
     $("month-list").replaceChildren();
     for (const c of r.currencies) {
       const card = node("div");
@@ -49,12 +57,13 @@ export function createBudgets({ io, editor }) {
         ),
       );
   }
-  function openBudget(c) {
-    if (!editor.begin("budget", c.budget, "月预算 · " + summary.month + " / " + c.currency)) return;
-    editor.current.month = summary.month;
+  function openBudget(c, month = summary.month) {
+    if (!editor.begin("budget", c.budget, "月预算 · " + month + " / " + c.currency)) return;
+    editor.current.month = month;
     editor.current.currency = c.currency;
     moneyField($("fields"), "budget-limit", "正数上限", c.budget?.data.limit || "");
     io.lock();
+    io.drafts?.begin("finance-editor");
   }
   function operation() {
     return {
@@ -74,6 +83,7 @@ export function createBudgets({ io, editor }) {
   }
   function reset() {
     summary = null;
+    $("month-cache").textContent = "";
     for (const id of ["month-list", "category-totals"]) $(id).replaceChildren();
   }
   function lock() {
@@ -87,5 +97,6 @@ export function createBudgets({ io, editor }) {
       await io.readView(loadMonth);
     });
   }
-  return { load: loadMonth, operation, reload, lock, reset, mount };
+  return { load: loadMonth, operation, reload, lock, reset, mount,
+    restore: (r) => openBudget({budget: r.snapshot, currency: r.form.context.currency}, r.form.context.month) };
 }

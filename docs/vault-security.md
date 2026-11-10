@@ -32,6 +32,15 @@ salt/IV 不要求保密。PBKDF2 和 AES-GCM 参数由标准 Web Crypto 接口�
 - 内容 revision 与数据库 version 分开：前者随每次新加密随机产生，后者用于原有并发和幂等合同。这样完整冻结的密文候选不因服务端版本推进而被错误重新解释。AAD 防止把一个对象的密文换到其他 ID/密码库上，但不独自防止服务器重放该对象的旧有效版本。
 - 单条解密后 JSON 最多 64 KiB、最多 10,000 个活条目；base64、IV、密文长度与固定字段在服务端和浏览器先校验。搜索及标签筛选只在解锁后的浏览器内存完成；锁定状态只显示数量和待同步状态。
 
+实施接口固定为一个 `vault` 同步类型，快照为 `{id, kind, version, deleted, data}`，`kind` 仅 `header`／`item`。唯一头 ID 为 `vault-header`，头不得删除；条目 ID 独立、已删除原 ID 不复活。以下外壳仍是待实施合同：
+
+~~~json
+{"format":1,"vault_id":"随机ID","key_id":"随机ID","kdf":{"name":"PBKDF2","hash":"SHA-256","iterations":600000,"salt":"标准base64"},"wrap":{"iv":"标准base64","ciphertext":"标准base64"}}
+{"format":1,"vault_id":"同一密码库ID","key_id":"同一数据密钥ID","revision_id":"随机内容版本ID","iv":"标准base64","ciphertext":"标准base64"}
+~~~
+
+头 `data` 使用第一种，条目 `data` 使用第二种；条目 ID 来自快照外层并进入 AAD。Base64 使用标准字母表与规范 padding，解码再编码必须相同。mutation 的操作限定 `initialize {data}`、`rewrap {data}`、`put {data}`、`delete`，复用请求 ID、对象 ID、共同版本及幂等事务。初始化后 `vault_id/key_id` 不变。密文写入口与携带密文决定的专用冲突入口使用有限的 128 KiB 请求上限；其他业务不因此无限放宽。
+
 浏览器验证 GCM 认证成功后才解析 JSON，随后验证字段、大小及 URL 协议。错误主密码、被改写的 wrap/条目、错误 AAD 都拒绝，不降级为未认证解密。解锁失败统一提示“主密码不正确或密码库数据已损坏”，不发送主密码校验请求、不上传密码摘要作为校验器。
 
 ## 初始化、修改主密码与恢复

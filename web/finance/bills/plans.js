@@ -22,6 +22,7 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
     try {
       const r = await io.api("/finance/bills?" + q);
       billPlans = r;
+      io.reference = r.reference;
       billPlanStamp = r.reference_sequence;
       $("bill-plans").replaceChildren();
       for (const s of r.plans) {
@@ -73,8 +74,8 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
       throw e;
     }
   }
-  async function openBill(id) {
-    const s = id ? (await io.api("/finance/entries/" + id)).finance : null;
+  async function openBill(id, restored) {
+    const s = restored ? restored.snapshot : id ? (await io.api("/finance/entries/" + id)).finance : null;
     if (!editor.begin("bill", s, id ? "周期计划详情与编辑" : "新建周期计划")) return;
     const f = $("fields"),
       p = s?.data,
@@ -139,13 +140,16 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
           }
           await io.submit({ type: "end_bill" });
         });
+        end.dataset.onlineAction = "";
         f.append(end);
       }
     }
     io.lock();
+    io.drafts?.begin("finance-editor");
   }
   function operation() {
-    const e = accounts.endpoint($("bill-endpoint").value);
+    const selected = $("bill-endpoint").value;
+    const e = editor.current.endpointContext[selected] || accounts.endpoint(selected);
     if (!e) throw new Error("请选择有效的账户币种。");
     const terms = {
       name: $("bill-name").value,
@@ -184,5 +188,6 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
     });
     on("bill-plans-next", "click", () => io.readView(() => loadBillPlans(true)));
   }
-  return { load: loadBillPlans, open: openBill, operation, lock, reset, mount };
+  return { load: loadBillPlans, open: openBill, operation, lock, reset, mount,
+    restore: (r) => openBill(r.snapshot?.id, r) };
 }

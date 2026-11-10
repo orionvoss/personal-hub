@@ -20,6 +20,7 @@ fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'stati
                 extension => panic!("unreviewed web resource type: {extension}"),
             };
             let url = match relative.as_str() {
+                "service-worker.js" => "/service-worker.js".to_owned(),
                 "time/index.html" => "/calendar".to_owned(),
                 "finance/index.html" => "/finance".to_owned(),
                 _ => format!("/assets/{relative}"),
@@ -70,15 +71,61 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             "referrer-policy: no-referrer",
             "content-security-policy:",
             "script-src 'self'",
+            "worker-src 'self'",
             "connect-src 'self'",
             "frame-ancestors 'none'",
         ] {
             assert!(meta.contains(header), "{path}: missing {header}");
         }
-        assert!(
-            response.bytes == source.as_bytes(),
-            "embedded asset differs from web/: {path}"
-        );
+        if path == "/service-worker.js" {
+            assert!(response.bytes.ends_with(source.as_bytes()));
+            assert!(meta.contains("service-worker-allowed: /\r\n"));
+            let body = String::from_utf8(response.bytes.clone()).unwrap();
+            let header = body.lines().next().unwrap();
+            let manifest: Value = serde_json::from_str(
+                header
+                    .strip_prefix("const SHELL_MANIFEST = ")
+                    .unwrap()
+                    .strip_suffix(';')
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(manifest["version"].as_str().unwrap().len(), 64);
+            assert_eq!(manifest["pages"], json!(["/", "/calendar", "/finance"]));
+            let files = manifest["files"].as_array().unwrap();
+            let expected: std::collections::BTreeMap<_, _> = resources
+                .iter()
+                .filter(|(url, _, _)| url != "/service-worker.js")
+                .map(|(url, _, source)| {
+                    (
+                        url.as_str(),
+                        Sha256::digest(source.as_bytes())
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect::<String>(),
+                    )
+                })
+                .collect();
+            let actual: std::collections::BTreeMap<_, _> = files
+                .iter()
+                .map(|entry| {
+                    (
+                        entry[0].as_str().unwrap(),
+                        entry[1].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect();
+            assert_eq!(files.len(), actual.len(), "duplicate shell paths");
+            assert_eq!(
+                actual, expected,
+                "shell must contain every shipped static asset and no dynamic endpoint"
+            );
+        } else {
+            assert!(
+                response.bytes == source.as_bytes(),
+                "embedded asset differs from web/: {path}"
+            );
+        }
         assert!(!source.contains(credential.trim()));
         if matches!(path.as_str(), "/calendar" | "/finance") {
             let login = source

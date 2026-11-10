@@ -50,6 +50,8 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     notice("正在加载日历和待办…");
     const [start, end] = range();
     try {
+      try { await io.sync?.(); }
+      catch (error) { if (!io.session?.offline || error.code !== "network") throw error; }
       const [calendar, list] = await Promise.all([
         io.api(
           "/events?" +
@@ -93,7 +95,9 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       render();
       io.lock();
       notice(
-        io.session.baseline
+        io.session.offline
+          ? "离线视图 · 仅显示此浏览器已缓存的结果，筛选与分类沿用当时快照。草稿联网后打开核对再提交。"
+          : io.session.baseline
           ? "查看已就绪；保存前请明确重建恢复基线。"
           : "已更新 · " +
               events.length +

@@ -2,6 +2,8 @@ use crate::core::{identity, storage::Database, sync};
 use axum::{Json, Router, extract::DefaultBodyLimit, routing::get};
 use serde::Serialize;
 use std::sync::Arc;
+#[path = "offline.rs"]
+mod offline;
 
 pub(super) fn router(database: Arc<Database>) -> Router {
     Router::new()
@@ -14,6 +16,7 @@ pub(super) fn router(database: Arc<Database>) -> Router {
         .merge(crate::modules::time::page::routes())
         .merge(crate::modules::finance::page::routes())
         .merge(crate::core::http::asset_routes())
+        .merge(offline::routes())
         .route("/health", get(health))
         .merge(identity::http::routes())
         .merge(sync::http::routes())

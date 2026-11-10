@@ -38,6 +38,7 @@
       <section id="accounts">
         <h2>账户</h2>
         <button id="new-account" data-write>新建账户</button>
+        <p id="account-cache" class="muted"></p>
         <div id="account-list"></div>
         <button id="more-accounts">更多账户</button>
       </section>
@@ -121,6 +122,7 @@
           <label>月份<input id="month-value" type="month" required /></label
           ><button>查看月份</button>
         </form>
+        <p id="month-cache" class="muted"></p>
         <div id="month-list"></div>
         <div id="category-totals"></div>
       </section>
@@ -128,11 +130,14 @@
     <dialog id="editor" aria-labelledby="editor-title">
       <h2 id="editor-title" tabindex="-1"></h2>
       <form id="edit-form">
+        <p id="draft-review" role="status"></p>
         <div id="fields"></div>
         <div class="editor-footer">
           <p id="form-error" role="alert"></p>
           <div class="editor-actions">
             <button id="save" type="submit" data-write>保存</button>
+            <button id="save-draft" type="button">保存草稿</button>
+            <button id="review-draft" type="button" hidden>核对当前版本</button>
             <button id="delete" type="button" data-write hidden>删除</button>
             <button id="retry-editor" type="button" hidden>重试此原请求</button>
             <button id="reload" type="button" hidden>载入最新版本</button>

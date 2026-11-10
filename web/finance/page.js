@@ -1,5 +1,6 @@
 import { $ } from "/assets/shared/dom.js";
 import { status } from "./ui.js";
+import { createDraftManager } from "/assets/shared/drafts.js";
 import { createFinanceSession } from "./session.js";
 import { createEditor } from "./editor.js";
 import { createAccounts } from "./accounts.js";
@@ -28,6 +29,8 @@ export function startFinancePage() {
         "bill-period": periods,
       })[editor.current.mode].operation(),
     reload,
+    endpoint: (id) => accounts.endpoint(id),
+    restoreForm: (record) => featureFor(record.form.mode).restore(record),
   });
   accounts = createAccounts({
     io,
@@ -43,22 +46,45 @@ export function startFinancePage() {
     loadPeriods: (...args) => periods.load(...args),
   });
   periods = createBillPeriods({ io, editor, accounts, transactions });
+  function featureFor(mode) {
+    const feature = {account: accounts, transaction: transactions, adjust: transactions, budget: budgets, bill: plans, "bill-period": periods}[mode];
+    if (!feature) throw new Error("不支持的记账草稿类型。");
+    return feature;
+  }
   features = [editor, accounts, transactions, budgets, plans, periods];
+  createDraftManager({io, area: "finance", show: status});
+  io.drafts.register("finance-editor", {capture: editor.capture, restore: editor.restore, label: (record) => {
+    const f = record.form, v = f.values;
+    return (f.title || "记账表单") + " · " + (v.name || v["bill-name"] || v["date"] || f.context.month || "") +
+      (v["from-amount"] || v["to-amount"] || v["bill-amount"] || v["budget-limit"] ? " · " + (v["from-amount"] || v["to-amount"] || v["bill-amount"] || v["budget-limit"]) : "");
+  }});
   async function refresh() {
     if (!io.session || io.pending || io.busy) return;
     const own = io.session;
     io.busy = true;
     io.lock();
     try {
-      await accounts.load();
-      if (!$("month-value").value) $("month-value").value = io.reference.today.slice(0, 7);
-      const r = await io.api("/finance/categories");
-      transactions.setCategories(r.categories);
-      await transactions.first();
-      await budgets.load();
-      await plans.load(false);
-      await periods.load(false);
-      status("数据已更新 · 记账参考日期 " + io.reference.today + " · " + io.reference.time_zone);
+      try { await io.sync?.(); } catch (error) {
+        if (own !== io.session || !io.session.offline || error.code !== "network") throw error;
+      }
+      const missing = [];
+      async function read(label, action, clear) {
+        try { await action(); } catch (e) {
+          if (own !== io.session) throw e;
+          if (!io.session.offline) throw e;
+          clear?.(); missing.push(label + "：" + e.message);
+        }
+      }
+      await read("账户", () => accounts.load(), accounts.reset);
+      if (!$("month-value").value && io.reference) $("month-value").value = io.reference.today.slice(0, 7);
+      await read("分类", async () => transactions.setCategories((await io.api("/finance/categories")).categories));
+      await read("交易筛选", () => transactions.first(), transactions.reset);
+      await read("月汇总", () => budgets.load(), budgets.reset);
+      await read("周期计划", () => plans.load(false), plans.reset);
+      await read("账期", () => periods.load(false), periods.reset);
+      status((io.session.offline ? "正在查看本机缓存。" : "数据已更新。") +
+        (io.reference ? "记账参考日期 " + io.reference.today + " · " + io.reference.time_zone : "") +
+        (missing.length ? " 未缓存范围不可用：" + missing.join("；") : ""), !!missing.length);
     } finally {
       if (own === io.session) {
         io.busy = false;

@@ -35,6 +35,7 @@ export function createAccounts({ io, editor, openAdjust }) {
     } while (accountMore);
     $("more-accounts").hidden = true;
     renderAccounts();
+    $("account-cache").textContent = io.cacheLabel("余额与账户");
   }
   function renderAccounts() {
     $("account-list").replaceChildren();
@@ -63,13 +64,13 @@ export function createAccounts({ io, editor, openAdjust }) {
     }
     if ([...filter.options].some((o) => o.value === old)) filter.value = old;
   }
-  function currencyRow(c) {
+  function currencyRow(c, locked = !!c) {
     const row = node("div");
     row.className = "currency-row";
     row.dataset.endpoint = c?.id || crypto.randomUUID();
     const s = field(row, "code-" + row.dataset.endpoint, "币种", "", "select");
     selectCodes(s, c?.currency);
-    if (c) {
+    if (locked) {
       s.dataset.immutable = "true";
       s.disabled = true;
     }
@@ -77,31 +78,28 @@ export function createAccounts({ io, editor, openAdjust }) {
       row,
       "initial-" + row.dataset.endpoint,
       "起始金额（可负；最多八位有效小数）",
-      c?.initial || "0",
+      c?.initial ?? "0",
     );
     const start = field(
       row,
       "start-" + row.dataset.endpoint,
       "起始日期",
-      c?.start_date || io.reference.today,
+      c?.start_date ?? io.reference.today,
       "date",
     );
     start.required = true;
     const remove = node("button", "移除此币种配置");
     remove.type = "button";
     remove.addEventListener("click", () => {
-      if (!io.busy && !io.pending) row.remove();
+      if (!io.busy && !io.pending) { row.remove(); io.drafts?.autoSave("finance-editor"); }
     });
     row.append(remove);
     $("currencies").append(row);
   }
-  async function openAccount(id) {
-    let snapshot = null;
-    if (id) {
-      snapshot = (await io.api("/finance/entries/" + id)).finance;
-    }
+  async function openAccount(id, restored) {
+    const snapshot = restored ? restored.snapshot : id ? (await io.api("/finance/entries/" + id)).finance : null;
     if (!editor.begin("account", snapshot, id ? "编辑账户" : "新建账户")) return;
-    field($("fields"), "account-name", "账户名称", snapshot?.data.name || "").required = true;
+    field($("fields"), "account-name", "账户名称", restored?.form.values.name ?? snapshot?.data.name ?? "").required = true;
     $("fields").append(
       node(
         "p",
@@ -111,19 +109,21 @@ export function createAccounts({ io, editor, openAdjust }) {
     const rows = node("div");
     rows.id = "currencies";
     $("fields").append(rows);
-    for (const c of snapshot?.data.currencies || [null]) currencyRow(c);
+    for (const c of restored?.form.values.currencies || snapshot?.data.currencies || [null]) currencyRow(c, restored ? c.locked : !!c);
     const add = node("button", "添加币种");
     add.type = "button";
     add.addEventListener("click", () => {
-      if (!io.busy && !io.pending && rows.children.length < 8) currencyRow(null);
+      if (!io.busy && !io.pending && rows.children.length < 8) { currencyRow(null); io.drafts?.autoSave("finance-editor"); }
     });
     $("fields").append(add);
     io.lock();
+    io.drafts?.begin("finance-editor");
   }
   function endpointField(parent, id, label, value) {
     const s = field(parent, id, label, "", "select");
     option(s, "", "请选择账户币种");
     for (const e of endpoints()) option(s, e.id, e.account.data.name + " / " + e.currency);
+    if (value && ![...s.options].some((o) => o.value === value)) option(s, value, "原账户币种 · " + value);
     s.value = value || "";
     return s;
   }
@@ -143,6 +143,7 @@ export function createAccounts({ io, editor, openAdjust }) {
     accounts = [];
     balances = {};
     $("account-list").replaceChildren();
+    $("account-cache").textContent = "";
   }
   function lock() {
     $("more-accounts").disabled = io.busy || !!io.pending || !io.session;
@@ -159,6 +160,7 @@ export function createAccounts({ io, editor, openAdjust }) {
     text: endpointText,
     field: endpointField,
     operation,
+    restore: (record) => openAccount(record.snapshot?.id, record),
     lock,
     reset,
     mount,

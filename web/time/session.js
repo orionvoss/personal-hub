@@ -4,6 +4,7 @@ import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
 import { bindAccessControls, createAccess } from "/assets/shared/access.js";
 import { createPendingWrites, createSyncApi } from "/assets/shared/requests.js";
 import { mountConflicts } from "/assets/shared/conflicts.js";
+import { createDraftManager } from "/assets/shared/drafts.js";
 import { ApiFailure, safeInteger, message, notice, showError, on } from "./ui.js";
 
 export function createTimeSession({ reset, lockFeatures, refresh, conflict, openTodo }) {
@@ -22,8 +23,16 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
     refresh,
   };
 
+  function connectionLabel() {
+    if (!io.session) return;
+    $("connection-label").textContent = io.session.offline ? "离线本地副本（未验证登录）" : "已登录 Personal Hub";
+    $("connection-help").textContent = io.session.offline
+      ? "仅查看已缓存内容和保存本地草稿。联网后重新验证登录，再打开草稿核对提交。"
+      : "日程使用独立同步进度。登录状态可跨页面保持。";
+  }
+
   function lock() {
-    const busy = io.busy || io.accessing;
+    const busy = io.busy || io.accessing || !!io.session?.syncing;
     document.querySelectorAll("[data-write]").forEach((n) => {
       n.disabled = !io.session || io.session.baseline || busy || io.preparing || io.loading || !!io.pending;
     });
@@ -33,9 +42,22 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
     $("baseline").hidden = !io.session || !io.session.baseline;
     $("baseline").disabled = busy || io.preparing || io.loading || !!io.pending;
     lockFeatures();
+    for (const [id, label] of [["save-project", "保存"], ["save-todo", "保存待办"], ["save-todo-repeat", "保存系列"]]) {
+      $(id).formNoValidate = !!io.session?.offline;
+      $(id).textContent = io.session?.offline ? "保存离线草稿" : label;
+    }
+    $("save-event").formNoValidate = !!io.session?.offline;
+    if (io.session?.offline) {
+      for (const id of ["delete-event", "delete-todo", "delete-project", "delete-todo-repeat", "end-todo-repeat",
+        "skip-todo", "materialize-todo-occurrence", "complete-todo-occurrence", "skip-todo-occurrence"])
+        $(id).disabled = true;
+      $("series-exceptions").querySelectorAll("[data-write]").forEach((button) => { button.disabled = true; });
+    }
+    io.drafts?.refresh();
   }
 
   function disconnect(text = "已退出登录。未确认操作仍保存在此浏览器，重新登录后可核对和原样重试。") {
+    io.drafts?.autoSave();
     io.serial++;
     io.loadSerial++;
     io.editSerial++;
@@ -60,8 +82,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("logout").hidden = false;
     $("login-form").hidden = true;
-    $("connection-label").textContent = "已登录 Personal Hub";
-    $("connection-help").textContent = "日程使用独立同步进度。登录状态可跨页面保持。";
+    connectionLabel();
     lock();
     if (!io.pending) await io.refresh();
     else notice("上次保存结果尚未确认，请先原样重试。", true);
@@ -112,6 +133,8 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
   });
   const conflicts = mountConflicts(io, { openTodo });
   bindAccessControls(io, access, activate, on, showError);
+  io.drafts = createDraftManager({ io, area: "time", show: notice });
+  window.addEventListener("personal-hub-offline-change", () => { connectionLabel(); lock(); });
   on("baseline", "click", rebuild);
   on("retry", "click", io.sendPending);
   return io;

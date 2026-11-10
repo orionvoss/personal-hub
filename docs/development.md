@@ -10,7 +10,9 @@
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-入口按顺序执行 fmt --check、全目标严格 Clippy --locked -D warnings、cargo test --locked 和正常构建。真实进程的配置、启动、重启、退出、迁移、健康及静态资源回归已归入 tests/device_sync/core/{startup,assets}.rs，由 cargo test 一次执行。入口成功后无需为同一状态再逐项重复这些命令。
+入口按顺序执行网页源码语法与离线共享边界检查、fmt --check、全目标严格 Clippy --locked -D warnings、cargo test --locked 和正常构建。真实进程的配置、启动、重启、退出、迁移、健康及静态资源回归已归入 tests/device_sync/core/{startup,assets}.rs，由 cargo test 一次执行。入口成功后无需为同一状态再逐项重复这些命令。
+
+网页检查使用已安装的 Node.js（需要内置 fetch、Web Crypto 与 VM 模块支持），无 npm 依赖或前端构建步骤。单独执行 `node --experimental-vm-modules scripts/check-web.mjs`。完整入口默认查找 `node`，也接受 `PHUB_NODE` 指定现有可执行文件；WSL 可复用 Windows 的 `node.exe`，入口自动转换检查脚本路径。Node 只用于开发验证，Linux 运行服务不需要它。网页离线边界见[网页本地草稿](web-offline.md)。
 
 有范围明确的变更时先运行相关场景：
 

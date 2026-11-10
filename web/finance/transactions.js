@@ -46,6 +46,7 @@ export function createTransactions({ io, editor, accounts }) {
     safe(r.reference_sequence);
     stamp = r.reference_sequence;
     history = r;
+    io.reference = r.reference;
     $("page-info").textContent =
       "第 " +
       (offset / 25 + 1) +
@@ -54,7 +55,7 @@ export function createTransactions({ io, editor, accounts }) {
       " 笔 · 每日合计覆盖全部匹配记录；有并发变更须刷新 · 读取序号 " +
       stamp;
     $("transactions").replaceChildren();
-    $("daily").textContent = "记账参考日期 " + r.reference.today + " · " + r.reference.time_zone;
+    $("daily").textContent = "记账参考日期 " + r.reference.today + " · " + r.reference.time_zone + " · " + io.cacheLabel("每日合计");
     let date = null;
     for (const s of r.transactions) {
       safe(s.version);
@@ -136,8 +137,8 @@ export function createTransactions({ io, editor, accounts }) {
     kind.addEventListener("change", roles);
     roles();
   }
-  async function openTransaction(id) {
-    const snapshot = id ? (await io.api("/finance/entries/" + id)).finance : null;
+  async function openTransaction(id, restored) {
+    const snapshot = restored ? restored.snapshot : id ? (await io.api("/finance/entries/" + id)).finance : null;
     if (snapshot?.data.kind === "adjustment") {
       const t = snapshot.data;
       return openAdjust(snapshot, (t.from || t.to).endpoint);
@@ -145,30 +146,40 @@ export function createTransactions({ io, editor, accounts }) {
     if (!editor.begin("transaction", snapshot, id ? "编辑账单（整笔）" : "记一笔")) return;
     transactionFields(snapshot?.data);
     io.lock();
+    io.drafts?.begin("finance-editor");
   }
-  async function openAdjust(snapshot, id) {
-    const e = accounts.endpoint(id);
+  async function openAdjust(snapshot, id, restored) {
+    const e = restored?.form.context.endpointContext[id] || accounts.endpoint(id);
     if (!e) throw new Error("请刷新账户清单。");
-    const current = await io.api("/finance/entries/" + e.account.id);
-    const b = current.balances[id];
-    if (!b) throw new Error("起始日期之前余额未知，不能调整。");
+    const current = restored ? {finance: {version: restored.form.context.accountVersion}, balances: {[id]: {exact: restored.form.context.expected}}} : await io.api("/finance/entries/" + e.account.id);
+    const b = current.balances?.[id];
+    if (!b) throw new Error(io.session.offline ? "此账户的精确余额未缓存，不能离线发起调整。已保存的调整草稿仍可恢复。" : "起始日期之前余额未知，不能调整。");
     if (!editor.begin("adjust", snapshot, "专用余额调整 · " + accounts.text(id))) return;
     editor.current.endpoint = id;
     editor.current.accountVersion = current.finance.version;
     editor.current.expected = b.exact;
+    editor.current.endpointContext[id] = structuredClone(e);
     const selector = accounts.field(
       $("fields"),
       "adjust-endpoint",
       "调整账户币种（更换后重新核对目标余额）",
       id,
     );
-    selector.addEventListener("change", () => {
-      if (selector.value) openAdjust(snapshot, selector.value).catch(show);
+    selector.addEventListener("change", (event) => {
+      event.stopPropagation();
+      const next = selector.value;
+      // Preserve this draft's endpoint/balance pair until the next account has been read.
+      selector.value = id;
+      if (!next || next === id || io.preparing || io.busy || io.pending) return;
+      io.drafts?.autoSave("finance-editor");
+      io.preparing = true;
+      io.lock();
+      openAdjust(snapshot, next).catch(show).finally(() => { io.preparing = false; io.lock(); });
     });
     $("fields").append(
       node(
         "p",
-        "当前精确余额 " +
+        "基准精确余额 " +
           b.exact +
           "；保存漏记补记差额，不进入收支或预算。账户设置和余额会在同一事务再次核对。",
       ),
@@ -187,6 +198,7 @@ export function createTransactions({ io, editor, accounts }) {
       true;
     field($("fields"), "note-value", "备注", snapshot?.data.note || "", "textarea");
     io.lock();
+    io.drafts?.begin("finance-editor");
   }
   async function page(delta) {
     if (io.busy || io.pending) return;
@@ -291,6 +303,7 @@ export function createTransactions({ io, editor, accounts }) {
   return {
     open: openTransaction,
     openAdjust,
+    restore: (r) => r.form.mode === "adjust" ? openAdjust(r.snapshot, r.form.context.endpoint, r) : openTransaction(r.snapshot?.id, r),
     fields: transactionFields,
     operation,
     setCategories,

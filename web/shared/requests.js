@@ -1,3 +1,4 @@
+import { cacheableView, cachedView, rememberView, isNetworkFailure, offlineChanged } from "/assets/shared/offline.js";
 // Shared HTTP and durable request mechanics. Each page still owns its write lock and UI.
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -16,14 +17,17 @@ export async function requestJSON(path, { method, headers, body, signal }, failu
       cache: "no-store",
       signal,
     });
-    data = await response.json();
   } catch (_) {
     throw failure(signal?.aborted ? "cancelled" : "network");
   }
   if (signal?.aborted) throw failure("cancelled");
-  if (!isObject(data)) throw failure("network");
+  // An HTTP authentication rejection is definitive, even when a proxy replaced its JSON body.
+  if (response.status === 401) throw failure("unauthorized", 401);
+  try { data = await response.json(); }
+  catch (_) { throw failure(signal?.aborted ? "cancelled" : "invalid_response", response.status); }
+  if (!isObject(data)) throw failure("invalid_response", response.status);
   if (!response.ok) {
-    if (typeof data.error !== "string") throw failure("network");
+    if (typeof data.error !== "string") throw failure("invalid_response", response.status);
     throw Object.assign(failure(data.error, response.status), { data });
   }
   return data;
@@ -32,20 +36,30 @@ export async function requestJSON(path, { method, headers, body, signal }, failu
 export function createSyncApi(io, access, failure, disconnect) {
   return async (path, method = "GET", body, own = io.session, discovery = false) => {
     if (!own || own !== io.session) throw failure("cancelled");
-    const headers = access.headers(own.clientId);
-    if (!discovery) {
-      headers["X-Personal-Hub-Generation"] = own.generation;
-      headers["X-Personal-Hub-Sync-Protocol"] = "11";
-    }
-    if (body !== undefined) headers["Content-Type"] = "application/json";
     try {
+      await access.assertAccess();
+      if (own !== io.session) throw failure("cancelled");
+      if (own.offline) return await cachedView(access, own, path, method, body, failure);
+      const headers = access.headers(own.clientId);
+      if (!discovery) {
+        headers["X-Personal-Hub-Generation"] = own.generation;
+        headers["X-Personal-Hub-Sync-Protocol"] = "11";
+      }
+      if (body !== undefined) headers["Content-Type"] = "application/json";
       const data = await requestJSON(path, { method, headers, body, signal: own.controller.signal }, failure);
       if (own !== io.session) throw failure("cancelled");
+      if (!discovery) await rememberView(access, own, path, method, body, data);
       return data;
     } catch (error) {
       if (own !== io.session) throw failure("cancelled");
+      if (isNetworkFailure(error) && !discovery && cacheableView(path, method)) {
+        offlineChanged(own, true);
+        try { return await cachedView(access, own, path, method, body, failure); }
+        catch (cachedError) { error = cachedError; }
+      }
       if (["unauthorized", "sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(error.code)) {
-        disconnect(error);
+        try { await access.invalidateLocal(error.code); }
+        finally { disconnect(error); }
       } else if (error.code === "baseline_required") {
         own.baseline = true;
         io.lock();
@@ -92,12 +106,15 @@ function knownRejection(error) {
 }
 
 export function createPendingWrites(io, access, { failure, canCommit, confirmed, rejected, show, disconnect }) {
-  function commit(path, method, body, success) {
+  function commit(path, method, body, success, draft = {}) {
     const own = io.session;
-    if (!own || own.baseline || io.accessing || io.pending || io.busy || !canCommit()) return;
+    if (own?.offline) { show(failure("offline_save_draft")); return; }
+    if (!own || own.baseline || own.syncing || io.accessing || io.pending || io.busy || !canCommit()) return;
     io.pending = {
       path, method, body: structuredClone(body), generation: own.generation,
       own, success, durable: false,
+      ...(typeof draft?.draftId === "string" && Number.isSafeInteger(draft.draftRevision)
+        ? { draftId: draft.draftId, draftRevision: draft.draftRevision } : {}),
     };
     return sendPending();
   }
@@ -106,6 +123,7 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
     const item = io.pending;
     if (!item || io.busy || io.accessing || io.session !== item.own) return;
     const own = item.own;
+    if (own.offline) { show(failure("offline_pending_requires_connection")); return; }
     // Acquire the page's existing lock before the first await, including IndexedDB.
     io.busy = true;
     io.lock();
@@ -117,21 +135,26 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
         io.lock();
       }
     }
-    async function clear() {
+    async function clear(confirmed = false) {
       if (own !== io.session) return false;
-      await access.save({ pending: null }, own.clientId);
+      await access.updateState((saved) => ({ ...saved, pending: null,
+        drafts: confirmed && item.draftId ? saved.drafts.filter((draft) => draft.id !== item.draftId || draft.revision !== item.draftRevision) : saved.drafts,
+      }), own.clientId);
       if (own !== io.session) return false;
       io.pending = null;
       return true;
     }
     try {
       if (item.generation !== own.generation) {
-        disconnect(failure("sync_generation_mismatch"));
+        try { await access.invalidateLocal("sync_generation_mismatch"); }
+        finally { disconnect(failure("sync_generation_mismatch")); }
         return;
       }
       if (!item.durable) {
-        const { path, method, body, generation } = item;
-        await access.save({ pending: { path, method, body, generation } }, own.clientId);
+        const { path, method, body, generation, draftId, draftRevision } = item;
+        await access.save({ pending: { path, method, body, generation,
+          ...(draftId ? { draftId, draftRevision } : {}),
+        } }, own.clientId);
         item.durable = true;
       }
       if (own !== io.session) return;
@@ -143,9 +166,12 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
         if (knownRejection(error) && await clear()) rejected(error, item);
         throw error;
       }
-      if (!await clear()) return;
+      if (!await clear(true)) return;
+      try { await io.sync?.(); } catch (error) { if (!isNetworkFailure(error)) show(error); }
+      if (own !== io.session) return result;
       unlock();
       await confirmed(result, item);
+      window.dispatchEvent(new CustomEvent("personal-hub-drafts-change"));
       return result;
     } catch (error) {
       if (own === io.session) show(error);

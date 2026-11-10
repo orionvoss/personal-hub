@@ -1,5 +1,6 @@
 import { validateFinance } from "/assets/finance/snapshot.js";
 import { validateTodo, validateProject, validateTodoSeries } from "/assets/time/snapshot.js";
+import { isNetworkFailure, offlineChanged } from "/assets/shared/offline.js";
 // Apply complete typed snapshots in sequence order. Cross-page links can still be incomplete.
 // Only the caller finishing every page may mark a recovery baseline complete.
 export function applyChanges(page, state, safe, fail, cursor) {
@@ -94,6 +95,8 @@ async function device(io, own, safe, failure) {
 }
 
 export async function activateSync(io, access, saved, safe, failure) {
+  const previous = io.session;
+  const previousSync = io.sync;
   const own = {
     clientId: saved.client.id,
     generation: saved.generation,
@@ -101,25 +104,64 @@ export async function activateSync(io, access, saved, safe, failure) {
     baseline: true,
     controller: new AbortController(),
     state: new Map(saved.snapshots),
+    offline: !!saved.offline,
+    syncIncomplete: saved.baselinePending !== false,
+    cachedAt: saved.syncedAt || null,
+    cacheAsOf: saved.syncedAt || null,
   };
   io.session = own;
-  const me = await device(io, own, safe, failure);
-  own.generation = me.sync_generation;
-  own.baseline = me.baseline_required || me.acknowledged_cursor < own.cursor || saved.baselinePending === true;
-  if (!own.baseline && saved.baselinePending === undefined) {
-    try {
-      validateLinks(own.state);
-    } catch (_) {
-      // Older saved contexts lack a page completion marker. Check their links.
-      own.baseline = true;
+  io.sync = async () => {
+    if (own !== io.session || own.offline) return;
+    try { await rebuildBaseline(io, access, own, safe, failure); }
+    catch (error) {
+      if (isNetworkFailure(error) && own === io.session) offlineChanged(own, true);
+      throw error;
     }
+  };
+  if (own.offline) { offlineChanged(own, true); previous?.controller.abort(); return own; }
+  try {
+    const me = await device(io, own, safe, failure);
+    own.generation = me.sync_generation;
+    await access.save({ generation: own.generation }, own.clientId);
+    await rebuildBaseline(io, access, own, safe, failure);
+    if (own !== io.session) throw failure("cancelled");
+    previous?.controller.abort(); offlineChanged(own, false); return own;
+  } catch (error) {
+    if (error.status === 401 || ["sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(error.code))
+      await access.invalidateLocal(error.code);
+    if (isNetworkFailure(error) && own === io.session) {
+      if (saved.requireOnline) { io.session = previous; io.sync = previousSync; own.controller.abort(); throw error; }
+      const retained = await access.load();
+      if (retained.localAccess !== false && retained.client?.id === own.clientId && /^[0-9a-f]{64}$/.test(retained.generation)) {
+        own.generation = retained.generation; own.cursor = retained.cursor;
+        own.state = new Map(retained.snapshots); own.syncIncomplete = retained.baselinePending !== false;
+        offlineChanged(own, true); previous?.controller.abort(); return own;
+      }
+    }
+    throw error;
   }
-  await access.save({ generation: own.generation }, own.clientId);
-  if (own !== io.session) throw failure("cancelled");
-  return own;
 }
 
-export async function rebuildBaseline(io, access, own, safe, failure) {
+export function rebuildBaseline(io, access, own, safe, failure) {
+  if (own !== io.session) return Promise.reject(failure("cancelled"));
+  if (own.offline) return Promise.resolve();
+  if (own.syncPromise) return own.syncPromise;
+  own.syncing = true;
+  io.lock();
+  own.syncPromise = pullBaseline(io, access, own, safe, failure).catch(async (error) => {
+    if (error.status === 401 || ["sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(error.code)) {
+      try { await access.invalidateLocal(error.code); }
+      finally { if (own === io.session) io.disconnect(); }
+    }
+    throw error;
+  }).finally(() => {
+    own.syncPromise = null; own.syncing = false;
+    if (own === io.session) io.lock();
+  });
+  return own.syncPromise;
+}
+
+async function pullBaseline(io, access, own, safe, failure) {
   async function ack() {
     const result = await io.api("/sync/ack", "POST", { cursor: own.cursor }, own);
     if (result.acknowledged_cursor !== own.cursor) throw failure("invalid_baseline_ack");
@@ -137,9 +179,12 @@ export async function rebuildBaseline(io, access, own, safe, failure) {
         cursor: page.next_cursor,
         snapshots: [...own.state],
         baselinePending: page.has_more,
+        ...(page.has_more ? {} : { syncedAt: new Date().toISOString() }),
       }, own.clientId);
+      own.syncIncomplete = page.has_more;
     } catch (error) {
       own.state = new Map(saved.snapshots);
+      own.syncIncomplete = saved.baselinePending !== false;
       throw error;
     }
     own.cursor = page.next_cursor;
@@ -148,5 +193,8 @@ export async function rebuildBaseline(io, access, own, safe, failure) {
   }
   const after = await device(io, own, safe, failure);
   if (after.baseline_required || after.acknowledged_cursor !== own.cursor) throw failure("baseline_required");
+  const saved = await access.save({ localAccess: true, invalidReason: null }, own.clientId);
+  own.cachedAt = own.cacheAsOf = saved.syncedAt || null;
   own.baseline = false;
+  own.syncIncomplete = false;
 }

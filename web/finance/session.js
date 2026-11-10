@@ -8,10 +8,10 @@ import { failure, status, show, safe, on } from "./ui.js";
 
 export function createFinanceSession({ reset, lockFeatures, refresh, getEditor }) {
   const access = createAccess("finance");
-  const io = { session: null, pending: null, busy: false, accessing: false, epoch: 0, reference: null, refresh };
+  const io = { access, session: null, pending: null, busy: false, accessing: false, epoch: 0, reference: null, refresh };
 
   function lock() {
-    const busy = io.busy || io.accessing;
+    const busy = io.busy || io.accessing || io.preparing || io.session?.syncing;
     document.querySelectorAll("[data-write]").forEach((n) => {
       n.disabled = !io.session || io.session.baseline || busy || !!io.pending;
     });
@@ -24,6 +24,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor }
     $("baseline").hidden = !io.session?.baseline;
     $("baseline").disabled = busy || !!io.pending;
     lockFeatures();
+    io.drafts?.refresh();
   }
 
   function disconnect() {
@@ -67,16 +68,24 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor }
     }
   }
 
-  function submit(operation) {
+  async function submit(operation) {
     const editing = getEditor().current;
-    if (!editing) return;
+    if (!editing || io.busy || io.pending || io.preparing || io.session?.syncing) return;
+    if (io.session?.offline) throw new Error("离线时请保存草稿；删除、结束与跳过须联网后明确操作。");
+    if (editing.needsReview) throw new Error("请先核对当前版本，再提交原基准草稿。");
+    io.preparing = true;
+    io.lock();
+    let draft;
+    try { draft = await io.drafts.saveCurrent("finance-editor"); }
+    finally { io.preparing = false; io.lock(); }
+    if (getEditor().current !== editing) return;
     const original = editing.mode === "bill-period" ? editing.period : editing.snapshot;
     return io.commit("/finance/commands", "POST", {
       request_id: crypto.randomUUID(),
-      id: original?.id || crypto.randomUUID(),
+      id: original?.id || editing.entityId,
       base_version: original?.version || 0,
       operation,
-    });
+    }, undefined, draft ? {draftId: draft.id, draftRevision: draft.revision} : undefined);
   }
 
   async function readView(action) {
@@ -105,9 +114,12 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor }
     disconnect,
     submit,
     readView,
+    cacheLabel: (what) => io.session?.offline
+      ? what + " · 离线缓存截至 " + (io.session.cacheAsOf ? new Date(io.session.cacheAsOf).toLocaleString() : "未知时间") + "；未缓存的范围不可用"
+      : what + " · 本次服务器读取 " + new Date().toLocaleString(),
     ...createPendingWrites(io, access, {
       failure,
-      canCommit: () => true,
+      canCommit: () => !io.session?.syncing,
       async confirmed(result, item) {
         getEditor().close();
         if (item.success) {
@@ -128,5 +140,6 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor }
   on("baseline", "click", baseline);
   on("retry", "click", io.sendPending);
   on("refresh", "click", refresh);
+  window.addEventListener("personal-hub-offline-change", lock);
   return io;
 }

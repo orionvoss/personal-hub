@@ -1,17 +1,29 @@
 import { $ } from "/assets/shared/dom.js";
-import { on } from "./ui.js";
+import { on, status } from "./ui.js";
 
-// One modal owns form identity and deletion confirmation; features supply operations and reloads.
-export function createEditor({ io, operation, reload }) {
-  let editing = null,
-    armed = false;
+// These fields are the finite finance forms, including incomplete amount text.
+const fields = {
+  transaction: ["kind", "date", "minute", "from-endpoint", "from-amount", "to-endpoint", "to-amount", "category-value", "note-value", "budget-flag"],
+  adjust: ["adjust-endpoint", "target", "date", "minute", "note-value"],
+  budget: ["budget-limit"],
+  bill: ["bill-name", "bill-first", "bill-day", "bill-kind", "bill-endpoint", "bill-amount", "bill-until", "bill-category", "bill-note", "bill-budget"],
+};
+fields["bill-period"] = fields.transaction;
+const raw = (id) => $(id).type === "checkbox" ? $(id).checked : $(id).value;
+
+export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
+  let editing = null, armed = false, restoring = false;
   function begin(mode, snapshot, title) {
-    if (!io.session || io.session.baseline || io.busy || io.pending) return false;
-    editing = { mode, snapshot };
+    if (!io.session || io.session.baseline || io.session.syncing || io.busy || io.pending) return false;
+    if (!io.reference) throw new Error("尚无记账参考日期缓存，请联网读取一次记账数据；已有草稿仍可从草稿面板恢复。");
+    editing = { mode, snapshot: structuredClone(snapshot ?? null), title,
+      entityId: snapshot?.id || crypto.randomUUID(), draftId: crypto.randomUUID(),
+      reference: structuredClone(io.reference), endpointContext: {}, needsReview: !!io.session.offline };
     armed = false;
     $("delete").textContent = "删除";
     $("fields").replaceChildren();
     $("form-error").textContent = "";
+    $("draft-review").textContent = "";
     $("reload").hidden = !snapshot && !["adjust", "bill-period", "budget"].includes(mode);
     $("editor-title").textContent = title;
     $("save").textContent = "保存";
@@ -20,23 +32,108 @@ export function createEditor({ io, operation, reload }) {
     io.lock();
     return true;
   }
-  function close() {
-    $("editor").close();
-    editing = null;
+  function close() { $("editor").close(); editing = null; }
+  function editable() {
+    return editing && !(editing.mode === "bill-period" && !["due", "overdue"].includes(editing.period?.status)) &&
+      !(editing.mode === "bill" && editing.snapshot?.data.ended_on);
+  }
+  function capture() {
+    if (!editable() || io.pending || io.busy) return null;
+    const values = {};
+    if (editing.mode === "account") {
+      values.name = $("account-name").value;
+      values.currencies = [...$("currencies").children].map((row) => {
+        const id = row.dataset.endpoint;
+        return {id, currency: raw("code-" + id), initial: raw("initial-" + id),
+          start_date: raw("start-" + id), locked: $("code-" + id).dataset.immutable === "true"};
+      });
+    } else for (const id of fields[editing.mode] || []) values[id] = raw(id);
+    for (const id of ["from-endpoint", "to-endpoint", "bill-endpoint", "adjust-endpoint"]) {
+      const selected = values[id];
+      if (selected && !editing.endpointContext[selected]) {
+        const e = endpoint(selected);
+        if (e) editing.endpointContext[selected] = structuredClone(e);
+      }
+    }
+    const { mode, month, currency, period, endpoint: selectedEndpoint, accountVersion, expected, endpointContext } = editing;
+    return { id: editing.draftId, entityId: editing.entityId, createId: editing.snapshot ? undefined : editing.entityId,
+      snapshot: editing.snapshot, form: {mode, title: editing.title, values,
+        context: {month, currency, period, endpoint: selectedEndpoint, accountVersion, expected, endpointContext},
+        reference: editing.reference} };
+  }
+  async function restore(record) {
+    if (!io.session || io.pending || io.busy) throw new Error("请先接入本机副本并处理未确认请求。");
+    const saved = structuredClone(record);
+    const reference = io.reference;
+    restoring = true;
+    // Only this render uses the original reference date; the session keeps its current one.
+    io.reference = saved.form.reference || reference;
+    try { await restoreForm(saved); } catch (error) { restoring = false; throw error; } finally { io.reference = reference || saved.form.reference; }
+    if (!editing) { restoring = false; return; }
+    Object.assign(editing, saved.form.context, { snapshot: saved.snapshot, entityId: saved.entityId,
+      draftId: saved.id, needsReview: true });
+    if (editing.mode !== "account") for (const [id, value] of Object.entries(saved.form.values)) {
+      const n = $(id);
+      if (!n) continue;
+      if (n.type === "checkbox") n.checked = value;
+      else {
+        if (n.tagName === "SELECT" && value && ![...n.options].some((o) => o.value === value)) {
+          const option = document.createElement("option"); option.value = value; option.textContent = "草稿原账户币种 · " + value; n.append(option);
+        }
+        n.value = value;
+      }
+    }
+    $("kind")?.dispatchEvent(new Event("change"));
+    restoring = false;
+    $("draft-review").textContent = "已恢复原基准草稿（版本 " + (saved.snapshot?.version || 0) + "）。联网后先核对当前版本，再明确提交。";
+    io.lock();
+  }
+  async function review() {
+    if (!editing || io.session.offline) throw new Error("请先重新接入网络，再核对草稿。");
+    const original = editing, p = original.period;
+    let current = null, description, latestReference;
+    try {
+      const r = await io.api(p ? "/finance/bills/" + p.plan_id + "/periods/" + p.month : "/finance/entries/" + original.entityId);
+      current = p ? r.period.finance : r.finance;
+      latestReference = r.reference;
+      description = p ? "；账期状态 " + r.period.status + "，计划版本 " + r.period.plan_version : "";
+    } catch (e) { if (e.status !== 404) throw e; description = "；服务器尚无此记录"; }
+    if (io.session.offline) throw new Error("当前只有缓存，尚未完成服务器核对。");
+    if (editing !== original) return;
+    let related = "";
+    if (original.mode === "adjust") {
+      const e = original.endpointContext[original.endpoint] || endpoint(original.endpoint);
+      if (e) {
+        const r = await io.api("/finance/entries/" + e.account.id);
+        related = "；原预期余额 " + original.expected + "，当前余额 " + (r.balances?.[original.endpoint]?.exact ?? "未知");
+      }
+    }
+    if (io.session.offline || editing !== original) throw new Error("网络核对未完成，草稿仍保留原基准。");
+    editing.needsReview = false;
+    if (latestReference?.today && $("date")) $("date").max = latestReference.today;
+    $("draft-review").textContent = "已核对：草稿基准版本 " + (original.snapshot?.version || 0) + "，服务器版本 " + (current?.version || 0) + (current?.deleted ? "（已删除）" : "") + description + related + "。输入与原基准均未替换；点击保存后，版本变化将交由正式冲突处理。";
+    io.lock();
   }
   function lock() {
-    document
-      .querySelectorAll("#edit-form input,#edit-form select,#edit-form textarea")
-      .forEach((n) => {
-        n.disabled = io.busy || !!io.pending || n.dataset.immutable === "true";
-      });
-    for (const id of ["reload", "close"]) $(id).disabled = io.busy || !!io.pending || !io.session;
+    document.querySelectorAll("#edit-form input,#edit-form select,#edit-form textarea").forEach((n) => {
+      n.disabled = io.busy || io.preparing || io.session?.syncing || !!io.pending || n.dataset.immutable === "true";
+    });
+    const blocked = io.busy || io.preparing || io.session?.syncing || !!io.pending || !io.session;
+    for (const id of ["reload", "close"]) $(id).disabled = blocked;
+    $("reload").disabled ||= !!io.session?.offline;
     $("retry-editor").hidden = !io.pending;
-    $("retry-editor").disabled = io.busy || !io.session;
+    $("retry-editor").disabled = io.busy || !io.session || !!io.session?.offline;
     $("delete").hidden = !editing?.snapshot || editing?.mode === "bill-period";
-    $("save").hidden =
-      (editing?.mode === "bill-period" && !["due", "overdue"].includes(editing.period?.status)) ||
-      (editing?.mode === "bill" && !!editing.snapshot?.data.ended_on);
+    $("delete").disabled = blocked || !!io.session?.offline || !!editing?.needsReview;
+    document.querySelectorAll("[data-online-action]").forEach((n) => { n.disabled = blocked || !!io.session?.offline || !!editing?.needsReview; });
+    $("save").hidden = !editable();
+    $("save").disabled = blocked || (!io.session?.offline && !!editing?.needsReview);
+    $("save").formNoValidate = !!io.session?.offline;
+    $("save").textContent = io.session?.offline ? "保存离线草稿" : editing?.mode === "bill-period" ? "手动确认并入账" : "保存";
+    $("save-draft").hidden = !editable();
+    $("save-draft").disabled = blocked;
+    $("review-draft").hidden = !editing?.needsReview;
+    $("review-draft").disabled = blocked || !!io.session?.offline;
   }
   function mount() {
     const form = $("edit-form");
@@ -44,44 +141,32 @@ export function createEditor({ io, operation, reload }) {
       if ($("form-error").textContent) return;
       const field = event.target;
       $("form-error").textContent = field.id === "date" && field.validity.rangeOverflow
-        ? "实际交易日期不能晚于 " + field.max + "（Asia/Hong_Kong）。"
-        : field.validationMessage;
+        ? "实际交易日期不能晚于 " + field.max + "（Asia/Hong_Kong）。" : field.validationMessage;
     }, true);
-    form.addEventListener("input", () => { $("form-error").textContent = ""; });
+    for (const event of ["input", "change"]) form.addEventListener(event, () => {
+      $("form-error").textContent = ""; if (!restoring) io.drafts?.autoSave("finance-editor");
+    });
     on("edit-form", "submit", async (e) => {
       e.preventDefault();
-      if (!$("save").hidden && $("edit-form").reportValidity()) await io.submit(operation());
+      if ($("save").hidden) return;
+      if (await io.saveOfflineDraft("finance-editor", close)) return;
+      if (editing?.needsReview) throw new Error("请先核对当前版本，再提交原基准草稿。");
+      if (form.reportValidity()) await io.submit(operation());
     });
+    on("save-draft", "click", async () => {
+      const saved = await io.drafts.saveCurrent("finance-editor");
+      if (saved) { close(); status("草稿已保存在本机；未入账。重新打开后联网核对，再明确提交。"); }
+    });
+    on("review-draft", "click", review);
     on("delete", "click", async () => {
-      if (!armed) {
-        armed = true;
-        $("delete").textContent = "确认永久删除整项";
-        return;
-      }
-      await io.submit({ type: "delete" });
+      if (!armed) { armed = true; $("delete").textContent = "确认永久删除整项"; return; }
+      await io.submit({type: "delete"});
     });
-    on("reload", "click", () => {
-      if (editing && !io.busy && !io.pending) return reload(editing);
-    });
-    on("close", "click", () => {
-      if (!io.busy && !io.pending) close();
-    });
+    on("reload", "click", () => { if (editing && !io.busy && !io.pending) return reload(editing); });
+    on("close", "click", () => { if (!io.busy && !io.pending) close(); });
     on("retry-editor", "click", io.sendPending);
-    $("editor").addEventListener("cancel", (e) => {
-      if (io.pending || io.busy) e.preventDefault();
-    });
-    $("editor").addEventListener("close", () => {
-      if (!$("editor").open) editing = null;
-    });
+    $("editor").addEventListener("cancel", (e) => { if (io.pending || io.busy) e.preventDefault(); });
+    $("editor").addEventListener("close", () => { if (!$("editor").open) editing = null; });
   }
-  return {
-    get current() {
-      return editing;
-    },
-    begin,
-    close,
-    lock,
-    reset: close,
-    mount,
-  };
+  return { get current() {return editing;}, begin, close, lock, capture, restore, reset: close, mount };
 }

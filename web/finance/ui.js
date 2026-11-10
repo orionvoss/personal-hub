@@ -1,5 +1,9 @@
 import { $, bindErrors } from "/assets/shared/dom.js";
 const errors = {
+  offline_cache_miss: "当前范围未缓存，请联网读取后再离线查看。",
+  offline_unavailable: "此操作需要联网；离线输入可以保存为草稿。",
+  offline_save_draft: "离线修改请保存草稿，联网核对后再明确提交。",
+  offline_pending_requires_connection: "结果尚未确认的原请求须联网后原样重试，不会转为草稿。",
   version_conflict: "双方候选已保留，请到“并发修改待确认”比较后手动决定。",
   stale_finance_balance: "余额或开账设置已变化，输入已保留。请载入最新版本后确认目标余额。",
   finance_refresh_required: "读取期间数据已变化。请刷新第一页，重新取得完整明细与每日合计。",

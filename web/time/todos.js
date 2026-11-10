@@ -1,5 +1,6 @@
 import { $, node } from "/assets/shared/dom.js";
 import { ApiFailure, safeInteger, showError, on } from "./ui.js";
+import { fieldValues, restoreFields, choiceState, restoreChoice, checkedLinks, restoreLinks, bindDraftForm } from "./drafts.js";
 
 const uid = () => crypto.randomUUID();
 import { validateTodo as validateTodoSnapshot } from "./snapshot.js";
@@ -22,6 +23,10 @@ export function createTodos({ io, time, getCalendar, projects, getRepeats }) {
     planInputZone = null,
     deadlineInputZone = null;
   let extraPlans = [], extraSerial = 0, completionEditor = null, completionInputZone = null;
+  let draftId = null, createId = null;
+  const draftFields = ["todo-title", "todo-primary-project", "todo-parent", "todo-kind", "todo-date",
+    "todo-zone", "todo-local", "todo-plan-kind", "todo-plan-zone", "todo-plan-start", "todo-plan-end",
+    "todo-completed-zone", "todo-completed-at"];
   const planChoices = new Map();
   const statusLabel = (todo) => (todo.source ? "↻ " : "") + (todo.skipped ? "↷ 已跳过" : todo.completed ? "☑ 已完成" : "☐ 待办");
   const sourceLabel = (todo) => todo.source ? " · ↻ 重复 / " + todo.source.nominal_date : "";
@@ -112,7 +117,7 @@ export function createTodos({ io, time, getCalendar, projects, getRepeats }) {
         reference.time_zone +
         " · 服务器 " +
         reference.as_of +
-        "。每分钟、返回页面或刷新更新；编辑期间保留当前依据。";
+        (io.session?.offline ? "。离线副本，分类依据未更新。" : "。每分钟、返回页面或刷新更新；编辑期间保留当前依据。");
     else $("todo-reference").textContent = "连接后取得服务器分类依据。";
     todos.forEach((todo) => {
       const row = node("div", undefined, "todo-row" + (todo.completed ? " completed" : ""));
@@ -231,6 +236,7 @@ export function createTodos({ io, time, getCalendar, projects, getRepeats }) {
     const remove = node("button", "移除此时段"); remove.type = "button"; remove.dataset.write = "";
     remove.onclick = () => {
       extraPlans = extraPlans.filter((item) => item !== extra); fieldset.remove(); extraPlanLabels();
+      io.drafts.autoSave("todo");
       $("add-todo-plan").focus();
     };
     fieldset.append(row, remove); $("todo-extra-plans").append(fieldset); extraPlans.push(extra);
@@ -335,8 +341,10 @@ export function createTodos({ io, time, getCalendar, projects, getRepeats }) {
     return { start_at, end_at, time_zone: $("todo-plan-zone").value };
   }
   function openTodoForm(todo = null, defaults = {}) {
+    io.drafts.autoSave("todo");
     io.editSerial++;
     todoEdit = todo;
+    createId = "t-" + uid(); draftId = "todo:" + uid();
     todoOriginal = null;
     todoChoice = null;
     todoDeleteArmed = false;
@@ -429,6 +437,7 @@ export function createTodos({ io, time, getCalendar, projects, getRepeats }) {
     io.lock();
     if (!$("todo-dialog").open) $("todo-dialog").showModal();
     $("todo-title").focus();
+    io.drafts.begin("todo");
   }
   async function openTodo(id) {
     if (io.pending || io.busy || io.preparing || io.loading)
@@ -482,6 +491,7 @@ export function createTodos({ io, time, getCalendar, projects, getRepeats }) {
     e.preventDefault();
     if (!io.session || io.session.baseline || io.pending || io.busy || io.preparing || io.loading)
       return;
+    if (await io.saveOfflineDraft("todo", () => $("todo-dialog").close())) return;
     const own = io.session,
       ticket = io.editSerial;
     io.preparing = true;
@@ -506,7 +516,10 @@ export function createTodos({ io, time, getCalendar, projects, getRepeats }) {
         completed_at: await completedAt(),
         relations:readRelations(),
       };
-      if (!todoEdit) body.id = "t-" + uid();
+      if (!todoEdit) body.id = createId;
+      if (own !== io.session || ticket !== io.editSerial || !$("todo-dialog").open)
+        throw new ApiFailure("cancelled");
+      const draft = await io.drafts.saveCurrent("todo");
       if (own !== io.session || ticket !== io.editSerial || !$("todo-dialog").open)
         throw new ApiFailure("cancelled");
       io.preparing = false;
@@ -518,12 +531,12 @@ export function createTodos({ io, time, getCalendar, projects, getRepeats }) {
           $("todo-dialog").close();
           return io.refresh();
         },
+        { draftId: draft.id, draftRevision: draft.revision },
       );
     } catch (error) {
       showError(error);
     } finally {
-      io.preparing = false;
-      io.lock();
+      if (own === io.session) { io.preparing = false; io.lock(); }
     }
   }
   function deadlineZoneChanged() {
@@ -575,14 +588,50 @@ export function createTodos({ io, time, getCalendar, projects, getRepeats }) {
       $("reload-todo").hidden = false;
   }
   function mount() {
+    const captureEndpoint = (editor) => ({ value: editor.input.value, original: editor.original,
+      choice: editor.choice, select: choiceState(editor.select) });
+    const restoreEndpoint = (editor, value) => {
+      editor.input.value = value.value; editor.original = value.original; editor.choice = value.choice;
+      restoreChoice(editor.select, value.select);
+    };
+    io.drafts.register("todo", {
+      label: (record) => "待办 · " + (record.form.values["todo-title"] || "未命名"),
+      capture: () => !$("todo-dialog").open ? null : ({ id: draftId, entityId: todoEdit?.id || createId,
+        createId, snapshot: todoEdit, form: { values: fieldValues(draftFields), completed: $("todo-completed").checked,
+          links: checkedLinks("todo-project-links"), todoOriginal, todoChoice, deadlineInputZone,
+          deadlineChoice: choiceState($("todo-choice")), planOriginal, planInputZone, planChoices: [...planChoices],
+          startChoice: choiceState($("plan-start-choice")), endChoice: choiceState($("plan-end-choice")),
+          completion: captureEndpoint(completionEditor), completionInputZone,
+          extraPlans: extraPlans.map((extra) => ({ zone: extra.zone.value, inputZone: extra.inputZone,
+            start: captureEndpoint(extra.start), end: captureEndpoint(extra.end) })) } }),
+      restore: (record) => {
+        openTodoForm(record.snapshot); draftId = record.id; createId = record.createId;
+        const form = record.form; restoreFields(draftFields, form.values); $("todo-completed").checked = form.completed;
+        restoreLinks("todo-project-links", form.links); todoOriginal = form.todoOriginal; todoChoice = form.todoChoice;
+        deadlineInputZone = form.deadlineInputZone; restoreChoice($("todo-choice"), form.deadlineChoice);
+        planOriginal = form.planOriginal; planInputZone = form.planInputZone; planChoices.clear();
+        for (const [key, value] of form.planChoices) planChoices.set(key, value);
+        restoreChoice($("plan-start-choice"), form.startChoice); restoreChoice($("plan-end-choice"), form.endChoice);
+        restoreEndpoint(completionEditor, form.completion); completionInputZone = form.completionInputZone;
+        extraPlans = []; $("todo-extra-plans").replaceChildren();
+        for (const saved of form.extraPlans) {
+          addExtraPlan(null, false); const extra = extraPlans.at(-1);
+          extra.zone.value = saved.zone; extra.inputZone = saved.inputZone;
+          restoreEndpoint(extra.start, saved.start); restoreEndpoint(extra.end, saved.end);
+        }
+        todoKindChanged(); planKindChanged(); completionChanged(); relationNavigation(); extraPlanLabels(); io.lock();
+      },
+    });
+    bindDraftForm(io, "todo-form", "todo");
     on("new-todo", "click", () => newTask());
     on("todo-parent","change",relationNavigation);on("todo-primary-project","change",relationNavigation);
     on("open-parent-todo","click",()=>openTodo($("todo-parent").value));
-    on("open-primary-project","click",()=>{$("todo-dialog").close();projects.select($("todo-primary-project").value);});
+    on("open-primary-project","click",()=>{io.drafts.autoSave("todo");$("todo-dialog").close();projects.select($("todo-primary-project").value);});
     on("new-subtask","click",()=>newTask({parent_id:todoEdit.id}));
     on("open-todo-source", "click", () => {
       const id = todoEdit?.source?.series_id;
       if (!id) return;
+      io.drafts.autoSave("todo");
       $("todo-dialog").close(); return getRepeats().open(id);
     });
     on("skip-todo", "click", async () => {
@@ -599,8 +648,8 @@ export function createTodos({ io, time, getCalendar, projects, getRepeats }) {
     on("todo-form", "submit", saveTodo);
     on("todo-kind", "change", todoKindChanged);
     on("todo-plan-kind", "change", planKindChanged);
-    on("add-todo-plan", "click", () => addExtraPlan());
-    on("remove-first-todo-plan", "click", removeFirstPlan);
+    on("add-todo-plan", "click", () => { addExtraPlan(); io.drafts.autoSave("todo"); });
+    on("remove-first-todo-plan", "click", () => { removeFirstPlan(); io.drafts.autoSave("todo"); });
     on("todo-completed", "change", () => completionChanged(true));
     on("todo-completed-zone", "change", completionZoneChanged);
     on("todo-plan-zone", "change", planZoneChanged);
@@ -620,6 +669,7 @@ export function createTodos({ io, time, getCalendar, projects, getRepeats }) {
     on("reload-todo", "click", () => openTodo(todoEdit.id));
     for (const id of ["close-todo", "cancel-todo"])
       on(id, "click", () => {
+        io.drafts.autoSave("todo");
         io.editSerial++;
         $("todo-dialog").close();
       });
@@ -641,6 +691,7 @@ export function createTodos({ io, time, getCalendar, projects, getRepeats }) {
       );
     });
     $("todo-dialog").addEventListener("cancel", () => {
+      io.drafts.autoSave("todo");
       io.editSerial++;
     });
   }
