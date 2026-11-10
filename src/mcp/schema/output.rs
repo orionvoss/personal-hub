@@ -66,6 +66,7 @@ fn time_snapshot(kind: &str) -> Value {
         props["completed"] = nullable(json!({"type":"boolean"}));
         props["deadline"] = deadline();
         props["plan"] = plan();
+        props["relations"] = relations();
         object(props, &["id", "version", "deleted", "title", "completed"])
     } else {
         props["data"] = if kind == "series" {
@@ -73,6 +74,8 @@ fn time_snapshot(kind: &str) -> Value {
                 json!({"event":event(false),"rule":rule(),"exceptions":array(object(json!({"position":integer(0,4_000_000),"cancelled":{"type":"boolean"},"data":nullable(event(false))}),&["position","cancelled","data"]))}),
                 &["event", "rule", "exceptions"],
             ))
+        } else if kind == "project" {
+            nullable(project(false))
         } else {
             nullable(event(false))
         };
@@ -132,7 +135,7 @@ fn success_data(name: &str, writes: bool) -> Value {
     }
     if name == "conflict_list" {
         return object(
-            json!({"conflict_api_version":{"const":1},"next_after":nullable(id()),"has_more":boolean,"conflicts":array(object(json!({"id":id(),"entity_type":choices(&["record","todo","event","series","finance"]),"entity_id":id(),"client_id":id(),"request_id":id(),"reason":string(),"resolved":boolean}),&["id","entity_type","entity_id","client_id","request_id","reason","resolved"]))}),
+            json!({"conflict_api_version":{"const":1},"next_after":nullable(id()),"has_more":boolean,"conflicts":array(object(json!({"id":id(),"entity_type":choices(&["record","todo","event","series","finance","project"]),"entity_id":id(),"client_id":id(),"request_id":id(),"reason":string(),"resolved":boolean}),&["id","entity_type","entity_id","client_id","request_id","reason","resolved"]))}),
             &[
                 "conflict_api_version",
                 "next_after",
@@ -143,7 +146,7 @@ fn success_data(name: &str, writes: bool) -> Value {
     }
     if name == "conflict_get" {
         return object(
-            json!({"conflict_api_version":{"const":1},"conflict":object(json!({"id":id(),"client_id":id(),"entity_type":choices(&["record","todo","event","series","finance"]),"entity_id":id(),"request_id":id(),"generation":string(),"base_version":seq,"base":nullable(any_object.clone()),"command":any_object,"local":any_object,"remote":nullable(any_object.clone()),"current":nullable(any_object.clone()),"reason":string(),"resolved":boolean,"base_available":boolean,"decisions":array(object(json!({"id":id(),"client_id":id(),"decision":any_object,"status":{"enum":[null,200,409]},"result":nullable(any_object)}),&["id","client_id","decision","status","result"]))}),&["id","client_id","entity_type","entity_id","request_id","generation","base_version","base","command","local","remote","current","reason","resolved","base_available","decisions"])}),
+            json!({"conflict_api_version":{"const":1},"conflict":object(json!({"id":id(),"client_id":id(),"entity_type":choices(&["record","todo","event","series","finance","project"]),"entity_id":id(),"request_id":id(),"generation":string(),"base_version":seq,"base":nullable(any_object.clone()),"command":any_object,"local":any_object,"remote":nullable(any_object.clone()),"current":nullable(any_object.clone()),"reason":string(),"resolved":boolean,"base_available":boolean,"decisions":array(object(json!({"id":id(),"client_id":id(),"decision":any_object,"status":{"enum":[null,200,409]},"result":nullable(any_object)}),&["id","client_id","decision","status","result"]))}),&["id","client_id","entity_type","entity_id","request_id","generation","base_version","base","command","local","remote","current","reason","resolved","base_available","decisions"])}),
             &["conflict_api_version", "conflict"],
         );
     }
@@ -153,6 +156,8 @@ fn success_data(name: &str, writes: bool) -> Value {
     if writes {
         let field = if name.starts_with("todo_") {
             Some("todo")
+        } else if name.starts_with("project_") {
+            Some("project")
         } else if name.starts_with("event_") {
             Some("event")
         } else if name.starts_with("series_") {
@@ -189,7 +194,7 @@ fn success_data(name: &str, writes: bool) -> Value {
     }
     match name {
         "connection_status" => object(
-            json!({"device":object(json!({"device_id":id(),"sync_generation":string(),"sync_protocol":{"const":8},"acknowledged_cursor":seq,"baseline_required":boolean}),&["device_id","sync_generation","sync_protocol","acknowledged_cursor","baseline_required"]),
+            json!({"device":object(json!({"device_id":id(),"sync_generation":string(),"sync_protocol":{"const":9},"acknowledged_cursor":seq,"baseline_required":boolean}),&["device_id","sync_generation","sync_protocol","acknowledged_cursor","baseline_required"]),
             "pinned_generation":string(),"reference":reference(),"reference_sequence":seq,"allow_writes":boolean,"writes_ready":boolean,"baseline_complete":boolean,"cursor":seq,"snapshot_count":seq,"pending_request_id":nullable(id())}),
             &[
                 "device",
@@ -231,6 +236,11 @@ fn success_data(name: &str, writes: bool) -> Value {
             ],
         ),
         "event_get" => object(json!({"event":time_snapshot("event")}), &["event"]),
+        "project_get" => object(json!({"project":time_snapshot("project")}), &["project"]),
+        "project_list" => object(
+            json!({"projects":array(time_snapshot("project"))}),
+            &["projects"],
+        ),
         "todo_get" => object(json!({"todo":time_snapshot("todo")}), &["todo"]),
         "todo_list" => object(
             json!({"todos":array(time_snapshot("todo")),"reference":reference()}),

@@ -6,6 +6,11 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
     let mut router = Router::new();
     for (path, kind, source) in [
         (
+            "/assets/time/projects.js",
+            "text/javascript; charset=utf-8",
+            include_str!("../../../web/time/projects.js"),
+        ),
+        (
             "/calendar",
             "text/html; charset=utf-8",
             include_str!("../../../web/time/index.html"),

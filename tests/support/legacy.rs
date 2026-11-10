@@ -9,6 +9,17 @@ pub(crate) fn schema_eleven_copy(source: &Fixture, target: &Path) {
             .count("SELECT count(*) FROM finance_entries WHERE kind IN('bill_plan','bill_period')"),
         0
     );
+    schema_prefix_copy(source, target, 11);
+}
+pub(crate) fn schema_fourteen_copy(source: &Fixture, target: &Path) {
+    schema_prefix_copy(source, target, 14);
+}
+fn schema_prefix_copy(source: &Fixture, target: &Path, version: i32) {
+    assert_eq!(source.count("SELECT count(*) FROM time_projects"), 0);
+    assert_eq!(
+        source.count("SELECT count(*) FROM todos WHERE relations IS NOT NULL"),
+        0
+    );
     let mut c = Connection::open(target).unwrap();
     for sql in [
         include_str!("../../migrations/0001_storage_probe.sql"),
@@ -22,7 +33,13 @@ pub(crate) fn schema_eleven_copy(source: &Fixture, target: &Path) {
         include_str!("../../migrations/0009_todo_planning.sql"),
         include_str!("../../migrations/0010_restore_instance.sql"),
         include_str!("../../migrations/0011_finance.sql"),
-    ] {
+        include_str!("../../migrations/0012_recurring_bills.sql"),
+        include_str!("../../migrations/0013_owner_sessions_conflicts.sql"),
+        include_str!("../../migrations/0014_owner_access_key.sql"),
+    ]
+    .into_iter()
+    .take(version as usize)
+    {
         c.execute_batch(sql).unwrap();
     }
     c.execute(
@@ -44,14 +61,22 @@ pub(crate) fn schema_eleven_copy(source: &Fixture, target: &Path) {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_')
         );
+        let columns = tx
+            .prepare(&format!("PRAGMA main.table_info({table})"))
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join(",");
         tx.execute_batch(&format!(
-            "DELETE FROM main.{table}; INSERT INTO main.{table} SELECT * FROM current.{table};"
+            "DELETE FROM main.{table}; INSERT INTO main.{table}({columns}) SELECT {columns} FROM current.{table};"
         ))
         .unwrap();
     }
     tx.pragma_update(None, "application_id", 0x5048_5542)
         .unwrap();
-    tx.pragma_update(None, "user_version", 11).unwrap();
+    tx.pragma_update(None, "user_version", version).unwrap();
     tx.commit().unwrap();
     c.close().unwrap();
 }
@@ -172,33 +197,7 @@ pub(crate) fn seed_v4(f: &Fixture) -> PathBuf {
 pub(crate) fn pre_finance_schema(f: &Fixture, version: i32) {
     assert!((9..=10).contains(&version));
     assert_eq!(f.count("SELECT count(*) FROM finance_entries"), 0);
-    let old = Connection::open_in_memory().unwrap();
-    for sql in [
-        include_str!("../../migrations/0001_storage_probe.sql"),
-        include_str!("../../migrations/0002_probe_revision.sql"),
-        include_str!("../../migrations/0003_device_sync.sql"),
-        include_str!("../../migrations/0004_sync_history.sql"),
-        include_str!("../../migrations/0005_time_todos.sql"),
-        include_str!("../../migrations/0006_calendar_events.sql"),
-        include_str!("../../migrations/0007_recurring_events.sql"),
-        include_str!("../../migrations/0008_todo_deadlines.sql"),
-        include_str!("../../migrations/0009_todo_planning.sql"),
-    ] {
-        old.execute_batch(sql).unwrap();
-    }
-    let mut c = f.connection();
-    let tx = c.transaction().unwrap();
-    tx.execute_batch("DROP TABLE sync_decisions; DROP TABLE sync_conflicts; DROP TABLE owner_sessions; DROP TABLE owner_login_limit; DROP TABLE owner_access; DROP TABLE finance_requests; DROP TABLE finance_postings; DROP TABLE finance_endpoints; DROP TABLE finance_entries;").unwrap();
-    let create: String = old
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE name='sync_changes'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    tx.execute_batch(&create.replacen("sync_changes", "old_changes", 1))
-        .unwrap();
-    tx.execute_batch("INSERT INTO old_changes SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan FROM sync_changes ORDER BY sequence; DROP TABLE sync_changes; ALTER TABLE old_changes RENAME TO sync_changes;").unwrap();
-    tx.pragma_update(None, "user_version", version).unwrap();
-    tx.commit().unwrap();
+    let target = f.directory.path().join("pre-finance.sqlite3");
+    schema_prefix_copy(f, &target, version);
+    fs::rename(target, &f.db).unwrap();
 }

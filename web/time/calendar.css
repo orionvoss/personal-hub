@@ -546,6 +546,7 @@ dialog::backdrop {
   font-size: 12px;
   margin-bottom: 16px;
 }
+#project-form > label,
 #event-form > label,
 .form-row label {
   display: block;
@@ -553,6 +554,9 @@ dialog::backdrop {
   font-weight: 600;
   margin-bottom: 5px;
 }
+#project-form > input,
+#project-form > select,
+#project-form > textarea,
 #event-form > input,
 #event-form > textarea {
   width: 100%;
@@ -948,3 +952,24 @@ dialog::backdrop {
     gap: 8px;
   }
 }
+
+/* Project hierarchy and task references share the native page controls. */
+.projects-layout { display:grid; grid-template-columns:minmax(180px,1fr) minmax(0,2fr); gap:24px; }
+#projects-panel { scroll-margin-top:20px; }
+#project-list { max-height:520px; overflow:auto; min-width:0; }
+.project-row { display:block; width:100%; text-align:left; margin:4px 0; overflow-wrap:anywhere; }
+.project-row[aria-pressed="true"] { border-color:var(--accent, #236b55); background:#edf5f1; }
+#project-detail { min-width:0; overflow-wrap:anywhere; }
+#project-detail h3 { margin-top:0; }
+.project-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+.todo-relations { border:1px solid #dce5df; border-radius:8px; padding:12px; margin:12px 0; min-width:0; }
+.todo-relations > label { display:block; font-size:12px; font-weight:600; margin:10px 0 5px; }
+.todo-relations select, .todo-relations > input { width:100%; min-width:0; margin-bottom:8px; }
+.todo-relations > button { margin-bottom:6px; }
+.todo-relations .field-help { margin-top:10px; }
+.relation-options { max-height:170px; overflow:auto; border:1px solid #dce5df; padding:8px; border-radius:6px; }
+.relation-options label { display:flex; align-items:start; gap:8px; overflow-wrap:anywhere; }
+.relation-options input { width:auto; margin-top:4px; flex:none; }
+#todo-children button { display:block; text-align:left; width:100%; margin:4px 0; overflow-wrap:anywhere; }
+#project-dialog input,#project-dialog select,#project-dialog textarea { max-width:100%; min-width:0; }
+@media(max-width:650px) { .projects-layout { grid-template-columns:1fr; gap:16px; } #project-list { max-height:240px; } }

@@ -15,10 +15,11 @@ fn at(connection: &Connection, id: &str, version: i64, schema: i32) -> Result<To
     connection
         .query_row(
             &format!(
-                "SELECT todo_id,version,deleted,title,completed,{},{} FROM sync_changes
+                "SELECT todo_id,version,deleted,title,completed,{},{},{} FROM sync_changes
          WHERE entity_type='todo' AND todo_id=?1 AND version=?2",
                 if schema >= 8 { "deadline" } else { "NULL" },
-                if schema >= 9 { "plan" } else { "NULL" }
+                if schema >= 9 { "plan" } else { "NULL" },
+                if schema >= 15 { "relations" } else { "NULL" }
             ),
             (id, version),
             Todo::from_row,
@@ -53,10 +54,16 @@ pub(super) fn validate(connection: &Connection, schema: i32) -> Result<(), Strin
             "SELECT count(*) FROM todos t JOIN sync_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.plan IS NOT t.plan",
         )?;
     }
+    if schema >= 15 {
+        no_violations(
+            connection,
+            "SELECT count(*) FROM todos t JOIN sync_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.relations IS NOT t.relations",
+        )?;
+    }
     // Rust Unicode whitespace validation is deliberately the same as the HTTP rule.
     // SQLite trim() alone does not recognize all Unicode whitespace characters.
     let mut statement = connection.prepare(
-        &format!("SELECT todo_id,version,deleted,title,completed,{},{} FROM sync_changes WHERE entity_type='todo'", if schema >= 8 { "deadline" } else { "NULL" }, if schema >= 9 { "plan" } else { "NULL" })
+        &format!("SELECT todo_id,version,deleted,title,completed,{},{},{} FROM sync_changes WHERE entity_type='todo'", if schema >= 8 { "deadline" } else { "NULL" }, if schema >= 9 { "plan" } else { "NULL" }, if schema>=15 {"relations"}else{"NULL"})
     ).context("cannot inspect todo history")?;
     let todos = statement
         .query_map([], |row| {
@@ -64,11 +71,13 @@ pub(super) fn validate(connection: &Connection, schema: i32) -> Result<(), Strin
                 Todo::from_row(row)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
             ))
         })
         .context("cannot read todo history")?;
     for todo in todos {
-        let (todo, encoded, encoded_plan) = todo.context("invalid todo snapshot")?;
+        let (todo, encoded, encoded_plan, encoded_relations) =
+            todo.context("invalid todo snapshot")?;
         if todo.deadline.as_ref().is_some_and(|d| !d.valid())
             || todo
                 .deadline
@@ -91,6 +100,17 @@ pub(super) fn validate(connection: &Connection, schema: i32) -> Result<(), Strin
         {
             return Err("invalid canonical todo plan".to_owned());
         }
+        if todo.relations.as_ref().is_some_and(|r| !r.valid())
+            || todo
+                .relations
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .context("invalid relations encoding")?
+                != encoded_relations
+        {
+            return Err("invalid canonical todo relations".into());
+        }
         if !valid_id(&todo.id)
             || todo.version < 1
             || if todo.deleted {
@@ -98,6 +118,7 @@ pub(super) fn validate(connection: &Connection, schema: i32) -> Result<(), Strin
                     || todo.completed.is_some()
                     || todo.deadline.is_some()
                     || todo.plan.is_some()
+                    || todo.relations.is_some()
             } else {
                 !todo.title.as_deref().is_some_and(valid_title) || todo.completed.is_none()
             }
@@ -110,7 +131,7 @@ pub(super) fn validate(connection: &Connection, schema: i32) -> Result<(), Strin
 
 fn validate_cache(connection: &Connection, schema: i32) -> Result<(), String> {
     let mut statement = connection.prepare(
-        "SELECT device_id,request_id,request_json,response_status,response_json FROM todo_requests"
+        &format!("SELECT device_id,request_id,request_json,response_status,response_json,{} FROM todo_requests",if schema>=15 {"reference_sequence"}else{"NULL"})
     ).context("cannot inspect todo receipts")?;
     let mut rows = statement.query([]).context("cannot read todo receipts")?;
     while let Some(row) = rows.next().context("cannot read todo receipt")? {
@@ -128,10 +149,18 @@ fn validate_cache(connection: &Connection, schema: i32) -> Result<(), String> {
             || !request.valid()
             || (schema < 8 && !request.legacy())
             || (schema < 9 && request.planning())
+            || (schema < 15 && request.organized())
             || serde_json::to_string(&request).context("cannot normalize todo request")?
                 != canonical
         {
             return Err("invalid todo idempotency request fields".to_owned());
+        }
+        let reference: Option<i64> = row.get(5).context("invalid relation reference")?;
+        if reference.is_some() {
+            continue;
+        } // Schema 15 writes are replayed against the full graph.
+        if request.organized() {
+            return Err("organized request lacks reference sequence".into());
         }
         if status == 200 {
             let sequence = response["sequence"]

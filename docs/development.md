@@ -2,7 +2,7 @@
 
 当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)。回归和真实客户端实测见[访问密钥与本机试用](history/29-access-key-preview.md)，历史验收见[路线索引](06-phase-one.md)。
 
-正式模块名称为**日程、记账**，技术目录及测试前缀继续使用 `time`、`finance`。项目与子任务属于日程的既定未完成范围；现有基础能力或 MCP 测试通过只验证对应子范围，不能用作整个日程模块完成的证明。当前需求与状态见[产品范围](01-product-scope.md)，本次澄清见[记录](25-product-scope-clarification.md)。
+正式模块名称为**日程、记账**，技术目录及测试前缀继续使用 `time`、`finance`。项目／时期与子任务已交付，属于日程的既定内置范围；现有基础能力或 MCP 测试通过只验证对应子范围，不能用作整个日程模块完成的证明。当前需求与状态见[产品范围](01-product-scope.md)，本次澄清见[记录](25-product-scope-clarification.md)。
 
 ## 正式验收
 
@@ -27,12 +27,13 @@ tests/device_sync.rs 只登记模块；tests/device_sync/{core,time,finance,mcp}
 
 | 场景位置（tests/device_sync/） | 覆盖 |
 |---|---|
-| mcp/{lifecycle,time,finance,failures,recovery,journal,account,https}.rs | 官方 rmcp 真实 stdio、两版生命周期、53/22 工具及实际 outputSchema、首次登录互斥、旧配置拒绝与有效新身份无法套用旧日志、四个冲突工具、未知结果撤销及重登恢复、原业务与故障/基线、真实 TLS 登录及写入、证书和主机名失败 |
+| mcp/{lifecycle,time,finance,failures,recovery,journal,account,https}.rs | 官方 rmcp 真实 stdio、两版生命周期、58/24 工具及实际 outputSchema、首次登录互斥、旧配置拒绝与有效新身份无法套用旧日志、四个冲突工具、未知结果撤销及重登恢复、原业务与故障/基线、真实 TLS 登录及写入、证书和主机名失败 |
 | core/identity_sync.rs | 模拟会话/撤销、record 门禁、幂等、分页/确认、竞争、SQL 回滚与新进程重放 |
 | core/owner_access.rs | 真实 CLI 生成密钥、Cookie/CSRF/同源、独立上下文、退出/到期、持久限速/轮换/撤销、schema 13 转换及原收据、严格旧备份与恢复 |
 | core/reconciliation.rs | 两个持久模拟端离线和在线独立增量、五类型/五记账 kind、同对象手动候选、文本及删除竞争、决定重启与第三次修改、SQL 整体回滚、备份中的候选及决定损坏拒绝 |
 | core/backup/{baselines,wal,io,legacy}.rs | 恢复身份/完整基线、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
 | core/{startup,assets}.rs | 默认/显式配置、路径与退出、真实迁移；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
+| time/projects.rs | 日期组合、归属唯一与多关联、循环、移动／删除／完成、schema 14 旧任务迁移、跨页同步、手动冲突、SQL 回滚和严格备份恢复；MCP 代表场景在 mcp/time.rs |
 | time/todos/{lifecycle,inputs,concurrency,restart,recovery,wal,legacy}.rs | 待办权威、严格门禁、版本/幂等/删除、SQL 回滚、新进程、schema 4 与恢复 |
 | time/todos/{deadlines,planning}.rs 及对应 *_recovery.rs | 截止/计划独立规则、UTC 纳秒/IANA/DST/限额、组合投影、旧版本与收据、WAL；原 10×8 keep-alive 回归在 deadlines.rs |
 | time/events/、time/recurrence/ | 单次/重复的生命周期、时间边界、查询、门禁/限额、并发回滚、旧 schema/收据与恢复 |

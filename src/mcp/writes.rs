@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 pub(super) fn reread(tool: &str) -> &'static str {
     if matches!(tool, "conflict_decide" | "conflict_apply") {
         "conflict_get"
+    } else if tool.starts_with("project_") {
+        "project_get"
     } else if tool.starts_with("todo_") {
         "todo_get"
     } else if tool.starts_with("event_") {
@@ -72,15 +74,18 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
             "todo" => "todo_id",
             "event" => "event_id",
             "series" => "series_id",
+            "project" => "project_id",
             "finance" => "id",
             _ => return Err(Fault::local("invalid_conflict_response")),
         };
         command[field] = args["new_id"].clone();
         command["base_version"] = json!(0);
         match kind {
-            "event" | "series" => command["operation"]["type"] = json!("create"),
+            "event" | "series" | "project" => command["operation"]["type"] = json!("create"),
             "todo" => {
-                command["operation"] = if !local["plan"].is_null() {
+                command["operation"] = if !local["relations"].is_null() {
+                    json!({"type":"create_organized","title":local["title"],"deadline":local["deadline"],"plan":local["plan"],"relations":local["relations"]})
+                } else if !local["plan"].is_null() {
                     json!({"type":"create_with_plan","title":local["title"],"deadline":local["deadline"],"plan":local["plan"]})
                 } else if !local["deadline"].is_null() {
                     json!({"type":"create_with_deadline","title":local["title"],"deadline":local["deadline"]})
@@ -98,10 +103,11 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
         if local["deleted"] != true && !explicit {
             if kind == "todo" {
                 command["operation"] = json!({
-                    "type":"set_planned_details","title":local["title"],"completed":local["completed"],
-                    "deadline":local["deadline"],"plan":local["plan"]
+                    "type":"set_organized_details","title":local["title"],"completed":local["completed"],
+                    "deadline":local["deadline"],"plan":local["plan"],"relations":local["relations"]
                 });
-            } else if matches!(kind, "event" | "series") && command["operation"]["type"] == "create"
+            } else if matches!(kind, "event" | "series" | "project")
+                && command["operation"]["type"] == "create"
             {
                 command["operation"]["type"] = json!("replace");
             }
@@ -165,9 +171,15 @@ impl Session {
         let mut body = json!({"request_id":a["request_id"],"base_version":a["base_version"]});
         let mut method = "POST";
         let path;
-        if tool.starts_with("event_") || tool.starts_with("todo_") || tool.starts_with("series_") {
+        if tool.starts_with("event_")
+            || tool.starts_with("todo_")
+            || tool.starts_with("series_")
+            || tool.starts_with("project_")
+        {
             let (root, field) = if tool.starts_with("event_") {
                 ("/events", "event")
+            } else if tool.starts_with("project_") {
+                ("/projects", "project")
             } else if tool.starts_with("todo_") {
                 ("/todos", "todo")
             } else {
@@ -175,7 +187,7 @@ impl Session {
             };
             let target = format!("{root}/{id}");
             match tool {
-                "event_create" | "todo_create" | "series_create" => {
+                "event_create" | "todo_create" | "series_create" | "project_create" => {
                     path = root.to_owned();
                     body["id"] = a["id"].clone();
                     if tool == "todo_create" {
@@ -189,20 +201,20 @@ impl Session {
                         }
                     }
                 }
-                "event_update" | "todo_update" | "series_update" => {
+                "event_update" | "todo_update" | "series_update" | "project_update" => {
                     let current = self.current(&target, field, a).await?;
                     method = "PUT";
                     path = if tool == "todo_update" {
-                        format!("{target}/details")
+                        format!("{target}/organized-details")
                     } else {
                         target
                     };
                     if tool == "todo_update" {
                         let details = schema::merge(&current, &a["patch"]);
-                        for key in ["title", "completed", "plan", "deadline"] {
+                        for key in ["title", "completed", "plan", "deadline", "relations"] {
                             body[key] = details[key].clone();
                         }
-                    } else if tool == "event_update" {
+                    } else if matches!(tool, "event_update" | "project_update") {
                         body["data"] = schema::merge(&current["data"], &a["patch"]);
                     } else {
                         body["data"] = if let Some(patch) = a["patch"].get("event") {
@@ -243,7 +255,7 @@ impl Session {
                         "DELETE"
                     };
                 }
-                "event_delete" | "todo_delete" | "series_delete" => {
+                "event_delete" | "todo_delete" | "series_delete" | "project_delete" => {
                     self.current(&target, field, a).await?;
                     method = "DELETE";
                     path = target;
@@ -384,6 +396,8 @@ pub(super) fn valid_receipt(request: &super::state::Frozen, data: &Value) -> boo
     }
     let field = if tool.starts_with("todo_") {
         "todo"
+    } else if tool.starts_with("project_") {
+        "project"
     } else if tool.starts_with("event_") {
         "event"
     } else if tool.starts_with("series_") {

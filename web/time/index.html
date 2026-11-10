@@ -3,13 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>日历 · Personal Hub</title>
+    <title>日程 · Personal Hub</title>
     <link rel="stylesheet" href="/assets/calendar.css" />
     <link rel="stylesheet" href="/assets/shared/access.css" />
     <script type="module" src="/assets/calendar.js"></script>
   </head>
   <body>
-    <nav><a href="/finance">记账</a></nav>
+    <nav><a href="#projects-panel">项目／时期</a> · <a href="#todo-heading">待办</a> · <a href="/finance">记账</a></nav>
     <header class="app-header">
       <a class="brand" href="/calendar"
         ><span class="brand-mark">P</span
@@ -121,6 +121,13 @@
           </aside>
         </div>
       </section>
+      <section id="projects-panel" class="todo-panel" aria-labelledby="projects-heading">
+        <div class="section-heading"><div><p class="eyebrow">PROJECTS / PERIODS</p><h2 id="projects-heading">项目／时期</h2></div>
+          <button id="new-project" class="primary" data-write disabled>＋ 新建项目／时期</button></div>
+        <p class="field-help">用层次整理工作。日期可以留空，不会改变任务的计划或截止；这里展示直接归属与关联的同一份任务。</p>
+        <div class="projects-layout"><div id="project-list" aria-label="项目与时期层次"><p class="empty">登录后查看项目／时期。</p></div>
+          <section id="project-detail" aria-live="polite"><p class="empty">选择一个项目或时期，查看任务。</p></section></div>
+      </section>
       <section class="todo-panel" aria-labelledby="todo-heading">
         <div class="section-heading">
           <div>
@@ -159,6 +166,24 @@
       </section>
       <footer>Personal Hub · 单次与基础重复事件 · 数据保存在当前服务</footer>
     </main>
+    <dialog id="project-dialog" aria-labelledby="project-dialog-title">
+      <form id="project-form">
+        <div class="dialog-heading"><h2 id="project-dialog-title">新建项目／时期</h2><button type="button" id="close-project" aria-label="关闭项目窗口">×</button></div>
+        <p id="project-version" class="muted"></p>
+        <label for="project-title">名称</label><input id="project-title" required autocomplete="off" />
+        <div class="form-row"><div><label for="project-kind">类型</label><select id="project-kind"><option value="project">项目</option><option value="period">时期</option></select></div>
+        <div><label for="project-parent">父级</label><select id="project-parent"></select></div></div>
+        <div class="form-row"><div><label for="project-start">开始日期（可选）</label><input id="project-start" type="date" /></div>
+        <div><label for="project-end">结束日期（可选，包含当天）</label><input id="project-end" type="date" /></div></div>
+        <p class="field-help">可无日期、只填一端或填写两端；起止可为同一天。日期不约束子级或任务。移动到顶层请选择“无”。</p>
+        <label for="project-description">描述（可选）</label><textarea id="project-description" rows="3"></textarea>
+        <p id="project-error" class="form-error" role="alert"></p>
+        <p class="field-help">删除前须先移动子级，并在任务中解除主要归属和关联。不会连带删除任务。</p>
+        <div class="dialog-actions"><button id="delete-project" type="button" class="danger" data-write hidden>删除项目／时期</button>
+          <button id="reload-project" type="button" hidden>载入最新项目</button><button id="retry-project" type="button" hidden>重试原请求</button>
+          <button id="cancel-project" type="button">取消</button><button id="save-project" class="primary" data-write>保存</button></div>
+      </form>
+    </dialog>
     <dialog id="event-dialog" aria-labelledby="event-dialog-title">
       <form id="event-form">
         <div class="dialog-heading">
@@ -309,6 +334,16 @@
         <p id="todo-version" class="muted"></p>
         <label for="todo-title">标题</label><input id="todo-title" required autocomplete="off" />
         <label class="completion-field"><input id="todo-completed" type="checkbox" /> 已完成</label>
+        <fieldset class="todo-relations"><legend>归属与子任务</legend>
+          <label for="todo-parent">父任务</label><select id="todo-parent"></select>
+          <button id="open-parent-todo" type="button" hidden>查看父任务</button>
+          <label for="todo-primary-project">主要归属（至多一个）</label><select id="todo-primary-project"></select>
+          <button id="open-primary-project" type="button" hidden>查看主要归属</button>
+          <label for="todo-project-search">查找关联项目／时期</label><input id="todo-project-search" type="search" autocomplete="off" />
+          <div id="todo-project-links" class="relation-options" aria-label="关联项目／时期"></div>
+          <p class="field-help">关联只引用同一任务。移动父任务或归属不会继承或改变日期、完成状态。父子独立完成；删除前须先移动或解除子任务。</p>
+          <div id="todo-children"></div><button id="new-subtask" type="button" data-write hidden>＋ 新建子任务</button>
+        </fieldset>
         <label for="todo-plan-kind">计划执行区间</label
         ><select id="todo-plan-kind">
           <option value="none">未安排 / 清除计划</option>

@@ -33,7 +33,7 @@ AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通
 
 ## HTTP
 
-沿用[所有者访问密钥和独立客户端上下文](operations.md)，要求固定世代和同步协议 8。正文上限仍为 32 KiB。统一使用 POST /finance/commands 写入。
+沿用[所有者访问密钥和独立客户端上下文](operations.md)，要求固定世代和同步协议 9。正文上限仍为 32 KiB。统一使用 POST /finance/commands 写入。
 
 ~~~json
 {"request_id":"unique-key","id":"stable-id","base_version":0,"operation":{"type":"put","data":{"type":"account","name":"示例账户","currencies":[{"id":"cny-endpoint","currency":"CNY","initial":"0","start_date":"2026-10-01"}]}}}
@@ -116,7 +116,7 @@ terms 严格包含 name、day（整数 1–31）、kind（expense/income）、cu
 
 全部规则判断、两个权威、分录投影、关联、版本、历史、finance_requests 收据及 sqlite_sequence 在同一认证事务内提交或回滚。不同请求键/设备竞争同一期仍只能首次处理；同键同规范内容重放首次响应，同键异义拒绝。业务冲突持久保存 current、error、reference_sequence；SQL/500 不保存失败收据，原请求可重试。
 
-同步 entity_type 仍为 finance，不新增独立流或游标。客户端按各 changes.sequence 应用每个完整快照；单期可能在下一同步页，不能用响应最后序号跳过前一个快照，不能在完整基线结束前宣称关联齐全。两页和共享模拟终端识别五种记账 kind。协议 8 阻止旧客户端忽略新权威后确认完整流。
+同步 entity_type 仍为 finance，不新增独立流或游标。客户端按各 changes.sequence 应用每个完整快照；单期可能在下一同步页，不能用响应最后序号跳过前一个快照，不能在完整基线结束前宣称关联齐全。两页和共享模拟终端识别五种记账 kind。当前协议 9 阻止旧客户端忽略项目或任务关系后确认完整流；记账五种 kind 的既有语义保持。
 
 格式 1/schema 12 重放每个命令的完整效果，逐项比较连续历史、来源设备、全部快照、当前权威、原始关联交易及所有成功/冲突/无变更收据；统一收据覆盖按 changes 中的每个序号计数，拒绝遗漏、重复或伪造覆盖。schema 4–11 继续使用各自精确结构和旧操作边界，schema 11 不接受任何新账单命令，即使只有冲突收据。迁移 12 原子重建有限 kind 约束及相关表/索引，逐行保留旧全局序号、请求、收据和记账数据；正常升级不换世代或撤销设备。
 

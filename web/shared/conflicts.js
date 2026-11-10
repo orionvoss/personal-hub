@@ -2,6 +2,7 @@
 import { node } from "/assets/shared/dom.js";
 
 const labels = {
+  relations:"父任务与项目关系",parent_id:"父级",primary_project_id:"主要归属",project_ids:"关联项目／时期",
   title: "标题", description: "描述", location: "地点", time: "时间区间",
   start_at: "开始", end_at: "结束", time_zone: "时区", start_date: "开始日期", end_date: "结束日期",
   content: "内容", completed: "已完成", deadline: "截止", plan: "计划",
@@ -12,9 +13,9 @@ const labels = {
   position: "重复位置", cancelled: "已取消", rule: "重复规则", exceptions: "单次例外",
   event: "默认事件", data: "内容", deleted: "已永久删除",
 };
-const entityKeys = { record: "record_id", todo: "todo_id", event: "event_id", series: "series_id", finance: "id" };
+const entityKeys = { record: "record_id", todo: "todo_id", event: "event_id", series: "series_id", finance: "id", project: "project_id" };
 const fieldGroups = {
-  todo: [["标题", ["title"]], ["完成状态", ["completed"]], ["截止信息", ["deadline"]], ["完整计划区间", ["plan"]]],
+  todo: [["标题", ["title"]], ["完成状态", ["completed"]], ["截止信息", ["deadline"]], ["完整计划区间", ["plan"]], ["父任务与项目关系", ["relations"]]],
   event: [["标题", ["title"]], ["描述", ["description"]], ["地点", ["location"]], ["完整时间区间与时区", ["time"]]],
   account: [["账户名称", ["name"]], ["币种、开账与起始日期", ["currencies"]]],
   transaction: [
@@ -38,8 +39,8 @@ function describe(value, level = 0) {
 
 function todoDetails(todo) {
   return {
-    type: "set_planned_details", title: todo.title, completed: todo.completed,
-    deadline: todo.deadline ?? null, plan: todo.plan ?? null,
+    type: "set_organized_details", title: todo.title, completed: todo.completed,
+    deadline: todo.deadline ?? null, plan: todo.plan ?? null, relations:todo.relations ?? null,
   };
 }
 
@@ -57,17 +58,19 @@ function candidateCommand(conflict, action) {
   if (action === "recreate") {
     command[entityKeys[kind]] = crypto.randomUUID();
     if (kind === "todo") {
-      command.operation = local.plan
+      command.operation = local.relations
+        ? {type:"create_organized",title:local.title,deadline:local.deadline??null,plan:local.plan??null,relations:local.relations}
+        : local.plan
         ? { type: "create_with_plan", title: local.title, deadline: local.deadline ?? null, plan: local.plan }
         : local.deadline
           ? { type: "create_with_deadline", title: local.title, deadline: local.deadline }
           : { type: "create", title: local.title };
-    } else if (kind === "event" || kind === "series") {
+    } else if (kind === "event" || kind === "series" || kind === "project") {
       command.operation.type = "create";
     }
   } else if (!local.deleted && !local.candidate_kind) {
     if (kind === "todo") command.operation = todoDetails(local);
-    if (["event", "series"].includes(kind) && command.operation.type === "create")
+    if (["event", "series", "project"].includes(kind) && command.operation.type === "create")
       command.operation.type = "replace";
   }
   return command;

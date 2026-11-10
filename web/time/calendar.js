@@ -6,7 +6,7 @@ import { ruleSummary } from "./recurrence.js";
 import { validateTodo as validateTodoSnapshot } from "./snapshot.js";
 const validateTodo = (todo) =>
   validateTodoSnapshot(todo, safeInteger, (code) => new ApiFailure(code));
-export function createCalendar({ io, time, todoFeature, openEvent }) {
+export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
   const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
   let zone = "Asia/Hong_Kong",
     view = "month",
@@ -67,6 +67,7 @@ export function createCalendar({ io, time, todoFeature, openEvent }) {
               time_zone: zone,
             }),
         ),
+        projects.load(),
       ]);
       if (ticket !== io.loadSerial) return false;
       calendar.events.forEach((e) => safeInteger(e.version));
@@ -371,6 +372,7 @@ export function createCalendar({ io, time, todoFeature, openEvent }) {
       !$("event-dialog").open &&
       !$("todo-dialog").open &&
       !$("series-dialog").open &&
+      !$("project-dialog").open &&
       document.visibilityState === "visible";
     setInterval(() => {
       if (canRefresh()) refresh();

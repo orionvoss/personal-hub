@@ -71,6 +71,7 @@ fn receipt(
         "event" => "event_requests",
         "series" => "series_requests",
         "finance" => "finance_requests",
+        "project" => "project_requests",
         _ => return Err(invalid()),
     };
     let (body, response, status): (String, String, u16) = c

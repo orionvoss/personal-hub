@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
 pub(crate) const APPLICATION_ID: i32 = 0x5048_5542;
-pub(crate) const SCHEMA_VERSION: i32 = 14;
+pub(crate) const SCHEMA_VERSION: i32 = 15;
 
 pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
     if version > 0 {
@@ -125,6 +125,19 @@ pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(
             connection
                 .prepare(sql)
                 .map_err(|_| "invalid owner/session/conflict schema")?;
+        }
+    }
+    if version >= 15 {
+        for sql in [
+            "SELECT id,version,deleted,data FROM time_projects LIMIT 0",
+            "SELECT project_id,project_data,relations FROM sync_changes LIMIT 0",
+            "SELECT relations FROM todos LIMIT 0",
+            "SELECT reference_sequence FROM todo_requests LIMIT 0",
+            "SELECT device_id,request_id,request_json,response_status,response_json,reference_sequence FROM project_requests LIMIT 0",
+        ] {
+            connection
+                .prepare(sql)
+                .map_err(|e| format!("invalid project/relations schema: {e}"))?;
         }
     }
     Ok(())

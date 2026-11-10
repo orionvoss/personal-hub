@@ -32,12 +32,28 @@ pub(super) fn mutate(
     }
     let current = transaction
         .query_row(
-            "SELECT id, version, deleted, title, completed, deadline, plan FROM todos WHERE id=?1",
+            "SELECT id, version, deleted, title, completed, deadline, plan, relations FROM todos WHERE id=?1",
             [&request.todo_id],
             Todo::from_row,
         )
         .optional()?;
-    let reply = match request.apply(current.as_ref()) {
+    let reference: i64 = transaction.query_row(
+        "SELECT coalesce(max(sequence),0) FROM sync_changes",
+        [],
+        |r| r.get(0),
+    )?;
+    let effect = request.apply(current.as_ref());
+    let effect =
+        if request.organized() || matches!(request.operation, super::model::Operation::Delete {}) {
+            let graph = super::super::relations::Graph::load(transaction)?;
+            effect.and_then(|todo| {
+                graph.check_todo(&todo)?;
+                Ok(todo)
+            })
+        } else {
+            effect
+        };
+    let reply = match effect {
         Ok(todo) => {
             let deadline = todo
                 .deadline
@@ -51,14 +67,20 @@ pub(super) fn mutate(
                 .map(serde_json::to_string)
                 .transpose()
                 .map_err(|_| ApiError::internal())?;
+            let relations = todo
+                .relations
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|_| ApiError::internal())?;
             transaction.execute(
-                "INSERT INTO todos(id,version,deleted,title,completed,deadline,plan) VALUES(?1,?2,?3,?4,?5,?6,?7)
-                 ON CONFLICT(id) DO UPDATE SET version=excluded.version, deleted=excluded.deleted, title=excluded.title, completed=excluded.completed, deadline=excluded.deadline, plan=excluded.plan",
-                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed, &deadline, &plan),
+                "INSERT INTO todos(id,version,deleted,title,completed,deadline,plan,relations) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+                 ON CONFLICT(id) DO UPDATE SET version=excluded.version, deleted=excluded.deleted, title=excluded.title, completed=excluded.completed, deadline=excluded.deadline, plan=excluded.plan, relations=excluded.relations",
+                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed, &deadline, &plan, &relations),
             )?;
             transaction.execute(
-                "INSERT INTO sync_changes(entity_type,todo_id,version,deleted,title,completed,device_id,deadline,plan) VALUES('todo',?1,?2,?3,?4,?5,?6,?7,?8)",
-                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed, &device.device_id, &deadline, &plan),
+                "INSERT INTO sync_changes(entity_type,todo_id,version,deleted,title,completed,device_id,deadline,plan,relations) VALUES('todo',?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed, &device.device_id, &deadline, &plan, &relations),
             )?;
             Reply::ok(json!({"todo": todo, "sequence": transaction.last_insert_rowid()}))
         }
@@ -73,8 +95,8 @@ pub(super) fn mutate(
         &reply,
     )?;
     transaction.execute(
-        "INSERT INTO todo_requests(device_id,request_id,request_json,response_status,response_json) VALUES(?1,?2,?3,?4,?5)",
-        (&device.device_id, &request.request_id, canonical, reply.status.as_u16(), reply.body.to_string()),
+        "INSERT INTO todo_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence) VALUES(?1,?2,?3,?4,?5,?6)",
+        (&device.device_id, &request.request_id, canonical, reply.status.as_u16(), reply.body.to_string(), reference),
     )?;
     Ok(reply)
 }

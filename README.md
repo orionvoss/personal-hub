@@ -2,13 +2,13 @@
 
 Rust 模块化单体的个人自托管管理系统。正式模块为 **日程、记账、资料、邮件、密码库**。目前已交付日历和待办基础、多币种记账、筛选／月预算、每月周期账单，以及现有能力的本地 stdio MCP 接入。
 
-**项目、时期与子任务属于日程的既定范围，尚未实现，日程整体未完成。** 资料、邮件和密码库也尚未实现；完整需求、完成边界和推进顺序见[产品范围](docs/01-product-scope.md)。
+**项目／时期、层次结构、任务归属／关联与子任务已交付，日程整体未完成。** 资料、邮件和密码库也尚未实现；完整需求、完成边界和推进顺序见[产品范围](docs/01-product-scope.md)。
 
 系统只有一个所有者。网页与 MCP 使用访问密钥换取会话，各端具有独立同步身份；同一对象的并发修改保留候选，由所有者手动决定。网页是在线入口，正式离线客户端尚未交付。
 
 ## 使用与开发
 
-[运行指南](docs/operations.md)提供本机试用、初始化和轮换密钥、旧库转换、页面、API 与备份恢复。[MCP 使用](docs/mcp.md)提供 53 个工具及接入配置：Windows 可直接运行原生适配器，以 stdio 连接 AI 客户端，再通过 HTTPS 访问服务；开发实例也支持回环 HTTP。
+[运行指南](docs/operations.md)提供本机试用、初始化和轮换密钥、旧库转换、页面、API 与备份恢复。[MCP 使用](docs/mcp.md)提供 58 个工具及接入配置：Windows 可直接运行原生适配器，以 stdio 连接 AI 客户端，再通过 HTTPS 访问服务；开发实例也支持回环 HTTP。
 
 Windows PowerShell 中的完整开发验收：
 
@@ -26,6 +26,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | [架构](docs/02-architecture.md) | 源码职责、数据权威、事务和兼容合同 |
 | [认证与同步冲突](docs/26-owner-access-sync-design.md) | 访问密钥、会话、独立同步身份和手动决定 |
 | [运行指南](docs/operations.md) | 使用、配置、HTTP 与备份恢复 |
+| [项目／时期与子任务](docs/time-projects.md) | 当前日程关系、日期、移动／完成／删除和 API 规则 |
 | [记账合同](docs/finance.md) | 当前记账、周期账单和页面规则 |
 | [MCP 使用](docs/mcp.md) | 工具、配置、基线与未确认请求 |
 | [开发指南](docs/development.md) | 验收入口、测试责任和工具用途 |

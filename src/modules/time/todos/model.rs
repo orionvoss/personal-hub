@@ -1,3 +1,4 @@
+use super::super::relations::Relations;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -15,6 +16,8 @@ pub(crate) struct Todo {
     // Absence preserves all schema 5-8 snapshot and receipt shapes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) plan: Option<Plan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) relations: Option<Relations>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -44,6 +47,22 @@ pub(crate) struct Mutation {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Operation {
+    CreateOrganized {
+        title: String,
+        deadline: Option<Deadline>,
+        plan: Option<Plan>,
+        relations: Relations,
+    },
+    SetRelations {
+        relations: Option<Relations>,
+    },
+    SetOrganizedDetails {
+        title: String,
+        deadline: Option<Deadline>,
+        completed: bool,
+        plan: Option<Plan>,
+        relations: Option<Relations>,
+    },
     // Legacy tags and field order must not change.
     Create {
         title: String,
@@ -109,6 +128,8 @@ pub(crate) struct List {
     pub(crate) due: Option<Due>,
     pub(crate) plan: Option<PlanFilter>,
     pub(crate) time_zone: Option<String>,
+    pub(crate) project_id: Option<String>,
+    pub(crate) parent_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize)]

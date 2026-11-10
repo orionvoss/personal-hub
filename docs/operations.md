@@ -6,7 +6,7 @@
 
 ## 本地 AI / MCP 接入
 
-本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用访问密钥执行一次 `mcp login`，程序自动保存程序会话。配置、53 个工具、独立状态、只读开关、完整基线及原请求重试见[MCP 合同](mcp.md)。
+本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用访问密钥执行一次 `mcp login`，程序自动保存程序会话。配置、58 个工具、独立状态、只读开关、完整基线及原请求重试见[MCP 合同](mcp.md)。
 
 ## Windows 本机试用
 
@@ -97,14 +97,14 @@ Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设�
 
 ## 正式业务与同步
 
-先登录，再 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=8、acknowledged_cursor、baseline_required。所有 /finance/*、/events、/event-series、/calendar/resolve-time、/todos、/sync/* 均需认证和两个唯一请求头：
+先登录，再 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=9、acknowledged_cursor、baseline_required。所有 /finance/*、/events、/event-series、/calendar/resolve-time、/todos、/projects、/sync/* 均需认证和两个唯一请求头：
 
 ~~~text
 X-Personal-Hub-Generation: <已固定世代>
-X-Personal-Hub-Sync-Protocol: 8
+X-Personal-Hub-Sync-Protocol: 9
 ~~~
 
-认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 7 及更早客户端返回 409 sync_protocol_upgrade_required，不能忽略记账权威后确认完整流。全部类型共享全局序号、游标和恢复基线。
+认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 8 及更早客户端返回 409 sync_protocol_upgrade_required，不能忽略新增项目权威或任务关系后确认完整流。全部类型共享全局序号、游标和恢复基线。
 
 | 方法、路径 | 请求 |
 |---|---|
@@ -124,8 +124,8 @@ X-Personal-Hub-Sync-Protocol: 8
 | DELETE /events/{id} | request_id、base_version |
 | GET /events | start_date、end_date、time_zone；半开日期范围 1–366 天；新增可选 categories/q（详见下文）；events 保持事件数组，todos 保持截止投影，todo_plans 为独立计划区间投影 |
 | POST /calendar/resolve-time | local、time_zone；返回一个或两个明确偏移候选，缺口拒绝 |
-| POST /todos | request_id、id、base_version=0、title；可选 deadline、plan（省略/null 表示无），带计划/截止一次原子创建 |
-| GET /todos | 保留 status=all/incomplete/completed、due=all/today/overdue/future/none；新增 plan=all/today/none，使用 due 或 plan 须显式 time_zone，返回同一 reference |
+| POST /todos | request_id、id、base_version=0、title；可选 deadline、plan、relations（省略/null 表示无），一次原子创建 |
+| GET /todos | 保留 status=all/incomplete/completed、due=all/today/overdue/future/none；plan=all/today/none，可选 project_id/parent_id；使用 due 或 plan 须显式 time_zone，返回同一 reference |
 | GET /todos/{id} | 当前完整待办权威；未知或已删除为 404 todo_not_found |
 | PUT /todos/{id} | 旧 request_id、base_version、title、completed、deadline（必填，可 null）；保留当前计划，拒绝 plan 字段 |
 | PUT /todos/{id}/details | request_id、base_version、title、completed、deadline、plan；后二者必填、可 null，完整原子编辑 |
@@ -133,7 +133,10 @@ X-Personal-Hub-Sync-Protocol: 8
 | PUT /todos/{id}/deadline | request_id、base_version、deadline（必填，可 null）；设置、转换或清除 |
 | PUT /todos/{id}/title | request_id、base_version、title |
 | PUT /todos/{id}/completion | request_id、base_version、completed: true/false |
-| DELETE /todos/{id} | request_id、base_version |
+| DELETE /todos/{id} | request_id、base_version；有子任务时阻止 |
+| GET/POST /projects、GET/PUT/DELETE /projects/{id} | 项目／时期的日期、父级与详情管理，见[日程关系合同](time-projects.md) |
+| PUT /todos/{id}/relations | request_id、base_version、完整 relations（可 null） |
+| PUT /todos/{id}/organized-details | 完整待办详情及 relations（必填、可 null），同一版本原子保存 |
 
 事件 data 为 title、可选 description/location、带类型的 time。定时使用明确偏移/Z，持久化和返回统一为纳秒位固定 9 位的 UTC Z；事件时区用于本地输入/编辑，显示时区用于投影。全天独立保存 [start_date,end_date)，不伪装为 UTC 零点。查询包含单次与重复的全部实际重叠项；最多 1000 活系列、50000 候选/例外检查，以及事件、截止投影和计划投影合计 10000 项（同一待办双角色计两项）；待办清单也最多 10000 项，超限明确报错，无隐式截断。原事件规则、身份和排序见[重复事件协议](history/16-recurring-events.md)。截止严格形状为 {"type":"date","date":"2026-10-26"} 或 {"type":"instant","at":"2026-10-26T10:00:00.123456789Z","time_zone":"UTC"}；清除后快照省略 deadline，以保留旧历史形状。新筛选排序为显示日期、日期型先于时间点、规范 UTC 时间点、ID BINARY，无截止最后；旧 status-only 查询继续按 ID 排序。计划严格形状为 {"start_at":"2026-10-26T09:00:00.000000000Z","end_at":"2026-10-26T10:00:00.000000000Z","time_zone":"UTC"}；固定纳秒、UTC 结束严格晚于开始、真实重叠查询。plan=today 优先按开始 UTC、结束 UTC、ID BINARY 排序，其他筛选保留原排序。完整边界见[计划合同](history/18-todo-planning.md)。
 
@@ -152,6 +155,8 @@ categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重�
 同一对象的不同字段、同字段增补或删除与编辑竞争均持久保留候选，由用户手动选择。网页底部“并发修改待确认”可比较共同旧值、本地、冲突时及当前服务端值，并展开“查看原操作”。决定先保存，提交时校验查看版本。逐项选择支持待办、单次事件、账户、普通交易，关联字段成组选择。API、决定重试和另建条件见[完整合同](26-owner-access-sync-design.md)。
 
 页面源码按 web/time、web/finance 组织，由正常二进制内置；需要支持 ES modules、BigInt、IndexedDB 和 Web Locks 的浏览器，无额外前端服务或构建系统。网页仍是在线入口，模拟端验收不代表完整离线客户端。
+项目／时期与子任务从日程页“项目／时期”和任务详情进入。日期不推移任务；完成各自独立，删除前须明确移动或解除引用，不级联丢失任务。完整日期、层次、归属／关联、API 与限制只在[日程关系合同](time-projects.md)维护。
+
 ## 本机备份、校验和恢复
 
 ~~~text
@@ -162,17 +167,18 @@ personal-hub backup restore <backup-directory> <new-restore-directory>
 
 | 格式 1 来源 | create / check | restore |
 |---|---|---|
-| schema 4 | 精确旧结构、记录/设备/日志/收据/序号严格检查 | 同一已验证私有副本升级至 14，待办、事件、系列为空 |
-| schema 5 | 再检查待办规则、历史和幂等一致性 | 私有升级至 14，待办保留，事件和系列为空 |
-| schema 6 | 再检查全部单次事件时间/历史/幂等 | 私有升级至 14，旧业务保留，系列为空 |
-| schema 7 | 再检查系列、规则、单次状态和所有转换/收据 | 私有升级至 14，保留无截止的旧待办及其历史 |
-| schema 8 | 再检查截止规范、每次转换、清除/删除和旧详情收据 | 私有升级至 14，保留无计划字段的旧状态与历史 |
-| schema 9 | 再检查计划规范、独立清除、完整转换、当前/历史及新旧收据；禁止新增恢复操作 | 私有升级至 14，旧操作与收据原文保留 |
-| schema 10 | 同布局，允许并严格核对 restore_instance 前态/成功/冲突 | 私有升级至 14，日程权威与历史完整保留，记账为空 |
-| schema 11 | 新增记账整数金额、永久端点、全局时序重放、日末余额、投影、成功/冲突/零差额收据严格校验 | 私有升级至 14，记账保留，周期账单为空 |
+| schema 4 | 精确旧结构、记录/设备/日志/收据/序号严格检查 | 同一已验证私有副本升级至 15，待办、事件、系列为空 |
+| schema 5 | 再检查待办规则、历史和幂等一致性 | 私有升级至 15，待办保留，事件和系列为空 |
+| schema 6 | 再检查全部单次事件时间/历史/幂等 | 私有升级至 15，旧业务保留，系列为空 |
+| schema 7 | 再检查系列、规则、单次状态和所有转换/收据 | 私有升级至 15，保留无截止的旧待办及其历史 |
+| schema 8 | 再检查截止规范、每次转换、清除/删除和旧详情收据 | 私有升级至 15，保留无计划字段的旧状态与历史 |
+| schema 9 | 再检查计划规范、独立清除、完整转换、当前/历史及新旧收据；禁止新增恢复操作 | 私有升级至 15，旧操作与收据原文保留 |
+| schema 10 | 同布局，允许并严格核对 restore_instance 前态/成功/冲突 | 私有升级至 15，日程权威与历史完整保留，记账为空 |
+| schema 11 | 新增记账整数金额、永久端点、全局时序重放、日末余额、投影、成功/冲突/零差额收据严格校验 | 私有升级至 15，记账保留，周期账单为空 |
 | schema 12 | 再核对月规则、稳定账期、跳过/确认事实、首次与当前交易关联，以及全部多快照和无变更收据 | 恢复日程与五种记账权威，建立新世代 |
-| schema 13 | 再核对旧账号、会话/登录限制、冲突候选、决定及结果与原收据/历史的一致性 | 升级至 14，旧账号须在恢复副本上执行 `owner convert` |
+| schema 13 | 再核对旧账号、会话/登录限制、冲突候选、决定及结果与原收据/历史的一致性 | 升级至 15，旧账号须在恢复副本上执行 `owner convert` |
 | schema 14 | 核对密钥验证值、会话 epoch、限速及原业务和冲突状态 | 保留密钥状态，撤销全部会话和客户端，重建完整基线 |
+| schema 15 | 再核对项目、任务关系与全局历史引用水位，重放成功／冲突收据并校验无循环、无悬空和删除约束 | 保留关系，撤销旧会话和客户端，重建六类型完整基线 |
 | 其他/未知 | 拒绝 | 拒绝 |
 
 SQLite Backup API 包含已提交 WAL 状态；快照时点是首笔成功读取。固定快照之后的写入不在备份内。目录 0700、快照/清单 0600；私有准备、拒绝覆盖的安全发布。check 不迁移或修改原件，restore 使用实际校验的同一份私有内容。

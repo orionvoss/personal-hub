@@ -39,6 +39,14 @@ impl Plan {
     }
 }
 impl Mutation {
+    pub(crate) fn organized(&self) -> bool {
+        matches!(
+            self.operation,
+            Operation::CreateOrganized { .. }
+                | Operation::SetRelations { .. }
+                | Operation::SetOrganizedDetails { .. }
+        )
+    }
     pub(crate) fn planning(&self) -> bool {
         matches!(
             self.operation,
@@ -61,6 +69,48 @@ impl Mutation {
             return Err("invalid_todo_mutation");
         }
         let title = match &mut self.operation {
+            Operation::CreateOrganized {
+                title,
+                deadline,
+                plan,
+                relations,
+            } => {
+                if self.base_version != 0 {
+                    return Err("invalid_todo_mutation");
+                }
+                relations.normalize()?;
+                if let Some(d) = deadline {
+                    d.normalize()?;
+                }
+                if let Some(p) = plan {
+                    p.normalize()?;
+                }
+                Some(title)
+            }
+            Operation::SetRelations { relations } => {
+                if let Some(r) = relations {
+                    r.normalize()?;
+                }
+                None
+            }
+            Operation::SetOrganizedDetails {
+                title,
+                deadline,
+                plan,
+                relations,
+                ..
+            } => {
+                if let Some(r) = relations {
+                    r.normalize()?;
+                }
+                if let Some(d) = deadline {
+                    d.normalize()?;
+                }
+                if let Some(p) = plan {
+                    p.normalize()?;
+                }
+                Some(title)
+            }
             Operation::Create { title } => {
                 if self.base_version != 0 {
                     return Err("invalid_todo_mutation");
@@ -146,6 +196,7 @@ impl Mutation {
             Operation::Create { .. }
                 | Operation::CreateWithDeadline { .. }
                 | Operation::CreateWithPlan { .. }
+                | Operation::CreateOrganized { .. }
         );
         if current.map_or(0, |todo| todo.version) != self.base_version
             || (current.is_none() && !create)
@@ -165,8 +216,34 @@ impl Mutation {
             completed: Some(current.and_then(|t| t.completed).unwrap_or(false)),
             deadline: current.and_then(|t| t.deadline.clone()),
             plan: current.and_then(|t| t.plan.clone()),
+            relations: current.and_then(|t| t.relations.clone()),
         };
         match &self.operation {
+            Operation::CreateOrganized {
+                title,
+                deadline,
+                plan,
+                relations,
+            } => {
+                todo.title = Some(title.clone());
+                todo.deadline = deadline.clone();
+                todo.plan = plan.clone();
+                todo.relations = Some(relations.clone());
+            }
+            Operation::SetRelations { relations } => todo.relations = relations.clone(),
+            Operation::SetOrganizedDetails {
+                title,
+                deadline,
+                plan,
+                completed,
+                relations,
+            } => {
+                todo.title = Some(title.clone());
+                todo.deadline = deadline.clone();
+                todo.plan = plan.clone();
+                todo.completed = Some(*completed);
+                todo.relations = relations.clone();
+            }
             Operation::Create { title } | Operation::SetTitle { title } => {
                 todo.title = Some(title.clone())
             }
@@ -212,6 +289,7 @@ impl Mutation {
                 todo.completed = None;
                 todo.deadline = None;
                 todo.plan = None;
+                todo.relations = None;
             }
         }
         Ok(todo)

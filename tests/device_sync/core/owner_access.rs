@@ -205,7 +205,7 @@ fn owner_login_rejects_old_credentials_cross_site_wrong_key_and_limits_attempts(
 
 #[test]
 fn schema_thirteen_local_conversion_preserves_conflicts_progress_and_exact_receipts() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
     let key = owner_key(&f, "init");
     let mut old = Server::start(&f);
     let session = key_login(&f, &old, &key, None, true);
@@ -231,6 +231,9 @@ fn schema_thirteen_local_conversion_preserves_conflicts_progress_and_exact_recei
     );
     old.stop();
 
+    let old_path = f.directory.path().join("old-schema14.sqlite3");
+    schema_fourteen_copy(&f, &old_path);
+    f.db = old_path;
     // The exact migration-13 table and still-live phub2 sessions model the old database.
     let original_table = include_str!("../../../migrations/0013_owner_sessions_conflicts.sql")
         .split("CREATE TABLE owner_login_limit")
@@ -275,7 +278,7 @@ fn schema_thirteen_local_conversion_preserves_conflicts_progress_and_exact_recei
 
     let converted = owner_key(&f, "convert");
     assert!(!owner_terminal(&f, "convert").status.success());
-    assert_eq!(f.count("PRAGMA user_version"), 14);
+    assert_eq!(f.count("PRAGMA user_version"), 15);
     assert_eq!(f.count("SELECT epoch FROM owner_access"), 2);
     assert_eq!(
         f.count("SELECT count(*) FROM owner_sessions WHERE revoked=0"),

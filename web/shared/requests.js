@@ -35,7 +35,7 @@ export function createSyncApi(io, access, failure, disconnect) {
     const headers = access.headers(own.clientId);
     if (!discovery) {
       headers["X-Personal-Hub-Generation"] = own.generation;
-      headers["X-Personal-Hub-Sync-Protocol"] = "8";
+      headers["X-Personal-Hub-Sync-Protocol"] = "9";
     }
     if (body !== undefined) headers["Content-Type"] = "application/json";
     try {
@@ -62,7 +62,7 @@ function validReceipt(item, data) {
     if (data.conflict_id !== conflictId || data.decision_id !== body.decision_id) return false;
     return action === "decision" ? data.saved === true : action === "apply" && isObject(data.result);
   }
-  const field = { todos: "todo", events: "event", "event-series": "series", finance: "finance" }[area];
+  const field = { projects: "project", todos: "todo", events: "event", "event-series": "series", finance: "finance" }[area];
   if (field === "finance" && data.unchanged === true) {
     return ["adjust", "end_bill"].includes(body.operation.type)
       && data.finance === null && data.sequence === null

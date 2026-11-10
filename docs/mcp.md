@@ -2,7 +2,7 @@
 
 AI 客户端通过 **本地 stdio** 启动 Personal Hub 适配器。Windows 使用原生 personal-hub.exe，Linux 使用 personal-hub。适配器通过配置的 HTTPS 域名连接已运行的 Linux 服务器，和网页访问同一入口。SQLite 及业务写入事务由服务端持有。
 
-工具覆盖已实现的**日程、记账**能力。**项目与子任务属于日程模块的既定范围，尚未实现，也未被下表工具覆盖；现有 MCP 接入验收不代表日程整体完成。** 完整状态见[产品范围](01-product-scope.md)，术语与范围澄清见[记录](25-product-scope-clarification.md)。每笔动账均由用户自己操作，或由 AI 按用户明确指令操作。
+工具覆盖已实现的**日程、记账**能力。**项目／时期、归属／关联与子任务已由下表正式工具覆盖；本子范围交付不代表日程整体完成。** 完整状态见[产品范围](01-product-scope.md)，术语与范围澄清见[记录](25-product-scope-clarification.md)。每笔动账均由用户自己操作，或由 AI 按用户明确指令操作。
 
 ## 已支持与已验证的组合
 
@@ -15,7 +15,7 @@ AI 客户端通过 **本地 stdio** 启动 Personal Hub 适配器。Windows 使�
 | Windows 启动 | AI 客户端直接启动 personal-hub.exe mcp |
 | 领域 HTTP 客户端 | reqwest 0.13.5，固定 HTTPS origin，使用系统信任证书与 TLS 1.2 或更高版本。开发回环 HTTP 仍可用。禁代理、重定向和自动重试 |
 | Schema | JSON Schema 2020-12，jsonschema 0.60.2 执行验证，关闭 HTTP/文件 schema 获取；不只是说明文字 |
-| Personal Hub 同步 | 协议 **8**，与 MCP 日期版本独立。schema **14**，备份格式 **1/schema 4–14** |
+| Personal Hub 同步 | 协议 **9**，与 MCP 日期版本独立。schema **15**，备份格式 **1/schema 4–15** |
 
 SDK 当前也支持更新的规范，但本适配器仅声明上述实际验收的两种日期版本，不据此宣称支持 2026 规范的无会话发现等新行为。未声明 prompts/resources/sampling/tasks，未开放通用调用器。来源：[MCP 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[工具与结构化结果](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[取消](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)、[官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。
 
@@ -60,7 +60,7 @@ Linux 客户端用 `personal-hub mcp login --config /absolute/private/mcp.local.
 
 登录失效、`owner revoke-all` 或密钥轮换后，先停止 MCP，再用原配置执行同一登录命令。重登先校验原目录和日志绑定，再更新程序会话并清除 unauthorized 停止状态，沿用客户端 ID、证明、游标和冻结请求。程序会话绝对 90 天、闲置 30 天。永久撤销同步上下文、恢复换世代或原日志损坏时，保留旧目录供核对，另选新目录登录。旧 `credential_file` 配置会被拒绝，旧业务历史和收据仍可按原合同核对。
 
-allow_writes 缺省 false，发现 22 个查询/基线工具；所有者明确允许 AI 操作后设 true，发现全部 53 个工具（原 49 个保留，加 4 个冲突工具）。隐藏写工具直接调用也被运行时拒绝。baseline_sync 会保存快照并 ack，因此 readOnlyHint=false，不能把 annotations 当授权规则。每笔动账仍须用户明确指令。
+allow_writes 缺省 false，发现 24 个查询/基线工具；所有者明确允许 AI 操作后设 true，发现全部 58 个工具（保留原 53 个，新增 5 个项目工具）。隐藏写工具直接调用也被运行时拒绝。baseline_sync 会保存快照并 ack，因此 readOnlyHint=false，不能把 annotations 当授权规则。每笔动账仍须用户明确指令。
 
 state_dir 中 state.json 保存完整基线、未发送 drafts、冻结请求、结果和唯一未知槽。发送前原子写完并同步。首次登录、重登和适配器启动互斥，stdio 运行期间持有原日志锁。状态绑定配置中的服务 URL、客户端 ID、恢复证明和固定世代。旧回环地址换成正式域名时，为新 URL 使用新目录，保留旧目录中的请求供核对。已有初始化标记却丢失 state.json 时拒绝启动。已完成操作保留供跨重启重放。状态上限 256 MiB，响应上限 64 MiB。
 
@@ -86,7 +86,7 @@ stdio 的 stdout 仅输出 MCP 协议，诊断写入 stderr。启动子进程后
 
 每次实际调用、重试和原结果缓存访问前，通过 /devices/me 核对当前账号会话、固定世代和协议；参数/只读检查在本地先拒绝，缓存不能绕过认证。会话到期用原配置重新登录，恢复同一身份与原未知请求。世代变化、协议失配、永久上下文撤销则保留旧状态并停止；不能发现新世代后重发旧正文。复制状态或把旧日志改绑到新实例会被拒绝。
 
-baseline_sync 从本地已持久应用的 cursor 续读，按连续 sequence 验证并保存完整 record/todo/event/series/finance 快照，记账完整识别 account/transaction/budget/bill_plan/bill_period 和删除标记。每页保存后才 ack 本页最后一个已应用序号；不能跳到 high_watermark。崩溃在保存与 ack 之间，下一次连接只确认磁盘中已应用的精确 cursor。服务器游标领先本地时拒绝 `dedicated_device_state_missing`，不能用空缓存假冒完整客户端。
+baseline_sync 从本地已持久应用的 cursor 续读，按连续 sequence 验证并保存完整 record/todo/event/series/finance/project 快照，记账完整识别 account/transaction/budget/bill_plan/bill_period 和删除标记。每页保存后才 ack 本页最后一个已应用序号；不能跳到 high_watermark。崩溃在保存与 ack 之间，下一次连接只确认磁盘中已应用的精确 cursor。服务器游标领先本地时拒绝 `dedicated_device_state_missing`，不能用空缓存假冒完整客户端。
 
 max_pages 缺省 100、最多 1000；page_size 缺省 100、最多 200。中途 complete=false/links_complete=false，不开放业务写入；下一次继续。交易和账期可以分处不同页，只有全部页结束并检查完整当前关联、服务端基线解除后才标记 complete=true。快照不会为了“允许写入”而直接丢弃。
 
@@ -112,7 +112,9 @@ outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 AP
 
 金额一律精确十进制字符串，不接受 JSON 浮点或科学计数；API exact 可回写，display 不可回写。实际交易日期不得晚于服务器 Asia/Hong_Kong 今天，周期计划允许未来。时间点须含明确偏移/UTC，显示和本地解析显式 IANA；DST 歧义先调用 resolve_time 并要求用户选候选，不能猜偏移。全天日期半开。账户、币种、金额、修改范围或日期不明确，应先向用户补齐，不能从业务文本取得授权。
 
-下表列出全部 53 个工具。`W` 表示通用写参数 request_id/id/base_version；`C` 表示额外必填 confirm=true，必须由用户明确授权当前操作。允许写入配置不免除 C；C 是调用意图声明，不是服务端独立授权令牌。`data/patch` 的完整嵌套字段以 tools/list 为机器合同，具体业务规则仍以[运行 API](operations.md)和[记账合同](finance.md)为唯一维护来源。
+下表列出全部 58 个工具。`W` 表示通用写参数 request_id/id/base_version；`C` 表示额外必填 confirm=true，必须由用户明确授权当前操作。允许写入配置不免除 C；C 是调用意图声明，不是服务端独立授权令牌。`data/patch` 的完整嵌套字段以 tools/list 为机器合同，具体业务规则仍以[运行 API](operations.md)和[记账合同](finance.md)为唯一维护来源。
+
+任务 relations 为完整关系组：parent_id、primary_project_id（均可 null）、project_ids 数组。todo_update 省略 relations 保留共同版本的关系，传 null 清空，传对象替换整组；用 parent_id 新增／移动／解除子任务，无独立任务副本。父子完成各自独立；项目删除不级联任务。具体约束见[日程关系合同](time-projects.md)。
 
 ## 工具与正式 API 对应
 
@@ -132,11 +134,16 @@ outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 AP
 | event_create | W(0)、data：title/time、可选 description/location | POST /events；event/sequence |
 | event_update | W、patch：title/description/location/time | PUT /events/{id}；event/sequence |
 | event_delete | W、C，永久删除 | DELETE /events/{id}；tombstone/sequence |
-| todo_list | 可选 status/due/plan/time_zone | GET /todos；完整 todos/reference，超限失败 |
+| todo_list | 可选 status/due/plan/time_zone/project_id/parent_id | GET /todos；完整 todos/reference，超限失败 |
 | todo_get | id | GET /todos/{id}；todo |
-| todo_create | W(0)、data：title、可选 plan/deadline | POST /todos；todo/sequence |
-| todo_update | W、patch：title/completed/plan/deadline | PUT /todos/{id}/details；原子完整 todo/sequence |
-| todo_delete | W、C | DELETE /todos/{id}；永久 tombstone |
+| todo_create | W(0)、data：title、可选 plan/deadline/relations | POST /todos；todo/sequence |
+| todo_update | W、patch：title/completed/plan/deadline/relations | PUT /todos/{id}/organized-details；原子完整 todo/sequence |
+| todo_delete | W、C | DELETE /todos/{id}；有子任务时阻止，否则永久 tombstone |
+| project_list | 无参数 | GET /projects；完整 projects 含父级与可选日期 |
+| project_get | id | GET /projects/{id}；project |
+| project_create | W(0)、data：kind/title、可选 description/start_date/end_date/parent_id | POST /projects；project/sequence |
+| project_update | W、patch：上述项目字段，省略保留、null 清空可空字段 | PUT /projects/{id}；project/sequence |
+| project_delete | W、C；有下级或任务引用时阻止 | DELETE /projects/{id}；永久 tombstone |
 | series_list | after/limit/q 可选 | GET /event-series；分页摘要/has_more/next_after |
 | series_get | id | GET /event-series/{id}；完整 series |
 | series_exceptions | id | GET /event-series/{id}/exceptions；series/positions |

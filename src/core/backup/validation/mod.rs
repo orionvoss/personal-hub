@@ -3,6 +3,7 @@ mod access;
 mod database;
 mod events;
 mod finance;
+mod projects;
 mod records;
 mod recurrence;
 mod todos;

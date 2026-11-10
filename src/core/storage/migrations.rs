@@ -9,7 +9,7 @@ pub(super) struct Migration {
     pub(super) sql: &'static str,
 }
 
-pub(super) const MIGRATIONS: [Migration; 14] = [
+pub(super) const MIGRATIONS: [Migration; 15] = [
     Migration {
         version: 1,
         name: "0001_storage_probe",
@@ -79,6 +79,11 @@ pub(super) const MIGRATIONS: [Migration; 14] = [
         version: 14,
         name: "0014_owner_access_key",
         sql: include_str!("../../../migrations/0014_owner_access_key.sql"),
+    },
+    Migration {
+        version: 15,
+        name: "0015_time_projects_subtasks",
+        sql: include_str!("../../../migrations/0015_time_projects_subtasks.sql"),
     },
 ];
 

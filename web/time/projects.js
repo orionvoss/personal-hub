@@ -1,0 +1,117 @@
+import { $, node } from "/assets/shared/dom.js";
+import { on, showError, safeInteger, ApiFailure } from "./ui.js";
+import { validateProject, validateTodo } from "./snapshot.js";
+const uid=()=>crypto.randomUUID();
+export function createProjects({io,getTodos}) {
+  let projects=[],tasks=[],selected=null,editing=null,armed=false;
+  const title=id=>projects.find(p=>p.id===id)?.data.title||id;
+  const taskTitle=id=>tasks.find(t=>t.id===id)?.title||id;
+  const busy=()=>!io.session||io.pending||io.busy||io.preparing||io.loading;
+  async function load() {
+    const own=io.session;
+    const [p,t]=await Promise.all([io.api("/projects"),io.api("/todos")]);
+    if(own!==io.session)return;
+    p.projects.forEach(p=>validateProject(p,safeInteger,c=>new ApiFailure(c)));
+    t.todos.forEach(t=>validateTodo(t,safeInteger,c=>new ApiFailure(c)));
+    projects=p.projects;tasks=t.todos;
+    if(selected&&!projects.some(p=>p.id===selected))selected=null;
+    render();
+  }
+  function options(select,items,current,none) {
+    select.replaceChildren(new Option(none,""));
+    for(const [id,label] of items)select.append(new Option(label,id));
+    if(current&&!items.some(([id])=>id===current))select.append(new Option(current,current));
+    select.value=current||"";
+  }
+  function projectOptions(select,current,exclude) {
+    options(select,projects.filter(p=>p.id!==exclude).map(p=>[p.id,p.data.title+" · "+(p.data.kind==="period"?"时期":"项目")+(p.data.parent_id?" / "+title(p.data.parent_id):"")]),current,"无");
+  }
+  function taskOptions(select,current,exclude) {
+    options(select,tasks.filter(t=>t.id!==exclude).map(t=>[t.id,t.title+(t.relations?.parent_id?" / "+taskTitle(t.relations.parent_id):"")]),current,"无父任务");
+  }
+  function button(label,action,write=false) {
+    const b=node("button",label);b.type="button";
+    if(write)b.dataset.write="";
+    b.onclick=()=>Promise.resolve().then(action).catch(showError);return b;
+  }
+  function select(id) {selected=id;render();$("projects-panel").scrollIntoView({block:"start"});}
+  function render() {
+    const list=$("project-list");list.replaceChildren();
+    const children=new Map();
+    for(const p of projects){const parent=p.data.parent_id||"";if(!children.has(parent))children.set(parent,[]);children.get(parent).push(p);}
+    const stack=(children.get("")||[]).slice().reverse().map(p=>[p,0]);
+    while(stack.length) {
+      const [p,depth]=stack.pop();
+      const b=button((depth?"↳ ":"")+(p.data.kind==="period"?"时期 · ":"项目 · ")+p.data.title,()=>select(p.id));
+      b.className="project-row";b.style.paddingInlineStart=(12+Math.min(depth,5)*12)+"px";
+      b.setAttribute("aria-pressed",String(selected===p.id));
+      b.setAttribute("aria-label",p.data.title+"，第 "+(depth+1)+" 层"+(p.data.parent_id?"，父级 "+title(p.data.parent_id):""));
+      list.append(b);for(const child of (children.get(p.id)||[]).slice().reverse())stack.push([child,depth+1]);
+    }
+    if(!projects.length)list.append(node("p",io.session?"还没有项目／时期。":"登录后查看项目／时期。","empty"));
+    const detail=$("project-detail");detail.replaceChildren();
+    const p=projects.find(p=>p.id===selected);
+    if(!p){detail.append(node("p","选择一个项目或时期，查看任务。","empty"));return;}
+    detail.append(node("h3",p.data.title),node("p",(p.data.start_date||"未设开始")+" — "+(p.data.end_date||"未设结束"),"muted"));
+    if(p.data.parent_id)detail.append(button("父级："+title(p.data.parent_id),()=>select(p.data.parent_id)));
+    if(p.data.description)detail.append(node("p",p.data.description));
+    const actions=node("div",undefined,"project-actions");
+    actions.append(button("编辑／移动",()=>open(p.id),true),button("新建下级",()=>newProject(p.id),true),button("在此新建任务",()=>getTodos().newTask({primary_project_id:p.id}),true));
+    detail.append(actions);
+    const linked=tasks.filter(t=>t.relations?.primary_project_id===p.id||t.relations?.project_ids.includes(p.id));
+    detail.append(node("h4","直接归属与关联 · "+linked.length+" 项"));
+    for(const t of linked) {
+      const b=button((t.completed?"☑ ":"☐ ")+t.title+" · "+(t.relations.primary_project_id===p.id?"主要归属":"关联"),()=>getTodos().open(t.id));
+      b.className="project-row";detail.append(b);
+    }
+    if(!linked.length)detail.append(node("p","暂无直接归属或关联的任务。","empty"));
+    io.lock();
+  }
+  function form(p=null,parent=null) {
+    io.editSerial++;editing=p;armed=false;$("project-form").reset();
+    $("project-dialog-title").textContent=p?"项目／时期详情与编辑":"新建项目／时期";
+    $("project-version").textContent=p?"服务器版本 "+p.version:"日期、父级和描述一起保存";
+    $("project-title").value=p?.data.title||"";
+    $("project-kind").value=p?.data.kind||"project";
+    $("project-description").value=p?.data.description||"";
+    $("project-start").value=p?.data.start_date||"";$("project-end").value=p?.data.end_date||"";
+    projectOptions($("project-parent"),p?.data.parent_id||parent,p?.id);
+    $("project-error").textContent="";$("reload-project").hidden=true;
+    $("delete-project").hidden=!p;$("delete-project").textContent="删除项目／时期";
+    io.lock();if(!$("project-dialog").open)$("project-dialog").showModal();$("project-title").focus();
+  }
+  async function open(id) {
+    if(busy())return;
+    const own=io.session,ticket=++io.editSerial;io.preparing=true;io.lock();
+    try {const [{project}]=await Promise.all([io.api("/projects/"+id),load()]);validateProject(project,safeInteger,c=>new ApiFailure(c));if(own===io.session&&ticket===io.editSerial){io.preparing=false;form(project);}}
+    finally{if(own===io.session){io.preparing=false;io.lock();}}
+  }
+  function newProject(parent=null){if(!busy())form(null,parent);}
+  async function save(e) {
+    e.preventDefault();if(busy())return;
+    const data={kind:$("project-kind").value,title:$("project-title").value,description:$("project-description").value||null,start_date:$("project-start").value||null,end_date:$("project-end").value||null,parent_id:$("project-parent").value||null};
+    const body={request_id:uid(),base_version:editing?.version||0,data};
+    if(!editing)body.id="p-"+uid();
+    await io.commit(editing?"/projects/"+editing.id:"/projects",editing?"PUT":"POST",body,async(result)=>{selected=result.project.id;$("project-dialog").close();return io.refresh();});
+  }
+  function lock() {
+    $("project-form").querySelectorAll("input,select,textarea").forEach(n=>n.disabled=!!io.pending||io.busy||io.preparing||io.loading);
+    $("retry-project").hidden=!io.pending;$("retry-project").disabled=io.busy||!io.session;
+  }
+  function mount() {
+    on("new-project","click",()=>newProject());on("project-form","submit",save);
+    for(const id of ["close-project","cancel-project"])on(id,"click",()=>{io.editSerial++;$("project-dialog").close();});
+    $("project-dialog").addEventListener("cancel",()=>io.editSerial++);
+    on("retry-project","click",io.sendPending);on("reload-project","click",()=>open(editing.id));
+    on("delete-project","click",async()=>{
+      if(!editing||busy())return;
+      if(!armed){armed=true;$("delete-project").textContent="确认永久删除";return;}
+      await io.commit("/projects/"+editing.id,"DELETE",{request_id:uid(),base_version:editing.version},async()=>{$("project-dialog").close();return io.refresh();});
+    });
+  }
+  return {load,render,lock,mount,select,projectOptions,taskOptions,title,taskTitle,
+    get projects(){return projects;},get tasks(){return tasks;},
+    reset(){projects=[];tasks=[];selected=null;editing=null;$("project-dialog").close();render();},
+    conflict(error,item){if(item.path.startsWith("/projects/")&&error.code==="version_conflict")$("reload-project").hidden=false;}
+  };
+}

@@ -1,5 +1,5 @@
 import { validateFinance } from "/assets/finance/snapshot.js";
-import { validateTodo } from "/assets/time/snapshot.js";
+import { validateTodo, validateProject } from "/assets/time/snapshot.js";
 // Apply complete typed snapshots in sequence order. Cross-page links can still be incomplete.
 // Only the caller finishing every page may mark a recovery baseline complete.
 export function applyChanges(page, state, safe, fail, cursor) {
@@ -7,7 +7,7 @@ export function applyChanges(page, state, safe, fail, cursor) {
   let sequence = cursor;
   const staged = new Map();
   for (const change of page.changes) {
-    if (!["record", "todo", "event", "series", "finance"].includes(change?.entity_type))
+    if (!["record", "todo", "event", "series", "finance", "project"].includes(change?.entity_type))
       throw fail("sync_protocol_upgrade_required");
     const snapshot = change[change.entity_type];
     if (typeof snapshot?.id !== "string" || !/^[\w-]{1,64}$/.test(snapshot.id)
@@ -21,6 +21,9 @@ export function applyChanges(page, state, safe, fail, cursor) {
     switch (change.entity_type) {
       case "todo":
         validateTodo(snapshot, safe, fail);
+        break;
+      case "project":
+        validateProject(snapshot, safe, fail);
         break;
       case "finance":
         validateFinance(snapshot);
@@ -39,6 +42,19 @@ export function applyChanges(page, state, safe, fail, cursor) {
   for(const [key,snapshot] of staged)state.set(key,snapshot);
 }
 export function validateLinks(state) {
+  const active = (kind,id) => { const s=state.get(kind+":"+id);if(!s || s.deleted)throw new Error("恢复基线的项目／子任务关系不完整。");return s; };
+  for (const [key,s] of state) {
+    if (s.deleted) continue;
+    const kind=key.split(":")[0];
+    if(kind!=="todo" && kind!=="project")continue;
+    if(kind==="todo")for(const id of [s.relations?.primary_project_id,...(s.relations?.project_ids||[])].filter(Boolean))active("project",id);
+    const seen=new Set([s.id]); let parent=kind==="todo"?s.relations?.parent_id:s.data.parent_id;
+    while(parent){
+      if(seen.has(parent))throw new Error("恢复基线含循环层次。");seen.add(parent);
+      const p=active(kind,parent);parent=kind==="todo"?p.relations?.parent_id:p.data.parent_id;
+    }
+  }
+
   const endpoints=new Set();
   for(const snapshot of state.values())if(snapshot.kind==="account"&&!snapshot.deleted)for(const c of snapshot.data.currencies)endpoints.add(c.id);
   for (const snapshot of state.values()) {
@@ -52,7 +68,7 @@ export function validateLinks(state) {
 
 async function device(io, own, safe, failure) {
   const me = await io.api("/devices/me", "GET", undefined, own, true);
-  if (me.sync_protocol !== 8) throw failure("sync_protocol_upgrade_required");
+  if (me.sync_protocol !== 9) throw failure("sync_protocol_upgrade_required");
   if (me.device_id !== own.clientId || typeof me.sync_generation !== "string"
       || !/^[0-9a-f]{64}$/.test(me.sync_generation)
       || typeof me.baseline_required !== "boolean") throw failure("invalid_device_response");

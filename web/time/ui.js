@@ -7,6 +7,21 @@ class ApiFailure extends Error {
   }
 }
 const messages = {
+  project_has_children:"此项目／时期仍有子级，请先移动子级或解除父级关系，再删除。",
+  project_has_tasks:"此项目／时期仍被任务引用，请先解除主要归属和关联，再删除。",
+  todo_has_children:"此任务仍有子任务，请先移动子任务或解除父子关系，再删除。",
+  project_cycle:"项目层次不能自引用或形成循环，请另选父级。",
+  todo_cycle:"任务层次不能自引用或形成循环，请另选父任务。",
+  project_parent_not_found:"父级不存在或已删除，请刷新后重新选择。",
+  todo_parent_not_found:"父任务不存在或已删除，请刷新后重新选择。",
+  project_not_found:"引用的项目／时期不存在或已删除，请刷新后重新选择。",
+  project_deleted:"项目／时期已永久删除，不能恢复原 ID。",
+  invalid_project_dates:"结束日期不能早于开始日期。",
+  invalid_project_text:"名称不能为空且最多 1024 UTF-8 字节；描述最多 8192 字节，不能包含 NUL。",
+  invalid_todo_relations:"父任务、主要归属或关联无效；最多关联 100 个项目／时期。",
+  duplicate_project_link:"关联项目／时期不能重复。",
+  project_query_limit:"项目／时期超过 10000 项，未返回不完整清单。",
+
   todo_query_limit: "待办结果超过 10000 项，未返回部分清单。请按完成状态或截止分类缩小结果。",
   calendar_query_limit:
     "日历事件、待办计划与待办截止合计超过 10000 项，未返回部分结果。请缩小日期范围。",
@@ -74,6 +89,7 @@ function showError(e) {
   notice(message(e), true);
   if ($("event-dialog").open) $("form-error").textContent = message(e);
   if ($("todo-dialog").open) $("todo-error").textContent = message(e);
+  if ($("project-dialog").open) $("project-error").textContent = message(e);
   if ($("series-dialog").open) $("series-error").textContent = message(e);
 }
 

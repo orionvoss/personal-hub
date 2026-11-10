@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 fn table() -> Connection {
     let c = Connection::open_in_memory().unwrap();
-    c.execute_batch("CREATE TABLE todos(id TEXT PRIMARY KEY,version INTEGER,deleted INTEGER,title TEXT,completed INTEGER,deadline TEXT,plan TEXT)").unwrap();
+    c.execute_batch("CREATE TABLE todos(id TEXT PRIMARY KEY,version INTEGER,deleted INTEGER,title TEXT,completed INTEGER,deadline TEXT,plan TEXT,relations TEXT)").unwrap();
     c
 }
 fn seed(c: &Connection, id: &str, deadline: Option<Value>, completed: bool) {

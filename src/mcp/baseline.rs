@@ -31,6 +31,7 @@ pub(super) fn valid(kind: &str, snapshot: &Value) -> bool {
                     && todo.completed.is_none()
                     && todo.deadline.is_none()
                     && todo.plan.is_none()
+                    && todo.relations.is_none()
             } else {
                 todo.title
                     .as_ref()
@@ -38,8 +39,13 @@ pub(super) fn valid(kind: &str, snapshot: &Value) -> bool {
                     && todo.completed.is_some()
                     && todo.deadline.as_ref().is_none_or(|d| d.valid())
                     && todo.plan.as_ref().is_none_or(|p| p.valid())
+                    && todo.relations.as_ref().is_none_or(|r| r.valid())
             }
         }),
+        "project" => {
+            serde_json::from_value::<crate::modules::time::projects::Project>(snapshot.clone())
+                .is_ok_and(|p| p.valid())
+        }
         "event" => {
             serde_json::from_value::<Event>(snapshot.clone()).is_ok_and(|event| event.valid())
         }
@@ -154,6 +160,38 @@ impl Session {
     }
 
     fn check_links(&self) -> Result<(), Fault> {
+        let mut graph = crate::modules::time::relations::Graph::default();
+        let mut projects = Vec::new();
+        let mut todos = Vec::new();
+        for (key, snapshot) in &self.journal.state.snapshots {
+            if key.starts_with("project:") {
+                let p: crate::modules::time::projects::Project =
+                    serde_json::from_value(snapshot.clone())
+                        .map_err(|_| Fault::local("invalid_baseline_links"))?;
+                graph.put_project(&p);
+                if !p.deleted {
+                    projects.push(p);
+                }
+            } else if key.starts_with("todo:") {
+                let t: Todo = serde_json::from_value(snapshot.clone())
+                    .map_err(|_| Fault::local("invalid_baseline_links"))?;
+                graph.put_todo(&t);
+                if !t.deleted {
+                    todos.push(t);
+                }
+            }
+        }
+        for p in &projects {
+            graph
+                .check_project(p)
+                .map_err(|_| Fault::local("invalid_baseline_links"))?;
+        }
+        for t in &todos {
+            graph
+                .check_todo(t)
+                .map_err(|_| Fault::local("invalid_baseline_links"))?;
+        }
+
         for snapshot in self.journal.state.snapshots.values() {
             if snapshot["kind"] != "bill_period" || snapshot["deleted"] == true {
                 continue;

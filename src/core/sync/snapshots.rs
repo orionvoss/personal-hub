@@ -24,6 +24,13 @@ pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Value> {
             deleted: row.get(3)?,
             title: row.get(8)?,
             completed: row.get(9)?,
+            relations: if row.as_ref().column_count() > 20 {
+                row.get::<_, Option<String>>(20)?
+                    .map(|s| serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery))
+                    .transpose()?
+            } else {
+                None
+            },
             deadline: row
                 .get::<_, Option<String>>(14)?
                 .map(|s| serde_json::from_str(&s).map_err(|e| {
@@ -82,6 +89,16 @@ pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Value> {
             version: row.get(2)?,
             deleted: row.get(3)?,
             data
+        });
+    } else if kind == "project" {
+        change["project"] = json!(crate::modules::time::projects::Project {
+            id: row.get(18)?,
+            version: row.get(2)?,
+            deleted: row.get(3)?,
+            data: row
+                .get::<_, Option<String>>(19)?
+                .map(|s| serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery))
+                .transpose()?
         });
     } else if kind == "finance" {
         let encoded: String = row.get(17)?;

@@ -19,6 +19,7 @@ pub(crate) fn historical(
         "todo" => "todo_id",
         "event" => "event_id",
         "series" => "series_id",
+        "project" => "project_id",
         "finance" => "finance_id",
         _ => return Err(ApiError::bad_request("invalid_entity_type")),
     };
@@ -30,8 +31,14 @@ pub(crate) fn historical(
     } else {
         ""
     };
+    let schema: i32 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let extra = if schema >= 15 {
+        "project_id,project_data,relations"
+    } else {
+        "NULL,NULL,NULL"
+    };
     let sql = format!(
-        "SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan,finance_id,finance_data FROM sync_changes WHERE {column}=?1{predicate} ORDER BY version DESC LIMIT 1"
+        "SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan,finance_id,finance_data,{extra} FROM sync_changes WHERE {column}=?1{predicate} ORDER BY version DESC LIMIT 1"
     );
     let mut statement = c.prepare(&sql)?;
     let row = if let Some(version) = version {
@@ -48,6 +55,7 @@ fn entity_id<'a>(kind: &str, r: &'a Value) -> Option<&'a str> {
         "todo" => "todo_id",
         "event" => "event_id",
         "series" => "series_id",
+        "project" => "project_id",
         _ => "id",
     }]
     .as_str()
@@ -63,6 +71,7 @@ fn canonical_command(kind: &str, command: Value) -> Result<String, ApiError> {
         "event" => crate::modules::time::events::sync_canonical(command),
         "series" => crate::modules::time::recurrence::sync_canonical(command),
         "finance" => crate::modules::finance::sync_canonical(command),
+        "project" => crate::modules::time::projects::sync_canonical(command),
         _ => Err(ApiError::bad_request("invalid_entity_type")),
     }
 }
@@ -78,6 +87,7 @@ fn local_candidate(kind: &str, base: &Value, r: &Value) -> Value {
             local["data"] = op["data"].clone()
         }
         "create" if kind == "event" => local["data"] = op["data"].clone(),
+        "create" | "replace" if kind == "project" => local["data"] = op["data"].clone(),
         "create" | "replace" if kind == "series" => {
             if local["data"].is_null() {
                 local["data"] = json!({"exceptions":[]});
@@ -94,14 +104,15 @@ fn local_candidate(kind: &str, base: &Value, r: &Value) -> Value {
                 local["completed"] = Value::Null;
                 local.as_object_mut().unwrap().remove("deadline");
                 local.as_object_mut().unwrap().remove("plan");
+                local.as_object_mut().unwrap().remove("relations");
             } else {
                 local["data"] = Value::Null;
             }
         }
         _ if kind == "todo" => {
-            for name in ["title", "completed", "deadline", "plan"] {
+            for name in ["title", "completed", "deadline", "plan", "relations"] {
                 if let Some(value) = op.get(name) {
-                    if value.is_null() && matches!(name, "deadline" | "plan") {
+                    if value.is_null() && matches!(name, "deadline" | "plan" | "relations") {
                         local.as_object_mut().unwrap().remove(name);
                     } else {
                         local[name] = value.clone();
@@ -405,6 +416,7 @@ pub(super) fn apply(
                 crate::modules::time::recurrence::sync_command(tx, device.clone(), command)?
             }
             "finance" => crate::modules::finance::sync_command(tx, device.clone(), command)?,
+            "project" => crate::modules::time::projects::sync_command(tx, device.clone(), command)?,
             _ => return Err(ApiError::internal()),
         }
     };

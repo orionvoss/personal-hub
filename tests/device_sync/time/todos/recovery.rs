@@ -386,7 +386,7 @@ fn todo_backup_validation_rejects_missing_structure_and_business_receipt_corrupt
         ),
         (
             "duplicate-receipt",
-            "INSERT INTO todo_requests SELECT device_id,'duplicate',json_set(request_json,'$.request_id','duplicate'),response_status,response_json FROM todo_requests WHERE request_id='seed'",
+            "INSERT INTO todo_requests SELECT device_id,'duplicate',json_set(request_json,'$.request_id','duplicate'),response_status,response_json,reference_sequence FROM todo_requests WHERE request_id='seed'",
         ),
         (
             "bad-request",

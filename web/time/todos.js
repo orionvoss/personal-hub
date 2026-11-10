@@ -5,7 +5,7 @@ const uid = () => crypto.randomUUID();
 import { validateTodo as validateTodoSnapshot } from "./snapshot.js";
 const validateTodo = (todo) =>
   validateTodoSnapshot(todo, safeInteger, (code) => new ApiFailure(code));
-export function createTodos({ io, time, getCalendar }) {
+export function createTodos({ io, time, getCalendar, projects }) {
   const calendar = {
     get zone() {
       return getCalendar().zone;
@@ -108,7 +108,7 @@ export function createTodos({ io, time, getCalendar }) {
       button.type = "button";
       button.append(
         node("strong", (todo.completed ? "☑ 已完成 · " : "☐ 待办 · ") + todo.title),
-        node("small", planLabel(todo) + " · " + deadlineLabel(todo) + " · 打开编辑"),
+        node("small", planLabel(todo) + " · " + deadlineLabel(todo) + (todo.relations?.parent_id?" · 子任务 / "+projects.taskTitle(todo.relations.parent_id):"") + (todo.relations?.primary_project_id?" · 主要归属 / "+projects.title(todo.relations.primary_project_id):"") + " · 打开编辑"),
       );
       button.addEventListener("click", () => openTodo(todo.id).catch(showError));
       row.append(button);
@@ -188,7 +188,7 @@ export function createTodos({ io, time, getCalendar }) {
       end_at = await planEndpoint("end");
     return { start_at, end_at, time_zone: $("todo-plan-zone").value };
   }
-  function openTodoForm(todo = null) {
+  function openTodoForm(todo = null, defaults = {}) {
     io.editSerial++;
     todoEdit = todo;
     todoOriginal = null;
@@ -203,6 +203,29 @@ export function createTodos({ io, time, getCalendar }) {
       ? "待办 " + todo.id + " · 服务器版本 " + todo.version
       : "标题、计划与截止原子创建";
     $("todo-title").value = todo?.title || "";
+    const relation=todo?.relations||{parent_id:null,primary_project_id:null,project_ids:[],...defaults};
+    projects.projectOptions($("todo-primary-project"),relation.primary_project_id);
+    projects.taskOptions($("todo-parent"),relation.parent_id,todo?.id);
+    const links=$("todo-project-links");links.replaceChildren();
+    const linkedProjects=projects.projects.slice();
+    for(const id of relation.project_ids)if(!linkedProjects.some(p=>p.id===id))linkedProjects.push({id,data:{title:id,kind:"project"}});
+    for(const p of linkedProjects){
+      const label=node("label"),check=node("input");check.type="checkbox";check.value=p.id;check.checked=relation.project_ids.includes(p.id);
+      label.append(check,document.createTextNode(p.data.title+" · "+(p.data.kind==="period"?"时期":"项目")));links.append(label);
+    }
+    if(!projects.projects.length)links.append(node("p","暂无项目／时期，可先从日程页新建。","muted"));
+    $("todo-project-search").value="";
+    const children=$("todo-children");children.replaceChildren();
+    if(todo){
+      const rows=projects.tasks.filter(t=>t.relations?.parent_id===todo.id);
+      children.append(node("h3","直接子任务 · "+rows.length+" 项"));
+      for(const child of rows){
+        const b=node("button",(child.completed?"☑ ":"☐ ")+child.title);b.type="button";
+        b.onclick=()=>{openTodo(child.id).catch(showError);};children.append(b);
+      }
+    }
+    $("new-subtask").hidden=!todo;
+    relationNavigation();
     $("todo-completed").checked = todo?.completed || false;
     $("delete-todo").hidden = !todo;
     $("delete-todo").textContent = "删除待办";
@@ -252,9 +275,10 @@ export function createTodos({ io, time, getCalendar }) {
     io.preparing = true;
     io.lock();
     try {
-      const result = await io.api("/todos/" + id);
+      const [result] = await Promise.all([io.api("/todos/" + id),projects.load()]);
       if (own !== io.session || ticket !== io.editSerial) return;
       validateTodo(result.todo);
+      io.preparing = false;
       openTodoForm(result.todo);
     } finally {
       if (own === io.session) {
@@ -309,6 +333,7 @@ export function createTodos({ io, time, getCalendar }) {
         title: $("todo-title").value,
         deadline,
         plan,
+        relations:readRelations(),
       };
       if (todoEdit) body.completed = $("todo-completed").checked;
       else body.id = "t-" + uid();
@@ -316,7 +341,7 @@ export function createTodos({ io, time, getCalendar }) {
         throw new ApiFailure("cancelled");
       io.preparing = false;
       await io.commit(
-        todoEdit ? "/todos/" + todoEdit.id + "/details" : "/todos",
+        todoEdit ? "/todos/" + todoEdit.id + "/organized-details" : "/todos",
         todoEdit ? "PUT" : "POST",
         body,
         async () => {
@@ -377,7 +402,12 @@ export function createTodos({ io, time, getCalendar }) {
       $("reload-todo").hidden = false;
   }
   function mount() {
-    on("new-todo", "click", () => openTodoForm());
+    on("new-todo", "click", () => newTask());
+    on("todo-parent","change",relationNavigation);on("todo-primary-project","change",relationNavigation);
+    on("open-parent-todo","click",()=>openTodo($("todo-parent").value));
+    on("open-primary-project","click",()=>{$("todo-dialog").close();projects.select($("todo-primary-project").value);});
+    on("new-subtask","click",()=>newTask({parent_id:todoEdit.id}));
+    on("todo-project-search","input",()=>{const q=$("todo-project-search").value.toLocaleLowerCase();for(const label of $("todo-project-links").querySelectorAll("label"))label.hidden=!label.textContent.toLocaleLowerCase().includes(q);});
     on("todo-form", "submit", saveTodo);
     on("todo-kind", "change", todoKindChanged);
     on("todo-plan-kind", "change", planKindChanged);
@@ -422,7 +452,20 @@ export function createTodos({ io, time, getCalendar }) {
       io.editSerial++;
     });
   }
+  function readRelations(){
+    const r={parent_id:$("todo-parent").value||null,primary_project_id:$("todo-primary-project").value||null,project_ids:[...$("todo-project-links").querySelectorAll("input:checked")].map(n=>n.value).sort()};
+    return !r.parent_id&&!r.primary_project_id&&!r.project_ids.length?null:r;
+  }
+  function relationNavigation(){
+    $("open-parent-todo").hidden=!$("todo-parent").value;
+    $("open-primary-project").hidden=!$("todo-primary-project").value;
+  }
+  function newTask(defaults={}){
+    if(!io.session||io.session.baseline||io.pending||io.busy||io.preparing||io.loading)return;
+    openTodoForm(null,defaults);
+  }
   return {
+    newTask,
     open: openTodo,
     day: todoDay,
     button: todoButton,

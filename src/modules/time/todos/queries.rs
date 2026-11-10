@@ -34,6 +34,10 @@ impl Todo {
             title: row.get(3)?,
             completed: row.get(4)?,
             deadline,
+            relations: row
+                .get::<_, Option<String>>(7)?
+                .map(|s| serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery))
+                .transpose()?,
             plan: row
                 .get::<_, Option<String>>(6)?
                 .map(|s| {
@@ -55,7 +59,7 @@ pub(super) fn read(tx: &Transaction<'_>, id: &str) -> Result<Reply, ApiError> {
         return Err(ApiError::bad_request("invalid_todo_id"));
     }
     let todo = tx.query_row(
-        "SELECT id,version,deleted,title,completed,deadline,plan FROM todos WHERE id=?1 AND deleted=0",
+        "SELECT id,version,deleted,title,completed,deadline,plan,relations FROM todos WHERE id=?1 AND deleted=0",
         [id], Todo::from_row,
     ).optional()?.ok_or_else(|| ApiError::not_found("todo_not_found"))?;
     Ok(Reply::ok(json!({"todo": todo})))
@@ -99,15 +103,20 @@ pub(super) fn list_at(
     query: List,
     as_of: DateTime<Utc>,
 ) -> Result<Reply, ApiError> {
+    if query.project_id.as_deref().is_some_and(|id| !valid_id(id))
+        || query.parent_id.as_deref().is_some_and(|id| !valid_id(id))
+    {
+        return Err(ApiError::bad_request("invalid_todo_filter"));
+    }
     let Some(zone) = query.time_zone else {
         if query.due.is_some() || query.plan.is_some() {
             return Err(ApiError::bad_request("time_zone_required"));
         }
         // Retain the old status-only ID ordering and response shape.
         let todos = tx.prepare(
-            "SELECT id,version,deleted,title,completed,deadline,plan FROM todos
-             WHERE deleted=0 AND (?1 IS NULL OR completed=?1) ORDER BY id COLLATE BINARY LIMIT 10001"
-        )?.query_map([query.status.completed()], Todo::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+            "SELECT id,version,deleted,title,completed,deadline,plan,relations FROM todos
+             WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND (?2 IS NULL OR json_extract(relations,'$.primary_project_id')=?2 OR EXISTS(SELECT 1 FROM json_each(relations,'$.project_ids') WHERE value=?2)) AND (?3 IS NULL OR json_extract(relations,'$.parent_id')=?3) ORDER BY id COLLATE BINARY LIMIT 10001"
+        )?.query_map(rusqlite::params![query.status.completed(),query.project_id,query.parent_id], Todo::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
         return Ok(Reply::ok(json!({"todos": bounded(todos)?})));
     };
     let tz = dates::zone(&zone).map_err(ApiError::bad_request)?;
@@ -153,8 +162,8 @@ pub(super) fn list_at(
             "(json_extract(plan,'$.start_at')<?5 AND json_extract(plan,'$.end_at')>?4)"
         }
     };
-    let sql = format!("SELECT id,version,deleted,title,completed,deadline,plan FROM todos
-        WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND ({predicate}) AND ({plan_predicate}) ORDER BY id COLLATE BINARY LIMIT 10001");
+    let sql = format!("SELECT id,version,deleted,title,completed,deadline,plan,relations FROM todos
+        WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND ({predicate}) AND ({plan_predicate}) AND (?6 IS NULL OR json_extract(relations,'$.primary_project_id')=?6 OR EXISTS(SELECT 1 FROM json_each(relations,'$.project_ids') WHERE value=?6)) AND (?7 IS NULL OR json_extract(relations,'$.parent_id')=?7) ORDER BY id COLLATE BINARY LIMIT 10001");
     let mut statement = tx.prepare(&sql)?;
     // Predicates use different numbered parameters; bind each name only when present.
     for (name, value) in [
@@ -171,6 +180,20 @@ pub(super) fn list_at(
         ("?3", dates::utc(as_of).into()),
         ("?4", from.into()),
         ("?5", until.into()),
+        (
+            "?6",
+            query
+                .project_id
+                .map(Into::into)
+                .unwrap_or(rusqlite::types::Value::Null),
+        ),
+        (
+            "?7",
+            query
+                .parent_id
+                .map(Into::into)
+                .unwrap_or(rusqlite::types::Value::Null),
+        ),
     ] {
         if let Some(index) = statement.parameter_index(name)? {
             statement.raw_bind_parameter(index, value)?;
@@ -207,7 +230,7 @@ pub(crate) fn range(
 ) -> Result<Vec<Todo>, ApiError> {
     let todos = tx
         .prepare(
-            "SELECT id,version,deleted,title,completed,deadline,plan FROM todos WHERE deleted=0 AND (
+            "SELECT id,version,deleted,title,completed,deadline,plan,relations FROM todos WHERE deleted=0 AND (
             (json_extract(deadline,'$.date')>=?1 AND json_extract(deadline,'$.date')<?2)
             OR (json_extract(deadline,'$.at')>=?3 AND json_extract(deadline,'$.at')<?4))
             AND instr(lower(title),?5)>0
@@ -231,7 +254,7 @@ pub(crate) fn plan_range(
     search: &Search,
 ) -> Result<Vec<Todo>, ApiError> {
     let todos = tx.prepare(
-        "SELECT id,version,deleted,title,completed,deadline,plan FROM todos
+        "SELECT id,version,deleted,title,completed,deadline,plan,relations FROM todos
          WHERE deleted=0 AND json_extract(plan,'$.start_at')<?2 AND json_extract(plan,'$.end_at')>?1
          AND instr(lower(title),?3)>0
          ORDER BY json_extract(plan,'$.start_at') COLLATE BINARY, json_extract(plan,'$.end_at') COLLATE BINARY, id COLLATE BINARY LIMIT 10001"
