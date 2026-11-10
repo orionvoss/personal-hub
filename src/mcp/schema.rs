@@ -10,6 +10,7 @@ pub(super) struct Definition {
 }
 pub(super) type Catalog = BTreeMap<String, Definition>;
 
+mod mail;
 mod output;
 
 fn object(properties: Value, required: &[&str]) -> Value {
@@ -235,6 +236,7 @@ fn write(
 
 pub(super) fn catalog() -> Catalog {
     let mut c = Catalog::new();
+    mail::add_tools(&mut c);
     add(
         &mut c,
         "todo_series_get",

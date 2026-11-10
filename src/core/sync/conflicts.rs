@@ -21,6 +21,7 @@ pub(crate) fn historical(
         "series" => "series_id",
         "todo_series" => "todo_series_id",
         "vault" => "vault_id",
+        "mail" => "mail_id",
         "project" => "project_id",
         "finance" => "finance_id",
         _ => return Err(ApiError::bad_request("invalid_entity_type")),
@@ -49,13 +50,18 @@ pub(crate) fn historical(
     } else {
         "NULL,NULL,NULL,NULL"
     };
+    let mail_columns = if schema >= 19 {
+        "mail_id,mail_data"
+    } else {
+        "NULL,NULL"
+    };
     let vault_columns = if schema >= 18 {
         "vault_id,vault_data"
     } else {
         "NULL,NULL"
     };
     let sql = format!(
-        "SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan,finance_id,finance_data,{extra},{execution},{recurring},{vault_columns} FROM sync_changes WHERE {column}=?1{predicate} ORDER BY version DESC LIMIT 1"
+        "SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan,finance_id,finance_data,{extra},{execution},{recurring},{vault_columns},{mail_columns} FROM sync_changes WHERE {column}=?1{predicate} ORDER BY version DESC LIMIT 1"
     );
     let mut statement = c.prepare(&sql)?;
     let row = if let Some(version) = version {
@@ -75,6 +81,7 @@ fn entity_id<'a>(kind: &str, r: &'a Value) -> Option<&'a str> {
         "todo_series" => "todo_series_id",
         "project" => "project_id",
         "vault" => "vault_object_id",
+        "mail" => "mail_object_id",
         _ => "id",
     }]
     .as_str()
@@ -92,6 +99,7 @@ fn canonical_command(kind: &str, command: Value) -> Result<String, ApiError> {
         "todo_series" => crate::modules::time::todo_series::sync_canonical(command),
         "finance" => crate::modules::finance::sync_canonical(command),
         "vault" => crate::modules::vault::sync_canonical(command),
+        "mail" => crate::modules::mail::sync_canonical(command),
         "project" => crate::modules::time::projects::sync_canonical(command),
         _ => Err(ApiError::bad_request("invalid_entity_type")),
     }
@@ -102,6 +110,25 @@ fn local_candidate(kind: &str, base: &Value, r: &Value) -> Value {
         local = json!({"id":entity_id(kind,r),"version":r["base_version"],"deleted":false});
     }
     let op = &r["operation"];
+    if kind == "mail" {
+        match op["type"].as_str().unwrap_or("") {
+            "create_draft" | "replace_draft" => {
+                local["kind"] = json!("draft");
+                local["data"] = op["data"].clone();
+            }
+            "delete_draft" => {
+                local["deleted"] = json!(true);
+                local["data"] = Value::Null;
+            }
+            "annotate" => local["data"]["local"] = op["local"].clone(),
+            "update_account" => {
+                local["data"]["label"] = op["label"].clone();
+                local["data"]["enabled"] = op["enabled"].clone();
+            }
+            _ => return json!({"candidate_kind":"explicit_command","base":base,"operation":op}),
+        }
+        return local;
+    }
     if kind == "vault" {
         local["kind"] = json!(if entity_id(kind, r) == Some("vault-header") {
             "header"
@@ -468,6 +495,16 @@ impl Decision {
         if !recreate && target != conflict.entity_id {
             return Err(ApiError::bad_request("decision_entity_mismatch"));
         }
+        if kind == "mail" {
+            let operation = command["operation"]["type"].as_str().unwrap_or("");
+            if !matches!(
+                operation,
+                "create_draft" | "replace_draft" | "delete_draft" | "annotate" | "update_account"
+            ) || (recreate && operation != "create_draft")
+            {
+                return Err(ApiError::bad_request("mail_explicit_operation_required"));
+            }
+        }
         if kind == "vault" {
             let operation = &command["operation"];
             if conflict.entity_id == "vault-header" {
@@ -584,6 +621,7 @@ pub(super) fn apply(
             }
             "finance" => crate::modules::finance::sync_command(tx, device.clone(), command)?,
             "vault" => crate::modules::vault::sync_command(tx, device.clone(), command)?,
+            "mail" => crate::modules::mail::sync_command(tx, device.clone(), command)?,
             "project" => crate::modules::time::projects::sync_command(tx, device.clone(), command)?,
             _ => return Err(ApiError::internal()),
         }

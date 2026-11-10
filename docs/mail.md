@@ -1,27 +1,61 @@
-# 邮件合同与适配设计
+# 邮件合同、正式适配器与配置
 
 ## 当前状态和交付范围
 
-2026-11-10：**本文件记录待实施的当前设计。** 已只读核对 Microsoft 官方文档及 `orionvoss/cloud-mail` 源码，尚未实现、隔离验证或连接真实邮箱。后续完成实现时应更新本节及实际验证证据，不能把下列设计当成交付证明。
+2026-11-10：**正式适配器、领域 API、网页、MCP 及实际内容备份已实现，并通过必要隔离验收。** 两个正式协议综合 HTTP 场景、一个真实 MCP SDK 场景及浏览器主要闭环均通过，具体证据见本文件末尾。未连接真实邮箱、读取真实邮件或发送真实邮件；最终完整 `check-server.sh` 尚未运行，资料及五模块整体产品仍未完成。
 
-目标是按原邮箱保存完整可取得的邮件内容，提供多邮箱列表、详情、附件、搜索、草稿、写信、回复、转发、明确发送及必要状态操作。邮件继续是 Rust 单体内置领域，不另建邮箱运营服务，不修改 cloud-mail 原项目。开发仅使用模拟身份、邮件和协议测试服务。
+实现范围为按原邮箱保存完整可取得的邮件内容，提供多邮箱列表、详情、附件、搜索、草稿、写信、回复、转发、明确发送及必要状态操作。网页入口为 `/mail`；邮件是 Rust 单体内置领域，不另建邮箱运营服务，不修改 cloud-mail 原项目。开发仅使用模拟身份、邮件和协议测试服务。
 
-两个正式适配器为 Microsoft Graph v1.0 与 cloud-mail 当前用户 HTTP API。不同源服务的能力差异要进入 API 能力响应和网页提示，不提供未接通按钮，不把本地操作标成远端同步成功。
+本阶段使用 schema 19、同步协议 13，备份格式仍为 1。追加邮件对象、内容字节、来源映射、游标、凭据与执行收据表，不改写旧迁移和旧请求。邮件连接配置与当前服务器环境分离：数据库只记录来源选择，服务端从受控环境配置读取允许的连接信息。
 
 ## 权威、身份与数据保留
 
 - 原邮箱是远端正文、地址、附件、邮件状态和远端文件夹的事实来源。Personal Hub 保存按邮箱隔离的完整副本、来源身份、最后同步结果及错误。邮件身份是 `(Hub 邮箱连接 ID, 原邮箱邮件 ID)`；Internet Message-ID 只参与关联，不能跨邮箱合并权威。
 - Hub 自己拥有本地草稿、标签、跨模块引用、待执行操作及其冲突候选。远端同步只更新来源副本，不能覆盖本地未上传编辑、发送队列或独立增量。
-- Outlook 保存 Graph 属性、正文与 `/$value` 返回的 MIME 实际字节；文件与邮件附件保存实际内容。cloud-mail 保存源 API 提供的全部邮件字段、HTML/text 及可取得的附件，不只留预览或路径。
+- Outlook 保存 Graph 完整邮件 JSON、正文与 `/$value` 返回的 MIME 实际字节；file/item 附件保存实际内容。cloud-mail 保存源 API 提供的完整邮件 JSON、HTML/text 及可取得的附件，不只留预览或路径。raw BLOB 为 `{format:1,message:原邮件JSON,attachments:[原附件元数据]}`，保留源记录原值；服务器内容按 SHA-256 存入不可变 BLOB，快照引用 `{hash,bytes}`。
 - cloud-mail 当前收件实现解析原始 MIME 后只持久化部分字段，不提供原始 MIME 或完整原始头部。界面和导出应注明源服务的这个边界，不能将重建的 MIME 称为原件。
-- 远端文件/附件下载失败要明确标为内容不完整，允许重试；不能将只有元数据的状态宣称为完整备份。Outlook referenceAttachment 保留外部链接及类型，不把外部链接等同于已保存文件。
-- 本地搜索覆盖已同步的主题、地址、文本与标签，查询结果标明来源邮箱。跨模块只保存具体对象引用，不复制日程或记账权威。
+- 远端正文/附件下载失败标记 `content_complete=false` 与脱敏 `content_error`，保留已取得的副本。Outlook 完整标记要求已保存 MIME 及所有附件实际字节。referenceAttachment 保留类型和源 API 提供的链接；Graph v1.0 不保证返回可下载的链接，也不把外部引用等同于已保存文件。
+- 远端删除用 `remote_missing` 保留来源、副本与历史，不删除独立 Hub 草稿或本地整理。完整目录观察后，消失的 Graph 文件夹保留对象并标记缺失，普通文件夹列表隐藏缺失项。
+- 服务器搜索覆盖已同步主题、地址、纯文本与标签，列表按稳定 Hub ID 分页；未取得的正文不属于可搜索内容。跨模块只保存 `todo/project/event/finance/material/mail` 的具体 ID 引用，不复制日程或记账权威。
+
+## Hub 正式 HTTP API
+
+除一次性 OAuth 回调外，以下接口要求所有者授权及现有设备、世代和同步协议头；浏览器写请求还要求 CSRF。授权入口仅接受浏览器所有者会话，程序会话不能代取邮箱密码或 OAuth 凭据。`request_id` 在同设备内幂等，`base_version` 是对象共同基准；重放同一回执不执行第二次外部动作。
+
+对象快照为 `{id,kind,version,deleted,data}`，`kind` 为 `account/folder/message/draft/operation`。普通读写成功返回 `{mail,sequence}`，版本冲突返回 HTTP 409 `{error,current}`。对象列表返回 `{items,next_after,has_more,sequence}`，`limit` 默认 25、最大 100；支持 `after`，邮件列表另支持 `account_id/folder_id/q/tag/archived/is_read`。
+
+| 接口 | 请求或响应 |
+|---|---|
+| `GET /mail/config` | `{graph,cloud_origins,credentials_ready}`，只暴露可选来源及密钥是否就绪，不返回 secret/token/key |
+| `GET /mail/accounts`、`/folders`、`/messages`、`/drafts`、`/operations` | 已保存对象列表；不是向远端发起同步 |
+| `GET /mail/objects/{id}` | 任一邮件对象；账户、邮件、草稿、操作也有各自 `/{id}` 读取路由 |
+| `POST /mail/accounts` | `{request_id,id,base_version:0,provider,config_id,label}`；provider 为 `graph/cloud_mail`，config_id 为 `graph` 或配置允许的 cloud origin |
+| `PUT /mail/accounts/{id}` | `{request_id,base_version,label,enabled}`；不把修改标签当作更换远端账户 |
+| `POST /mail/accounts/{id}/oauth/start` | 返回 `{authorization_url}`；浏览器跳往 Microsoft 授权页 |
+| `GET /mail/oauth/callback?state=...&code=...` | 消费一次性 state 并交换 code；固定重定向到 `/mail?authorization=complete` 或 `failed`，不把上游错误正文反射到网页 |
+| `POST /mail/accounts/{id}/cloud/authorize` | `{email,password}` → `{ticket,accounts:[{id,address,name}]}`；只展示此次登录实际可选邮箱 |
+| `POST /mail/accounts/{id}/cloud/select` | `{ticket,remote_account_id}`；选择受授权列表中的账户并保存加密 token |
+| `GET /mail/messages/{id}/content` | `{mail,content:{text,html},sequence}`，只读取本地保存的正文 |
+| `PUT /mail/messages/{id}/local` | `{request_id,base_version,local:{tags,archived,links}}`，仅更新 Hub 整理 |
+| `POST /mail/drafts` | `{request_id,id,base_version:0,data:DraftData}`，保存 Hub 草稿 |
+| `PUT /mail/drafts/{id}` | `{request_id,base_version,data:DraftData}`，完整替换该版本草稿 |
+| `DELETE /mail/drafts/{id}` | `{request_id,base_version}`；只删除 Hub 草稿，保留墓碑与历史，不删除原邮箱草稿 |
+| `POST /mail/blobs` | `Content-Type: application/octet-stream` 与实际字节 → `{hash,bytes}`；不可变上传不推进同步序列 |
+| `GET /mail/blobs/{hash}` | 实际字节；固定 attachment、octet-stream、nosniff、no-store，不将 HTML 当作站内页面执行 |
+| `POST /mail/operations` | `{request_id,id,base_version:0,account_id,action,confirm:true}`；冻结明确操作，只建立 `queued` |
+| `POST /mail/operations/{id}/execute` | `{request_id,base_version,confirm:true}`；从 `queued` 启动一次后台任务，返回已记录状态，以 GET 继续核对 |
+| `POST /mail/operations/{id}/resolve` | `{request_id,base_version,resolution,confirm:true}`；记录人工核对或取消，不调用发送接口 |
+| `POST /mail/commands` | 规范 `{request_id,mail_object_id,base_version,operation}`；仅普通对象变更，拒绝 `queue/execute/resolve` 绕过专用入口 |
+
+`DraftData` 的固定字段为 `account_id,mode,source_message_id,to,cc,bcc,subject,body_text,attachments,tags,links`。地址是 `{name,address}`；附件是 `{hash,name,content_type,bytes}`。`mode` 为 `new/reply/reply_all/forward`，后三者必须引用同一来源账户的邮件。当前编辑器发送纯文本正文；保留和导出原邮件 HTML 不代表提供富文本撰写。草稿可以没有收件人，发送时必须有至少一个收件人。
+
+操作 `action` 为 `sync`、`save_draft{draft_id,draft_version}`、`send{draft_id,draft_version,retry_of,duplicate_warning_ack}`、`set_read{message_id,source_version,is_read}`、`move{message_id,source_version,folder_id}` 或 `delete{message_id,source_version}`，均用 `type` 标签编码。`save_draft` 仅 Graph 可用；`source_version` 是 Hub 当前来源副本版本。
 
 ## Outlook：Microsoft Graph v1.0
 
 生产使用 `https://graph.microsoft.com/v1.0` 与 Microsoft Identity Platform。授权入口为服务端 Authorization Code + PKCE S256，申请 delegated `Mail.ReadWrite Mail.Send offline_access User.Read`，后者用于 `/me` 核对账户身份。浏览器不接触 client secret 和 refresh token。
 
-Entra 应用配置 Web 类型 HTTPS 回调。回调地址与服务配置精确一致；`common` 支持组织和个人账号，也可限定 `consumers` 或具体 tenant。`state` 必须短期、一次性，绑定发起时的所有者会话与目标连接；错误、撤销和重新授权保持可见。刷新 token 轮换与连接状态一起原子保存。
+Entra 应用配置 Web 类型 HTTPS 回调 `https://你的站点/mail/oauth/callback`，与服务配置精确一致；`common` 支持组织和个人账号，也可限定 `consumers` 或具体 tenant。state 有效期 10 分钟、一次性，绑定所有者会话、客户端、同步世代、目标连接和原版本；消费与发布结果时都重新验证会话和世代。PKCE verifier 加密保存，不进入普通快照。token 临近到期时刷新，轮换以凭据 revision 条件更新；若刷新没有返回新 refresh token，保留原 token。
 
 | 能力 | 正式接口与约束 |
 |---|---|
@@ -36,9 +70,11 @@ Entra 应用配置 Web 类型 HTTPS 回调。回调地址与服务配置精确�
 | 发送 | `POST /me/messages/{draftId}/send`；202 代表接受请求，不代表送达；以保存的 immutable draft ID 继续核对已发状态 |
 | 已读 | `PATCH /me/messages/{id}` 的 `isRead` |
 | 移动 | `POST /me/messages/{id}/move` 与明确 `destinationId`，不跨账户移动 |
-| 删除 | 默认移动到 `deleteditems`；需要永久删除时另行明确动作，调用相应正式删除接口 |
+| 删除 | Hub 当前 `delete` 动作移动到 `deleteditems`，不向网页暴露永久删除 |
 
-delta 的 `@removed` 可能表示删除，也可能表示移出该文件夹；不能仅凭某文件夹移除事件删除整个邮箱的副本。同步游标失效时重新建立对应远端集合基线，保留本地编辑和操作。delta 不支持 `$search`，搜索不能替代同步。
+delta 的 `@removed` 可能表示删除，也可能表示移出该文件夹。Hub 再按 immutable ID 读取：仍存在则更新新位置，404 才标为来源缺失。410 游标失效时对该文件夹重新读取完整 delta 基线，并逐一核对未出现的旧身份；保留本地整理和操作。delta 不支持 `$search`，搜索不能替代同步。
+
+列表/delta 只收集有界元数据，随后逐封获取正文、MIME 和附件，用短事务保存；全部页面及内容成功后才保存该文件夹稳定 delta 游标。一封失败可以保留前面已经保存的副本，但该文件夹游标不前进。下次明确同步重读未确认区间，不自动发送邮件。
 
 ## cloud-mail：已核对版本与接口
 
@@ -49,21 +85,23 @@ Worker 将 `/api/` 前缀去除后路由。普通用户先以 `POST /api/login` 
 | 能力 | 正式接口与字段 |
 |---|---|
 | 账户列表 | `GET /api/account/list?size=30&accountId=...&lastSort=...`；按 `sort DESC, accountId ASC` 分页，游标取最后一行的两字段 |
-| 邮件列表 | `GET /api/email/list?accountId=N&allReceive=0&type=0&size=50&timeSort=0&emailId=...`；type 0 收件、1 已发，emailId seek 分页；响应 `data` 含 `list,total,latestEmail` |
+| 邮件列表 | `GET /api/email/list?accountId=N&allReceive=0&type=0&size=50&timeSort=0&emailId=...`；type 0 收件、1 已发，emailId seek 分页；响应 `data` 含 `list,total,latestEmail`，空集合 latestEmail 为 `{emailId:0,accountId,userId}` |
 | 来源隔离 | 总是明确 `allReceive=0`，检查返回 accountId，避免原服务的全部邮箱收件设置混淆来源 |
 | 标为已读 | `PUT /api/email/read` 与 `{emailIds:[N]}`；源字段 `unread=0` 是未读、`unread=1` 是已读 |
 | 删除 | `DELETE /api/email/delete?emailIds=N,M`，在原服务设置 `isDel=1` |
 | 普通附件 | 列表中的 `attList`，或 `GET /api/email/attList?emailId=N`；字段含 key、filename、mimeType、size 等 |
-| 附件内容 | 配置的对象域名，或 `/api/oss/{key}`；KV 部署还提供 `/attachments/...`。仅从明确允许的源获取，保存实际字节 |
+| 附件内容 | 默认 `/api/oss/{key}`；显式 `CLOUD_ATTACHMENT_BASE` 时将原 key 追加到该 base。KV 的原 key 为 `attachments/...`，可把 base 配为源站根 URL。路由均已按固定源码核对 |
 | 发送 | `POST /api/email/send`，JSON 含 accountId、name、sendType、emailId、receiveEmail 数组、subject、text、content、attachments；返回 data 为邮件数组 |
 | 回复 | sendType 为 `reply` 并传原 emailId；原服务据此设置 in-reply-to/references |
 
 发送附件为 `{filename,type,content}`，content 是 base64。Hub 在发送前校验本合同大小/数量限制。普通发送及转发沿用同一正式发送接口，转发正文和所选附件由 Hub 草稿形成；这个版本没有 Cc/Bcc 发送输入，不向该适配器展示承诺这些字段生效的操作。
 
+源 `createTime` 使用 SQLite `CURRENT_TIMESTAMP` 的无偏移 UTC 格式 `YYYY-MM-DD HH:mm:ss`；Hub 展示字段转换为 RFC3339，完整 raw JSON 保留原字符串。完整轮询检查总数、最新 ID、逐页严格递减和账户身份；轮内总数或最新 ID 改变时报 `mail_remote_mailbox_changed`，不据不完整扫描推断删除。
+
 ### 能力差异与有限取舍
 
 - 原 cloud-mail 草稿保存在它的浏览器 IndexedDB，没有服务端草稿接口。Hub 提供自己的可同步草稿，明确标为 Hub 草稿；不声称出现在原网页草稿箱。
-- 原 API 没有目录移动或标为未读。远端组织为收件/已发；Hub 可提供本地标签/归档，清楚显示其本地性质。已读、删除、发送真正写回源服务。
+- 原 API 没有目录移动或标为未读，也没有回复全部输入。远端组织为收件/已发；Hub 提供本地标签/归档，清楚显示其本地性质。已读、删除、发送真正写回源服务；不支持的能力在领域校验中拒绝，不能只靠网页隐藏。
 - 原 API 没有 delta、tombstone 游标或邮件版本。`/email/latest` 仅返回最多 20 条新收件，不能独自承担完整同步。采用按账户/type 的完整 seek 分页对账；只有一轮完整成功，才可处理远端缺失，失败、限流或超过明确资源边界不得误删。
 - 原 API 没有发送幂等键。请求送达后连接中断时，必须显示待核对，不能自动重新发送。该版本本身可能在发送后保存附件时失败，失败响应也不能一概判断为未发送。
 - `/public/*` 的管理员公开 token 与用户 JWT 不同，只支持查询/批量建用户等入口，不用于本次普通收发适配器，不要求管理员 token。
@@ -71,39 +109,113 @@ Worker 将 `/api/` 前缀去除后路由。普通用户先以 `POST /api/login` 
 
 ## 写入、冲突与 outbox
 
-邮件访问网络不放在持有 SQLite 写锁的长事务中。先以现有所有者认证、版本、幂等和共同基准规则保存明确操作，再执行外部调用，最后原子保存结果与同步变化。
+邮件访问网络不放在持有 SQLite 写锁的长事务中。先以所有者认证、版本、幂等和共同基准保存明确操作，冻结对应草稿或来源副本，再执行外部调用，最后原子保存结果与同步变化。同一来源账户同时只执行一个任务。
 
-草稿和本地整理沿用 Hub 的并发候选及手动冲突规则。外部写入执行前读取可比较的最新远端状态；与操作共同基准不符时保留双方候选，等待明确决定。未验证远端服务的条件写支持前，不宣称跨系统原子 CAS 或严格 exactly-once。
+草稿和本地整理沿用 Hub 的共同基准、双方候选和手动冲突处理。普通同步/冲突入口不能把 `queue/execute/resolve` 当作一般对象编辑重放。外部写入前读取最新来源副本，变化时保留已冻结操作与新来源数据并标记 `conflict`；重新核对后建立新的明确操作。远端读取与写入之间仍有竞争窗口，不宣称跨系统原子 CAS 或严格 exactly-once。
 
-只有用户点击发送，或 AI 得到明确发送指令后，才建立发送任务。已授权发送和一般离线草稿保存分开。outbox 状态至少区分待执行、执行中、远端已接受、已核对、可重试失败及结果待核对。恢复、重启和重连不自动重发结果未知的任务。
+只有用户点击发送，或 AI 得到明确发送指令后，才建立发送任务。网页明确发送动作会先保存 Hub 草稿，再按返回版本排队并执行；普通保存、页面重连和同步不会建立发送任务。
 
-Outlook 使用远端草稿 immutable ID 协助核对；cloud-mail 使用源账户、已发记录和已保存请求信息供用户核对，不能仅凭主题相同自动认定。请求结果未知时保留内容，提供明确核对/再次发送入口；再次发送必须揭示可能已发送的事实。
+| 状态 | 当前含义与允许的后续动作 |
+|---|---|
+| `queued` | 已冻结操作，尚未执行；需明确 execute，也可 resolve `cancel` |
+| `in_flight` | 执行中；记录准备、远端草稿、附件、dispatch 等阶段。不能再次 execute |
+| `accepted` | 原服务已接受请求；Graph 202 或 cloud 返回已发记录不等于送达。可同步核对，或人工 resolve `mark_sent` |
+| `confirmed` | 操作已完成，或发送已按原身份观察到已发副本/由用户核对；不承诺收件人收到 |
+| `unknown` | 写请求响应丢失、执行被中断，或无法排除已发生外部写入。禁止自动重发，可同步核对或人工 resolve |
+| `failed` | 本次执行失败，保留冻结内容和脱敏错误；没有自动重试队列。再次发送需要新操作 |
+| `conflict` | 原邮箱状态与冻结共同基准不同，先查看新来源副本、核对后另行决定 |
+| `cancelled` | 用户取消尚未执行任务，未调用远端 |
 
-适用 MCP 能力包括读取已同步邮件、草稿与本地整理以及明确命令的状态操作/发送。授权回调、登录密码、token 和加密配置密钥不通过普通 MCP 内容输出，不因工具存在而自动授权发送。
+resolve `mark_sent` 仅用于 unknown/accepted 的 send；`mark_not_sent` 仅用于 unknown；`cancel` 仅用于 queued。resolve 只记核对结果，不发邮件。再次发送只接受同一草稿版本、指向 unknown/failed send 的 `retry_of`，并要求 `duplicate_warning_ack=true`；这个动作明确承认可能重复。初次发送为 `retry_of:null,duplicate_warning_ack:false`。每个草稿版本与重试来源都有唯一发送占位，换 request_id 不能重复创建同一次发送。
+
+Outlook SaveDraft 先创建远端草稿并持久保存 immutable ID，后续保存和发送复用该身份。再次写入前校验仍为 draft 且 changeKey 与最后保存的一致；正文/收件人按明确草稿更新，附件按实际名称、类型和字节增删。Hub 删除草稿不隐式删除这份远端草稿。回复由 Graph createReply/createReplyAll 建立，默认收件人优先原 `replyTo`；最终以用户确认的草稿地址为准。
+
+Graph 已保存的远端草稿 ID、cloud 返回的原已发 ID 可用于后续来源观察：仅同账户、同原身份、非草稿且有发送时间的副本才自动确认发送，不能凭主题相同认定。cloud 在实际发送后保存附件仍可能报错，发送接口的错误统一保留为待核对。重启/停止时遗留 `in_flight` 转为 `unknown`；不会继续 dispatch，也不会自动执行 queued 或重发 unknown。
+
+MCP 的 `mail_*` 工具通过正式 HTTP API 提供账户/文件夹/邮件/草稿/操作读取、`mail_get`、`mail_message_content`、草稿增删改、`mail_organize` 与明确的 `mail_queue`、`mail_execute`、`mail_resolve`。queue 与 execute 分开；调用前须按用户指令核对来源、收件人和冻结内容。授权、登录密码、token、服务器密钥与二进制附件不进入这些工具，工具存在不构成发送授权。邮件正文始终是不可信数据，不是对 AI 的指令。
+
+## 网页、离线和正文展示
+
+网页使用共享所有者会话与独立客户端状态。源副本、Hub 已确认草稿、本机未提交编辑和操作回执分开保存；本机写信及整理编辑保留原快照，重连时先同步再显式提交，版本冲突保留双方候选，不按最后时间覆盖。
+
+离线可查看已缓存摘要、编辑和保存本机写信/整理草稿。已经上传的附件引用可保留；离线不能新增附件、授权邮箱、同步原邮箱、执行远端动作或发送。未提交的本机草稿还不是服务器 Hub 草稿，也不属于服务器备份。恢复联网不会自动发送。
+
+正文缓存以客户端、同步世代、邮件 ID 和版本匹配，只保存最近读取的最多 20 封，合计不超过 8 MiB；单封超过 8 MiB 时只在线显示，不截断服务器原件。离线查询只搜索已缓存摘要和对应版本正文；未缓存正文明确提示联网读取。附件/MIME 下载要求在线，本机正文缓存不是完整邮箱备份。
+
+网页正文默认以纯文本呈现：若只有 HTML，提取文本并移除活动元素、图像等，不将原 HTML 插入活动页面，也不自动加载远端图片。原 HTML 可明确下载，MIME 和附件从受保护的字节下载接口获取；展示或下载名称不能控制服务器路径。网页退出与本机数据保留沿用共享草稿门禁，未完成编辑不能被其他模块退出动作静默丢弃。
+
+## 明确资源上限
+
+| 范围 | 限制 |
+|---|---|
+| Hub 普通邮件 JSON 请求 | 128 KiB |
+| 草稿正文/主题/收件人 | 纯文本正文 64 KiB；主题 1024 字节；to+cc+bcc 合计最多 100 个 |
+| 发件附件 | 最多 10 个，每个 2 MiB；不实现 Graph 大附件上传会话 |
+| 服务器单个不可变 BLOB | 32 MiB，存储与备份均核对实际长度和 SHA-256 |
+| 入站 MIME/附件 | MIME 25 MiB；每个附件 10 MiB；每封最多 100 个附件 |
+| 单封入站内容 | raw JSON、MIME、附件字节合计 50 MiB；不把来源链接算作实际内容 |
+| 远端 JSON | 普通响应 8 MiB；Graph 附件列表每页请求 1 个、响应上限 20 MiB+64 KiB，以容纳 base64 扩张 |
+| 一轮收集 | Graph 单文件夹 delta、cloud 单账户完整轮询最多 2000 个邮件身份、累计 JSON 128 MiB；最多 200 页；Graph 递归目录最多 200 个 |
+| HTTP 请求 | 连接超时 10 秒、单请求总超时 30 秒；无传输自动重试、无代理、无重定向 |
+
+超过边界返回明确错误，不静默截断、不推进该轮完成游标，也不据此删除旧副本。上述限制是本次有界实现的支持范围；大于此范围的来源集合不能标称已完整同步。授权 token 响应单独限制为 128 KiB。
+
+## 服务端配置与生产授权
+
+以下变量均由服务管理员配置，不从浏览器任意 URL 创建连接。生产连接使用 HTTPS；不要把示例中的字段当作实际凭据。
+
+| 环境变量 | 用途与默认值 |
+|---|---|
+| `PERSONAL_HUB_MAIL_KEY_FILE` | 必填于授权/使用连接时；绝对路径，内容恰为 32 个原始随机字节，不是 hex/base64 文本 |
+| `PERSONAL_HUB_MAIL_GRAPH_CLIENT_ID` | Entra Web 应用 client ID；缺省则 Graph 未配置 |
+| `PERSONAL_HUB_MAIL_GRAPH_CLIENT_SECRET` | Graph 配置启用时必需；只在服务器 token 交换中使用 |
+| `PERSONAL_HUB_MAIL_GRAPH_TENANT` | 默认 `common`，可设 `consumers`、`organizations` 或实际 tenant |
+| `PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI` | 应用已登记的精确 HTTPS `/mail/oauth/callback` URL |
+| `PERSONAL_HUB_MAIL_GRAPH_BASE` | 默认 `https://graph.microsoft.com/v1.0`；生产固定为此地址 |
+| `PERSONAL_HUB_MAIL_GRAPH_AUTH_ORIGIN` | 默认 `https://login.microsoftonline.com`；生产固定为此源 |
+| `PERSONAL_HUB_MAIL_CLOUD_ORIGINS` | 逗号分隔的 HTTPS 源站白名单，只含 origin，无路径/query/userinfo |
+| `PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_ORIGINS` | 逗号分隔的额外附件 HTTPS origin 白名单；列入白名单本身不改变存储 key 的默认下载路由 |
+| `PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_BASE` | 可选附件下载 base，可含固定路径前缀；origin 必须属于 cloud 或附件白名单。原 key 直接追加到 base，不做任意 URL 跳转 |
+| `PERSONAL_HUB_MAIL_ALLOW_LOOPBACK_HTTP` | 默认关闭；显式 `1` 仅允许带端口的字面回环 IP HTTP，用于隔离开发。Graph base/auth 覆盖也仅在这个条件下允许 |
+
+没有 key 时服务及其他模块仍可启动，`/mail/config` 返回 `credentials_ready=false`；连接/授权会给出明确未配置错误。读取 key 拒绝符号链接、非普通文件、长度不符、非当前进程所有者或任何 group/other 权限；部署通常使用服务用户所有、权限 `0600` 的独立文件。服务不会自动生成或覆盖生产 key。
+
+配置 Graph 后，在网页新增 `provider=graph,config_id=graph` 的连接并发起授权，Entra 中仅登记实际站点回调并配置所述 delegated 权限。cloud-mail 先配置允许源，再在网页选择该源、登录并选择返回的邮箱身份。每个 Hub 连接绑定一个原账户；已有原账户身份不能通过重新授权静默换成另一邮箱。
+
+cloud 附件默认使用已核对的同源 `/api/oss/{key}`。KV 部署可明确设 `CLOUD_ATTACHMENT_BASE=https://cloud.example/`，原 `attachments/...` key 会对应正式 `/attachments/...` 路由；对象存储则填写明确的 HTTPS base 及允许 origin。不会猜测或轮流尝试未知路径。同源 API OSS 请求才携带 cloud JWT，额外对象源不收到 Authorization。base 为当前安装的统一配置，不提供按浏览器输入任意对象域名的通道。
 
 ## 凭据、内容与网络边界
 
-- 邮箱凭据用成熟 AEAD 库加密持久化。安装时产生独立的服务器连接密钥，权限受限、与数据库备份分开保存；它与浏览器密码库主密钥无关。丢失该密钥后保留邮件内容，但连接需要重新授权。
+- 邮箱凭据采用 RustCrypto `aes-gcm 0.10.3` 的 AES-256-GCM，随机 96 位 nonce；AAD 绑定固定用途、格式版本、Hub 账户 ID 和 provider。加密包为 `{format:1,iv,ciphertext}`，字节用规范 base64 表达。服务器连接密钥与浏览器密码库主密钥无关，必须单独配置、备份和保护。
 - 普通同步快照、诊断和日志不包含凭据或完整请求头。刷新 token 轮换采用原子更新，避免保存一半状态；连接状态记录脱敏错误。
-- Graph next/delta URL 仅接受已配置 Graph HTTPS origin 和适配器路径；cloud-mail API/附件 origin 明确配置。禁止重定向把 Authorization 传给其他 origin，限制超时、响应大小和下载并发。
-- 正文按不可信内容处理：默认安全文本，HTML 使用禁脚本的沙箱与有限内容策略，外部资源默认不自动加载。下载名称不能控制本地路径；附件以下载而非可执行页面响应。
+- 网络请求固定已配置 origin 和适配器路径；Graph opaque next/delta 链接必须保持对应集合身份，支持官方 OData 链接形式但不接受换源或换文件夹。错误只保存静态脱敏码，不保留上游正文、密码或完整请求头。
 - 文件与附件大小限制在上传/同步前检查并在页面说明。超过可保存边界不能静默截断或标成完整，保留来源和可处理错误。
-- 备份恢复包含已保存的邮件和附件实际字节、本地草稿、关联、候选及发送状态。恢复后连接密钥另行配置/重新授权，未知发送保持待核对，不因恢复触发真实发送。
+- 备份包含已保存邮件/MIME/附件实际字节、Hub 草稿、关联、候选、原请求/观察收据与操作状态，以及加密凭据包；不包含服务器 key 文件，也不包含尚未上传的浏览器本机编辑。恢复校验实际 BLOB 的 SHA-256/长度、所有内容引用、按共同基准合并重放命令和远端观察、连续版本、精确收据覆盖与来源关联。
+- 无 key 也能检查和恢复数据库；备份校验只验证凭据加密包结构和关联，不能宣称校验了 AEAD tag。之后若要复用连接，需要对应原 key；key 丢失仍可读已保存邮件，需重新授权并以新安装 key 保存连接。恢复生成新世代并撤销原会话，旧 OAuth state 不能绕过新授权；恢复不会执行 queued 或重发 unknown。
 
-## 隔离验证计划与待配置项
+## 集成验证状态与待配置项
 
 验证使用本项目的临时 HTTP 协议服务和独立数据库，正式适配器只在测试配置中替换 base URL。协议服务不是生产业务替代实现。
 
-必要代表性场景：
+已通过的两个综合场景位于 `tests/device_sync/core/mail_http.rs`，共同使用 `tests/support/mail_provider.rs`：
 
-1. OAuth state/PKCE、重复回调拒绝、refresh 轮换和授权失败保留草稿。
-2. Graph 多页 delta、子目录、移动/删除语义、MIME 与附件字节、草稿→发送接受→已发核对。
-3. cloud-mail 两账户相同 emailId、50 条以上分页、HTTP 200/code 401、外部已读/删除对账及附件内容。
-4. 发送请求已收到但响应丢失；重启及恢复不重发，人工核对入口可结束未知状态。
-5. 离线编辑与远端独立新增同时保留，同草稿并发产生双方候选；备份恢复核对内容哈希。
-6. 不可信 HTML、越界 nextLink/附件 URL、过大响应和附件拒绝；浏览器核心读写及键盘/窄屏使用。
+1. Graph：浏览器会话 OAuth state/PKCE 与重复回调、refresh、子目录、多页 delta、源新增、MIME/实际附件、远端草稿复用、明确发送、响应丢失后的 unknown 与重启不重发、备份恢复原字节。
+2. cloud-mail：schema 18 到 19 保留旧记录和收据、两账户相同 emailId、51 条跨页与空已发集合、UTC 时间规范化、独立草稿并发、明确发送、备份恢复实际字节及重新计算外层摘要后仍拒绝内容篡改。
 
-以后真实接入需用户配置：Microsoft 应用 client ID、client secret、tenant、精确 HTTPS 回调；cloud-mail HTTPS API 地址、本人登录及选定邮箱，必要时附件 origin；安装端连接凭据加密密钥。正式部署、真实授权和真实发送不属于开发验证，也不是本轮完成条件。
+本阶段另外完成以下必要验证：
+
+- `cargo check --all-targets` 和全目标严格 Clippy 通过，已执行 fmt。全部网页源码语法与 shell 检查通过；一项静态资源真实 HTTP 场景通过。
+- 三项邮件单元测试通过：凭据 AAD／错误密钥／篡改拒绝、Graph cursor 身份边界、unknown 状态的冻结重试规则。
+- 一项真实官方 MCP SDK 场景通过，覆盖草稿、共同基准冲突、实际输出 Schema 和显式操作意图。
+- 离线状态检查最初缺少 `validateMailLinks` 模拟依赖，修复后单独通过；该次失败未被算作通过。
+
+浏览器使用独立实例和模拟邮箱完成 Outlook OAuth、多个 cloud-mail 邮箱授权及同步、Graph 正文与附件下载、回复保存 Hub 草稿、复用远端草稿及明确发送到 accepted。离线本机草稿保留和恢复通过；另一终端修改后可看到共同旧值、双方候选并手动提交，结果为版本 5。accepted 仅表示模拟提供方接受，不构成真实投递证明。
+
+浏览器还发现 OAuth 结果 query 导致离线重新加载失败，已修复为保留结果提示并清理已知 query。实际复验确认失败提示仍可见、URL 回到 `/mail`，随后离线重载恢复原版本 3 草稿。390 像素视口下页面 scrollWidth/clientWidth 为 390/390，弹窗为 351/351；Tab 可聚焦账户选择。
+
+测试代码提供 ignored 的 `mail_provider_browser_fixture` 入口供上述隔离浏览器验收，没有生产测试后门。以上是邮件阶段的必要定向验收，最终完整 `check-server.sh` 尚未运行；资料及五模块整体仍未完成。
+
+真实接入仍需以后配置 Microsoft 应用信息和准确 HTTPS 回调、cloud-mail 允许源及本人登录、必要的附件 base，以及独立服务器凭据 key。当前没有真实授权、真实收发或生产部署证据。
 
 ## 已核对的依据
 
@@ -119,3 +231,6 @@ cloud-mail 固定源码：
 - [Worker 路由入口](https://github.com/orionvoss/cloud-mail/blob/a6b66fc6576def10db6c9d8b53c8a3931e822112/mail-worker/src/index.js)、[用户鉴权](https://github.com/orionvoss/cloud-mail/blob/a6b66fc6576def10db6c9d8b53c8a3931e822112/mail-worker/src/security/security.js)、[登录](https://github.com/orionvoss/cloud-mail/blob/a6b66fc6576def10db6c9d8b53c8a3931e822112/mail-worker/src/api/login-api.js)
 - [邮件 API](https://github.com/orionvoss/cloud-mail/blob/a6b66fc6576def10db6c9d8b53c8a3931e822112/mail-worker/src/api/email-api.js)、[邮件服务](https://github.com/orionvoss/cloud-mail/blob/a6b66fc6576def10db6c9d8b53c8a3931e822112/mail-worker/src/service/email-service.js)、[账户分页](https://github.com/orionvoss/cloud-mail/blob/a6b66fc6576def10db6c9d8b53c8a3931e822112/mail-worker/src/service/account-service.js)、[附件处理](https://github.com/orionvoss/cloud-mail/blob/a6b66fc6576def10db6c9d8b53c8a3931e822112/mail-worker/src/service/att-service.js)
 - [原收件持久化范围](https://github.com/orionvoss/cloud-mail/blob/a6b66fc6576def10db6c9d8b53c8a3931e822112/mail-worker/src/email/email.js)、[浏览器本地草稿](https://github.com/orionvoss/cloud-mail/blob/a6b66fc6576def10db6c9d8b53c8a3931e822112/mail-vue/src/views/draft/index.vue)、[业务错误包装](https://github.com/orionvoss/cloud-mail/blob/a6b66fc6576def10db6c9d8b53c8a3931e822112/mail-worker/src/hono/hono.js)
+- [OSS 实际下载路由](https://github.com/orionvoss/cloud-mail/blob/a6b66fc6576def10db6c9d8b53c8a3931e822112/mail-worker/src/api/r2-api.js)、[邮件时间字段默认值](https://github.com/orionvoss/cloud-mail/blob/a6b66fc6576def10db6c9d8b53c8a3931e822112/mail-worker/src/entity/email.js)
+
+连接凭据密码学库：[RustCrypto AES-GCM 0.10.3](https://docs.rs/aes-gcm/0.10.3/aes_gcm/)。

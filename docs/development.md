@@ -2,6 +2,10 @@
 
 当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)。回归和真实客户端实测见[访问密钥与本机试用](history/29-access-key-preview.md)，历史验收见[路线索引](06-phase-one.md)。
 
+当前 schema 19、同步协议 13、备份格式 1；MCP 共 82 个工具，只读配置发现 35 个。邮件正式适配器、网页、API、MCP 和实际 BLOB 备份已实现，已通过必要隔离验收。下文历史成绩不作为邮件通过证据；开发只使用隔离协议对端、临时库、模拟身份和自建内容，不连接真实邮箱。
+
+邮件阶段已通过 `cargo check --all-targets`、全目标严格 Clippy、三项邮件单元测试、两项综合 HTTP、一项真实官方 MCP SDK 和一项静态资源 HTTP 场景；fmt 已执行，全部网页语法及 shell 检查通过。离线状态检查的 `validateMailLinks` 模拟依赖已补齐并单独通过。浏览器验证了模拟授权、来源同步、正文附件、草稿与明确发送、离线保留、共同基准手动冲突及窄屏／键盘操作；OAuth query 的离线重载问题修复后已实际复验。详细证据见[邮件合同](mail.md)。最终完整 `check-server.sh` 尚未运行，资料与整体产品仍未完成。
+
 正式模块名称为**日程、记账、资料、邮件、密码库**，技术目录及测试前缀继续使用 `time`、`finance`。项目／时期与子任务已交付，属于日程的既定内置范围；现有基础能力或 MCP 测试通过只验证对应子范围，不能用作整个日程模块完成的证明。当前需求与状态见[产品范围](01-product-scope.md)，本次澄清见[记录](25-product-scope-clarification.md)。
 
 ## 正式验收
@@ -29,12 +33,13 @@ tests/device_sync.rs 只登记模块；tests/device_sync/{core,time,finance,mcp}
 
 | 场景位置（tests/device_sync/） | 覆盖 |
 |---|---|
-| mcp/{lifecycle,time,finance,failures,recovery,journal,account,https}.rs | 官方 rmcp 真实 stdio、两版生命周期、58/24 工具及实际 outputSchema、首次登录互斥、旧配置拒绝与有效新身份无法套用旧日志、四个冲突工具、未知结果撤销及重登恢复、原业务与故障/基线、真实 TLS 登录及写入、证书和主机名失败 |
+| mcp/{lifecycle,time,finance,failures,recovery,journal,account,https}.rs | 官方 rmcp 真实 stdio、两版生命周期、当前工具发现及实际 outputSchema、首次登录互斥、旧配置拒绝与有效新身份无法套用旧日志、四个冲突工具、未知结果撤销及重登恢复、原业务与故障/基线、真实 TLS 登录及写入、证书和主机名失败 |
 | core/identity_sync.rs | 模拟会话/撤销、record 门禁、幂等、分页/确认、竞争、SQL 回滚与新进程重放 |
 | core/owner_access.rs | 真实 CLI 生成密钥、Cookie/CSRF/同源、独立上下文、退出/到期、持久限速/轮换/撤销、schema 13 转换及原收据、严格旧备份与恢复 |
 | core/reconciliation.rs | 两个持久模拟端离线和在线独立增量、五类型/五记账 kind、同对象手动候选、文本及删除竞争、决定重启与第三次修改、SQL 整体回滚、备份中的候选及决定损坏拒绝 |
 | core/backup/{baselines,wal,io,legacy}.rs | 恢复身份/完整基线、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
 | core/{startup,assets}.rs | 默认/显式配置、路径与退出、真实迁移；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
+| core/mail_http.rs、mcp/mail.rs | 两项正式提供方综合 HTTP 场景及一项官方 SDK 场景已通过必要隔离验收，范围见下文 |
 | time/projects.rs | 日期组合、归属唯一与多关联、循环、移动／删除／完成、schema 14 旧任务迁移、跨页同步、手动冲突、SQL 回滚和严格备份恢复；MCP 代表场景在 mcp/time.rs |
 | time/todos/{lifecycle,inputs,concurrency,restart,recovery,wal,legacy}.rs | 待办权威、严格门禁、版本/幂等/删除、SQL 回滚、新进程、schema 4 与恢复 |
 | time/todos/{deadlines,planning}.rs 及对应 *_recovery.rs | 截止/计划独立规则、UTC 纳秒/IANA/DST/限额、组合投影、旧版本与收据、WAL；原 10×8 keep-alive 回归在 deadlines.rs |
@@ -49,7 +54,7 @@ tests/device_sync.rs 只登记模块；tests/device_sync/{core,time,finance,mcp}
 
 按可观察行为和独立失败条件保留测试。纯解析的边界放在单元测试；配置生效、HTTP、持久化与重启放在真实进程测试。不同领域的事务、旧收据和恢复场景即使结构相近，也验证各自的权威与历史，不能仅因代码相似而删去。
 
-本次删除 9 个重复或已由业务覆盖替代的早期单元测试，进程／HTTP 场景保留：
+此前工程整理删除 9 个重复或已由业务覆盖替代的早期单元测试，进程／HTTP 场景保留：
 
 | 删除内容 | 保留的验证位置与理由 |
 |---|---|
@@ -58,7 +63,7 @@ tests/device_sync.rs 只登记模块；tests/device_sync/{core,time,finance,mcp}
 | config/tests.rs 的非 Unicode 环境值一项 | core/startup.rs 分别向两个真实环境变量传入非法字节，检查退出失败且未创建数据库 |
 | storage/tests.rs 的探针表 CRUD 和手写 SQL 事务回滚两项 | 这些测试直接调用 rusqlite，不经过业务命令。core/identity_sync.rs 及 time/finance 的生命周期、重启和真实 SQL 故障场景验证产品实际写入、历史、收据与原子性；存储连接设置、阻塞线程、迁移和损坏拒绝单元测试仍保留 |
 
-本次整理前完整验收为 67 个单元测试、136 个进程／HTTP 场景；整理后为 58 和 136，均无失败或忽略，fmt、严格 Clippy 和正常构建通过。测试数量变化只反映上述删减，覆盖依据是表中保留的行为断言。
+该次历史整理前完整验收为 67 个单元测试、136 个进程／HTTP 场景；整理后为 58 和 136，均无失败或忽略，fmt、严格 Clippy 和正常构建通过。测试数量变化只反映上述删减，覆盖依据是表中保留的行为断言，不代表当前邮件验收结果。
 
 测试只创建私有临时数据库、模拟凭据和进程；curl 显式 --noproxy '*'，凭据从临时文件读入，不记录正文或认证头。停止前核对 PID、可执行文件及精确数据库路径，正常退出断言与失败清理共用支持模块。默认地址测试的 3000 端口须空闲；遇到占用先调查，不停止其他服务。10 轮 × 每轮 8 个认证 keep-alive 的退出/重启回归保留在 time/todos/deadlines.rs。
 
@@ -79,11 +84,15 @@ tests/device_sync.rs 只登记模块；tests/device_sync/{core,time,finance,mcp}
 
 ## 原生前端维护
 
-web/time/、web/finance/ 是领域主目录，页面/样式和功能实现集中于各自目录。根目录两个 *.js 只启动 page.js；finance-snapshot.js 保留原 URL 的显式导出。没有新增包管理清单、前端构建系统或运行时依赖。修改内置资源后须正常 cargo build 并重启隔离夹具，再重新加载浏览器；当前服务不是从磁盘热读 web。
+web/time/、web/finance/、web/vault/、web/mail/ 是领域主目录，页面/样式和功能实现集中于各自目录。根目录两个 *.js 只启动 page.js；finance-snapshot.js 保留原 URL 的显式导出。没有新增包管理清单、前端构建系统或运行时依赖。修改内置资源后须正常 cargo build 并重启隔离夹具，再重新加载浏览器；当前服务不是从磁盘热读 web。
 
 每个页面的 session.js 拥有连接、编辑票据和界面锁，业务和冲突写入都走 commit/sendPending。shared/access.js 管理 Cookie 登录、每页独立 IndexedDB 与 Web Locks。shared/requests.js 统一请求发送、回执分类及持久槽更新。shared/sync.js 按整页验证、持久保存、确认顺序恢复，并处理游标已保存但确认丢失的续接。新增资源须登记内置路由。core/assets 遍历 web 文件与 import，验证 MIME、安全头及缓存。
 
 ## 浏览器与性能
+
+邮件复用 `tests/support/mail_provider.rs` 的独立 TCP 协议对端，模拟已核对的 Graph v1.0 和 cloud-mail 正式路径与响应，生产代码不含测试入口。`core/mail_http.rs` 两项综合场景覆盖 Graph code＋PKCE／刷新、子目录／分页 delta、完整 JSON／MIME／附件、远端草稿复用、发送接受及响应丢失后重启不重发；cloud-mail 覆盖两账户同远端 ID、51 条分页／空已发、UTC 来源时间、本地草稿竞争、明确发送、schema 18 升级保留旧收据，以及实际 BLOB 备份恢复和篡改拒绝。`mcp/mail.rs` 复用同一对端并校验正式 SDK 的实际输出 Schema。当前这些场景已通过必要隔离验收，不另建逐接口矩阵或重复全量测试。
+
+浏览器可单独启动忽略的 `mail_provider_browser_fixture` 测试，使用其输出的隔离 origin 和模拟密钥路径，为正常服务配置邮件环境及实际浏览器回调端口。此入口只在测试中存在，须手动停止，不能当作生产服务；不复用真实凭据或账户。邮件 `/mail` 核心操作、窄屏和键盘闭环只按本次新增范围验收。完整配置见[邮件合同](mail.md)。
 
 ~~~powershell
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PHUB_BROWSER_PORT=3307 /root/Project/scripts/calendar-browser-fixture.sh

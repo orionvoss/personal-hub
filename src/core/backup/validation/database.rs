@@ -141,6 +141,9 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
     if version >= 18 {
         super::vault::validate(connection)?;
     }
+    if version >= 19 {
+        super::mail::validate(connection)?;
+    }
     if version >= 13 {
         super::access::validate(connection, version)?;
     }
@@ -157,13 +160,17 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
         ("project_requests", 15),
         ("todo_series_requests", 17),
         ("vault_requests", 18),
+        ("mail_requests", 19),
     ];
-    let selects = tables.iter().filter(|(_, since)| version >= *since).map(|(table, _)| {
+    let mut selects = tables.iter().filter(|(_, since)| version >= *since).map(|(table, _)| {
         if *table=="finance_requests" && version>=12 {
             "SELECT json_extract(response_json,'$.sequence') AS sequence FROM finance_requests WHERE response_status=200 AND json_type(response_json,'$.changes') IS NULL UNION ALL SELECT json_extract(j.value,'$.sequence') AS sequence FROM finance_requests r,json_each(r.response_json,'$.changes') j WHERE r.response_status=200".to_owned()
         } else {format!("SELECT json_extract(response_json,'$.sequence') AS sequence FROM {table} WHERE response_status=200")}
     }
     ).collect::<Vec<_>>().join(" UNION ALL ");
+    if version >= 19 {
+        selects.push_str(" UNION ALL SELECT json_extract(j.value,'$.sequence') AS sequence FROM mail_effect_receipts r,json_each(r.response_json,'$.changes') j");
+    }
     let receipts = format!(
         "WITH receipts AS ({selects})
         SELECT count(*) FROM (SELECT sequence FROM sync_changes EXCEPT

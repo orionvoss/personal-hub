@@ -150,6 +150,9 @@ fn success_data(name: &str, writes: bool) -> Value {
         &["exact", "display"],
     );
     let balances = json!({"type":"object","additionalProperties":nullable(money.clone())});
+    if name.starts_with("mail_") {
+        return super::mail::success(name, writes);
+    }
     if name == "vault_status" {
         return object(
             json!({"initialized":boolean,"item_count":seq,"unresolved_conflict_count":seq,"lock_state":{"const":"unknown"},"sequence":seq}),
@@ -176,7 +179,7 @@ fn success_data(name: &str, writes: bool) -> Value {
     }
     if name == "conflict_list" {
         return object(
-            json!({"conflict_api_version":{"const":1},"next_after":nullable(id()),"has_more":boolean,"conflicts":array(object(json!({"id":id(),"entity_type":choices(&["record","todo","event","series","finance","project","todo_series","vault"]),"entity_id":id(),"client_id":id(),"request_id":id(),"reason":string(),"resolved":boolean}),&["id","entity_type","entity_id","client_id","request_id","reason","resolved"]))}),
+            json!({"conflict_api_version":{"const":1},"next_after":nullable(id()),"has_more":boolean,"conflicts":array(object(json!({"id":id(),"entity_type":choices(&["record","todo","event","series","finance","project","todo_series","vault","mail"]),"entity_id":id(),"client_id":id(),"request_id":id(),"reason":string(),"resolved":boolean}),&["id","entity_type","entity_id","client_id","request_id","reason","resolved"]))}),
             &[
                 "conflict_api_version",
                 "next_after",
@@ -187,7 +190,7 @@ fn success_data(name: &str, writes: bool) -> Value {
     }
     if name == "conflict_get" {
         return object(
-            json!({"conflict_api_version":{"const":1},"conflict":object(json!({"id":id(),"client_id":id(),"entity_type":choices(&["record","todo","event","series","finance","project","todo_series","vault"]),"entity_id":id(),"request_id":id(),"generation":string(),"base_version":seq,"base":nullable(any_object.clone()),"command":any_object,"local":any_object,"remote":nullable(any_object.clone()),"current":nullable(any_object.clone()),"occurrence_local":nullable(time_snapshot("todo")),"occurrence_remote":nullable(time_snapshot("todo")),"occurrence_current":nullable(time_snapshot("todo")),"reason":string(),"resolved":boolean,"base_available":boolean,"browser_required":boolean,"decisions":array(object(json!({"id":id(),"client_id":id(),"decision":any_object,"status":{"enum":[null,200,409]},"result":nullable(any_object)}),&["id","client_id","decision","status","result"]))}),&["id","client_id","entity_type","entity_id","request_id","generation","base_version","base","command","local","remote","current","reason","resolved","base_available","decisions"])}),
+            json!({"conflict_api_version":{"const":1},"conflict":object(json!({"id":id(),"client_id":id(),"entity_type":choices(&["record","todo","event","series","finance","project","todo_series","vault","mail"]),"entity_id":id(),"request_id":id(),"generation":string(),"base_version":seq,"base":nullable(any_object.clone()),"command":any_object,"local":any_object,"remote":nullable(any_object.clone()),"current":nullable(any_object.clone()),"occurrence_local":nullable(time_snapshot("todo")),"occurrence_remote":nullable(time_snapshot("todo")),"occurrence_current":nullable(time_snapshot("todo")),"reason":string(),"resolved":boolean,"base_available":boolean,"browser_required":boolean,"decisions":array(object(json!({"id":id(),"client_id":id(),"decision":any_object,"status":{"enum":[null,200,409]},"result":nullable(any_object)}),&["id","client_id","decision","status","result"]))}),&["id","client_id","entity_type","entity_id","request_id","generation","base_version","base","command","local","remote","current","reason","resolved","base_available","decisions"])}),
             &["conflict_api_version", "conflict"],
         );
     }

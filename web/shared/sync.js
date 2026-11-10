@@ -1,5 +1,6 @@
 import { validateFinance } from "/assets/finance/snapshot.js";
 import { validateTodo, validateProject, validateTodoSeries } from "/assets/time/snapshot.js";
+import { validateMail, validateMailLinks } from "/assets/mail/snapshot.js";
 import { validateVault } from "/assets/vault/snapshot.js";
 import { isNetworkFailure, offlineChanged } from "/assets/shared/offline.js";
 // Apply complete typed snapshots in sequence order. Cross-page links can still be incomplete.
@@ -9,7 +10,7 @@ export function applyChanges(page, state, safe, fail, cursor) {
   let sequence = cursor;
   const staged = new Map();
   for (const change of page.changes) {
-    if (!["record", "todo", "event", "series", "finance", "project", "todo_series", "vault"].includes(change?.entity_type))
+    if (!["record", "todo", "event", "series", "finance", "project", "todo_series", "vault", "mail"].includes(change?.entity_type))
       throw fail("sync_protocol_upgrade_required");
     const snapshot = change[change.entity_type];
     if (typeof snapshot?.id !== "string" || !/^[\w-]{1,64}$/.test(snapshot.id)
@@ -21,6 +22,9 @@ export function applyChanges(page, state, safe, fail, cursor) {
     const prior=staged.get(key)||state.get(key);
     if (snapshot.version !== (prior?.version || 0)+1) throw fail("invalid_baseline_version");
     switch (change.entity_type) {
+      case "mail":
+        validateMail(snapshot, safe, fail);
+        break;
       case "vault":
         validateVault(snapshot, safe, fail);
         break;
@@ -50,6 +54,7 @@ export function applyChanges(page, state, safe, fail, cursor) {
   for(const [key,snapshot] of staged)state.set(key,snapshot);
 }
 export function validateLinks(state) {
+  validateMailLinks(state);
   const header = state.get("vault:vault-header");
   for (const [key,snapshot] of state) if (key.startsWith("vault:") && snapshot.kind === "item") {
     if (!header || header.kind !== "header" || header.deleted || (!snapshot.deleted &&
@@ -80,7 +85,7 @@ export function validateLinks(state) {
   }
 
   const endpoints=new Set();
-  for(const snapshot of state.values())if(snapshot.kind==="account"&&!snapshot.deleted)for(const c of snapshot.data.currencies)endpoints.add(c.id);
+  for(const [key,snapshot] of state)if(key.startsWith("finance:")&&snapshot.kind==="account"&&!snapshot.deleted)for(const c of snapshot.data.currencies)endpoints.add(c.id);
   for (const snapshot of state.values()) {
     if(snapshot.kind==="transaction"&&!snapshot.deleted)for(const leg of [snapshot.data.from,snapshot.data.to])if(leg&&!endpoints.has(leg.endpoint))throw new Error("恢复基线的账户关联尚不完整。");
     if (snapshot.kind !== "bill_period" || snapshot.deleted) continue;
@@ -92,7 +97,7 @@ export function validateLinks(state) {
 
 async function device(io, own, safe, failure) {
   const me = await io.api("/devices/me", "GET", undefined, own, true);
-  if (me.sync_protocol !== 12) throw failure("sync_protocol_upgrade_required");
+  if (me.sync_protocol !== 13) throw failure("sync_protocol_upgrade_required");
   if (me.device_id !== own.clientId || typeof me.sync_generation !== "string"
       || !/^[0-9a-f]{64}$/.test(me.sync_generation)
       || typeof me.baseline_required !== "boolean") throw failure("invalid_device_response");

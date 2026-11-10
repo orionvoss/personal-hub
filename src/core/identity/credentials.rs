@@ -35,6 +35,15 @@ pub(super) fn browser_cookie_name() -> &'static str {
 }
 
 impl Credential {
+    /// Bound only after `authorized` accepts this browser request. Never serialize
+    /// the raw cookie; OAuth state stores this existing one-way session identity.
+    pub(crate) fn browser_session_binding(&self) -> Result<[u8; 32], ApiError> {
+        if self.program {
+            return Err(ApiError::bad_request("browser_session_required"));
+        }
+        Ok(self.digest)
+    }
+
     pub(crate) fn from_headers(headers: &HeaderMap) -> Result<Self, ApiError> {
         Self::parse(headers, false)
     }

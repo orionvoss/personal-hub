@@ -7,6 +7,8 @@ pub(super) fn reread(tool: &str) -> &'static str {
         "conflict_get"
     } else if tool.starts_with("project_") {
         "project_get"
+    } else if tool.starts_with("mail_") {
+        "mail_get"
     } else if tool.starts_with("todo_series_") {
         "todo_series_get"
     } else if tool.starts_with("todo_") {
@@ -94,11 +96,13 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
             "todo_series" => "todo_series_id",
             "project" => "project_id",
             "finance" => "id",
+            "mail" if local["kind"] == "draft" => "mail_object_id",
             _ => return Err(Fault::local("invalid_conflict_response")),
         };
         command[field] = args["new_id"].clone();
         command["base_version"] = json!(0);
         match kind {
+            "mail" => command["operation"]["type"] = json!("create_draft"),
             "event" | "series" | "project" | "todo_series" => {
                 command["operation"]["type"] = json!("create")
             }
@@ -112,6 +116,9 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
             return Err(Fault::local("deleted_entity_requires_new_id"));
         }
         command["base_version"] = args["expected_version"].clone();
+        if kind == "mail" && command["operation"]["type"] == "create_draft" {
+            command["operation"]["type"] = json!("replace_draft");
+        }
         if local["deleted"] != true && !explicit {
             if kind == "todo" && command["operation"]["type"] != "set_skipped" {
                 command["operation"] = todo_operation(local, "set_scheduled_details");
@@ -159,6 +166,39 @@ impl Session {
         a: &Value,
     ) -> Result<(String, String, Value), Fault> {
         let id = a["id"].as_str().unwrap();
+        if tool.starts_with("mail_") {
+            let path = match tool {
+                "mail_queue" => "/mail/operations".to_owned(),
+                "mail_execute" => format!("/mail/operations/{id}/execute"),
+                "mail_resolve" => format!("/mail/operations/{id}/resolve"),
+                _ => "/mail/commands".to_owned(),
+            };
+            let mut body = json!({"request_id":a["request_id"],"base_version":a["base_version"]});
+            match tool {
+                "mail_queue" => {
+                    body["id"] = a["id"].clone();
+                    body["account_id"] = a["account_id"].clone();
+                    body["action"] = a["action"].clone();
+                    body["confirm"] = json!(true);
+                }
+                "mail_execute" => body["confirm"] = json!(true),
+                "mail_resolve" => {
+                    body["confirm"] = json!(true);
+                    body["resolution"] = a["resolution"].clone();
+                }
+                _ => {
+                    body["mail_object_id"] = a["id"].clone();
+                    body["operation"] = match tool {
+                        "mail_draft_create" => json!({"type":"create_draft","data":a["data"]}),
+                        "mail_draft_update" => json!({"type":"replace_draft","data":a["data"]}),
+                        "mail_draft_delete" => json!({"type":"delete_draft"}),
+                        "mail_organize" => json!({"type":"annotate","local":a["local"]}),
+                        _ => return Err(Fault::local("unknown_tool")),
+                    };
+                }
+            }
+            return Ok(("POST".into(), path, body));
+        }
         if tool == "conflict_apply" {
             return Ok((
                 "POST".into(),
@@ -470,7 +510,9 @@ pub(super) fn valid_receipt(request: &super::state::Frozen, data: &Value) -> boo
             && data["sequence"].is_null()
             && data["reference_sequence"].is_i64();
     }
-    let field = if tool.starts_with("todo_series_") {
+    let field = if tool.starts_with("mail_") {
+        "mail"
+    } else if tool.starts_with("todo_series_") {
         "todo_series"
     } else if tool.starts_with("todo_") {
         "todo"

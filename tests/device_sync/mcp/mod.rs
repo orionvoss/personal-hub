@@ -6,6 +6,7 @@ mod finance;
 mod https;
 mod journal;
 mod lifecycle;
+mod mail;
 mod recovery;
 mod time;
 mod vault;

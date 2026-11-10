@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
 pub(crate) const APPLICATION_ID: i32 = 0x5048_5542;
-pub(crate) const SCHEMA_VERSION: i32 = 18;
+pub(crate) const SCHEMA_VERSION: i32 = 19;
 
 pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
     if version > 0 {
@@ -160,6 +160,26 @@ pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(
             connection
                 .prepare(sql)
                 .map_err(|e| format!("invalid recurring todo schema: {e}"))?;
+        }
+    }
+    if version >= 19 {
+        for sql in [
+            "SELECT id,kind,version,deleted,data FROM mail_objects LIMIT 0",
+            "SELECT device_id,request_id,request_json,response_status,response_json,reference_sequence FROM mail_requests LIMIT 0",
+            "SELECT hash,byte_length,bytes FROM mail_blobs LIMIT 0",
+            "SELECT account_id,kind,remote_id,object_id FROM mail_remote_ids LIMIT 0",
+            "SELECT account_id,scope,cursor_json FROM mail_cursors LIMIT 0",
+            "SELECT draft_id,draft_version,attempt_key,operation_id FROM mail_send_claims LIMIT 0",
+            "SELECT id,account_id,operation_id,actor_device_id,reference_sequence,observation_json,response_json FROM mail_effect_receipts LIMIT 0",
+            "SELECT object_id,text FROM mail_message_search LIMIT 0",
+            "SELECT mail_id,mail_data FROM sync_changes LIMIT 0",
+            "SELECT account_id,revision,encrypted_json FROM mail_credentials LIMIT 0",
+            "SELECT draft_id,account_id,remote_id,draft_version,remote_revision FROM mail_draft_links LIMIT 0",
+            "SELECT state_hash,account_id,account_version,provider,owner_session_hash,client_id,generation,private_json,expires_at,consumed FROM mail_authorizations LIMIT 0",
+        ] {
+            connection.prepare(sql).map_err(|error| {
+                format!("schema does not match database version {version}: {error}")
+            })?;
         }
     }
     if version >= 18 {

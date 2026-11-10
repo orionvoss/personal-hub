@@ -43,7 +43,7 @@ export function createSyncApi(io, access, failure, disconnect) {
       const headers = access.headers(own.clientId);
       if (!discovery) {
         headers["X-Personal-Hub-Generation"] = own.generation;
-        headers["X-Personal-Hub-Sync-Protocol"] = "12";
+        headers["X-Personal-Hub-Sync-Protocol"] = "13";
       }
       if (body !== undefined) headers["Content-Type"] = "application/json";
       const data = await requestJSON(path, { method, headers, body, signal: own.controller.signal }, failure);
@@ -73,6 +73,11 @@ export function createSyncApi(io, access, failure, disconnect) {
 async function validReceipt(item, data) {
   const [, area, target, conflictId, action] = item.path.split("/");
   const body = item.body;
+  if (area === "mail") {
+    return Number.isSafeInteger(data.sequence) && data.sequence > 0 && isObject(data.mail)
+      && data.mail.id === (body.mail_object_id ?? body.id ?? conflictId)
+      && data.mail.version === body.base_version + 1;
+  }
   if (["sync", "vault"].includes(area) && target === "conflicts") {
     if (data.conflict_id !== conflictId || data.decision_id !== body.decision_id) return false;
     return action === "decision" ? data.saved === true : action === "apply" && isObject(data.result);

@@ -4,6 +4,43 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
 
+/// Recheck a browser session previously bound to a one-use OAuth state. The
+/// caller must first consume the unpredictable state in this transaction; this
+/// does not accept an unauthenticated session hash supplied by a remote client.
+/// Check it again when publishing the external token exchange result.
+pub(crate) fn authorize_oauth_session(
+    transaction: &Transaction<'_>,
+    session_hash: &[u8],
+    client_id: &str,
+) -> Result<Device, ApiError> {
+    if session_hash.len() != 32 || !super::valid_id(client_id) {
+        return Err(ApiError::unauthorized());
+    }
+    let result = transaction
+        .query_row(
+            "SELECT d.acknowledged_cursor,d.baseline_required,d.baseline_seen_cursor,h.generation
+         FROM owner_sessions s
+         JOIN devices original ON original.id=s.client_id AND original.revoked=0
+         JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL AND o.epoch=s.epoch
+         JOIN devices d ON d.id=?2 AND d.revoked=0
+         JOIN sync_history h ON h.singleton=1
+         WHERE s.token_hash=?1 AND s.program=0 AND s.revoked=0
+         AND s.expires_at>?3 AND s.last_seen>?3-604800",
+            rusqlite::params![session_hash, client_id, super::now()],
+            |row| {
+                Ok(Device {
+                    device_id: client_id.to_owned(),
+                    acknowledged_cursor: row.get(0)?,
+                    baseline_required: row.get(1)?,
+                    baseline_seen_cursor: row.get(2)?,
+                    sync_generation: row.get(3)?,
+                })
+            },
+        )
+        .optional()?;
+    result.ok_or_else(ApiError::unauthorized)
+}
+
 impl Credential {
     pub(super) fn authenticate(&self, transaction: &Transaction<'_>) -> Result<Device, ApiError> {
         let stored = transaction

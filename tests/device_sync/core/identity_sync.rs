@@ -45,7 +45,7 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
     assert_eq!(me.status, 200);
     assert_eq!(
         me.body,
-        json!({"device_id": "A", "acknowledged_cursor": 0, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": 12})
+        json!({"device_id": "A", "acknowledged_cursor": 0, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": 13})
     );
     assert!(
         fs::read(&a).unwrap() != fs::read(&b).unwrap(),
@@ -627,7 +627,7 @@ fn actual_new_server_process_retains_credentials_revocations_tombstones_cache_an
     );
     assert_eq!(
         me.body,
-        json!({"device_id": "A", "acknowledged_cursor": 4, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": 12})
+        json!({"device_id": "A", "acknowledged_cursor": 4, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": 13})
     );
     assert_eq!(
         request(
@@ -707,7 +707,7 @@ fn version_two_upgrade_and_mid_migration_failure_are_checked_in_real_processes()
     let fixture = Fixture::new();
     seed_v2(&fixture);
     let mut first = Server::start(&fixture);
-    assert_eq!(fixture.count("PRAGMA user_version"), 18);
+    assert_eq!(fixture.count("PRAGMA user_version"), 19);
     assert_eq!(
         fixture.rows("SELECT json_array(id, value, revision) FROM _storage_probe"),
         vec!["[17,\"old fixture\",7]"]

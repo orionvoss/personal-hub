@@ -179,6 +179,12 @@ export function mountConflicts(io, { openTodo } = {}) {
     const sameGeneration = conflict.generation === own.generation;
     const canDecide = sameGeneration && !conflict.resolved && Number.isSafeInteger(version);
     detail.replaceChildren(node("h3", kind + " · " + conflict.entity_id));
+    if (kind === "mail") {
+      const link = node("a", "前往邮件核对草稿与本地整理");
+      link.href = "/mail#conflicts";
+      detail.append(node("p", "邮件来源状态和本地编辑分别处理；外部发送结果请在邮件任务中核对。"), link);
+      return;
+    }
     if (kind === "vault" || conflict.browser_required) {
       const link = node("a", "前往密码库解锁并处理");
       link.href = "/vault#conflicts";

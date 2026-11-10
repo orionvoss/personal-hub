@@ -13,4 +13,5 @@ pub(crate) use credentials::Credential;
 use credentials::{digest, now};
 pub(crate) use key::read as read_access_key;
 pub(crate) use model::{Device, valid_id};
+pub(crate) use transaction::authorize_oauth_session;
 pub(crate) use transaction::authorized;

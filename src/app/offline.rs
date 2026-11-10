@@ -11,6 +11,43 @@ const FILES: &[(&str, &str)] = &[
     ("/calendar", include_str!("../../web/time/index.html")),
     ("/finance", include_str!("../../web/finance/index.html")),
     ("/vault", include_str!("../../web/vault/index.html")),
+    ("/mail", include_str!("../../web/mail/index.html")),
+    (
+        "/assets/mail/style.css",
+        include_str!("../../web/mail/style.css"),
+    ),
+    (
+        "/assets/mail/page.js",
+        include_str!("../../web/mail/page.js"),
+    ),
+    (
+        "/assets/mail/snapshot.js",
+        include_str!("../../web/mail/snapshot.js"),
+    ),
+    (
+        "/assets/mail/session.js",
+        include_str!("../../web/mail/session.js"),
+    ),
+    (
+        "/assets/mail/accounts.js",
+        include_str!("../../web/mail/accounts.js"),
+    ),
+    (
+        "/assets/mail/messages.js",
+        include_str!("../../web/mail/messages.js"),
+    ),
+    (
+        "/assets/mail/compose.js",
+        include_str!("../../web/mail/compose.js"),
+    ),
+    (
+        "/assets/mail/outbox.js",
+        include_str!("../../web/mail/outbox.js"),
+    ),
+    (
+        "/assets/mail/conflicts.js",
+        include_str!("../../web/mail/conflicts.js"),
+    ),
     (
         "/assets/vault/style.css",
         include_str!("../../web/vault/style.css"),
@@ -239,7 +276,7 @@ fn program() -> String {
             json!([path, hex(Sha256::digest(source.as_bytes()).as_slice())])
         })
         .collect();
-    let manifest = json!({"version":hex(build.finalize().as_slice()),"files":files,"pages":["/","/calendar","/finance","/vault"]});
+    let manifest = json!({"version":hex(build.finalize().as_slice()),"files":files,"pages":["/","/calendar","/finance","/vault","/mail"]});
     format!("const SHELL_MANIFEST = {manifest};\n{WORKER}")
 }
 
@@ -260,6 +297,8 @@ pub(super) fn routes() -> Router<Arc<Database>> {
     );
     for &(path, source) in FILES.iter().filter(|(path, _)| {
         *path == "/vault"
+            || *path == "/mail"
+            || path.starts_with("/assets/mail/")
             || path.starts_with("/assets/vault/")
             || matches!(
                 *path,
@@ -270,7 +309,7 @@ pub(super) fn routes() -> Router<Arc<Database>> {
                     | "/assets/shared/offline.css"
             )
     }) {
-        let mime = if path == "/vault" {
+        let mime = if matches!(path, "/vault" | "/mail") {
             "text/html; charset=utf-8"
         } else if path.ends_with(".css") {
             "text/css; charset=utf-8"

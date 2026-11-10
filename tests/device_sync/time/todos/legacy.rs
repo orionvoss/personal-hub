@@ -19,7 +19,7 @@ fn phase_four_backup_is_checked_without_mutation_and_restored_upgraded_into_new_
     let restored = restore_fixture(&artifact, "upgrade-private");
     let second = restore_fixture(&artifact, "upgrade-private");
     for f in [&restored, &second] {
-        assert_eq!(f.count("PRAGMA user_version"), 18);
+        assert_eq!(f.count("PRAGMA user_version"), 19);
         assert_eq!(f.count("SELECT count(*) FROM todos"), 0);
         assert_eq!(f.count("SELECT count(*) FROM todo_requests"), 0);
         assert!(historical_state(&f.connection()) == historical);
@@ -140,6 +140,6 @@ fn migration_five_failure_after_rebuilding_change_log_rolls_back_entire_v4_datab
         .execute_batch("DROP TABLE todo_requests")
         .unwrap();
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 18);
+    assert_eq!(f.count("PRAGMA user_version"), 19);
     s.stop();
 }

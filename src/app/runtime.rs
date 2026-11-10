@@ -80,7 +80,10 @@ async fn run(selected: super::cli::Command) -> Result<(), Box<dyn Error>> {
     let result = if let Some(command) = command {
         identity::run(&database, command).await.map_err(Into::into)
     } else {
-        serve(config.bind, interrupt, Arc::clone(&database)).await
+        crate::modules::mail::recover_inflight(Arc::clone(&database)).await?;
+        let result = serve(config.bind, interrupt, Arc::clone(&database)).await;
+        crate::modules::mail::shutdown(Arc::clone(&database)).await?;
+        result
     };
     close_database(database).await?;
     result

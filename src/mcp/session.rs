@@ -274,7 +274,12 @@ impl Session {
                     body: body.to_string(),
                     outcome: None,
                 };
-                if frozen.body.len() > 32 * 1024 {
+                let limit = if name.starts_with("mail_") || name == "conflict_decide" {
+                    256 * 1024
+                } else {
+                    32 * 1024
+                };
+                if frozen.body.len() > limit {
                     return Err(Fault::local("request_body_too_large"));
                 }
                 self.journal.state.operations.insert(key.into(), frozen);

@@ -74,6 +74,7 @@ fn receipt(
         "project" => "project_requests",
         "todo_series" => "todo_series_requests",
         "vault" => "vault_requests",
+        "mail" => "mail_requests",
         _ => return Err(invalid()),
     };
     let (body, response, status): (String, String, u16) = c

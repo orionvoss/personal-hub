@@ -131,6 +131,8 @@ pub(super) fn valid(kind: &str, snapshot: &Value) -> bool {
         "series" => {
             serde_json::from_value::<Series>(snapshot.clone()).is_ok_and(|series| series.valid())
         }
+        "mail" => serde_json::from_value::<crate::modules::mail::Snapshot>(snapshot.clone())
+            .is_ok_and(|s| s.valid()),
         "vault" => serde_json::from_value::<crate::modules::vault::Snapshot>(snapshot.clone())
             .is_ok_and(|s| s.valid()),
         "finance" => {
@@ -257,6 +259,27 @@ impl Session {
                             && (snapshot["vault_id"] != h["vault_id"]
                                 || snapshot["key_id"] != h["key_id"]))
                 })
+            {
+                return Err(Fault::local("incomplete_baseline_links"));
+            }
+        }
+        for (key, snapshot) in &self.journal.state.snapshots {
+            if !key.starts_with("mail:")
+                || snapshot["deleted"] == true
+                || snapshot["kind"] == "account"
+            {
+                continue;
+            }
+            let data = &snapshot["data"];
+            let account_id = data["account_id"]
+                .as_str()
+                .ok_or_else(|| Fault::local("invalid_baseline_links"))?;
+            if self
+                .journal
+                .state
+                .snapshots
+                .get(&format!("mail:{account_id}"))
+                .is_none_or(|s| s["kind"] != "account" || s["deleted"] != false)
             {
                 return Err(Fault::local("incomplete_baseline_links"));
             }

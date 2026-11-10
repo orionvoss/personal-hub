@@ -21,6 +21,7 @@ mod backup;
 mod history;
 mod http;
 mod legacy;
+pub(crate) mod mail_provider;
 mod mcp;
 mod owner;
 mod process;

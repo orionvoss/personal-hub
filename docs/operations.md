@@ -1,6 +1,6 @@
 # 运行、页面与备份
 
-当前增量：schema 18、同步协议 12；多执行时段与完成时间见[执行时段合同](time-execution.md)，重复待办与网页提醒见[重复待办合同](time-recurring-todos.md)。五模块网页产品正在按[固定进度清单](30-web-product-progress.md)继续实施。下文旧阶段数字与完成边界以该当前合同为准。
+当前增量：schema 19、同步协议 13；[邮件](mail.md)已实现，已通过必要隔离验收，未连接真实邮箱。多执行时段与完成时间见[执行时段合同](time-execution.md)，重复待办与网页提醒见[重复待办合同](time-recurring-todos.md)。五模块网页产品正在按[固定进度清单](30-web-product-progress.md)继续实施。下文旧阶段数字与完成边界以该当前合同为准。
 
 本文件维护当前操作与 API 入口。产品取舍见[产品范围](01-product-scope.md)，数据权威和持久合同见[架构](02-architecture.md)，开发与隔离验证见[开发指南](development.md)。历史报告中的命令与版本代表当时状态。
 
@@ -10,7 +10,7 @@
 
 ## 本地 AI / MCP 接入
 
-本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用访问密钥执行一次 `mcp login`，程序自动保存程序会话。配置、68 个工具、独立状态、只读开关、完整基线及原请求重试见[MCP 合同](mcp.md)。
+本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用访问密钥执行一次 `mcp login`，程序自动保存程序会话。配置、82 个工具（只读配置发现 35 个）、独立状态、只读开关、完整基线及原请求重试见[MCP 合同](mcp.md)。
 
 ## Windows 本机试用
 
@@ -26,7 +26,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "P
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u PERSONAL_HUB_PUBLIC_ORIGIN "PERSONAL_HUB_DB_PATH=$previewDb" PERSONAL_HUB_BIND=127.0.0.1:3001 /root/Project/target/debug/personal-hub
 ~~~
 
-`owner init` 生成带前缀的 256 位随机访问密钥，仅在命令提交成功后向本机终端显示一次。直接复制整串到页面的「访问密钥」输入框，并由所有者保管。避免录制终端或将密钥重定向到日志。服务端只保存验证值。网页刷新和日程／记账切换共用 Cookie 会话，两个页面分别维护自己的同步上下文。
+`owner init` 生成带前缀的 256 位随机访问密钥，仅在命令提交成功后向本机终端显示一次。直接复制整串到页面的「访问密钥」输入框，并由所有者保管。避免录制终端或将密钥重定向到日志。服务端只保存验证值。网页刷新和日程／记账切换共用 Cookie 会话，各页面分别维护自己的同步上下文。
 
 ## 本机密钥管理与旧库转换
 
@@ -69,6 +69,8 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 
 ## 配置与健康
 
+邮件的 `/mail` 网页、正式 API 与适配器已实现，已通过必要隔离验收，尚未连接真实邮箱。配置为可选项；未设置邮件密钥不妨碍其他模块启动，`GET /mail/config` 返回 `graph`、`cloud_origins`、`credentials_ready`，未就绪时拒绝新授权和需要凭据的远端调用。
+
 | 配置/行为 | 当前语义 |
 |---|---|
 | PERSONAL_HUB_BIND 未设置 | 127.0.0.1:3000 |
@@ -81,6 +83,23 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 | 失败/退出 | 无效配置、打开或监听失败退出 1；Ctrl+C 正常退出 0 |
 | 配置来源 | 进程环境；不加载 .env，不更改父进程或系统设置 |
 | 日志 | 生命周期、路径、版本；不记录业务正文、凭据、认证头或摘要 |
+
+邮件配置由同一服务的进程环境读取，不读取 `.env`，不自动生成生产凭据密钥：
+
+| 变量 | 用途 |
+|---|---|
+| `PERSONAL_HUB_MAIL_KEY_FILE` | 独立 AES-256-GCM 密钥文件的绝对路径；32 个原始字节、普通文件、服务用户所有、0600，拒绝符号链接和组／其他用户权限。单独安全备份，不能提交 Git |
+| `PERSONAL_HUB_MAIL_GRAPH_CLIENT_ID`、`PERSONAL_HUB_MAIL_GRAPH_CLIENT_SECRET` | 已注册 Microsoft 应用的服务端配置；不要放入前端或命令日志 |
+| `PERSONAL_HUB_MAIL_GRAPH_TENANT` | 默认为 `common` |
+| `PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI` | 注册的 HTTPS 回调，路径必须为 `/mail/oauth/callback`，无查询或片段 |
+| `PERSONAL_HUB_MAIL_CLOUD_ORIGINS` | 逗号分隔的已批准 HTTPS 邮箱 origin；网页只能选择这里的服务 |
+| `PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_ORIGINS` | 可选的额外附件 origin 白名单 |
+| `PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_BASE` | 可选附件 URL 前缀，origin 必须获准；默认使用邮件服务正式 `/api/oss/{key}` 路由，无猜测回退 |
+| `PERSONAL_HUB_MAIL_ALLOW_LOOPBACK_HTTP=1` | 仅开发显式允许带端口的数字回环 HTTP。Graph 的 `PERSONAL_HUB_MAIL_GRAPH_BASE`、`PERSONAL_HUB_MAIL_GRAPH_AUTH_ORIGIN` 覆盖也只能在此模式指向回环；生产固定官方来源 |
+
+先配置密钥和提供方，再从 `/mail` 创建账户。Graph 点击授权后走 code＋PKCE，浏览器回调到固定路径并返回 `/mail?authorization=complete` 或 `failed`；cloud-mail 登录后选择远端账户，密码不持久保存。页面不接触客户端密钥、刷新令牌或服务器加密密钥。完整权限、API 形状和限制见[邮件合同](mail.md)。
+
+同步、保存远端草稿、已读／移动／删除和发送都经明确的操作队列；保存 Hub 草稿不发送邮件。发送正文最多 64 KiB，最多 10 个、每个 2 MiB 附件。Graph 支持远端草稿复用、移动及未读；cloud-mail 不提供这些能力及原始 MIME、抄送／密送。接受仅表示服务接受；unknown 必须核对，重启不自动重发。离线仅编辑本地草稿／整理、阅读已缓存的精确版本正文；附件下载、上传和授权需要联网。最近 20 封正文缓存合计 8 MiB，不是完整备份。
 
 自定义实例：
 
@@ -105,10 +124,10 @@ Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设�
 
 ~~~text
 X-Personal-Hub-Generation: <已固定世代>
-X-Personal-Hub-Sync-Protocol: 12
+X-Personal-Hub-Sync-Protocol: 13
 ~~~
 
-认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 11 及更早客户端返回 409 sync_protocol_upgrade_required，不能忽略密码库密文权威后确认完整流。全部类型共享全局序号、游标和恢复基线。
+认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 12 及更早客户端返回 409 sync_protocol_upgrade_required，不能忽略邮件或密码库密文权威后确认完整流。全部类型共享全局序号、游标和恢复基线。
 
 | 方法、路径 | 请求 |
 |---|---|
@@ -158,7 +177,7 @@ categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重�
 
 同一对象的不同字段、同字段增补或删除与编辑竞争均持久保留候选，由用户手动选择。网页底部“并发修改待确认”可比较共同旧值、本地、冲突时及当前服务端值，并展开“查看原操作”。决定先保存，提交时校验查看版本。逐项选择支持待办、单次事件、账户、普通交易，关联字段成组选择。API、决定重试和另建条件见[完整合同](26-owner-access-sync-design.md)。
 
-页面源码按 web/time、web/finance、web/vault 组织，由正常二进制内置；需要支持 ES modules、BigInt、IndexedDB 和 Web Locks 的浏览器，无额外前端服务或构建系统。静态壳和领域本机草稿支持有限离线使用，重连不自动提交；具体见[离线合同](web-offline.md)。密码库需要安全上下文的原生 Web Crypto，入口为 `/vault`，使用、API和主密码边界见[密码库](vault.md)。
+页面源码按 web/time、web/finance、web/vault、web/mail 组织，由正常二进制内置；需要支持 ES modules、BigInt、IndexedDB 和 Web Locks 的浏览器，无额外前端服务或构建系统。静态壳和领域本机草稿支持有限离线使用，重连不自动提交；具体见[离线合同](web-offline.md)。密码库需要安全上下文的原生 Web Crypto，入口为 `/vault`，使用、API和主密码边界见[密码库](vault.md)。
 项目／时期与子任务从日程页“项目／时期”和任务详情进入。日期不推移任务；完成各自独立，删除前须明确移动或解除引用，不级联丢失任务。完整日期、层次、归属／关联、API 与限制只在[日程关系合同](time-projects.md)维护。
 
 ## 本机备份、校验和恢复
@@ -171,21 +190,22 @@ personal-hub backup restore <backup-directory> <new-restore-directory>
 
 | 格式 1 来源 | create / check | restore |
 |---|---|---|
-| schema 4 | 精确旧结构、记录/设备/日志/收据/序号严格检查 | 同一已验证私有副本升级至 18，待办、事件、系列为空 |
-| schema 5 | 再检查待办规则、历史和幂等一致性 | 私有升级至 18，待办保留，事件和系列为空 |
-| schema 6 | 再检查全部单次事件时间/历史/幂等 | 私有升级至 18，旧业务保留，系列为空 |
-| schema 7 | 再检查系列、规则、单次状态和所有转换/收据 | 私有升级至 18，保留无截止的旧待办及其历史 |
-| schema 8 | 再检查截止规范、每次转换、清除/删除和旧详情收据 | 私有升级至 18，保留无计划字段的旧状态与历史 |
-| schema 9 | 再检查计划规范、独立清除、完整转换、当前/历史及新旧收据；禁止新增恢复操作 | 私有升级至 18，旧操作与收据原文保留 |
-| schema 10 | 同布局，允许并严格核对 restore_instance 前态/成功/冲突 | 私有升级至 18，日程权威与历史完整保留，记账为空 |
-| schema 11 | 新增记账整数金额、永久端点、全局时序重放、日末余额、投影、成功/冲突/零差额收据严格校验 | 私有升级至 18，记账保留，周期账单为空 |
+| schema 4 | 精确旧结构、记录/设备/日志/收据/序号严格检查 | 同一已验证私有副本升级至 19，待办、事件、系列为空 |
+| schema 5 | 再检查待办规则、历史和幂等一致性 | 私有升级至 19，待办保留，事件和系列为空 |
+| schema 6 | 再检查全部单次事件时间/历史/幂等 | 私有升级至 19，旧业务保留，系列为空 |
+| schema 7 | 再检查系列、规则、单次状态和所有转换/收据 | 私有升级至 19，保留无截止的旧待办及其历史 |
+| schema 8 | 再检查截止规范、每次转换、清除/删除和旧详情收据 | 私有升级至 19，保留无计划字段的旧状态与历史 |
+| schema 9 | 再检查计划规范、独立清除、完整转换、当前/历史及新旧收据；禁止新增恢复操作 | 私有升级至 19，旧操作与收据原文保留 |
+| schema 10 | 同布局，允许并严格核对 restore_instance 前态/成功/冲突 | 私有升级至 19，日程权威与历史完整保留，记账为空 |
+| schema 11 | 新增记账整数金额、永久端点、全局时序重放、日末余额、投影、成功/冲突/零差额收据严格校验 | 私有升级至 19，记账保留，周期账单为空 |
 | schema 12 | 再核对月规则、稳定账期、跳过/确认事实、首次与当前交易关联，以及全部多快照和无变更收据 | 恢复日程与五种记账权威，建立新世代 |
-| schema 13 | 再核对旧账号、会话/登录限制、冲突候选、决定及结果与原收据/历史的一致性 | 升级至 18，旧账号须在恢复副本上执行 `owner convert` |
+| schema 13 | 再核对旧账号、会话/登录限制、冲突候选、决定及结果与原收据/历史的一致性 | 升级至 19，旧账号须在恢复副本上执行 `owner convert` |
 | schema 14 | 核对密钥验证值、会话 epoch、限速及原业务和冲突状态 | 保留密钥状态，撤销全部会话和客户端，重建完整基线 |
 | schema 15 | 再核对项目、任务关系与全局历史引用水位，重放成功／冲突收据并校验无循环、无悬空和删除约束 | 保留关系，撤销旧会话和客户端，重建当前全部类型完整基线 |
 | schema 16 | 再核对多执行时段与独立完成时间、旧操作及完整候选 | 保留各时段和原精度，旧历史不改写 |
-| schema 17 | 再核对重复待办模板、不可变发生来源、跳过与物化收据 | 旧模板、实例及历史保留，追加空密码库 |
-| schema 18 | 再核对密文头／条目外壳、头关联、全局历史、请求收据及专用冲突决定 | 保留实际密文和所有包装历史，使用备份对应主密码解锁；服务端不验证 AEAD 标签 |
+| schema 17 | 再核对重复待办模板、不可变发生来源、跳过与物化收据 | 旧模板、实例及历史保留，追加空密码库和邮件表 |
+| schema 18 | 再核对密文头／条目外壳、头关联、全局历史、请求收据及专用冲突决定 | 保留实际密文和所有包装历史，使用备份对应主密码解锁；服务端不验证 AEAD 标签；升级至 19 后邮件表为空 |
+| schema 19 | 再核对邮件五种快照、实际 BLOB 的 SHA-256／长度／引用、用户与外部效果收据的历史重放、来源映射／游标／草稿链接／发送声明及凭据信封结构 | 保留实际邮件、MIME、附件及操作历史；凭据保持加密，对应密钥须单独提供；未知发送不会因恢复而重发 |
 | 其他/未知 | 拒绝 | 拒绝 |
 
 SQLite Backup API 包含已提交 WAL 状态；快照时点是首笔成功读取。固定快照之后的写入不在备份内。目录 0700、快照/清单 0600；私有准备、拒绝覆盖的安全发布。check 不迁移或修改原件，restore 使用实际校验的同一份私有内容。
@@ -207,4 +227,4 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "P
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "PERSONAL_HUB_DB_PATH=$restoredDb" PERSONAL_HUB_BIND=127.0.0.1:3100 target/debug/personal-hub
 ~~~
 
-按 `owner status` 的结果完成本机密钥接入，再在 3100 登录，明确重新接入并点击「重建恢复基线」。备份是完整本地敏感制品，含验证值、同步与冲突内容。摘要用于检测损坏，备份本身为明文。详细文件与失败边界见[历史阶段 4 报告](history/12-backup-restore-foundation.md)，当前迁移与认证边界见[认证合同](26-owner-access-sync-design.md)。
+按 `owner status` 的结果完成本机密钥接入，再在 3100 登录，明确重新接入并点击「重建恢复基线」。备份是完整本地敏感制品，含验证值、同步与冲突内容，以及实际邮件 JSON、正文、MIME 和附件；摘要用于检测损坏，备份容器本身没有加密。邮件凭据和密码库内容保持各自密文形状，邮件服务器密钥文件不在备份内。无密钥可检查凭据信封结构，不能解密或验证其 AEAD 标签；恢复邮箱连接需要另行提供原密钥，或在配置新密钥后重新授权。恢复撤销旧会话并换世代，旧 OAuth state 不可继续使用。详细文件与失败边界见[历史阶段 4 报告](history/12-backup-restore-foundation.md)，当前迁移与认证边界见[认证合同](26-owner-access-sync-design.md)和[邮件合同](mail.md)。

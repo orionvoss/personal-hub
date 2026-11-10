@@ -21,6 +21,7 @@ pub(super) fn router(database: Arc<Database>) -> Router {
         .merge(identity::http::routes())
         .merge(sync::http::routes())
         .layer(DefaultBodyLimit::max(32 * 1024))
+        .merge(crate::modules::mail::http::routes())
         .merge(crate::modules::vault::http::routes())
         .merge(sync::http::vault_routes())
         .with_state(database)
