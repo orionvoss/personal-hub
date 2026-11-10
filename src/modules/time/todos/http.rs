@@ -30,8 +30,10 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         .route("/todos/{id}/relations", put(relations))
         .route("/todos/{id}/organized-details", put(organized_details))
         .route("/todos/{id}/scheduled-details", put(scheduled_details))
+        .route("/todos/{id}/recurring-details", put(recurring_details))
         .route("/todos/{id}/title", put(title))
         .route("/todos/{id}/completion", put(completion))
+        .route("/todos/{id}/skip", put(skip))
 }
 
 #[derive(Deserialize)]
@@ -100,6 +102,37 @@ struct Completion {
 struct Delete {
     request_id: String,
     base_version: i64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Skip {
+    request_id: String,
+    base_version: i64,
+    skipped: bool,
+}
+async fn skip(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    id: Result<Path<String>, PathRejection>,
+    body: Result<Json<Skip>, JsonRejection>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        sync::check_generation(&headers, &device)?;
+        let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
+        let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
+        super::mutate(
+            tx,
+            device,
+            Mutation {
+                request_id: r.request_id,
+                todo_id: id,
+                base_version: r.base_version,
+                operation: Operation::SetSkipped { skipped: r.skipped },
+            },
+        )
+    })
+    .await
 }
 
 async fn create(
@@ -533,6 +566,58 @@ async fn scheduled_details(
                     completed: r.completed,
                     completed_at: r.completed_at,
                     relations: r.relations,
+                },
+            },
+        )
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecurringDetails {
+    request_id: String,
+    base_version: i64,
+    title: String,
+    completed: bool,
+    #[serde(deserialize_with = "required_completion_time")]
+    completed_at: Option<String>,
+    #[serde(deserialize_with = "required_deadline")]
+    deadline: Option<Deadline>,
+    #[serde(deserialize_with = "required_plan")]
+    plan: Option<Plan>,
+    extra_plans: Vec<Plan>,
+    #[serde(deserialize_with = "required_relations")]
+    relations: Option<Relations>,
+    skipped: bool,
+}
+async fn recurring_details(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    id: Result<Path<String>, PathRejection>,
+    body: Result<Json<RecurringDetails>, JsonRejection>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        sync::check_generation(&headers, &device)?;
+        let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
+        let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
+        super::mutate(
+            tx,
+            device,
+            Mutation {
+                request_id: r.request_id,
+                todo_id: id,
+                base_version: r.base_version,
+                operation: Operation::SetRecurringDetails {
+                    title: r.title,
+                    deadline: r.deadline,
+                    plan: r.plan,
+                    extra_plans: r.extra_plans,
+                    completed: r.completed,
+                    completed_at: r.completed_at,
+                    relations: r.relations,
+                    skipped: r.skipped,
                 },
             },
         )

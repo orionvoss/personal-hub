@@ -6,7 +6,7 @@ import { createPendingWrites, createSyncApi } from "/assets/shared/requests.js";
 import { mountConflicts } from "/assets/shared/conflicts.js";
 import { ApiFailure, safeInteger, message, notice, showError, on } from "./ui.js";
 
-export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
+export function createTimeSession({ reset, lockFeatures, refresh, conflict, openTodo }) {
   const access = createAccess("time");
   const failure = (code, status) => new ApiFailure(code, status);
   const io = {
@@ -110,7 +110,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict }) {
       disconnect: endSession,
     }),
   });
-  const conflicts = mountConflicts(io);
+  const conflicts = mountConflicts(io, { openTodo });
   bindAccessControls(io, access, activate, on, showError);
   on("baseline", "click", rebuild);
   on("retry", "click", io.sendPending);

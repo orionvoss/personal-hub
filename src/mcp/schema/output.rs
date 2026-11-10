@@ -69,6 +69,11 @@ fn time_snapshot(kind: &str) -> Value {
         props["extra_plans"] = json!({"type":"array","items":plan(),"maxItems":31});
         props["completed_at"] = string();
         props["relations"] = relations();
+        props["source"] = object(
+            json!({"series_id":id(),"nominal_date":date(),"series_version":integer(1,i64::MAX)}),
+            &["series_id", "nominal_date", "series_version"],
+        );
+        props["skipped"] = json!({"const":true});
         object(props, &["id", "version", "deleted", "title", "completed"])
     } else {
         props["data"] = if kind == "series" {
@@ -76,6 +81,8 @@ fn time_snapshot(kind: &str) -> Value {
                 json!({"event":event(false),"rule":rule(),"exceptions":array(object(json!({"position":integer(0,4_000_000),"cancelled":{"type":"boolean"},"data":nullable(event(false))}),&["position","cancelled","data"]))}),
                 &["event", "rule", "exceptions"],
             ))
+        } else if kind == "todo_series" {
+            nullable(todo_series(false))
         } else if kind == "project" {
             nullable(project(false))
         } else {
@@ -90,6 +97,20 @@ fn time_snapshot(kind: &str) -> Value {
         }
         object(props, &["id", "version", "deleted", "data"])
     }
+}
+fn todo_occurrence() -> Value {
+    object(
+        json!({"todo_id":id(),"series_id":id(),"series_version":integer(1,i64::MAX),"nominal_date":date(),"title":string(),"deadline":deadline(),"relations":nullable(relations()),"virtual":{"const":true}}),
+        &[
+            "todo_id",
+            "series_id",
+            "series_version",
+            "nominal_date",
+            "title",
+            "deadline",
+            "virtual",
+        ],
+    )
 }
 fn todo_plan_projection() -> Value {
     let mut schema = time_snapshot("todo");
@@ -143,7 +164,7 @@ fn success_data(name: &str, writes: bool) -> Value {
     }
     if name == "conflict_list" {
         return object(
-            json!({"conflict_api_version":{"const":1},"next_after":nullable(id()),"has_more":boolean,"conflicts":array(object(json!({"id":id(),"entity_type":choices(&["record","todo","event","series","finance","project"]),"entity_id":id(),"client_id":id(),"request_id":id(),"reason":string(),"resolved":boolean}),&["id","entity_type","entity_id","client_id","request_id","reason","resolved"]))}),
+            json!({"conflict_api_version":{"const":1},"next_after":nullable(id()),"has_more":boolean,"conflicts":array(object(json!({"id":id(),"entity_type":choices(&["record","todo","event","series","finance","project","todo_series"]),"entity_id":id(),"client_id":id(),"request_id":id(),"reason":string(),"resolved":boolean}),&["id","entity_type","entity_id","client_id","request_id","reason","resolved"]))}),
             &[
                 "conflict_api_version",
                 "next_after",
@@ -154,7 +175,7 @@ fn success_data(name: &str, writes: bool) -> Value {
     }
     if name == "conflict_get" {
         return object(
-            json!({"conflict_api_version":{"const":1},"conflict":object(json!({"id":id(),"client_id":id(),"entity_type":choices(&["record","todo","event","series","finance","project"]),"entity_id":id(),"request_id":id(),"generation":string(),"base_version":seq,"base":nullable(any_object.clone()),"command":any_object,"local":any_object,"remote":nullable(any_object.clone()),"current":nullable(any_object.clone()),"reason":string(),"resolved":boolean,"base_available":boolean,"decisions":array(object(json!({"id":id(),"client_id":id(),"decision":any_object,"status":{"enum":[null,200,409]},"result":nullable(any_object)}),&["id","client_id","decision","status","result"]))}),&["id","client_id","entity_type","entity_id","request_id","generation","base_version","base","command","local","remote","current","reason","resolved","base_available","decisions"])}),
+            json!({"conflict_api_version":{"const":1},"conflict":object(json!({"id":id(),"client_id":id(),"entity_type":choices(&["record","todo","event","series","finance","project","todo_series"]),"entity_id":id(),"request_id":id(),"generation":string(),"base_version":seq,"base":nullable(any_object.clone()),"command":any_object,"local":any_object,"remote":nullable(any_object.clone()),"current":nullable(any_object.clone()),"occurrence_local":nullable(time_snapshot("todo")),"occurrence_remote":nullable(time_snapshot("todo")),"occurrence_current":nullable(time_snapshot("todo")),"reason":string(),"resolved":boolean,"base_available":boolean,"decisions":array(object(json!({"id":id(),"client_id":id(),"decision":any_object,"status":{"enum":[null,200,409]},"result":nullable(any_object)}),&["id","client_id","decision","status","result"]))}),&["id","client_id","entity_type","entity_id","request_id","generation","base_version","base","command","local","remote","current","reason","resolved","base_available","decisions"])}),
             &["conflict_api_version", "conflict"],
         );
     }
@@ -162,7 +183,15 @@ fn success_data(name: &str, writes: bool) -> Value {
         return any_object;
     }
     if writes {
-        let field = if name.starts_with("todo_") {
+        if name == "todo_series_materialize" {
+            return object(
+                json!({"todo":time_snapshot("todo"),"sequence":nullable(integer(1,i64::MAX)),"existing":{"const":true}}),
+                &["todo", "sequence"],
+            );
+        }
+        let field = if name.starts_with("todo_series_") {
+            Some("todo_series")
+        } else if name.starts_with("todo_") {
             Some("todo")
         } else if name.starts_with("project_") {
             Some("project")
@@ -202,7 +231,7 @@ fn success_data(name: &str, writes: bool) -> Value {
     }
     match name {
         "connection_status" => object(
-            json!({"device":object(json!({"device_id":id(),"sync_generation":string(),"sync_protocol":{"const":10},"acknowledged_cursor":seq,"baseline_required":boolean}),&["device_id","sync_generation","sync_protocol","acknowledged_cursor","baseline_required"]),
+            json!({"device":object(json!({"device_id":id(),"sync_generation":string(),"sync_protocol":{"const":11},"acknowledged_cursor":seq,"baseline_required":boolean}),&["device_id","sync_generation","sync_protocol","acknowledged_cursor","baseline_required"]),
             "pinned_generation":string(),"reference":reference(),"reference_sequence":seq,"allow_writes":boolean,"writes_ready":boolean,"baseline_complete":boolean,"cursor":seq,"snapshot_count":seq,"pending_request_id":nullable(id())}),
             &[
                 "device",
@@ -233,7 +262,7 @@ fn success_data(name: &str, writes: bool) -> Value {
             &["candidates"],
         ),
         "calendar_query" => object(
-            json!({"events":array(time_snapshot("event")),"todos":array(time_snapshot("todo")),"todo_plans":array(todo_plan_projection()),"start_date":date(),"end_date":date(),"time_zone":string()}),
+            json!({"events":array(time_snapshot("event")),"todos":array(time_snapshot("todo")),"todo_plans":array(todo_plan_projection()),"todo_occurrences":array(todo_occurrence()),"start_date":date(),"end_date":date(),"time_zone":string()}),
             &[
                 "events",
                 "todos",
@@ -251,8 +280,20 @@ fn success_data(name: &str, writes: bool) -> Value {
         ),
         "todo_get" => object(json!({"todo":time_snapshot("todo")}), &["todo"]),
         "todo_list" => object(
-            json!({"todos":array(time_snapshot("todo")),"reference":reference()}),
+            json!({"todos":array(time_snapshot("todo")),"reference":reference(),"occurrences":array(todo_occurrence())}),
             &["todos"],
+        ),
+        "todo_series_get" => object(
+            json!({"todo_series":time_snapshot("todo_series"),"rule_locked":boolean}),
+            &["todo_series", "rule_locked"],
+        ),
+        "todo_series_list" => object(
+            json!({"todo_series":array(time_snapshot("todo_series")),"has_more":boolean,"next_after":nullable(string())}),
+            &["todo_series", "has_more", "next_after"],
+        ),
+        "todo_series_occurrences" => object(
+            json!({"occurrences":array(todo_occurrence()),"start_date":date(),"end_date":date()}),
+            &["occurrences", "start_date", "end_date"],
         ),
         "series_get" => object(json!({"series":time_snapshot("series")}), &["series"]),
         "series_instance_get" => object(json!({"instance":time_snapshot("event")}), &["instance"]),

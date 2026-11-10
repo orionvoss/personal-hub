@@ -364,7 +364,7 @@ def profile(binary, plan_helper, name, args):
         plans = inspection["plans"]
         c.close()
         headers = {"Authorization": header.read_text().strip().split(": ", 1)[1],
-                   "X-Personal-Hub-Generation": generation, "X-Personal-Hub-Sync-Protocol": "10"}
+                   "X-Personal-Hub-Generation": generation, "X-Personal-Hub-Sync-Protocol": "11"}
         log = open(root / "server.log", "w+")
         process = subprocess.Popen([str(binary)], env=env, cwd=root, stdout=subprocess.DEVNULL, stderr=log)
         try:

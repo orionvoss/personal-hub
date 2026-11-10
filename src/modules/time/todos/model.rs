@@ -22,6 +22,17 @@ pub(crate) struct Todo {
     pub(crate) extra_plans: Vec<Plan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) completed_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source: Option<TodoSource>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) skipped: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TodoSource {
+    pub(crate) series_id: String,
+    pub(crate) nominal_date: String,
+    pub(crate) series_version: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -51,6 +62,19 @@ pub(crate) struct Mutation {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Operation {
+    SetSkipped {
+        skipped: bool,
+    },
+    SetRecurringDetails {
+        title: String,
+        deadline: Option<Deadline>,
+        plan: Option<Plan>,
+        extra_plans: Vec<Plan>,
+        completed: bool,
+        completed_at: Option<String>,
+        relations: Option<Relations>,
+        skipped: bool,
+    },
     CreateScheduled {
         title: String,
         deadline: Option<Deadline>,
@@ -131,6 +155,7 @@ pub(crate) enum Status {
     All,
     Incomplete,
     Completed,
+    Skipped,
 }
 impl Status {
     pub(super) fn completed(&self) -> Option<bool> {
@@ -138,6 +163,7 @@ impl Status {
             Self::All => None,
             Self::Incomplete => Some(false),
             Self::Completed => Some(true),
+            Self::Skipped => Some(false),
         }
     }
 }
@@ -152,6 +178,10 @@ pub(crate) struct List {
     pub(crate) time_zone: Option<String>,
     pub(crate) project_id: Option<String>,
     pub(crate) parent_id: Option<String>,
+    #[serde(default)]
+    pub(crate) include_recurring: bool,
+    pub(crate) start_date: Option<String>,
+    pub(crate) end_date: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize)]

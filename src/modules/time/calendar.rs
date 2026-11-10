@@ -134,12 +134,26 @@ pub(super) fn list(tx: &Transaction<'_>, range: Range) -> Result<Reply, ApiError
     } else {
         vec![]
     };
-    if events.len() + todos.len() + todo_plans.len() > 10_000 {
+    let todo_occurrences = if categories.deadlines {
+        super::todo_series::occurrences(
+            tx,
+            &super::todo_series::Range {
+                start_date: range.start_date.clone(),
+                end_date: range.end_date.clone(),
+                q: range.q.clone(),
+                project_id: None,
+                parent_id: None,
+            },
+        )?
+    } else {
+        vec![]
+    };
+    if events.len() + todos.len() + todo_plans.len() + todo_occurrences.len() > 10_000 {
         return Err(ApiError::bad_request("calendar_query_limit"));
     }
     // Preserve the original default response and ordering, including empty arrays.
     Ok(Reply::ok(
-        json!({"events":events,"todos":todos,"todo_plans":todo_plans,
+        json!({"events":events,"todos":todos,"todo_plans":todo_plans,"todo_occurrences":todo_occurrences,
         "start_date":range.start_date,"end_date":range.end_date,"time_zone":range.time_zone}),
     ))
 }

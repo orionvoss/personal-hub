@@ -5,7 +5,7 @@ const uid = () => crypto.randomUUID();
 import { validateTodo as validateTodoSnapshot } from "./snapshot.js";
 const validateTodo = (todo) =>
   validateTodoSnapshot(todo, safeInteger, (code) => new ApiFailure(code));
-export function createTodos({ io, time, getCalendar, projects }) {
+export function createTodos({ io, time, getCalendar, projects, getRepeats }) {
   const calendar = {
     get zone() {
       return getCalendar().zone;
@@ -23,6 +23,8 @@ export function createTodos({ io, time, getCalendar, projects }) {
     deadlineInputZone = null;
   let extraPlans = [], extraSerial = 0, completionEditor = null, completionInputZone = null;
   const planChoices = new Map();
+  const statusLabel = (todo) => (todo.source ? "↻ " : "") + (todo.skipped ? "↷ 已跳过" : todo.completed ? "☑ 已完成" : "☐ 待办");
+  const sourceLabel = (todo) => todo.source ? " · ↻ 重复 / " + todo.source.nominal_date : "";
   function todoDay(todo) {
     const d = todo.deadline;
     return !d ? null : d.type === "date" ? d.date : time.parts(d.at).date;
@@ -57,7 +59,7 @@ export function createTodos({ io, time, getCalendar, projects }) {
         (todo.completed ? " completed" : ""),
     );
     button.type = "button";
-    const state = todo.completed ? "☑ 已完成" : "☐ 未完成";
+    const state = statusLabel(todo);
     if (agenda)
       button.append(
         node("p", "待办" + planLabel(todo), "event-time"),
@@ -81,7 +83,7 @@ export function createTodos({ io, time, getCalendar, projects }) {
       (agenda ? "agenda-card" : "event-chip") + " todo-chip" + (todo.completed ? " completed" : ""),
     );
     button.type = "button";
-    const state = todo.completed ? "☑ 已完成" : "☐ 待办";
+    const state = statusLabel(todo);
     if (agenda)
       button.append(
         node("p", "待办" + deadlineLabel(todo), "event-time"),
@@ -99,7 +101,7 @@ export function createTodos({ io, time, getCalendar, projects }) {
     button.addEventListener("click", () => openTodo(todo.id).catch(showError));
     return button;
   }
-  function renderTodos(todos, reference, loaded) {
+  function renderTodos(todos, reference, loaded, occurrences = []) {
     const list = $("todo-list");
     list.replaceChildren();
     if (reference && loaded)
@@ -117,14 +119,18 @@ export function createTodos({ io, time, getCalendar, projects }) {
       const button = node("button", undefined, "todo-open");
       button.type = "button";
       button.append(
-        node("strong", (todo.completed ? "☑ 已完成 · " : "☐ 待办 · ") + todo.title),
-        node("small", planLabel(todo) + " · " + deadlineLabel(todo) + completionLabel(todo) + (todo.relations?.parent_id?" · 子任务 / "+projects.taskTitle(todo.relations.parent_id):"") + (todo.relations?.primary_project_id?" · 主要归属 / "+projects.title(todo.relations.primary_project_id):"") + " · 打开编辑"),
+        node("strong", statusLabel(todo) + " · " + todo.title),
+        node("small", planLabel(todo) + " · " + deadlineLabel(todo) + completionLabel(todo) + sourceLabel(todo) + (todo.relations?.parent_id?" · 子任务 / "+projects.taskTitle(todo.relations.parent_id):"") + (todo.relations?.primary_project_id?" · 主要归属 / "+projects.title(todo.relations.primary_project_id):"") + " · 打开编辑"),
       );
       button.addEventListener("click", () => openTodo(todo.id).catch(showError));
       row.append(button);
       list.append(row);
     });
-    if (!todos.length)
+    for (const occurrence of occurrences) {
+      const row = node("div", undefined, "todo-row");
+      row.append(getRepeats().occurrenceButton(occurrence, "list")); list.append(row);
+    }
+    if (!todos.length && !occurrences.length)
       list.append(node("p", loaded ? "此筛选下没有待办。" : "登录后查看待办。", "empty"));
   }
   function todoKindChanged() {
@@ -342,6 +348,11 @@ export function createTodos({ io, time, getCalendar, projects }) {
     $("todo-version").textContent = todo
       ? "待办 " + todo.id + " · 服务器版本 " + todo.version
       : "标题、计划与截止原子创建";
+    $("todo-source").hidden = !todo?.source;
+    $("todo-instance-actions").hidden = !todo?.source;
+    $("todo-source").textContent = todo?.source
+      ? "↻ 重复待办 · 原发生日期 " + todo.source.nominal_date + " · " + (todo.skipped ? "这一次已跳过，可恢复为未完成。" : "这一次独立保存；改期、完成或编辑均不改变其他次。") : "";
+    $("skip-todo").textContent = todo?.skipped ? "恢复这一次为未完成" : "跳过这一次";
     $("todo-title").value = todo?.title || "";
     const relation=todo?.relations||{parent_id:null,primary_project_id:null,project_ids:[],...defaults};
     projects.projectOptions($("todo-primary-project"),relation.primary_project_id);
@@ -541,6 +552,8 @@ export function createTodos({ io, time, getCalendar, projects }) {
         n.disabled = !!io.pending || io.busy || io.preparing || io.loading;
       });
     extraPlanLabels();
+    if (todoEdit?.skipped) $("todo-completed").disabled = true;
+    $("skip-todo").disabled = !io.session || io.session.baseline || !!io.pending || io.busy || io.preparing || io.loading || !!todoEdit?.completed;
     $("retry-todo").hidden = !io.pending;
     $("retry-todo").disabled = io.busy || !io.session;
   }
@@ -567,6 +580,21 @@ export function createTodos({ io, time, getCalendar, projects }) {
     on("open-parent-todo","click",()=>openTodo($("todo-parent").value));
     on("open-primary-project","click",()=>{$("todo-dialog").close();projects.select($("todo-primary-project").value);});
     on("new-subtask","click",()=>newTask({parent_id:todoEdit.id}));
+    on("open-todo-source", "click", () => {
+      const id = todoEdit?.source?.series_id;
+      if (!id) return;
+      $("todo-dialog").close(); return getRepeats().open(id);
+    });
+    on("skip-todo", "click", async () => {
+      if (!todoEdit?.source || todoEdit.completed) return;
+      const own = io.session;
+      await io.commit("/todos/" + todoEdit.id + "/skip", "PUT", {
+        request_id: uid(), base_version: todoEdit.version, skipped: !todoEdit.skipped,
+      }, async (result) => {
+        const refreshed = await io.refresh(); if (own === io.session) openTodoForm(result.todo);
+        return refreshed;
+      });
+    });
     on("todo-project-search","input",()=>{const q=$("todo-project-search").value.toLocaleLowerCase();for(const label of $("todo-project-links").querySelectorAll("label"))label.hidden=!label.textContent.toLocaleLowerCase().includes(q);});
     on("todo-form", "submit", saveTodo);
     on("todo-kind", "change", todoKindChanged);

@@ -85,6 +85,18 @@ fn todo(patch: bool) -> Value {
     schema["minProperties"] = json!(1);
     schema
 }
+fn todo_series(patch: bool) -> Value {
+    let mut schema = object(
+        json!({"start_date":date(),"rule":rule(),"title":string(),"relations":nullable(relations()),"ended_on":nullable(date())}),
+        if patch {
+            &[]
+        } else {
+            &["start_date", "rule", "title"]
+        },
+    );
+    schema["minProperties"] = json!(1);
+    schema
+}
 fn rule() -> Value {
     object(
         json!({"frequency":choices(&["daily","weekly","monthly","yearly"]),"interval":integer(1,1000),
@@ -225,6 +237,87 @@ pub(super) fn catalog() -> Catalog {
     let mut c = Catalog::new();
     add(
         &mut c,
+        "todo_series_get",
+        "读取重复待办系列模板和版本；已物化任务独立保存。",
+        false,
+        object(json!({"id":id()}), &["id"]),
+    );
+    add(
+        &mut c,
+        "todo_series_list",
+        "分页读取重复待办系列；has_more 为 true 时继续 after。",
+        false,
+        object(
+            json!({"after":id(),"limit":integer(1,100),"q":string()}),
+            &[],
+        ),
+    );
+    add(
+        &mut c,
+        "todo_series_occurrences",
+        "只读预览明确半开日期范围内尚未物化的重复待办，范围1–366天；不会创建任务。",
+        false,
+        object(
+            json!({"start_date":date(),"end_date":date()}),
+            &["start_date", "end_date"],
+        ),
+    );
+    write(
+        &mut c,
+        "todo_series_create",
+        "创建日期重复待办模板，每次处理会保存独立任务；不会批量写入任务。",
+        json!({"data":todo_series(false)}),
+        &["data"],
+        false,
+        true,
+    );
+    write(
+        &mut c,
+        "todo_series_update",
+        "修改模板仅影响未物化实例；已有实例后起始日期和规则锁定，需结束旧系列并新建以换规则。",
+        json!({"patch":todo_series(true)}),
+        &["patch"],
+        false,
+        false,
+    );
+    write(
+        &mut c,
+        "todo_series_end",
+        "结束指定日期之后未物化的重复待办；已有任务保持不变。",
+        json!({"date":date()}),
+        &["date"],
+        true,
+        false,
+    );
+    write(
+        &mut c,
+        "todo_series_delete",
+        "删除系列并移除所有未物化预览；已有任务及其历史保留。",
+        json!({}),
+        &[],
+        true,
+        false,
+    );
+    write(
+        &mut c,
+        "todo_series_materialize",
+        "按查看时的系列版本将某次预览保存为唯一普通任务并打开、完成或跳过；complete必须给completed_at。已存在时只有open可直接读取。",
+        json!({"date":date(),"action":choices(&["open","complete","skip"]),"completed_at":nullable(string())}),
+        &["date", "action"],
+        false,
+        false,
+    );
+    write(
+        &mut c,
+        "todo_skip",
+        "明确跳过或恢复未完成的重复任务实例；完成前须先恢复。普通任务不能跳过。",
+        json!({"skipped":{"type":"boolean"}}),
+        &["skipped"],
+        true,
+        false,
+    );
+    add(
+        &mut c,
         "project_list",
         "列出项目／时期完整数据，包含父级；不由项目日期修改任务。",
         false,
@@ -267,7 +360,7 @@ pub(super) fn catalog() -> Catalog {
     add(
         &mut c,
         "baseline_sync",
-        "按全局序号应用并持久保存 record/todo/event/series/finance 全快照，再逐页 ack。关联仅全部完成后完整；可重复调用续读。",
+        "按全局序号应用并持久保存各领域完整快照，再逐页 ack。关联仅全部完成后完整；可重复调用续读。",
         false,
         object(
             json!({"max_pages":integer(1,1000),"page_size":integer(1,200)}),
@@ -341,7 +434,7 @@ pub(super) fn catalog() -> Catalog {
         "查询全部/未完成/已完成及独立计划/截止筛选；使用日期筛选须明确 IANA 时区。超限整体失败。",
         false,
         object(
-            json!({"status":choices(&["all","incomplete","completed"]),"due":choices(&["all","today","overdue","future","none"]),"plan":choices(&["all","today","none"]),"time_zone":string(),"project_id":id(),"parent_id":id()}),
+            json!({"status":choices(&["all","incomplete","completed","skipped"]),"due":choices(&["all","today","overdue","future","none"]),"plan":choices(&["all","today","none"]),"time_zone":string(),"project_id":id(),"parent_id":id(),"include_recurring":{"type":"boolean"},"start_date":date(),"end_date":date()}),
             &[],
         ),
     );

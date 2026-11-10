@@ -24,6 +24,18 @@ pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Value> {
             deleted: row.get(3)?,
             title: row.get(8)?,
             completed: row.get(9)?,
+            source: if row.as_ref().column_count() > 23 {
+                row.get::<_, Option<String>>(23)?
+                    .map(|s| serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery))
+                    .transpose()?
+            } else {
+                None
+            },
+            skipped: if row.as_ref().column_count() > 24 {
+                row.get::<_, Option<bool>>(24)?.unwrap_or(false)
+            } else {
+                false
+            },
             extra_plans: if row.as_ref().column_count() > 21 {
                 row.get::<_, Option<String>>(21)?
                     .map(|s| serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery))
@@ -102,6 +114,16 @@ pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Value> {
             version: row.get(2)?,
             deleted: row.get(3)?,
             data
+        });
+    } else if kind == "todo_series" {
+        change["todo_series"] = json!(crate::modules::time::todo_series::TodoSeries {
+            id: row.get(25)?,
+            version: row.get(2)?,
+            deleted: row.get(3)?,
+            data: row
+                .get::<_, Option<String>>(26)?
+                .map(|s| serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery))
+                .transpose()?
         });
     } else if kind == "project" {
         change["project"] = json!(crate::modules::time::projects::Project {

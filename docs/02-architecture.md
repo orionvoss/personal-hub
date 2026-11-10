@@ -2,7 +2,7 @@
 
 ## 当前实现
 
-Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 16、同步协议 10、冲突 API 1、备份格式 1**。同一二进制增加 MCP 命令模式，薄适配器作为已运行服务的 HTTP 客户端；rmcp 3.8.0、reqwest 0.13.5、jsonschema 0.60.2 保持；所有者访问密钥复用 getrandom 和 SHA-256，MCP 终端隐藏输入使用 rpassword 7.5.4。
+Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 17、同步协议 11、冲突 API 1、备份格式 1**。同一二进制增加 MCP 命令模式，薄适配器作为已运行服务的 HTTP 客户端；rmcp 3.8.0、reqwest 0.13.5、jsonschema 0.60.2 保持；所有者访问密钥复用 getrandom 和 SHA-256，MCP 终端隐藏输入使用 rpassword 7.5.4。
 
 产品模块名称为 **日程、记账、资料、邮件、密码库**。已实现的日程代码在 `src/modules/time/`、页面在 `web/time/`；记账对应 `src/modules/finance/`、`web/finance/` 和 `/finance` API。目录、路由、同步类型及持久标识沿用技术名称，本次术语澄清不重命名它们。
 
@@ -57,11 +57,11 @@ mod.rs 仅声明模块与必要导出。没有多 package workspace、通用实�
 
 ## MCP 适配边界
 
-`main.rs` 在 Linux 服务配置之前将 MCP 命令交给 mcp/cli.rs。Windows 可构建同一 Cargo package 的本机适配器，服务器运行入口在 Linux。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 集中 58 个任务工具及输入合同，schema/output.rs 定义按工具区分的响应模型，reads.rs/writes.rs 只映射有限正式 API。client.rs 固定所有者配置的 HTTPS origin 或开发回环 HTTP 地址，禁代理、重定向和自动重试。服务端以所有者会话认证访问并独立核对同步身份。
+`main.rs` 在 Linux 服务配置之前将 MCP 命令交给 mcp/cli.rs。Windows 可构建同一 Cargo package 的本机适配器，服务器运行入口在 Linux。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 集中 67 个任务工具及输入合同，schema/output.rs 定义按工具区分的响应模型，reads.rs/writes.rs 只映射有限正式 API。client.rs 固定所有者配置的 HTTPS origin 或开发回环 HTTP 地址，禁代理、重定向和自动重试。服务端以所有者会话认证访问并独立核对同步身份。
 
 session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。writes.rs 在指定版本展开一次 patch 或准备明确的冲突决定。state.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果。private_fs 提供两端的私有文件校验、启动和日志互斥及状态发布。Linux 使用 Unix 权限和目录同步，Windows 使用本机 ACL 和写穿透替换。普通重登先核对日志绑定，再更新程序会话。完整接入和故障恢复规则见 [MCP 合同](mcp.md)。
 
-baseline.rs 处理并保存全部六种领域及五种记账 kind，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](history/24-mcp-delivery.md)。
+baseline.rs 处理并保存全部七种领域及五种记账 kind，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](history/24-mcp-delivery.md)。
 
 ## 数据权威和依赖方向
 
@@ -103,7 +103,7 @@ app 只组装。日程 HTTP 进入公共认证事务和世代/协议门禁，再
 
 迁移 7 增加 calendar_series、series_requests，原子重建统一 sync_changes 以容纳 series_id/series_data，并逐行保留旧全局序号和数据。随后迁移 8 仅给 todos 和 sync_changes 追加可空 deadline 列及结构约束；迁移 9 再追加可空 plan 及活待办 JSON 约束。迁移 10 不改 SQL 布局，只用版本标记划定新 restore_instance 持久操作边界；迁移 1–9、旧行/原请求/原收据字节不变。全部待执行版本与 user_version 整体提交，失败整体回滚。
 
-格式 1 严格支持 schema 4–15，按对应迁移前缀建立精确预期结构。保留完整性、外键、历史、序号及旧业务检查；按版本检查系列规则/例外、待办截止与计划、每次转换和成功/冲突收据一致性。截止/计划 JSON 本身须是规范类型化编码，当前状态与末历史完全一致；旧 schema 只允许对应版本待办操作；schema 7–9 明确拒绝 restore_instance，schema 10 才允许并以实际历史前态验证。不能仅扩大枚举而让旧版本误收新请求。全局成功收据覆盖检查已按实测改为一次 UNION ALL、GROUP BY 与 EXCEPT，保留全部逐领域校验，避免按每条历史重复扫描收据。旧原件只读，只有已验证的同一私有恢复副本可升级。
+格式 1 严格支持 schema 4–17，按对应迁移前缀建立精确预期结构。保留完整性、外键、历史、序号及旧业务检查；按版本检查系列规则/例外、待办截止与计划、每次转换和成功/冲突收据一致性。截止/计划 JSON 本身须是规范类型化编码，当前状态与末历史完全一致；旧 schema 只允许对应版本待办操作；schema 7–9 明确拒绝 restore_instance，schema 10 才允许并以实际历史前态验证。不能仅扩大枚举而让旧版本误收新请求。全局成功收据覆盖检查已按实测改为一次 UNION ALL、GROUP BY 与 EXCEPT，保留全部逐领域校验，避免按每条历史重复扫描收据。旧原件只读，只有已验证的同一私有恢复副本可升级。
 
 SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准备、NOREPLACE 发布和新路径恢复保持。恢复生成新世代，撤销全部旧设备，新设备从零确认全类型基线；正常重启不换世代。
 
@@ -166,4 +166,4 @@ finance/{money,model,rules} 持有定点金额、明确模型及纯业务约束�
 
 迁移 12 扩展有限 kind 与账期/关联唯一索引，原子重建记账及其引用表，旧数据、全局序号、原请求和收据原文保留。bill_plan 保存规则段，bill_period 仅保存跳过/确认的事实；未处理期按稳定月份键只读推导，不使用日程模块的重复系列作记账权威。bills/{model,schedule,rules,queries,http} 分别负责模型验证、直接月份定位、命令效果和只读页面适配。
 
-手动确认返回两个有序完整快照（交易、账期），在传入的公共认证事务内提交两个连续全局序号；不在领域内另开事务。新账单成功收据增加 changes 数组，统一覆盖逐个序号核对，旧单快照与 null sequence 收据形状不改。严格重放重新求出全部效果，再逐项验证历史；处理事实含原规则信息和首次实际交易，关联交易后续修改/删除不重开账期。新协议 8、两页记账校验和共享模拟终端理解所有五种记账 kind；正常升级保留世代和设备。格式 1 严格支持 schema 4–15，恢复仍为新世代及完整六类型基线。完整业务合同只维护在[记账合同](finance.md)，实测见[周期账单报告](history/22-recurring-bills-delivery.md)。
+手动确认返回两个有序完整快照（交易、账期），在传入的公共认证事务内提交两个连续全局序号；不在领域内另开事务。新账单成功收据增加 changes 数组，统一覆盖逐个序号核对，旧单快照与 null sequence 收据形状不改。严格重放重新求出全部效果，再逐项验证历史；处理事实含原规则信息和首次实际交易，关联交易后续修改/删除不重开账期。新协议 8、两页记账校验和共享模拟终端理解所有五种记账 kind；正常升级保留世代和设备。格式 1 严格支持 schema 4–17，恢复仍为新世代及完整七类型基线。完整业务合同只维护在[记账合同](finance.md)，实测见[周期账单报告](history/22-recurring-bills-delivery.md)。

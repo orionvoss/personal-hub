@@ -61,6 +61,11 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
             include_str!("../../../web/time/recurrence.js"),
         ),
         (
+            "/assets/time/reminders.js",
+            "text/javascript; charset=utf-8",
+            include_str!("../../../web/time/reminders.js"),
+        ),
+        (
             "/assets/time/series.js",
             "text/javascript; charset=utf-8",
             include_str!("../../../web/time/series.js"),
@@ -79,6 +84,11 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
             "/assets/time/todos.js",
             "text/javascript; charset=utf-8",
             include_str!("../../../web/time/todos.js"),
+        ),
+        (
+            "/assets/time/todo-series.js",
+            "text/javascript; charset=utf-8",
+            include_str!("../../../web/time/todo-series.js"),
         ),
         (
             "/assets/time/ui.js",

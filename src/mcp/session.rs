@@ -100,7 +100,7 @@ impl Session {
             self.stop(&fault)?;
             return Err(fault);
         }
-        if me["sync_protocol"] != 10 {
+        if me["sync_protocol"] != 11 {
             let fault = Fault {
                 code: "sync_protocol_upgrade_required".into(),
                 status: Some(409),

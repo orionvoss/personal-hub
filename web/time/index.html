@@ -9,7 +9,7 @@
     <script type="module" src="/assets/calendar.js"></script>
   </head>
   <body>
-    <nav><a href="#projects-panel">项目／时期</a> · <a href="#todo-heading">待办</a> · <a href="/finance">记账</a></nav>
+    <nav><a href="#projects-panel">项目／时期</a> · <a href="#todo-heading">待办</a> · <a href="#reminders-panel">提醒</a> · <a href="/finance">记账</a></nav>
     <header class="app-header">
       <a class="brand" href="/calendar"
         ><span class="brand-mark">P</span
@@ -121,6 +121,27 @@
           </aside>
         </div>
       </section>
+      <section id="reminders-panel" class="todo-panel" aria-labelledby="reminders-heading">
+        <div class="section-heading">
+          <div><p class="eyebrow">REMINDERS / 提醒</p><h2 id="reminders-heading">本浏览器提醒</h2></div>
+          <button id="reminder-toggle" type="button" aria-pressed="false">启用本浏览器提醒</button>
+        </div>
+        <p id="reminder-state" class="field-help" role="status">默认关闭。启用后仅在当前已登录页面运行时检查。</p>
+        <form id="reminder-settings" class="reminder-controls">
+          <label for="reminder-offsets">提前分钟（最多 3 项）</label>
+          <input id="reminder-offsets" type="text" inputmode="numeric" value="5, 0" maxlength="24" aria-describedby="reminder-help" />
+          <button type="submit">保存提前时间</button>
+          <button id="reminder-permission" type="button">允许系统通知</button>
+        </form>
+        <p id="reminder-help" class="field-help">例如 15, 5, 0；0 表示到点提醒，每项为 0–10080 分钟。提醒事件开始、未完成任务每个计划开始及截止。全天事件和日期型截止按日历显示时区当天 09:00 提醒。</p>
+        <p class="field-help">仅检查当前日历范围、类别和关键词筛选中的内容；未显示的日期与类别不保证提醒。页面关闭后不提醒，后台定时可能受浏览器限制；回到页面最多补查最近 5 分钟。启用或更改提前时间不补历史提醒。设置仅对本浏览器生效，暂不提供逐项覆盖。</p>
+        <p class="field-help">系统通知需要单独允许；不支持或拒绝权限时仍显示页内提醒。浏览器存储被清理后设置与去重记录会重置。</p>
+        <p id="reminder-error" class="form-error" role="alert"></p>
+        <div class="reminder-list-heading"><span id="reminder-count" class="muted"></span><button id="reminder-clear" type="button" disabled>清除已显示提醒</button></div>
+        <p id="reminder-announcement" class="sr-only" role="status" aria-live="polite"></p>
+        <p id="reminder-empty" class="empty">暂无本页提醒。启用后保持页面运行。</p>
+        <ul id="reminder-list" aria-label="日程提醒列表"></ul>
+      </section>
       <section id="projects-panel" class="todo-panel" aria-labelledby="projects-heading">
         <div class="section-heading"><div><p class="eyebrow">PROJECTS / PERIODS</p><h2 id="projects-heading">项目／时期</h2></div>
           <button id="new-project" class="primary" data-write disabled>＋ 新建项目／时期</button></div>
@@ -134,14 +155,16 @@
             <p class="eyebrow">TO DO / 待办</p>
             <h2 id="todo-heading">把想做的事记下来</h2>
           </div>
-          <button id="new-todo" class="primary" data-write disabled>＋ 新建待办</button>
+          <div class="project-actions"><button id="manage-todo-series" type="button">重复待办</button><button id="new-todo" class="primary" data-write disabled>＋ 新建待办</button></div>
         </div>
         <div class="todo-filters">
           <label for="todo-status">完成状态</label
           ><select id="todo-status">
             <option value="all">全部状态</option>
             <option value="incomplete">未完成</option>
-            <option value="completed">已完成</option></select
+            <option value="completed">已完成</option><option value="skipped">已跳过的重复待办</option></select
+          ><label for="todo-include-recurring">重复发生项</label
+          ><select id="todo-include-recurring"><option value="true">含当前日历范围的未生成项</option><option value="false">只看已经建立的任务</option></select
           ><label for="todo-due">截止分类</label
           ><select id="todo-due">
             <option value="all">全部截止状态</option>
@@ -157,7 +180,7 @@
           </select>
         </div>
         <p class="field-help">
-          截止日期包含当天，以显示时区判断今天；具体时间到点即逾期。完成后保留截止信息和日历位置。计划是准备执行的区间，与截止和完成独立。今日计划按实际重叠判断；过去计划仍为已安排。本清单筛选只作用于待办清单，与日历的范围、类别和关键词互相独立。
+          截止日期包含当天，以显示时区判断今天；具体时间到点即逾期。完成后保留截止信息和日历位置。计划、截止和完成独立。重复规则的未生成项只展开当前日历日期范围，并遵守本清单筛选；已建任务仍按本清单条件查询。已跳过项不计入未完成，也不触发提醒。
         </p>
         <p id="todo-reference" class="field-help">
           连接后取得服务器分类依据。每分钟、返回页面或手动刷新时更新；编辑期间保留当前依据。
@@ -332,6 +355,12 @@
           <button type="button" id="close-todo" aria-label="关闭待办窗口">×</button>
         </div>
         <p id="todo-version" class="muted"></p>
+        <p id="todo-source" class="field-help" hidden></p>
+        <div id="todo-instance-actions" class="project-actions" hidden>
+          <button id="open-todo-source" type="button">查看重复规则</button>
+          <button id="skip-todo" type="button" data-write>跳过这一次</button>
+          <p class="field-help">跳过／恢复只改变已保存任务的状态，不保存当前表单修改。已完成项须先保存为未完成再跳过；已跳过项须先恢复再完成。</p>
+        </div>
         <label for="todo-title">标题</label><input id="todo-title" required autocomplete="off" />
         <label class="completion-field"><input id="todo-completed" type="checkbox" /> 已完成</label>
         <div id="todo-completion-fields" hidden>
@@ -433,6 +462,54 @@
           ><button id="save-todo" class="primary" data-write>保存待办</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="todo-repeat-dialog" aria-labelledby="todo-repeat-heading">
+      <div class="dialog-heading"><div><p class="eyebrow">REPEATING TO DO</p><h2 id="todo-repeat-heading">重复待办</h2></div>
+        <button id="close-todo-repeat" type="button" aria-label="关闭重复待办管理">×</button></div>
+      <p class="field-help">规则只保存一份，每次发生独立处理。查看列表不会创建任务；明确打开、完成或跳过某次时才保存该次记录。已有任务的标题、归属、计划与状态不随系列修改。</p>
+      <div class="project-actions"><button id="new-todo-repeat" type="button" data-write>＋ 新建重复待办</button><button id="refresh-todo-repeat" type="button">刷新系列</button></div>
+      <div id="todo-repeat-list" aria-label="重复待办系列"></div>
+      <p id="todo-repeat-page" class="field-help"></p>
+      <div class="project-actions"><button id="previous-todo-repeat" type="button" hidden>上一页</button><button id="next-todo-repeat" type="button" hidden>下一页</button></div>
+      <form id="todo-repeat-form" hidden>
+        <h3 id="todo-repeat-form-title">新建重复待办</h3><p id="todo-repeat-version" class="field-help"></p>
+        <label for="todo-repeat-title">任务标题</label><input id="todo-repeat-title" required autocomplete="off" />
+        <fieldset id="todo-repeat-rule-fields" class="todo-relations"><legend>统一重复规则</legend>
+          <div class="form-row"><div><label for="todo-repeat-start">起始日期（包含）</label><input id="todo-repeat-start" type="date" required /></div>
+            <div><label for="todo-repeat-frequency">频率</label><select id="todo-repeat-frequency"><option value="daily">每天</option><option value="weekly">每周</option><option value="monthly">每月</option><option value="yearly">每年</option></select></div></div>
+          <label for="todo-repeat-interval">每 N 个周期</label><input id="todo-repeat-interval" type="number" min="1" max="1000" value="1" required />
+          <fieldset id="todo-repeat-weekdays" hidden><legend>每周发生日（须包含起始日）</legend>
+            <label><input type="checkbox" name="todo-repeat-weekday" value="1" />周一</label><label><input type="checkbox" name="todo-repeat-weekday" value="2" />周二</label>
+            <label><input type="checkbox" name="todo-repeat-weekday" value="3" />周三</label><label><input type="checkbox" name="todo-repeat-weekday" value="4" />周四</label>
+            <label><input type="checkbox" name="todo-repeat-weekday" value="5" />周五</label><label><input type="checkbox" name="todo-repeat-weekday" value="6" />周六</label><label><input type="checkbox" name="todo-repeat-weekday" value="7" />周日</label>
+          </fieldset>
+          <label for="todo-repeat-ending">结束条件</label><select id="todo-repeat-ending"><option value="never">不结束</option><option value="count">指定次数</option><option value="until">指定日期（包含）</option></select>
+          <div id="todo-repeat-count-field" hidden><label for="todo-repeat-count">总次数（包含起始）</label><input id="todo-repeat-count" type="number" min="1" max="1000000" value="10" /></div>
+          <div id="todo-repeat-until-field" hidden><label for="todo-repeat-until">最后发生日期</label><input id="todo-repeat-until" type="date" /></div>
+          <p class="field-help">按公历日期发生；月末取当月最后一天，后续不漂移。开始处理任意一次后，起始和频率规则锁定；可修改未来未生成项的标题和归属，或另建新的系列。</p>
+        </fieldset>
+        <fieldset class="todo-relations"><legend>新发生项的归属与关联</legend>
+          <label for="todo-repeat-parent">父任务</label><select id="todo-repeat-parent"></select>
+          <label for="todo-repeat-project">主要归属</label><select id="todo-repeat-project"></select>
+          <div id="todo-repeat-links" class="relation-options" aria-label="关联项目／时期"></div>
+        </fieldset>
+        <p id="todo-repeat-lock" class="field-help" hidden></p>
+        <div id="todo-repeat-end-fields" hidden>
+          <label for="todo-repeat-end-date">停止产生新发生项的日期（当天仍保留）</label><input id="todo-repeat-end-date" type="date" />
+          <button id="end-todo-repeat" type="button" data-write>结束此系列</button>
+          <p class="field-help">结束和删除系列均保留已经建立的任务、完成与跳过记录；不会删除或改期其他任务。</p>
+        </div>
+        <div class="dialog-actions"><button id="delete-todo-repeat" type="button" class="danger" data-write hidden>删除系列</button><button id="reload-todo-repeat" type="button" hidden>载入最新系列</button><span class="spacer"></span><button id="save-todo-repeat" type="submit" class="primary" data-write>保存系列</button></div>
+      </form>
+      <p id="todo-repeat-error" class="form-error" role="alert"></p><button id="retry-todo-repeat" type="button" hidden>重试原请求</button>
+    </dialog>
+    <dialog id="todo-occurrence-dialog" aria-labelledby="todo-occurrence-heading">
+      <div class="dialog-heading"><h2 id="todo-occurrence-heading">重复待办发生项</h2><button id="close-todo-occurrence" type="button" aria-label="关闭发生项">×</button></div>
+      <h3 id="todo-occurrence-title"></h3><p id="todo-occurrence-date" class="field-help"></p>
+      <p class="field-help">这一次尚未建立任务。下方操作只处理当前发生日期；之后可独立修改标题、时段、截止和归属，不会改变其他次。</p>
+      <div class="dialog-actions"><button id="materialize-todo-occurrence" type="button" class="primary" data-write>建立本次任务并编辑</button><button id="complete-todo-occurrence" type="button" data-write>完成这一次（现在）</button><button id="skip-todo-occurrence" type="button" data-write>跳过这一次</button></div>
+      <button id="occurrence-source" type="button">查看系列规则</button>
+      <p id="todo-occurrence-error" class="form-error" role="alert"></p><button id="retry-todo-occurrence" type="button" hidden>重试原请求</button>
     </dialog>
     <dialog id="series-dialog" aria-labelledby="series-heading">
       <div class="dialog-heading">

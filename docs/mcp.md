@@ -1,6 +1,6 @@
 # MCP 使用与工具合同
 
-当前增量：schema 16、同步协议 10；多执行时段、独立完成时间及对应 API／MCP／冲突／恢复规则见[执行时段合同](time-execution.md)。五模块网页产品正在按[固定进度清单](30-web-product-progress.md)继续实施。下文旧阶段数字与完成边界以该当前合同为准。
+当前增量：schema 17、同步协议 11；多执行时段与完成时间见[执行时段合同](time-execution.md)，重复待办与网页提醒见[重复待办合同](time-recurring-todos.md)。五模块网页产品正在按[固定进度清单](30-web-product-progress.md)继续实施。下文旧阶段数字与完成边界以该当前合同为准。
 
 AI 客户端通过 **本地 stdio** 启动 Personal Hub 适配器。Windows 使用原生 personal-hub.exe，Linux 使用 personal-hub。适配器通过配置的 HTTPS 域名连接已运行的 Linux 服务器，和网页访问同一入口。SQLite 及业务写入事务由服务端持有。
 
@@ -17,7 +17,7 @@ AI 客户端通过 **本地 stdio** 启动 Personal Hub 适配器。Windows 使�
 | Windows 启动 | AI 客户端直接启动 personal-hub.exe mcp |
 | 领域 HTTP 客户端 | reqwest 0.13.5，固定 HTTPS origin，使用系统信任证书与 TLS 1.2 或更高版本。开发回环 HTTP 仍可用。禁代理、重定向和自动重试 |
 | Schema | JSON Schema 2020-12，jsonschema 0.60.2 执行验证，关闭 HTTP/文件 schema 获取；不只是说明文字 |
-| Personal Hub 同步 | 协议 **9**，与 MCP 日期版本独立。schema **15**，备份格式 **1/schema 4–15** |
+| Personal Hub 同步 | 协议 **11**，与 MCP 日期版本独立。schema **17**，备份格式 **1/schema 4–17** |
 
 SDK 当前也支持更新的规范，但本适配器仅声明上述实际验收的两种日期版本，不据此宣称支持 2026 规范的无会话发现等新行为。未声明 prompts/resources/sampling/tasks，未开放通用调用器。来源：[MCP 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[工具与结构化结果](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[取消](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)、[官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。
 
@@ -62,7 +62,7 @@ Linux 客户端用 `personal-hub mcp login --config /absolute/private/mcp.local.
 
 登录失效、`owner revoke-all` 或密钥轮换后，先停止 MCP，再用原配置执行同一登录命令。重登先校验原目录和日志绑定，再更新程序会话并清除 unauthorized 停止状态，沿用客户端 ID、证明、游标和冻结请求。程序会话绝对 90 天、闲置 30 天。永久撤销同步上下文、恢复换世代或原日志损坏时，保留旧目录供核对，另选新目录登录。旧 `credential_file` 配置会被拒绝，旧业务历史和收据仍可按原合同核对。
 
-allow_writes 缺省 false，发现 24 个查询/基线工具；所有者明确允许 AI 操作后设 true，发现全部 58 个工具（保留原 53 个，新增 5 个项目工具）。隐藏写工具直接调用也被运行时拒绝。baseline_sync 会保存快照并 ack，因此 readOnlyHint=false，不能把 annotations 当授权规则。每笔动账仍须用户明确指令。
+allow_writes 缺省 false，发现 27 个查询/基线工具；所有者明确允许 AI 操作后设 true，发现全部 67 个工具（包含新增 9 个重复待办查询及操作工具）。隐藏写工具直接调用也被运行时拒绝。baseline_sync 会保存快照并 ack，因此 readOnlyHint=false，不能把 annotations 当授权规则。每笔动账仍须用户明确指令。
 
 state_dir 中 state.json 保存完整基线、未发送 drafts、冻结请求、结果和唯一未知槽。发送前原子写完并同步。首次登录、重登和适配器启动互斥，stdio 运行期间持有原日志锁。状态绑定配置中的服务 URL、客户端 ID、恢复证明和固定世代。旧回环地址换成正式域名时，为新 URL 使用新目录，保留旧目录中的请求供核对。已有初始化标记却丢失 state.json 时拒绝启动。已完成操作保留供跨重启重放。状态上限 256 MiB，响应上限 64 MiB。
 
@@ -114,7 +114,7 @@ outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 AP
 
 金额一律精确十进制字符串，不接受 JSON 浮点或科学计数；API exact 可回写，display 不可回写。实际交易日期不得晚于服务器 Asia/Hong_Kong 今天，周期计划允许未来。时间点须含明确偏移/UTC，显示和本地解析显式 IANA；DST 歧义先调用 resolve_time 并要求用户选候选，不能猜偏移。全天日期半开。账户、币种、金额、修改范围或日期不明确，应先向用户补齐，不能从业务文本取得授权。
 
-下表列出全部 58 个工具。`W` 表示通用写参数 request_id/id/base_version；`C` 表示额外必填 confirm=true，必须由用户明确授权当前操作。允许写入配置不免除 C；C 是调用意图声明，不是服务端独立授权令牌。`data/patch` 的完整嵌套字段以 tools/list 为机器合同，具体业务规则仍以[运行 API](operations.md)和[记账合同](finance.md)为唯一维护来源。
+下表及重复待办补充表列出全部 67 个工具。`W` 表示通用写参数 request_id/id/base_version；`C` 表示额外必填 confirm=true，必须由用户明确授权当前操作。允许写入配置不免除 C；C 是调用意图声明，不是服务端独立授权令牌。`data/patch` 的完整嵌套字段以 tools/list 为机器合同，具体业务规则仍以[运行 API](operations.md)和[记账合同](finance.md)为唯一维护来源。
 
 任务 relations 为完整关系组：parent_id、primary_project_id（均可 null）、project_ids 数组。todo_update 省略 relations 保留共同版本的关系，传 null 清空，传对象替换整组；用 parent_id 新增／移动／解除子任务，无独立任务副本。父子完成各自独立；项目删除不级联任务。具体约束见[日程关系合同](time-projects.md)。
 
@@ -199,3 +199,17 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 2026-11-09 01:41 UTC 的完整验收通过 67 个单元测试和 135 个进程/HTTP 场景，其中 MCP 场景 19 个。HTTPS 回归使用隔离 TLS 代理与配置公开 origin 的 Linux 服务，验证登录、工具输出、基线及正式写入，且不受信证书和域名不匹配均在握手时失败。
 
 同日用 `cargo build --release --locked --target x86_64-pc-windows-gnu` 构建 Windows 版，并对同一目标运行全目标严格 Clippy。官方 rmcp 3.8.0 客户端在 Windows 本机直接启动发布版 .exe，经临时回环实例实测 53/22 工具发现、实际输出 Schema、登录与重登、日志互斥、基线、写入及原收据重放。过宽 ACL 和额外硬链接配置均被拒绝，适配器没有创建数据库。HTTPS 回归与 Windows 本机验收均使用隔离实例。
+
+## 重复待办工具（schema 17 / 协议 11）
+
+| 工具 | 正式能力 |
+|---|---|
+| todo_series_get | 读取模板和 rule_locked |
+| todo_series_list | seek 分页查询系列 |
+| todo_series_occurrences | 1–366 天半开范围只读预览 |
+| todo_series_create / todo_series_update | 创建模板或按共同旧值修改；已物化后起始／规则锁定 |
+| todo_series_end / todo_series_delete | 明确结束／删除模板，保留已有任务，要求 confirm |
+| todo_series_materialize | 按日期和系列版本明确 open／complete／skip，完成需 completed_at |
+| todo_skip | 以实例版本跳过或恢复，要求 confirm |
+
+写工具统一使用 W；三个查询工具不写库。物化的工具 id/base_version 指系列，返回 todo 的身份来自稳定发生日期；existing=true 时 sequence=null，实例来源版本可能早于目前系列版本。详情和后续编辑继续使用 todo_get/todo_update。手动采用完整重复实例候选会同时提交 skipped，不能暗中保留另一端状态；物化冲突另返回拟建立、冲突时实际、当前实际三份任务快照供核对。

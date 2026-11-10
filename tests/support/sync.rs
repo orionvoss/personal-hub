@@ -1,4 +1,4 @@
-//! Five-type paged client state and record mutation helpers.
+//! Typed paged client state and record mutation helpers.
 use super::*;
 
 pub(crate) fn put(request_id: &str, record_id: &str, version: i64, content: &str) -> Value {
@@ -67,7 +67,13 @@ impl Terminal {
                 assert!(
                     matches!(
                         kind,
-                        "todo" | "record" | "event" | "series" | "finance" | "project"
+                        "todo"
+                            | "record"
+                            | "event"
+                            | "series"
+                            | "finance"
+                            | "project"
+                            | "todo_series"
                     ),
                     "unsupported business event"
                 );

@@ -8,6 +8,7 @@ pub(super) fn router(database: Arc<Database>) -> Router {
         .merge(crate::modules::finance::http::routes())
         .merge(crate::modules::time::todos::http::routes())
         .merge(crate::modules::time::projects::http::routes())
+        .merge(crate::modules::time::todo_series::http::routes())
         .merge(crate::modules::time::events::http::routes())
         .merge(crate::modules::time::recurrence::http::routes())
         .merge(crate::modules::time::page::routes())

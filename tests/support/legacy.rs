@@ -17,6 +17,14 @@ pub(crate) fn schema_fourteen_copy(source: &Fixture, target: &Path) {
 pub(crate) fn schema_fifteen_copy(source: &Fixture, target: &Path) {
     schema_prefix_copy(source, target, 15);
 }
+pub(crate) fn schema_sixteen_copy(source: &Fixture, target: &Path) {
+    assert_eq!(source.count("SELECT count(*) FROM todo_series"), 0);
+    assert_eq!(
+        source.count("SELECT count(*) FROM todos WHERE source IS NOT NULL OR skipped IS NOT NULL"),
+        0
+    );
+    schema_prefix_copy(source, target, 16);
+}
 fn schema_prefix_copy(source: &Fixture, target: &Path, version: i32) {
     if version < 15 {
         assert_eq!(source.count("SELECT count(*) FROM time_projects"), 0);
@@ -25,12 +33,14 @@ fn schema_prefix_copy(source: &Fixture, target: &Path, version: i32) {
             0
         );
     }
-    assert_eq!(
-        source.count(
-            "SELECT count(*) FROM todos WHERE extra_plans IS NOT NULL OR completed_at IS NOT NULL"
-        ),
-        0
-    );
+    if version < 16 {
+        assert_eq!(
+            source.count(
+                "SELECT count(*) FROM todos WHERE extra_plans IS NOT NULL OR completed_at IS NOT NULL"
+            ),
+            0
+        );
+    }
     let mut c = Connection::open(target).unwrap();
     for sql in [
         include_str!("../../migrations/0001_storage_probe.sql"),
@@ -48,6 +58,7 @@ fn schema_prefix_copy(source: &Fixture, target: &Path, version: i32) {
         include_str!("../../migrations/0013_owner_sessions_conflicts.sql"),
         include_str!("../../migrations/0014_owner_access_key.sql"),
         include_str!("../../migrations/0015_time_projects_subtasks.sql"),
+        include_str!("../../migrations/0016_todo_execution.sql"),
     ]
     .into_iter()
     .take(version as usize)

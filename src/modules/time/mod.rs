@@ -7,6 +7,8 @@ pub(crate) mod page;
 pub(crate) mod projects;
 pub(crate) mod recurrence;
 pub(crate) mod relations;
+pub(crate) mod repeat_dates;
 pub(super) mod search;
 pub(crate) mod text;
+pub(crate) mod todo_series;
 pub(crate) mod todos;

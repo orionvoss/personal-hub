@@ -12,10 +12,11 @@ const labels = {
   month: "月份", limit: "预算", terms: "计划内容", operation: "操作", type: "方式",
   position: "重复位置", cancelled: "已取消", rule: "重复规则", exceptions: "单次例外",
   event: "默认事件", data: "内容", deleted: "已永久删除",
+  source: "重复待办来源", nominal_date: "原定日期", series_version: "来源系列版本", skipped: "已跳过", ended_on: "系列结束日期",
 };
-const entityKeys = { record: "record_id", todo: "todo_id", event: "event_id", series: "series_id", finance: "id", project: "project_id" };
+const entityKeys = { record: "record_id", todo: "todo_id", event: "event_id", series: "series_id", todo_series: "todo_series_id", finance: "id", project: "project_id" };
 const fieldGroups = {
-  todo: [["标题", ["title"]], ["完成状态与时间", ["completed", "completed_at"]], ["截止信息", ["deadline"]], ["全部执行时段", ["plan", "extra_plans"]], ["父任务与项目关系", ["relations"]]],
+  todo: [["标题", ["title"]], ["完成状态与时间", ["completed", "completed_at"]], ["跳过状态", ["skipped"]], ["截止信息", ["deadline"]], ["全部执行时段", ["plan", "extra_plans"]], ["父任务与项目关系", ["relations"]]],
   event: [["标题", ["title"]], ["描述", ["description"]], ["地点", ["location"]], ["完整时间区间与时区", ["time"]]],
   account: [["账户名称", ["name"]], ["币种、开账与起始日期", ["currencies"]]],
   transaction: [
@@ -39,7 +40,8 @@ function describe(value, level = 0) {
 
 function todoDetails(todo) {
   return {
-    type: "set_scheduled_details", title: todo.title, completed: todo.completed,
+    type: todo.source ? "set_recurring_details" : "set_scheduled_details", title: todo.title, completed: todo.completed,
+    ...(todo.source ? {skipped:Boolean(todo.skipped)} : {}),
     completed_at: todo.completed_at ?? null, extra_plans: todo.extra_plans ?? [],
     deadline: todo.deadline ?? null, plan: todo.plan ?? null, relations:todo.relations ?? null,
   };
@@ -47,6 +49,8 @@ function todoDetails(todo) {
 
 function canRecreate({ entity_type: kind, local }) {
   return !local.deleted && !local.candidate_kind
+    && !(kind === "todo" && local.source)
+    && !(kind === "todo_series" && local.data?.ended_on)
     && !(kind === "series" && local.data?.exceptions?.length)
     && !(kind === "finance" && local.kind === "account");
 }
@@ -59,12 +63,12 @@ function candidateCommand(conflict, action) {
     command[entityKeys[kind]] = crypto.randomUUID();
     if (kind === "todo") {
       command.operation = { ...todoDetails(local), type: "create_scheduled" };
-    } else if (kind === "event" || kind === "series" || kind === "project") {
+    } else if (["event", "series", "project", "todo_series"].includes(kind)) {
       command.operation.type = "create";
     }
   } else if (!local.deleted && !local.candidate_kind) {
-    if (kind === "todo") command.operation = todoDetails(local);
-    if (["event", "series", "project"].includes(kind) && command.operation.type === "create")
+    if (kind === "todo" && command.operation.type !== "set_skipped") command.operation = todoDetails(local);
+    if (["event", "series", "project", "todo_series"].includes(kind) && command.operation.type === "create")
       command.operation.type = "replace";
   }
   return command;
@@ -73,6 +77,7 @@ function candidateCommand(conflict, action) {
 function manualChoice(conflict) {
   const { entity_type: kind, local, current } = conflict;
   if (!current || !local || current.deleted || local.deleted || local.candidate_kind) return null;
+  if (conflict.command?.operation?.type === "set_skipped") return null;
   const groups = fieldGroups[kind === "finance" ? current.kind : kind];
   if (!groups) return null;
   const left = kind === "todo" ? local : local.data;
@@ -131,7 +136,7 @@ function comparison(conflict) {
   return table;
 }
 
-export function mountConflicts(io) {
+export function mountConflicts(io, { openTodo } = {}) {
   const panel = node("section", undefined, "conflict-panel");
   panel.setAttribute("aria-label", "并发修改待确认");
   const message = node("p"), list = node("div"), detail = node("div");
@@ -185,6 +190,16 @@ export function mountConflicts(io) {
       node("p", "此次查看的服务端版本：" + version + "。提交前会再次校验，其他端的新修改会阻止本次提交。"),
       node("p", "待办按完整候选提交。系列、计划、调整与账期仍按原操作处理关联。需要组合内容时，请逐项明确选择或通过正式编辑另作决定。"),
     );
+    if (Object.hasOwn(conflict, "occurrence_local")) {
+      detail.append(node("h4", "这一次待办的候选与实际记录"),
+        node("p", "下表对比拟建立的任务、冲突时已有的任务和现在的任务。系列操作不会覆盖实际任务；请先核对，再打开实际任务按其版本处理。"),
+        comparison({base:null,local:conflict.occurrence_local,remote:conflict.occurrence_remote,current:conflict.occurrence_current}));
+      if (conflict.occurrence_current && !conflict.occurrence_current.deleted && openTodo) {
+        const open = node("button", "打开这次实际任务");
+        open.onclick = () => run(() => openTodo(conflict.occurrence_current.id));
+        detail.append(open);
+      }
+    }
 
     async function apply(decisionId) {
       const applied = await io.commit(path + "/apply", "POST", { decision_id: decisionId }, async () => {
@@ -232,7 +247,7 @@ export function mountConflicts(io) {
     local.onclick = () => run(() => decide(recreate ? "recreate" : "submit"));
     detail.append(keep, local);
     if (unsupported) {
-      detail.append(node("p", "完成状态、系列例外、账户身份或复杂操作须按正常业务入口另建并逐项核对。原候选仍可查看。"));
+      detail.append(node("p", "重复待办来源、已结束系列、系列例外、账户身份或复杂操作须按正常业务入口另建并逐项核对。原候选仍可查看。"));
     }
     const manual = manualChoice(conflict);
     if (manual) {

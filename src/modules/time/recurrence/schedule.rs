@@ -1,13 +1,10 @@
 //! Direct slot arithmetic and logarithmic window seeking, never scanning from DTSTART.
-use super::{
-    model::{Ending, Frequency, Rule},
-    rules::MAX_POSITION,
-};
+use super::model::Rule;
 use crate::modules::time::{
     dates,
     events::{EventData, EventTime},
 };
-use chrono::{DateTime, Datelike, Days, Duration, LocalResult, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDate, TimeZone, Utc};
 use chrono_tz::Tz;
 
 pub(super) struct Schedule<'a> {
@@ -70,70 +67,10 @@ impl<'a> Schedule<'a> {
         self.duration.num_days() + 3
     }
     pub(super) fn nominal(&self, position: u32) -> Option<NaiveDate> {
-        if position >= MAX_POSITION
-            || matches!(self.rule.ending, Ending::Count{count} if position>=count)
-        {
-            return None;
-        }
-        let n = u64::from(position);
-        let interval = u64::from(self.rule.interval);
-        let day = match self.rule.frequency {
-            Frequency::Daily => self.anchor.checked_add_days(Days::new(n * interval))?,
-            Frequency::Weekly => {
-                let first: Vec<_> = self
-                    .rule
-                    .weekdays
-                    .iter()
-                    .filter(|d| **d >= self.weekday())
-                    .copied()
-                    .collect();
-                let offset = if n < first.len() as u64 {
-                    u64::from(first[n as usize] - self.weekday())
-                } else {
-                    let n = n - first.len() as u64;
-                    let len = self.rule.weekdays.len() as u64;
-                    if len == 0 {
-                        return None;
-                    }
-                    (n / len + 1) * interval * 7 + u64::from(self.rule.weekdays[(n % len) as usize])
-                        - u64::from(self.weekday())
-                };
-                self.anchor.checked_add_days(Days::new(offset))?
-            }
-            Frequency::Monthly => {
-                let month = u64::try_from(self.anchor.year() - 1).ok()? * 12
-                    + u64::from(self.anchor.month0())
-                    + n * interval;
-                let year = i32::try_from(month / 12 + 1).ok()?;
-                clamped(year, (month % 12 + 1) as u32, self.anchor.day())?
-            }
-            Frequency::Yearly => {
-                let year =
-                    i32::try_from(u64::try_from(self.anchor.year()).ok()? + n * interval).ok()?;
-                clamped(year, self.anchor.month(), self.anchor.day())?
-            }
-        };
-        if !(1..=9999).contains(&day.year()) {
-            return None;
-        }
-        if let Ending::Until { date } = &self.rule.ending
-            && day > dates::date(date).ok()?
-        {
-            return None;
-        }
-        Some(day)
+        crate::modules::time::repeat_dates::nominal(self.anchor, self.rule, position)
     }
     pub(super) fn seek(&self, lower: NaiveDate) -> u32 {
-        let (mut lo, mut hi) = (0, MAX_POSITION);
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            if self.nominal(mid).is_some_and(|d| d < lower) {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        lo
+        crate::modules::time::repeat_dates::seek(self.anchor, self.rule, lower)
     }
     pub(super) fn event(&self, position: u32) -> Result<Option<EventData>, &'static str> {
         self.event_before(position, None)
@@ -184,12 +121,4 @@ impl<'a> Schedule<'a> {
         };
         Ok(Some(result))
     }
-}
-fn clamped(year: i32, month: u32, day: u32) -> Option<NaiveDate> {
-    if !(1..=9999).contains(&year) {
-        return None;
-    }
-    (1..=day)
-        .rev()
-        .find_map(|d| NaiveDate::from_ymd_opt(year, month, d))
 }

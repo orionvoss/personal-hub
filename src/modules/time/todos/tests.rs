@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 fn table() -> Connection {
     let c = Connection::open_in_memory().unwrap();
-    c.execute_batch("CREATE TABLE todos(id TEXT PRIMARY KEY,version INTEGER,deleted INTEGER,title TEXT,completed INTEGER,deadline TEXT,plan TEXT,relations TEXT,extra_plans TEXT,completed_at TEXT)").unwrap();
+    c.execute_batch("CREATE TABLE todos(id TEXT PRIMARY KEY,version INTEGER,deleted INTEGER,title TEXT,completed INTEGER,deadline TEXT,plan TEXT,relations TEXT,extra_plans TEXT,completed_at TEXT,source TEXT,skipped INTEGER)").unwrap();
     c
 }
 fn seed(c: &Connection, id: &str, deadline: Option<Value>, completed: bool) {
@@ -698,4 +698,59 @@ fn execution_queries_find_additional_slots_once_and_calendar_projects_each_match
     assert_eq!(projections[0]["plan"], primary);
     assert_eq!(projections[0]["extra_plans"], extras);
     assert_eq!(projections[0]["execution_plan"], extras[0]);
+}
+
+#[test]
+fn recurring_full_decision_explicitly_replaces_skipped_without_changing_source() {
+    let id = super::super::todo_series::occurrence_id("series", "2026-11-10");
+    let remote: Todo = serde_json::from_value(json!({
+        "id":id,"version":2,"deleted":false,"title":"base","completed":false,
+        "source":{"series_id":"series","nominal_date":"2026-11-10","series_version":1},"skipped":true
+    })).unwrap();
+    let full = json!({"type":"set_recurring_details","title":"local title","deadline":null,"plan":null,"extra_plans":[],"completed":false,"completed_at":null,"relations":null,"skipped":false});
+    let parse = |operation: Value| -> Mutation {
+        serde_json::from_value(
+            json!({"request_id":"decision","todo_id":id,"base_version":2,"operation":operation}),
+        )
+        .unwrap()
+    };
+    let mut decision = parse(full.clone());
+    decision.normalize().unwrap();
+    assert!(
+        decision.recurring() && decision.scheduled() && decision.organized() && !decision.legacy()
+    );
+    let chosen = decision.apply(Some(&remote)).unwrap();
+    assert!(!chosen.skipped);
+    assert_eq!(chosen.title.as_deref(), Some("local title"));
+    assert_eq!(chosen.source, remote.source);
+    assert!(chosen.valid_recurrence());
+    let mut legacy = full.clone();
+    legacy["type"] = json!("set_scheduled_details");
+    legacy.as_object_mut().unwrap().remove("skipped");
+    assert!(parse(legacy).apply(Some(&remote)).unwrap().skipped);
+    let mut invalid = full.clone();
+    invalid["skipped"] = json!(true);
+    invalid["completed"] = json!(true);
+    assert_eq!(parse(invalid.clone()).normalize(), Err("todo_skipped"));
+    assert_eq!(
+        parse(invalid).apply(Some(&remote)).unwrap_err(),
+        "todo_skipped"
+    );
+    let mut ordinary = remote.clone();
+    ordinary.source = None;
+    ordinary.skipped = false;
+    assert_eq!(
+        decision.apply(Some(&ordinary)).unwrap_err(),
+        "todo_not_recurring"
+    );
+    let mut complete = full;
+    complete["completed"] = json!(true);
+    complete["completed_at"] = json!("2026-11-10T14:00:00.000000001Z");
+    let chosen = parse(complete).apply(Some(&remote)).unwrap();
+    assert!(!chosen.skipped && chosen.completed == Some(true));
+    assert_eq!(
+        chosen.completed_at.as_deref(),
+        Some("2026-11-10T14:00:00.000000001Z")
+    );
+    assert_eq!(chosen.source, remote.source);
 }

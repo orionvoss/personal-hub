@@ -3,16 +3,18 @@ import { ApiFailure, safeInteger, notice, showError, on } from "./ui.js";
 import { calendarDate, iso, addDays } from "./dates.js";
 import { ruleSummary } from "./recurrence.js";
 
-import { validateTodo as validateTodoSnapshot } from "./snapshot.js";
+import { validateTodo as validateTodoSnapshot, validateTodoOccurrence } from "./snapshot.js";
 const validateTodo = (todo) =>
   validateTodoSnapshot(todo, safeInteger, (code) => new ApiFailure(code));
-export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
+export function createCalendar({ io, time, todoFeature, openEvent, projects, reminders, todoSeries }) {
   const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
   let zone = "Asia/Hong_Kong",
     view = "month",
     events = [],
     calendarTodos = [],
     calendarPlans = [],
+    calendarOccurrences = [],
+    listOccurrences = [],
     todos = [],
     loaded = false,
     reference = null;
@@ -65,6 +67,9 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
               due: $("todo-due").value,
               plan: $("todo-plan-filter").value,
               time_zone: zone,
+              include_recurring: $("todo-include-recurring").value,
+              start_date: start,
+              end_date: end,
             }),
         ),
         projects.load(),
@@ -74,12 +79,17 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
       list.todos.forEach(validateTodo);
       calendar.todos.forEach(validateTodo);
       calendar.todo_plans.forEach(validateTodo);
+      calendar.todo_occurrences.forEach((item) => validateTodoOccurrence(item, safeInteger, (code) => new ApiFailure(code)));
+      (list.occurrences || []).forEach((item) => validateTodoOccurrence(item, safeInteger, (code) => new ApiFailure(code)));
       events = calendar.events;
       calendarTodos = calendar.todos;
       calendarPlans = calendar.todo_plans;
+      calendarOccurrences = calendar.todo_occurrences;
+      listOccurrences = list.occurrences || [];
       todos = list.todos;
       reference = list.reference;
       loaded = true;
+      reminders.update({ events, plans: calendarPlans, deadlines: calendarTodos, occurrences: calendarOccurrences, zone, start, end });
       render();
       io.lock();
       notice(
@@ -92,8 +102,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
               " 项待办截止 · " +
               calendarPlans.length +
               " 项待办计划 · " +
-              todos.length +
-              " 项筛选待办",
+              todos.length + " 项已建待办 · " + listOccurrences.length + " 项未生成的重复待办",
       );
       return true;
     } catch (e) {
@@ -101,8 +110,10 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
         events = [];
         calendarTodos = [];
         calendarPlans = [];
+        calendarOccurrences = []; listOccurrences = [];
         todos = [];
         loaded = false;
+        reminders.update(null);
         render();
         showError(e);
       }
@@ -205,6 +216,8 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
       const dueItems = calendarTodos.filter((t) => todoFeature.day(t) === day);
       if (view === "week") cell.append(node("p", "到期待办 · 截止点", "week-section-label"));
       dueItems.forEach((t) => cell.append(todoFeature.button(t)));
+      calendarOccurrences.filter((item) => item.nominal_date === day)
+        .forEach((item) => cell.append(todoSeries.occurrenceButton(item)));
       grid.append(cell);
     }
     $("agenda-title").textContent =
@@ -214,13 +227,14 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
     const dayList = dayEvents(selected);
     const selectedPlans = dayPlans(selected);
     const dayTodos = calendarTodos.filter((t) => todoFeature.day(t) === selected);
+    const dayOccurrences = calendarOccurrences.filter((item) => item.nominal_date === selected);
     $("agenda-count").textContent = loaded
       ? dayList.length +
         " 个事件 · " +
         dayTodos.length +
         " 项待办截止 · " +
         selectedPlans.length +
-        " 项待办计划 · " +
+        " 项待办计划 · " + dayOccurrences.length + " 项未生成的重复待办 · " +
         zone
       : "连接后加载";
     dayList.forEach((e) => agenda.append(eventButton(e, true)));
@@ -232,11 +246,15 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
       agenda.append(node("p", "到期待办 · 截止点", "week-section-label"));
       dayTodos.forEach((t) => agenda.append(todoFeature.button(t, true)));
     }
-    if (dayList.length + dayTodos.length + selectedPlans.length === 0)
+    if (dayOccurrences.length) {
+      agenda.append(node("p", "重复待办 · 尚未生成独立记录", "week-section-label"));
+      dayOccurrences.forEach((item) => agenda.append(todoSeries.occurrenceButton(item, "agenda")));
+    }
+    if (dayList.length + dayTodos.length + selectedPlans.length + dayOccurrences.length === 0)
       agenda.append(
         node("p", loaded ? "这一天还没有安排，留点空白也很好。" : "登录后查看日程。", "empty"),
       );
-    todoFeature.render(todos, reference, loaded);
+    todoFeature.render(todos, reference, loaded, listOccurrences);
   }
   async function selectDay(day) {
     if (day < "1900-01-01" || day > "9998-12-31")
@@ -276,7 +294,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
       " · " +
       zone;
     $("calendar-empty").hidden =
-      !loaded || events.length + calendarPlans.length + calendarTodos.length !== 0;
+      !loaded || events.length + calendarPlans.length + calendarTodos.length + calendarOccurrences.length !== 0;
   }
   async function applyCalendarFilter(e) {
     e?.preventDefault();
@@ -304,6 +322,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
       "todo-status",
       "todo-due",
       "todo-plan-filter",
+      "todo-include-recurring",
       "refresh",
     ])
       $(id).disabled = io.loading || io.busy || io.preparing;
@@ -321,9 +340,11 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
     events = [];
     calendarTodos = [];
     calendarPlans = [];
+    calendarOccurrences = []; listOccurrences = [];
     todos = [];
     reference = null;
     loaded = false;
+    reminders.update(null);
     render();
   }
   function mount() {
@@ -362,7 +383,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
       io.lock();
       if (io.session) await refresh();
     });
-    for (const id of ["todo-status", "todo-due", "todo-plan-filter"]) on(id, "change", refresh);
+    for (const id of ["todo-status", "todo-due", "todo-plan-filter", "todo-include-recurring"]) on(id, "change", refresh);
     const canRefresh = () =>
       io.session?.generation &&
       !io.pending &&
@@ -373,6 +394,8 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects }) {
       !$("todo-dialog").open &&
       !$("series-dialog").open &&
       !$("project-dialog").open &&
+      !$("todo-repeat-dialog").open &&
+      !$("todo-occurrence-dialog").open &&
       document.visibilityState === "visible";
     setInterval(() => {
       if (canRefresh()) refresh();

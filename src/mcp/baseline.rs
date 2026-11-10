@@ -26,6 +26,9 @@ pub(super) fn valid(kind: &str, snapshot: &Value) -> bool {
                 }
         }
         "todo" => serde_json::from_value::<Todo>(snapshot.clone()).is_ok_and(|todo| {
+            if !todo.valid_recurrence() {
+                return false;
+            }
             if todo.deleted {
                 todo.title.is_none()
                     && todo.completed.is_none()
@@ -49,6 +52,10 @@ pub(super) fn valid(kind: &str, snapshot: &Value) -> bool {
             serde_json::from_value::<crate::modules::time::projects::Project>(snapshot.clone())
                 .is_ok_and(|p| p.valid())
         }
+        "todo_series" => serde_json::from_value::<crate::modules::time::todo_series::TodoSeries>(
+            snapshot.clone(),
+        )
+        .is_ok_and(|s| s.valid()),
         "event" => {
             serde_json::from_value::<Event>(snapshot.clone()).is_ok_and(|event| event.valid())
         }
@@ -166,6 +173,7 @@ impl Session {
         let mut graph = crate::modules::time::relations::Graph::default();
         let mut projects = Vec::new();
         let mut todos = Vec::new();
+        let mut todo_series = Vec::new();
         for (key, snapshot) in &self.journal.state.snapshots {
             if key.starts_with("project:") {
                 let p: crate::modules::time::projects::Project =
@@ -179,8 +187,30 @@ impl Session {
                 let t: Todo = serde_json::from_value(snapshot.clone())
                     .map_err(|_| Fault::local("invalid_baseline_links"))?;
                 graph.put_todo(&t);
+                if let Some(source) = &t.source
+                    && self
+                        .journal
+                        .state
+                        .snapshots
+                        .get(&format!("todo_series:{}", source.series_id))
+                        .is_none_or(|s| {
+                            s["version"]
+                                .as_i64()
+                                .is_none_or(|v| v < source.series_version)
+                        })
+                {
+                    return Err(Fault::local("incomplete_baseline_links"));
+                }
                 if !t.deleted {
                     todos.push(t);
+                }
+            } else if key.starts_with("todo_series:") {
+                let series: crate::modules::time::todo_series::TodoSeries =
+                    serde_json::from_value(snapshot.clone())
+                        .map_err(|_| Fault::local("invalid_baseline_links"))?;
+                graph.put_todo_series(&series);
+                if !series.deleted {
+                    todo_series.push(series);
                 }
             }
         }
@@ -192,6 +222,11 @@ impl Session {
         for t in &todos {
             graph
                 .check_todo(t)
+                .map_err(|_| Fault::local("invalid_baseline_links"))?;
+        }
+        for series in &todo_series {
+            graph
+                .check_todo_series(series)
                 .map_err(|_| Fault::local("invalid_baseline_links"))?;
         }
 

@@ -1,4 +1,4 @@
-use super::model::{Deadline, Due, List, PlanFilter, Todo};
+use super::model::{Deadline, Due, List, PlanFilter, Status, Todo};
 use crate::{
     core::{
         http::{ApiError, Reply},
@@ -39,6 +39,11 @@ impl Todo {
                 .transpose()?
                 .unwrap_or_default(),
             completed_at: row.get(9)?,
+            source: row
+                .get::<_, Option<String>>(10)?
+                .map(|s| serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery))
+                .transpose()?,
+            skipped: row.get::<_, Option<bool>>(11)?.unwrap_or(false),
             deadline,
             relations: row
                 .get::<_, Option<String>>(7)?
@@ -65,7 +70,7 @@ pub(super) fn read(tx: &Transaction<'_>, id: &str) -> Result<Reply, ApiError> {
         return Err(ApiError::bad_request("invalid_todo_id"));
     }
     let todo = tx.query_row(
-        "SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at FROM todos WHERE id=?1 AND deleted=0",
+        "SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at,source,skipped FROM todos WHERE id=?1 AND deleted=0",
         [id], Todo::from_row,
     ).optional()?.ok_or_else(|| ApiError::not_found("todo_not_found"))?;
     Ok(Reply::ok(json!({"todo": todo})))
@@ -114,16 +119,74 @@ pub(super) fn list_at(
     {
         return Err(ApiError::bad_request("invalid_todo_filter"));
     }
+    let skipped_filter = match query.status {
+        Status::All => None,
+        Status::Skipped => Some(true),
+        _ => Some(false),
+    };
+    let occurrences = if query.include_recurring {
+        let start_date = query
+            .start_date
+            .clone()
+            .ok_or_else(|| ApiError::bad_request("recurring_range_required"))?;
+        let end_date = query
+            .end_date
+            .clone()
+            .ok_or_else(|| ApiError::bad_request("recurring_range_required"))?;
+        let range = super::super::todo_series::Range {
+            start_date,
+            end_date,
+            q: None,
+            project_id: query.project_id.clone(),
+            parent_id: query.parent_id.clone(),
+        };
+        let mut entries = super::super::todo_series::occurrences(tx, &range)?;
+        if matches!(query.status, Status::Completed | Status::Skipped)
+            || matches!(query.plan, Some(PlanFilter::Today))
+        {
+            entries.clear();
+        }
+        if let Some(due) = query.due {
+            let zone = query
+                .time_zone
+                .as_deref()
+                .ok_or_else(|| ApiError::bad_request("time_zone_required"))?;
+            let today = as_of
+                .with_timezone(&dates::zone(zone).map_err(ApiError::bad_request)?)
+                .date_naive()
+                .to_string();
+            entries.retain(|v| {
+                let d = v["nominal_date"].as_str().unwrap_or("");
+                match due {
+                    Due::All => true,
+                    Due::Today => d == today,
+                    Due::Overdue => d < today.as_str(),
+                    Due::Future => d > today.as_str(),
+                    Due::None => false,
+                }
+            });
+        }
+        Some(entries)
+    } else {
+        if query.start_date.is_some() || query.end_date.is_some() {
+            return Err(ApiError::bad_request("recurring_range_requires_flag"));
+        }
+        None
+    };
     let Some(zone) = query.time_zone else {
         if query.due.is_some() || query.plan.is_some() {
             return Err(ApiError::bad_request("time_zone_required"));
         }
         // Retain the old status-only ID ordering and response shape.
         let todos = tx.prepare(
-            "SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at FROM todos
-             WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND (?2 IS NULL OR json_extract(relations,'$.primary_project_id')=?2 OR EXISTS(SELECT 1 FROM json_each(relations,'$.project_ids') WHERE value=?2)) AND (?3 IS NULL OR json_extract(relations,'$.parent_id')=?3) ORDER BY id COLLATE BINARY LIMIT 10001"
-        )?.query_map(rusqlite::params![query.status.completed(),query.project_id,query.parent_id], Todo::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-        return Ok(Reply::ok(json!({"todos": bounded(todos)?})));
+            "SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at,source,skipped FROM todos
+             WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND (?8 IS NULL OR coalesce(skipped,0)=?8) AND (?2 IS NULL OR json_extract(relations,'$.primary_project_id')=?2 OR EXISTS(SELECT 1 FROM json_each(relations,'$.project_ids') WHERE value=?2)) AND (?3 IS NULL OR json_extract(relations,'$.parent_id')=?3) ORDER BY id COLLATE BINARY LIMIT 10001"
+        )?.query_map(rusqlite::params![query.status.completed(),query.project_id,query.parent_id, rusqlite::types::Value::Null, rusqlite::types::Value::Null, rusqlite::types::Value::Null, rusqlite::types::Value::Null, skipped_filter], Todo::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut body = json!({"todos":bounded(todos)?});
+        if let Some(entries) = occurrences {
+            body["occurrences"] = json!(entries);
+        }
+        return Ok(Reply::ok(body));
     };
     let tz = dates::zone(&zone).map_err(ApiError::bad_request)?;
     let today = as_of.with_timezone(&tz).date_naive();
@@ -132,8 +195,8 @@ pub(super) fn list_at(
     // civil day whose local midnight was skipped. Timed candidates retain
     // the explicit IANA boundary rejection used by calendar range queries.
     let has_instants = matches!(due, Due::Today | Due::Future) && tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM todos WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND json_extract(deadline,'$.type')='instant')",
-        [query.status.completed()], |row| row.get::<_, bool>(0),
+        "SELECT EXISTS(SELECT 1 FROM todos WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND (?2 IS NULL OR coalesce(skipped,0)=?2) AND json_extract(deadline,'$.type')='instant')",
+        (query.status.completed(),skipped_filter), |row| row.get::<_, bool>(0),
     )?;
     let planned_today = matches!(query.plan, Some(PlanFilter::Today));
     let (from, until) = if has_instants || planned_today {
@@ -158,7 +221,7 @@ pub(super) fn list_at(
         }
         Due::Future => "(json_extract(deadline,'$.date')>?2 OR json_extract(deadline,'$.at')>=?5)",
         Due::Overdue => {
-            "(completed=0 AND (json_extract(deadline,'$.date')<?2 OR json_extract(deadline,'$.at')<=?3))"
+            "(completed=0 AND coalesce(skipped,0)=0 AND (json_extract(deadline,'$.date')<?2 OR json_extract(deadline,'$.at')<=?3))"
         }
     };
     let plan_predicate = match query.plan.unwrap_or(PlanFilter::All) {
@@ -168,8 +231,8 @@ pub(super) fn list_at(
             "((json_extract(plan,'$.start_at')<?5 AND json_extract(plan,'$.end_at')>?4) OR EXISTS(SELECT 1 FROM json_each(extra_plans) WHERE json_extract(value,'$.start_at')<?5 AND json_extract(value,'$.end_at')>?4))"
         }
     };
-    let sql = format!("SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at FROM todos
-        WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND ({predicate}) AND ({plan_predicate}) AND (?6 IS NULL OR json_extract(relations,'$.primary_project_id')=?6 OR EXISTS(SELECT 1 FROM json_each(relations,'$.project_ids') WHERE value=?6)) AND (?7 IS NULL OR json_extract(relations,'$.parent_id')=?7) ORDER BY id COLLATE BINARY LIMIT 10001");
+    let sql = format!("SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at,source,skipped FROM todos
+        WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND (?8 IS NULL OR coalesce(skipped,0)=?8) AND ({predicate}) AND ({plan_predicate}) AND (?6 IS NULL OR json_extract(relations,'$.primary_project_id')=?6 OR EXISTS(SELECT 1 FROM json_each(relations,'$.project_ids') WHERE value=?6)) AND (?7 IS NULL OR json_extract(relations,'$.parent_id')=?7) ORDER BY id COLLATE BINARY LIMIT 10001");
     let mut statement = tx.prepare(&sql)?;
     // Predicates use different numbered parameters; bind each name only when present.
     for (name, value) in [
@@ -178,6 +241,13 @@ pub(super) fn list_at(
             query
                 .status
                 .completed()
+                .map(i64::from)
+                .map(rusqlite::types::Value::Integer)
+                .unwrap_or(rusqlite::types::Value::Null),
+        ),
+        (
+            "?8",
+            skipped_filter
                 .map(i64::from)
                 .map(rusqlite::types::Value::Integer)
                 .unwrap_or(rusqlite::types::Value::Null),
@@ -225,10 +295,14 @@ pub(super) fn list_at(
     } else {
         sort(&mut todos, tz);
     }
-    Ok(Reply::ok(json!({
+    let mut body = json!({
         "todos": todos,
         "reference": {"as_of": dates::utc(as_of), "today": today.to_string(), "time_zone": zone}
-    })))
+    });
+    if let Some(entries) = occurrences {
+        body["occurrences"] = json!(entries);
+    }
+    Ok(Reply::ok(body))
 }
 
 pub(crate) fn range(
@@ -242,7 +316,7 @@ pub(crate) fn range(
 ) -> Result<Vec<Todo>, ApiError> {
     let todos = tx
         .prepare(
-            "SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at FROM todos WHERE deleted=0 AND (
+            "SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at,source,skipped FROM todos WHERE deleted=0 AND (
             (json_extract(deadline,'$.date')>=?1 AND json_extract(deadline,'$.date')<?2)
             OR (json_extract(deadline,'$.at')>=?3 AND json_extract(deadline,'$.at')<?4))
             AND instr(lower(title),?5)>0
@@ -267,7 +341,7 @@ pub(crate) fn plan_range(
     search: &Search,
 ) -> Result<Vec<Value>, ApiError> {
     let todos = tx.prepare(
-        "SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at FROM todos
+        "SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at,source,skipped FROM todos
          WHERE deleted=0 AND ((json_extract(plan,'$.start_at')<?2 AND json_extract(plan,'$.end_at')>?1)
          OR EXISTS(SELECT 1 FROM json_each(extra_plans) WHERE json_extract(value,'$.start_at')<?2 AND json_extract(value,'$.end_at')>?1))
          AND instr(lower(title),?3)>0

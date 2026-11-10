@@ -62,6 +62,19 @@ const messages = {
   invalid_plan_interval: "计划结束必须按实际 UTC 时间晚于开始。",
   invalid_todo_plans: "每项任务最多 32 个执行时段；有额外时段时必须保留第一个时段。",
   invalid_completion_time: "完成时间须为有效时间点；未完成任务不能设置完成时间。",
+  todo_series_rule_locked: "系列已存在独立记录或已结束，起始日期与重复规则不能更改。请载入最新系列；需要新规则时另建系列。",
+  todo_series_deleted: "重复待办系列已删除；已建立的任务仍可独立查看和编辑。",
+  todo_series_not_found: "重复待办系列不存在或已删除；已建立的任务不会被连带删除。",
+  todo_occurrence_not_found: "此日期不再属于当前系列，请刷新日历后重新选择。",
+  occurrence_already_materialized: "这一次已被其他操作建立，请刷新日历并打开已有任务。",
+  todo_skipped: "这一次已跳过，请先恢复为未完成，再记录完成。",
+  todo_already_completed: "这一次已完成；如需跳过，请先明确取消完成并保存。",
+  todo_not_recurring: "只有重复待办的独立实例可以跳过或恢复。",
+  todo_series_already_ended: "此系列已经结束，不能重新开始；请另建系列。",
+  invalid_todo_series_title: "重复待办标题不能为空、纯空白或超过 1024 UTF-8 字节。",
+  todo_series_query_limit: "重复待办查询超过允许范围，未返回不完整结果；请缩小日期范围或减少活系列。",
+  use_todo_series_end: "结束日期须通过专用结束操作修改。",
+  todo_occurrence_identity_taken: "该发生项的身份无法核对，未覆盖已有任务。请刷新并检查同步状态。",
   invalid_event_interval: "结束必须晚于开始。全天结束日期不能早于开始日期。",
   invalid_date: "日期无效，请检查年月日。",
   invalid_instant: "时间必须是带明确偏移的有效时间点。",
@@ -93,6 +106,8 @@ function showError(e) {
   if ($("todo-dialog").open) $("todo-error").textContent = message(e);
   if ($("project-dialog").open) $("project-error").textContent = message(e);
   if ($("series-dialog").open) $("series-error").textContent = message(e);
+  if ($("todo-repeat-dialog").open) $("todo-repeat-error").textContent = message(e);
+  if ($("todo-occurrence-dialog").open) $("todo-occurrence-error").textContent = message(e);
 }
 
 function safeInteger(value) {

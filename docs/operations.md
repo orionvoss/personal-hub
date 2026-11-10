@@ -1,6 +1,6 @@
 # 运行、页面与备份
 
-当前增量：schema 16、同步协议 10；多执行时段、独立完成时间及对应 API／MCP／冲突／恢复规则见[执行时段合同](time-execution.md)。五模块网页产品正在按[固定进度清单](30-web-product-progress.md)继续实施。下文旧阶段数字与完成边界以该当前合同为准。
+当前增量：schema 17、同步协议 11；多执行时段与完成时间见[执行时段合同](time-execution.md)，重复待办与网页提醒见[重复待办合同](time-recurring-todos.md)。五模块网页产品正在按[固定进度清单](30-web-product-progress.md)继续实施。下文旧阶段数字与完成边界以该当前合同为准。
 
 本文件维护当前操作与 API 入口。产品取舍见[产品范围](01-product-scope.md)，数据权威和持久合同见[架构](02-architecture.md)，开发与隔离验证见[开发指南](development.md)。历史报告中的命令与版本代表当时状态。
 
@@ -8,7 +8,7 @@
 
 ## 本地 AI / MCP 接入
 
-本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用访问密钥执行一次 `mcp login`，程序自动保存程序会话。配置、58 个工具、独立状态、只读开关、完整基线及原请求重试见[MCP 合同](mcp.md)。
+本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用访问密钥执行一次 `mcp login`，程序自动保存程序会话。配置、67 个工具、独立状态、只读开关、完整基线及原请求重试见[MCP 合同](mcp.md)。
 
 ## Windows 本机试用
 
@@ -99,11 +99,11 @@ Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设�
 
 ## 正式业务与同步
 
-先登录，再 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=10、acknowledged_cursor、baseline_required。所有 /finance/*、/events、/event-series、/calendar/resolve-time、/todos、/projects、/sync/* 均需认证和两个唯一请求头：
+先登录，再 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=11、acknowledged_cursor、baseline_required。所有 /finance/*、/events、/event-series、/calendar/resolve-time、/todos、/projects、/sync/* 均需认证和两个唯一请求头：
 
 ~~~text
 X-Personal-Hub-Generation: <已固定世代>
-X-Personal-Hub-Sync-Protocol: 10
+X-Personal-Hub-Sync-Protocol: 11
 ~~~
 
 认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 8 及更早客户端返回 409 sync_protocol_upgrade_required，不能忽略新增项目权威或任务关系后确认完整流。全部类型共享全局序号、游标和恢复基线。

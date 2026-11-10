@@ -152,6 +152,7 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
         ("series_requests", 7),
         ("finance_requests", 11),
         ("project_requests", 15),
+        ("todo_series_requests", 17),
     ];
     let selects = tables.iter().filter(|(_, since)| version >= *since).map(|(table, _)| {
         if *table=="finance_requests" && version>=12 {

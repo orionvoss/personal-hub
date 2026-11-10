@@ -42,6 +42,8 @@ impl Relations {
 pub(crate) struct Graph {
     pub(crate) projects: BTreeMap<String, Option<String>>,
     pub(crate) todos: BTreeMap<String, Relations>,
+    pub(crate) todo_series: BTreeMap<String, Relations>,
+    pub(crate) todo_series_ids: BTreeSet<String>,
 }
 impl Graph {
     pub(crate) fn load(c: &Connection) -> rusqlite::Result<Self> {
@@ -72,6 +74,15 @@ impl Graph {
                     .unwrap_or_default(),
             );
         }
+        let schema: i32 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if schema >= 17 {
+            for row in c
+                .prepare("SELECT id,version,deleted,data FROM todo_series")?
+                .query_map([], super::todo_series::TodoSeries::from_row)?
+            {
+                graph.put_todo_series(&row?);
+            }
+        }
         Ok(graph)
     }
     pub(crate) fn check_project(&self, p: &Project) -> Result<(), &'static str> {
@@ -85,6 +96,9 @@ impl Graph {
             }
             if self.todos.values().any(|r| r.references(&p.id)) {
                 return Err("project_has_tasks");
+            }
+            if self.todo_series.values().any(|r| r.references(&p.id)) {
+                return Err("project_has_todo_series");
             }
         } else {
             let mut next = p.data.as_ref().and_then(|d| d.parent_id.as_deref());
@@ -103,6 +117,12 @@ impl Graph {
         Ok(())
     }
     pub(crate) fn check_todo(&self, t: &Todo) -> Result<(), &'static str> {
+        if t.source
+            .as_ref()
+            .is_some_and(|s| !self.todo_series_ids.contains(&s.series_id))
+        {
+            return Err("todo_series_not_found");
+        }
         if t.deleted {
             if self
                 .todos
@@ -110,6 +130,13 @@ impl Graph {
                 .any(|r| r.parent_id.as_deref() == Some(&t.id))
             {
                 return Err("todo_has_children");
+            }
+            if self
+                .todo_series
+                .values()
+                .any(|r| r.parent_id.as_deref() == Some(&t.id))
+            {
+                return Err("todo_has_series");
             }
         } else if let Some(r) = &t.relations {
             for id in r.primary_project_id.iter().chain(r.project_ids.iter()) {
@@ -132,6 +159,44 @@ impl Graph {
             }
         }
         Ok(())
+    }
+    pub(crate) fn check_todo_series(
+        &self,
+        s: &super::todo_series::TodoSeries,
+    ) -> Result<(), &'static str> {
+        if s.deleted {
+            return Ok(());
+        }
+        if let Some(r) = s.data.as_ref().and_then(|d| d.relations.as_ref()) {
+            if r.primary_project_id
+                .iter()
+                .chain(&r.project_ids)
+                .any(|id| !self.projects.contains_key(id))
+            {
+                return Err("project_not_found");
+            }
+            if r.parent_id
+                .as_ref()
+                .is_some_and(|id| !self.todos.contains_key(id))
+            {
+                return Err("todo_parent_not_found");
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn put_todo_series(&mut self, s: &super::todo_series::TodoSeries) {
+        self.todo_series_ids.insert(s.id.clone());
+        if s.deleted {
+            self.todo_series.remove(&s.id);
+        } else {
+            self.todo_series.insert(
+                s.id.clone(),
+                s.data
+                    .as_ref()
+                    .and_then(|d| d.relations.clone())
+                    .unwrap_or_default(),
+            );
+        }
     }
     pub(crate) fn put_project(&mut self, p: &Project) {
         if p.deleted {

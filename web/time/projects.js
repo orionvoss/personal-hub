@@ -61,7 +61,7 @@ export function createProjects({io,getTodos}) {
     const linked=tasks.filter(t=>t.relations?.primary_project_id===p.id||t.relations?.project_ids.includes(p.id));
     detail.append(node("h4","直接归属与关联 · "+linked.length+" 项"));
     for(const t of linked) {
-      const b=button((t.completed?"☑ ":"☐ ")+t.title+" · "+(t.relations.primary_project_id===p.id?"主要归属":"关联"),()=>getTodos().open(t.id));
+      const b=button((t.source?"↻ ":"")+(t.skipped?"↷ 已跳过 · ":t.completed?"☑ ":"☐ ")+t.title+" · "+(t.relations.primary_project_id===p.id?"主要归属":"关联"),()=>getTodos().open(t.id));
       b.className="project-row";detail.append(b);
     }
     if(!linked.length)detail.append(node("p","暂无直接归属或关联的任务。","empty"));

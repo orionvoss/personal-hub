@@ -7,6 +7,8 @@ pub(super) fn reread(tool: &str) -> &'static str {
         "conflict_get"
     } else if tool.starts_with("project_") {
         "project_get"
+    } else if tool.starts_with("todo_series_") {
+        "todo_series_get"
     } else if tool.starts_with("todo_") {
         "todo_get"
     } else if tool.starts_with("event_") {
@@ -28,9 +30,14 @@ fn conflict(current: Value, tool: &str) -> Fault {
 }
 
 fn todo_operation(todo: &Value, kind: &str) -> Value {
-    json!({"type":kind,"title":todo["title"],"completed":todo["completed"],
+    let recurring = kind == "set_scheduled_details" && !todo["source"].is_null();
+    let mut operation = json!({"type":if recurring {"set_recurring_details"} else {kind},"title":todo["title"],"completed":todo["completed"],
         "completed_at":todo["completed_at"],"deadline":todo["deadline"],"plan":todo["plan"],
-        "extra_plans":todo.get("extra_plans").cloned().unwrap_or_else(||json!([])),"relations":todo["relations"]})
+        "extra_plans":todo.get("extra_plans").cloned().unwrap_or_else(||json!([])),"relations":todo["relations"]});
+    if recurring {
+        operation["skipped"] = json!(todo["skipped"].as_bool().unwrap_or(false));
+    }
+    operation
 }
 
 // Prepare an owner-selected whole candidate. Arbitrary field combinations remain
@@ -66,6 +73,8 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
         }
         if local["deleted"] == true
             || explicit
+            || (kind == "todo" && !local["source"].is_null())
+            || (kind == "todo_series" && !local["data"]["ended_on"].is_null())
             || (kind == "series"
                 && local["data"]["exceptions"]
                     .as_array()
@@ -79,6 +88,7 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
             "todo" => "todo_id",
             "event" => "event_id",
             "series" => "series_id",
+            "todo_series" => "todo_series_id",
             "project" => "project_id",
             "finance" => "id",
             _ => return Err(Fault::local("invalid_conflict_response")),
@@ -86,7 +96,9 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
         command[field] = args["new_id"].clone();
         command["base_version"] = json!(0);
         match kind {
-            "event" | "series" | "project" => command["operation"]["type"] = json!("create"),
+            "event" | "series" | "project" | "todo_series" => {
+                command["operation"]["type"] = json!("create")
+            }
             "todo" => {
                 command["operation"] = todo_operation(local, "create_scheduled");
             }
@@ -98,9 +110,9 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
         }
         command["base_version"] = args["expected_version"].clone();
         if local["deleted"] != true && !explicit {
-            if kind == "todo" {
+            if kind == "todo" && command["operation"]["type"] != "set_skipped" {
                 command["operation"] = todo_operation(local, "set_scheduled_details");
-            } else if matches!(kind, "event" | "series" | "project")
+            } else if matches!(kind, "event" | "series" | "project" | "todo_series")
                 && command["operation"]["type"] == "create"
             {
                 command["operation"]["type"] = json!("replace");
@@ -174,6 +186,8 @@ impl Session {
                 ("/events", "event")
             } else if tool.starts_with("project_") {
                 ("/projects", "project")
+            } else if tool.starts_with("todo_series_") {
+                ("/todo-series", "todo_series")
             } else if tool.starts_with("todo_") {
                 ("/todos", "todo")
             } else {
@@ -181,7 +195,8 @@ impl Session {
             };
             let target = format!("{root}/{id}");
             match tool {
-                "event_create" | "todo_create" | "series_create" | "project_create" => {
+                "event_create" | "todo_create" | "series_create" | "project_create"
+                | "todo_series_create" => {
                     path = root.to_owned();
                     body["id"] = a["id"].clone();
                     if tool == "todo_create" {
@@ -195,7 +210,8 @@ impl Session {
                         }
                     }
                 }
-                "event_update" | "todo_update" | "series_update" | "project_update" => {
+                "event_update" | "todo_update" | "series_update" | "project_update"
+                | "todo_series_update" => {
                     let current = self.current(&target, field, a).await?;
                     method = "PUT";
                     path = if tool == "todo_update" {
@@ -230,7 +246,10 @@ impl Session {
                             .get("extra_plans")
                             .cloned()
                             .unwrap_or_else(|| json!([]));
-                    } else if matches!(tool, "event_update" | "project_update") {
+                    } else if matches!(
+                        tool,
+                        "event_update" | "project_update" | "todo_series_update"
+                    ) {
                         body["data"] = schema::merge(&current["data"], &a["patch"]);
                     } else {
                         body["data"] = if let Some(patch) = a["patch"].get("event") {
@@ -271,7 +290,27 @@ impl Session {
                         "DELETE"
                     };
                 }
-                "event_delete" | "todo_delete" | "series_delete" | "project_delete" => {
+                "todo_series_materialize" => {
+                    self.current(&target, field, a).await?;
+                    path = format!(
+                        "{target}/occurrences/{}/materialize",
+                        a["date"].as_str().unwrap()
+                    );
+                    body = json!({"request_id":a["request_id"],"series_version":a["base_version"],"action":a["action"],"completed_at":a["completed_at"]});
+                }
+                "todo_series_end" => {
+                    self.current(&target, field, a).await?;
+                    path = format!("{target}/end");
+                    body["date"] = a["date"].clone();
+                }
+                "todo_skip" => {
+                    self.current(&target, field, a).await?;
+                    method = "PUT";
+                    path = format!("{target}/skip");
+                    body["skipped"] = a["skipped"].clone();
+                }
+                "event_delete" | "todo_delete" | "series_delete" | "project_delete"
+                | "todo_series_delete" => {
                     self.current(&target, field, a).await?;
                     method = "DELETE";
                     path = target;
@@ -380,6 +419,24 @@ pub(super) fn valid_receipt(request: &super::state::Frozen, data: &Value) -> boo
             && data["conflict_id"] == request.arguments["id"]
             && data["result"].is_object();
     }
+    if tool == "todo_series_materialize" {
+        let todo = &data["todo"];
+        let args = &request.arguments;
+        let existing = data["existing"] == true;
+        return super::baseline::valid("todo", todo)
+            && todo["source"]["series_id"] == args["id"]
+            && todo["source"]["nominal_date"] == args["date"]
+            && if existing {
+                args["action"] == "open" && data["sequence"].is_null()
+            } else {
+                todo["version"] == 1
+                    && todo["deleted"] == false
+                    && todo["completed"] == (args["action"] == "complete")
+                    && todo["skipped"].as_bool().unwrap_or(false) == (args["action"] == "skip")
+                    && todo["source"]["series_version"] == args["base_version"]
+                    && data["sequence"].as_i64().is_some_and(|s| s > 0)
+            };
+    }
     let expected_version = request.arguments["base_version"]
         .as_i64()
         .and_then(|v| v.checked_add(1));
@@ -410,7 +467,9 @@ pub(super) fn valid_receipt(request: &super::state::Frozen, data: &Value) -> boo
             && data["sequence"].is_null()
             && data["reference_sequence"].is_i64();
     }
-    let field = if tool.starts_with("todo_") {
+    let field = if tool.starts_with("todo_series_") {
+        "todo_series"
+    } else if tool.starts_with("todo_") {
         "todo"
     } else if tool.starts_with("project_") {
         "project"

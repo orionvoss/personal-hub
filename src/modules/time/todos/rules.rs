@@ -39,6 +39,23 @@ impl Plan {
     }
 }
 impl Todo {
+    pub(crate) fn valid_recurrence(&self) -> bool {
+        if self.skipped
+            && (self.deleted
+                || self.completed != Some(false)
+                || self.completed_at.is_some()
+                || self.source.is_none())
+        {
+            return false;
+        }
+        self.source.as_ref().is_none_or(|s| {
+            valid_id(&s.series_id)
+                && s.series_version > 0
+                && dates::date(&s.nominal_date).is_ok()
+                && self.id
+                    == super::super::todo_series::occurrence_id(&s.series_id, &s.nominal_date)
+        })
+    }
     pub(crate) fn valid_execution(&self) -> bool {
         self.extra_plans.len() <= 31
             && (self.extra_plans.is_empty() || (!self.deleted && self.plan.is_some()))
@@ -51,10 +68,18 @@ impl Todo {
     }
 }
 impl Mutation {
+    pub(crate) fn recurring(&self) -> bool {
+        matches!(
+            self.operation,
+            Operation::SetSkipped { .. } | Operation::SetRecurringDetails { .. }
+        )
+    }
     pub(crate) fn scheduled(&self) -> bool {
         matches!(
             self.operation,
-            Operation::CreateScheduled { .. } | Operation::SetScheduledDetails { .. }
+            Operation::CreateScheduled { .. }
+                | Operation::SetScheduledDetails { .. }
+                | Operation::SetRecurringDetails { .. }
         )
     }
     pub(crate) fn organized(&self) -> bool {
@@ -65,6 +90,7 @@ impl Mutation {
                 | Operation::SetOrganizedDetails { .. }
                 | Operation::CreateScheduled { .. }
                 | Operation::SetScheduledDetails { .. }
+                | Operation::SetRecurringDetails { .. }
         )
     }
     pub(crate) fn planning(&self) -> bool {
@@ -88,6 +114,16 @@ impl Mutation {
         if !valid_id(&self.request_id) || !valid_id(&self.todo_id) || self.base_version < 0 {
             return Err("invalid_todo_mutation");
         }
+        if matches!(
+            self.operation,
+            Operation::SetRecurringDetails {
+                skipped: true,
+                completed: true,
+                ..
+            }
+        ) {
+            return Err("todo_skipped");
+        }
         let title = match &mut self.operation {
             Operation::CreateScheduled {
                 title,
@@ -106,6 +142,16 @@ impl Mutation {
                 completed,
                 completed_at,
                 relations,
+            }
+            | Operation::SetRecurringDetails {
+                title,
+                deadline,
+                plan,
+                extra_plans,
+                completed,
+                completed_at,
+                relations,
+                ..
             } => {
                 if extra_plans.len() > 31 || (plan.is_none() && !extra_plans.is_empty()) {
                     return Err("invalid_todo_plans");
@@ -284,8 +330,19 @@ impl Mutation {
             relations: current.and_then(|t| t.relations.clone()),
             extra_plans: current.map_or_else(Vec::new, |t| t.extra_plans.clone()),
             completed_at: current.and_then(|t| t.completed_at.clone()),
+            source: current.and_then(|t| t.source.clone()),
+            skipped: current.is_some_and(|t| t.skipped),
         };
         match &self.operation {
+            Operation::SetSkipped { skipped } => {
+                if todo.source.is_none() {
+                    return Err("todo_not_recurring");
+                }
+                if *skipped && todo.completed == Some(true) {
+                    return Err("todo_already_completed");
+                }
+                todo.skipped = *skipped;
+            }
             Operation::CreateScheduled {
                 title,
                 deadline,
@@ -303,6 +360,16 @@ impl Mutation {
                 completed,
                 completed_at,
                 relations,
+            }
+            | Operation::SetRecurringDetails {
+                title,
+                deadline,
+                plan,
+                extra_plans,
+                completed,
+                completed_at,
+                relations,
+                ..
             } => {
                 todo.title = Some(title.clone());
                 todo.deadline = deadline.clone();
@@ -377,6 +444,7 @@ impl Mutation {
             Operation::SetDeadline { deadline } => todo.deadline = deadline.clone(),
             Operation::SetCompleted { completed } => todo.completed = Some(*completed),
             Operation::Delete {} => {
+                todo.skipped = false;
                 todo.deleted = true;
                 todo.title = None;
                 todo.completed = None;
@@ -385,11 +453,20 @@ impl Mutation {
                 todo.relations = None;
             }
         }
+        if let Operation::SetRecurringDetails { skipped, .. } = &self.operation {
+            if todo.source.is_none() {
+                return Err("todo_not_recurring");
+            }
+            todo.skipped = *skipped;
+        }
         if todo.plan.is_none() {
             todo.extra_plans.clear();
         }
         if todo.completed != Some(true) {
             todo.completed_at = None;
+        }
+        if todo.skipped && todo.completed == Some(true) {
+            return Err("todo_skipped");
         }
         Ok(todo)
     }

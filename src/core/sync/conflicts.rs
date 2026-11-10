@@ -19,6 +19,7 @@ pub(crate) fn historical(
         "todo" => "todo_id",
         "event" => "event_id",
         "series" => "series_id",
+        "todo_series" => "todo_series_id",
         "project" => "project_id",
         "finance" => "finance_id",
         _ => return Err(ApiError::bad_request("invalid_entity_type")),
@@ -42,8 +43,13 @@ pub(crate) fn historical(
     } else {
         "NULL,NULL"
     };
+    let recurring = if schema >= 17 {
+        "todo_source,todo_skipped,todo_series_id,todo_series_data"
+    } else {
+        "NULL,NULL,NULL,NULL"
+    };
     let sql = format!(
-        "SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan,finance_id,finance_data,{extra},{execution} FROM sync_changes WHERE {column}=?1{predicate} ORDER BY version DESC LIMIT 1"
+        "SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan,finance_id,finance_data,{extra},{execution},{recurring} FROM sync_changes WHERE {column}=?1{predicate} ORDER BY version DESC LIMIT 1"
     );
     let mut statement = c.prepare(&sql)?;
     let row = if let Some(version) = version {
@@ -60,6 +66,7 @@ fn entity_id<'a>(kind: &str, r: &'a Value) -> Option<&'a str> {
         "todo" => "todo_id",
         "event" => "event_id",
         "series" => "series_id",
+        "todo_series" => "todo_series_id",
         "project" => "project_id",
         _ => "id",
     }]
@@ -75,6 +82,7 @@ fn canonical_command(kind: &str, command: Value) -> Result<String, ApiError> {
         "todo" => crate::modules::time::todos::sync_canonical(command),
         "event" => crate::modules::time::events::sync_canonical(command),
         "series" => crate::modules::time::recurrence::sync_canonical(command),
+        "todo_series" => crate::modules::time::todo_series::sync_canonical(command),
         "finance" => crate::modules::finance::sync_canonical(command),
         "project" => crate::modules::time::projects::sync_canonical(command),
         _ => Err(ApiError::bad_request("invalid_entity_type")),
@@ -92,7 +100,10 @@ fn local_candidate(kind: &str, base: &Value, r: &Value) -> Value {
             local["data"] = op["data"].clone()
         }
         "create" if kind == "event" => local["data"] = op["data"].clone(),
-        "create" | "replace" if kind == "project" => local["data"] = op["data"].clone(),
+        "create" | "replace" if matches!(kind, "project" | "todo_series") => {
+            local["data"] = op["data"].clone()
+        }
+        "end" if kind == "todo_series" => local["data"]["ended_on"] = op["date"].clone(),
         "create" | "replace" if kind == "series" => {
             if local["data"].is_null() {
                 local["data"] = json!({"exceptions":[]});
@@ -112,6 +123,7 @@ fn local_candidate(kind: &str, base: &Value, r: &Value) -> Value {
                 local.as_object_mut().unwrap().remove("relations");
                 local.as_object_mut().unwrap().remove("extra_plans");
                 local.as_object_mut().unwrap().remove("completed_at");
+                local.as_object_mut().unwrap().remove("skipped");
             } else {
                 local["data"] = Value::Null;
             }
@@ -125,11 +137,13 @@ fn local_candidate(kind: &str, base: &Value, r: &Value) -> Value {
                 "relations",
                 "extra_plans",
                 "completed_at",
+                "skipped",
             ] {
                 if let Some(value) = op.get(name) {
                     if (value.is_null()
                         && matches!(name, "deadline" | "plan" | "relations" | "completed_at"))
                         || (name == "extra_plans" && value.as_array().is_some_and(Vec::is_empty))
+                        || (name == "skipped" && value.as_bool() == Some(false))
                     {
                         local.as_object_mut().unwrap().remove(name);
                     } else {
@@ -282,10 +296,51 @@ pub(super) fn detail(tx: &Transaction<'_>, id: &str) -> Result<Reply, ApiError> 
     let conflict = Conflict::read(tx, id)?;
     let mut row = json!(&conflict);
     row["current"] = conflict.snapshot(tx, None)?;
+    occurrence_candidates(tx, &conflict, &mut row)?;
     let mut stmt=tx.prepare("SELECT id,client_id,decision_json,result_status,result_json FROM sync_decisions WHERE conflict_id=?1 ORDER BY client_id,id")?;
     row["decisions"]=json!(stmt.query_map([id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"client_id":r.get::<_,String>(1)?,"decision":parse(r.get(2)?)?,"status":r.get::<_,Option<u16>>(3)?,"result":r.get::<_,Option<String>>(4)?.map(parse).transpose()?})))?.collect::<rusqlite::Result<Vec<_>>>()?);
     row["base_available"] = json!(conflict.base_available());
     Ok(Reply::ok(json!({"conflict_api_version":1,"conflict":row})))
+}
+
+// A materialization conflicts on the series viewing version, but an existing
+// occurrence has its own authority. Preserve that distinction in the review.
+fn occurrence_candidates(
+    c: &Connection,
+    conflict: &Conflict,
+    detail: &mut Value,
+) -> Result<(), ApiError> {
+    use crate::modules::time::todo_series::{Mutation, Operation, TodoSeries, occurrence_id};
+    if conflict.entity_type != "todo_series" {
+        return Ok(());
+    }
+    let request: Mutation =
+        serde_json::from_value(conflict.command.clone()).map_err(|_| ApiError::internal())?;
+    let Operation::Materialize { date, .. } = &request.operation else {
+        return Ok(());
+    };
+    let receipt: String = c.query_row(
+        "SELECT response_json FROM todo_series_requests WHERE device_id=?1 AND request_id=?2",
+        (&conflict.client_id, &conflict.request_id),
+        |r| r.get(0),
+    )?;
+    let receipt: Value = serde_json::from_str(&receipt).map_err(|_| ApiError::internal())?;
+    detail["occurrence_remote"] = receipt["todo"].clone();
+    detail["occurrence_current"] = historical(
+        c,
+        "todo",
+        &occurrence_id(&request.todo_series_id, date),
+        None,
+    )?;
+    // No existing Todo is supplied: this is only the original creation candidate,
+    // never a replacement command for the independently materialized occurrence.
+    detail["occurrence_local"] = json!(
+        serde_json::from_value::<TodoSeries>(conflict.base.clone())
+            .ok()
+            .and_then(|base| request.materialize(Some(&base), None).ok())
+            .map(|(todo, _)| todo)
+    );
+    Ok(())
 }
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -438,6 +493,9 @@ pub(super) fn apply(
             "event" => crate::modules::time::events::sync_command(tx, device.clone(), command)?,
             "series" => {
                 crate::modules::time::recurrence::sync_command(tx, device.clone(), command)?
+            }
+            "todo_series" => {
+                crate::modules::time::todo_series::sync_command(tx, device.clone(), command)?
             }
             "finance" => crate::modules::finance::sync_command(tx, device.clone(), command)?,
             "project" => crate::modules::time::projects::sync_command(tx, device.clone(), command)?,

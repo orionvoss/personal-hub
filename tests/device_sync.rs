@@ -11,3 +11,5 @@ mod finance;
 mod mcp;
 #[path = "device_sync/time/mod.rs"]
 mod time;
+#[path = "todo_series/mod.rs"]
+mod todo_series;

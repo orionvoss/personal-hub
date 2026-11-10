@@ -35,7 +35,7 @@ export function createSyncApi(io, access, failure, disconnect) {
     const headers = access.headers(own.clientId);
     if (!discovery) {
       headers["X-Personal-Hub-Generation"] = own.generation;
-      headers["X-Personal-Hub-Sync-Protocol"] = "10";
+      headers["X-Personal-Hub-Sync-Protocol"] = "11";
     }
     if (body !== undefined) headers["Content-Type"] = "application/json";
     try {
@@ -55,14 +55,27 @@ export function createSyncApi(io, access, failure, disconnect) {
   };
 }
 
-function validReceipt(item, data) {
+async function validReceipt(item, data) {
   const [, area, target, conflictId, action] = item.path.split("/");
   const body = item.body;
   if (area === "sync" && target === "conflicts") {
     if (data.conflict_id !== conflictId || data.decision_id !== body.decision_id) return false;
     return action === "decision" ? data.saved === true : action === "apply" && isObject(data.result);
   }
-  const field = { projects: "project", todos: "todo", events: "event", "event-series": "series", finance: "finance" }[area];
+  if (area === "todo-series" && conflictId === "occurrences" && item.path.endsWith("/materialize")) {
+    const todo = data.todo;
+    const input = new TextEncoder().encode("personal-hub:todo-occurrence:v1\0" + target + "\0" + action);
+    const id = [...new Uint8Array(await crypto.subtle.digest("SHA-256", input))].map((b) => b.toString(16).padStart(2,"0")).join("");
+    return isObject(todo) && todo.id === id
+      && todo.source?.series_id === target && todo.source?.nominal_date === action
+      && Number.isSafeInteger(todo.version) && todo.version > 0
+      && (data.existing === true ? body.action === "open" && data.sequence === null
+        : todo.version === 1 && todo.source.series_version === body.series_version && !todo.deleted
+          && todo.completed === (body.action === "complete") && Boolean(todo.skipped) === (body.action === "skip")
+          && (body.action !== "complete" || typeof todo.completed_at === "string" && Date.parse(todo.completed_at) === Date.parse(body.completed_at))
+          && Number.isSafeInteger(data.sequence) && data.sequence > 0);
+  }
+  const field = { projects: "project", todos: "todo", events: "event", "event-series": "series", "todo-series": "todo_series", finance: "finance" }[area];
   if (field === "finance" && data.unchanged === true) {
     return ["adjust", "end_bill"].includes(body.operation.type)
       && data.finance === null && data.sequence === null
@@ -125,7 +138,7 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
       let result;
       try {
         result = await io.api(item.path, item.method, item.body, own);
-        if (!validReceipt(item, result)) throw failure("invalid_write_receipt");
+        if (!await validReceipt(item, result)) throw failure("invalid_write_receipt");
       } catch (error) {
         if (knownRejection(error) && await clear()) rejected(error, item);
         throw error;

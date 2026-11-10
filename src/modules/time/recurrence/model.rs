@@ -1,30 +1,7 @@
 use crate::modules::time::events::EventData;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Frequency {
-    Daily,
-    Weekly,
-    Monthly,
-    Yearly,
-}
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum Ending {
-    Never {},
-    Count { count: u32 },
-    Until { date: String },
-}
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Rule {
-    pub(crate) frequency: Frequency,
-    pub(crate) interval: u32,
-    // ISO weekdays, Monday=1. Empty except for weekly rules. Sorted, no duplicates.
-    pub(crate) weekdays: Vec<u32>,
-    pub(crate) ending: Ending,
-}
+pub(crate) use crate::modules::time::repeat_dates::{Ending, Frequency, Rule};
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Exception {

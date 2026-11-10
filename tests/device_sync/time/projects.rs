@@ -389,7 +389,7 @@ fn schema_fourteen_tasks_upgrade_without_rewriting_history_or_receipts() {
     backup_ok(&f, "create", &f.db, Some(&artifact));
     let bytes = artifact_bytes(&artifact);
     s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 16);
+    assert_eq!(f.count("PRAGMA user_version"), 17);
     assert_eq!(
         f.rows("SELECT json_array(request_json,response_json) FROM todo_requests"),
         before
@@ -418,7 +418,7 @@ fn schema_fourteen_tasks_upgrade_without_rewriting_history_or_receipts() {
     );
     assert_eq!(organized["todo"]["deadline"], receipt["todo"]["deadline"]);
     let restore = restore_fixture(&artifact, "old-restored");
-    assert_eq!(restore.count("PRAGMA user_version"), 16);
+    assert_eq!(restore.count("PRAGMA user_version"), 17);
     assert_eq!(artifact_bytes(&artifact), bytes);
     s.stop();
 }
@@ -457,7 +457,7 @@ fn schema_fifteen_execution_upgrade_preserves_unknown_completion_and_old_receipt
     let artifact = f.directory.path().join("schema15-backup");
     backup_ok(&f, "create", &f.db, Some(&artifact));
     s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 16);
+    assert_eq!(f.count("PRAGMA user_version"), 17);
     assert_eq!(f.generation(), generation);
     assert_eq!(
         f.rows(
@@ -472,6 +472,6 @@ fn schema_fifteen_execution_upgrade_preserves_unknown_completion_and_old_receipt
     assert!(receipt["todo"].get("completed_at").is_none());
     assert!(receipt["todo"].get("extra_plans").is_none());
     let restored = restore_fixture(&artifact, "schema15-restored");
-    assert_eq!(restored.count("PRAGMA user_version"), 16);
+    assert_eq!(restored.count("PRAGMA user_version"), 17);
     s.stop();
 }

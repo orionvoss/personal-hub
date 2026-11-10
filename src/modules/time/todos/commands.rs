@@ -6,6 +6,45 @@ use crate::core::{
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::json;
 
+// Shared only with recurring-task materialization; the caller owns its receipt.
+pub(crate) fn store(tx: &Transaction<'_>, device_id: &str, todo: &Todo) -> Result<i64, ApiError> {
+    let deadline = todo
+        .deadline
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|_| ApiError::internal())?;
+    let plan = todo
+        .plan
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|_| ApiError::internal())?;
+    let relations = todo
+        .relations
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|_| ApiError::internal())?;
+    let extra_plans = if todo.extra_plans.is_empty() {
+        None
+    } else {
+        Some(serde_json::to_string(&todo.extra_plans).map_err(|_| ApiError::internal())?)
+    };
+    let source = todo
+        .source
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|_| ApiError::internal())?;
+    let skipped = todo.skipped.then_some(1i64);
+    tx.execute("INSERT INTO todos(id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at,source,skipped) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) ON CONFLICT(id) DO UPDATE SET version=excluded.version,deleted=excluded.deleted,title=excluded.title,completed=excluded.completed,deadline=excluded.deadline,plan=excluded.plan,relations=excluded.relations,extra_plans=excluded.extra_plans,completed_at=excluded.completed_at,source=excluded.source,skipped=excluded.skipped",
+        rusqlite::params![todo.id,todo.version,todo.deleted,todo.title,todo.completed,deadline,plan,relations,extra_plans,todo.completed_at,source,skipped])?;
+    tx.execute("INSERT INTO sync_changes(entity_type,todo_id,version,deleted,title,completed,device_id,deadline,plan,relations,todo_extra_plans,todo_completed_at,todo_source,todo_skipped) VALUES('todo',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+        rusqlite::params![todo.id,todo.version,todo.deleted,todo.title,todo.completed,device_id,deadline,plan,relations,extra_plans,todo.completed_at,source,skipped])?;
+    Ok(tx.last_insert_rowid())
+}
+
 pub(super) fn mutate(
     transaction: &Transaction<'_>,
     device: Device,
@@ -32,7 +71,7 @@ pub(super) fn mutate(
     }
     let current = transaction
         .query_row(
-            "SELECT id, version, deleted, title, completed, deadline, plan, relations, extra_plans, completed_at FROM todos WHERE id=?1",
+            "SELECT id, version, deleted, title, completed, deadline, plan, relations, extra_plans, completed_at, source, skipped FROM todos WHERE id=?1",
             [&request.todo_id],
             Todo::from_row,
         )
@@ -55,39 +94,8 @@ pub(super) fn mutate(
         };
     let reply = match effect {
         Ok(todo) => {
-            let deadline = todo
-                .deadline
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()
-                .map_err(|_| ApiError::internal())?;
-            let plan = todo
-                .plan
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()
-                .map_err(|_| ApiError::internal())?;
-            let relations = todo
-                .relations
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()
-                .map_err(|_| ApiError::internal())?;
-            let extra_plans = if todo.extra_plans.is_empty() {
-                None
-            } else {
-                Some(serde_json::to_string(&todo.extra_plans).map_err(|_| ApiError::internal())?)
-            };
-            transaction.execute(
-                "INSERT INTO todos(id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
-                 ON CONFLICT(id) DO UPDATE SET version=excluded.version, deleted=excluded.deleted, title=excluded.title, completed=excluded.completed, deadline=excluded.deadline, plan=excluded.plan, relations=excluded.relations, extra_plans=excluded.extra_plans, completed_at=excluded.completed_at",
-                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed, &deadline, &plan, &relations, &extra_plans, &todo.completed_at),
-            )?;
-            transaction.execute(
-                "INSERT INTO sync_changes(entity_type,todo_id,version,deleted,title,completed,device_id,deadline,plan,relations,todo_extra_plans,todo_completed_at) VALUES('todo',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-                (&todo.id, todo.version, todo.deleted, &todo.title, todo.completed, &device.device_id, &deadline, &plan, &relations, &extra_plans, &todo.completed_at),
-            )?;
-            Reply::ok(json!({"todo": todo, "sequence": transaction.last_insert_rowid()}))
+            let sequence = store(transaction, &device.device_id, &todo)?;
+            Reply::ok(json!({"todo":todo,"sequence":sequence}))
         }
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error": code, "current": current})),

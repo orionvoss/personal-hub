@@ -433,7 +433,7 @@ fn finance_old_schema_ten_backup_and_upgrade_preserve_time_history_and_empty_fin
     backup_ok(&f, "check", &artifact, None);
     assert_eq!(fs::read(&f.db).unwrap(), source);
     let r = restore_fixture(&artifact, "restored");
-    assert_eq!(r.count("PRAGMA user_version"), 16);
+    assert_eq!(r.count("PRAGMA user_version"), 17);
     assert_eq!(r.count("SELECT count(*) FROM finance_entries"), 0);
     assert_eq!(r.rows("SELECT json_array(sequence,record_id,todo_id,version) FROM sync_changes ORDER BY sequence"),history);
     assert_eq!(r.rows("SELECT response_json FROM sync_requests"), receipts);
