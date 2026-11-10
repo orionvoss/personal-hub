@@ -23,7 +23,7 @@ const errors = {
   invalid_write_receipt: "服务回执无法核对。请按原请求重试。",
   internal_error: "服务未确认保存结果，请重试冻结的原请求。",
   baseline_required: "请先重建完整恢复基线。",
-  sync_protocol_upgrade_required: "请重新载入最新页面；服务要求同步协议 11。",
+  sync_protocol_upgrade_required: "请重新载入最新页面；服务要求同步协议 12。",
   unauthorized: "登录已失效或接入已撤销，请重新粘贴访问密钥。未确认操作仍保留。",
   sync_generation_mismatch: "服务已恢复到新世代。请登录后明确重新接入此页面；旧上下文和未确认操作会保留供核对。",
   idempotency_key_reused: "此请求键已用于其他内容，请重新打开表单。",

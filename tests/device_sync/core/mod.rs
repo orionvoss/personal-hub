@@ -6,3 +6,5 @@ mod reconciliation;
 mod startup;
 
 mod assets;
+mod vault_backup;
+mod vault_http;

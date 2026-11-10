@@ -43,6 +43,9 @@ fn todo_operation(todo: &Value, kind: &str) -> Value {
 // Prepare an owner-selected whole candidate. Arbitrary field combinations remain
 // on the existing domain tools, and the server rechecks the saved viewing version.
 fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
+    if candidate["entity_type"] == "vault" || candidate["browser_required"] == true {
+        return Err(Fault::local("vault_browser_required"));
+    }
     let current = &candidate["current"];
     if current["version"].as_i64().unwrap_or(0) != args["expected_version"].as_i64().unwrap() {
         return Err(conflict(current.clone(), "conflict_decide"));

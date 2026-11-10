@@ -179,6 +179,12 @@ export function mountConflicts(io, { openTodo } = {}) {
     const sameGeneration = conflict.generation === own.generation;
     const canDecide = sameGeneration && !conflict.resolved && Number.isSafeInteger(version);
     detail.replaceChildren(node("h3", kind + " · " + conflict.entity_id));
+    if (kind === "vault" || conflict.browser_required) {
+      const link = node("a", "前往密码库解锁并处理");
+      link.href = "/vault#conflicts";
+      detail.append(node("p", "密码库候选须在专用网页本地解密；此处仅显示对象身份和版本。"), link);
+      return;
+    }
     if (!conflict.base_available) detail.append(node("p", "共同基准不可用。请恢复完整基线后重新编辑；本地候选仍保留。"));
     if (!sameGeneration) detail.append(node("p", "这是另一数据世代的候选，仅供核对。"));
     if (!Number.isSafeInteger(version)) detail.append(node("p", "版本超出网页的精确整数范围，请使用 MCP 核对。"));

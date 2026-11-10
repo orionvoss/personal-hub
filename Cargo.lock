@@ -1139,6 +1139,7 @@ name = "personal-hub"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "chrono",
  "chrono-tz",
  "getrandom 0.4.3",

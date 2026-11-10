@@ -8,6 +8,7 @@ pub(super) fn request(name: &str, a: &Value) -> Result<ReadRequest, Fault> {
     let mut method = "GET";
     let mut body = None;
     let path = match name {
+        "vault_status" => "/vault/status".into(),
         "conflict_get" => format!("/sync/conflicts/{id}"),
         "event_get" => format!("/events/{id}"),
         "todo_get" => format!("/todos/{id}"),

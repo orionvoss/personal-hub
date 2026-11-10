@@ -100,7 +100,7 @@ impl Session {
             self.stop(&fault)?;
             return Err(fault);
         }
-        if me["sync_protocol"] != 11 {
+        if me["sync_protocol"] != crate::core::sync::PROTOCOL {
             let fault = Fault {
                 code: "sync_protocol_upgrade_required".into(),
                 status: Some(409),

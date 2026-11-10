@@ -6,7 +6,7 @@ use crate::core::{
 use axum::{
     Json, Router,
     extract::{
-        Path, Query, State,
+        DefaultBodyLimit, Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
     http::HeaderMap,
@@ -24,6 +24,27 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         .route("/sync/conflicts/{id}/decision", post(conflict_decide))
         .route("/sync/conflicts/{id}/apply", post(conflict_apply))
         .route("/sync/history/{kind}/{id}", get(history))
+}
+pub(crate) fn vault_routes() -> Router<Arc<Database>> {
+    Router::new()
+        .route("/vault/conflicts/{id}", get(vault_conflict_detail))
+        .route(
+            "/vault/conflicts/{id}/decision",
+            post(vault_conflict_decide),
+        )
+        .route("/vault/conflicts/{id}/apply", post(vault_conflict_apply))
+        .layer(DefaultBodyLimit::max(128 * 1024))
+}
+fn conflict_channel(tx: &rusqlite::Transaction<'_>, id: &str, vault: bool) -> Result<(), ApiError> {
+    let conflict = super::conflicts::Conflict::read(tx, id)?;
+    if (conflict.entity_type == "vault") != vault {
+        return Err(ApiError::bad_request(if vault {
+            "vault_conflict_required"
+        } else {
+            "vault_browser_required"
+        }));
+    }
+    Ok(())
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,7 +97,7 @@ async fn conflict_detail(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         super::check_generation(&headers, &device)?;
-        super::conflicts::detail(tx, &id)
+        super::conflicts::detail(tx, &id, false)
     })
     .await
 }
@@ -89,6 +110,7 @@ async fn conflict_decide(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         super::check_generation(&headers, &device)?;
+        conflict_channel(tx, &id, false)?;
         super::conflicts::decide(
             tx,
             &device,
@@ -107,6 +129,58 @@ async fn conflict_apply(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         super::check_generation(&headers, &device)?;
+        conflict_channel(tx, &id, false)?;
+        super::conflicts::apply(
+            tx,
+            device,
+            &id,
+            body.map_err(|_| ApiError::bad_request("invalid_json"))?.0,
+        )
+    })
+    .await
+}
+
+async fn vault_conflict_detail(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        super::check_generation(&headers, &device)?;
+        super::conflicts::detail(tx, &id, true)
+    })
+    .await
+}
+async fn vault_conflict_decide(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<super::conflicts::Decision>, JsonRejection>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        super::check_generation(&headers, &device)?;
+        conflict_channel(tx, &id, true)?;
+        super::conflicts::decide(
+            tx,
+            &device,
+            &id,
+            body.map_err(|_| ApiError::bad_request("invalid_json"))?.0,
+        )
+    })
+    .await
+}
+async fn vault_conflict_apply(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Result<Json<super::conflicts::Apply>, JsonRejection>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        super::check_generation(&headers, &device)?;
+        conflict_channel(tx, &id, true)?;
         super::conflicts::apply(
             tx,
             device,

@@ -10,6 +10,43 @@ const FILES: &[(&str, &str)] = &[
     ("/", include_str!("../../web/time/index.html")),
     ("/calendar", include_str!("../../web/time/index.html")),
     ("/finance", include_str!("../../web/finance/index.html")),
+    ("/vault", include_str!("../../web/vault/index.html")),
+    (
+        "/assets/vault/style.css",
+        include_str!("../../web/vault/style.css"),
+    ),
+    (
+        "/assets/vault/page.js",
+        include_str!("../../web/vault/page.js"),
+    ),
+    (
+        "/assets/vault/crypto.js",
+        include_str!("../../web/vault/crypto.js"),
+    ),
+    (
+        "/assets/vault/snapshot.js",
+        include_str!("../../web/vault/snapshot.js"),
+    ),
+    (
+        "/assets/vault/secrets.js",
+        include_str!("../../web/vault/secrets.js"),
+    ),
+    (
+        "/assets/vault/session.js",
+        include_str!("../../web/vault/session.js"),
+    ),
+    (
+        "/assets/vault/drafts.js",
+        include_str!("../../web/vault/drafts.js"),
+    ),
+    (
+        "/assets/vault/entries.js",
+        include_str!("../../web/vault/entries.js"),
+    ),
+    (
+        "/assets/vault/conflicts.js",
+        include_str!("../../web/vault/conflicts.js"),
+    ),
     (
         "/assets/calendar.css",
         include_str!("../../web/time/calendar.css"),
@@ -202,7 +239,7 @@ fn program() -> String {
             json!([path, hex(Sha256::digest(source.as_bytes()).as_slice())])
         })
         .collect();
-    let manifest = json!({"version":hex(build.finalize().as_slice()),"files":files,"pages":["/","/calendar","/finance"]});
+    let manifest = json!({"version":hex(build.finalize().as_slice()),"files":files,"pages":["/","/calendar","/finance","/vault"]});
     format!("const SHELL_MANIFEST = {manifest};\n{WORKER}")
 }
 
@@ -222,16 +259,20 @@ pub(super) fn routes() -> Router<Arc<Database>> {
         }),
     );
     for &(path, source) in FILES.iter().filter(|(path, _)| {
-        matches!(
-            *path,
-            "/assets/shared/service-worker.js"
-                | "/assets/shared/drafts.js"
-                | "/assets/time/drafts.js"
-                | "/assets/shared/offline.js"
-                | "/assets/shared/offline.css"
-        )
+        *path == "/vault"
+            || path.starts_with("/assets/vault/")
+            || matches!(
+                *path,
+                "/assets/shared/service-worker.js"
+                    | "/assets/shared/drafts.js"
+                    | "/assets/time/drafts.js"
+                    | "/assets/shared/offline.js"
+                    | "/assets/shared/offline.css"
+            )
     }) {
-        let mime = if path.ends_with(".css") {
+        let mime = if path == "/vault" {
+            "text/html; charset=utf-8"
+        } else if path.ends_with(".css") {
             "text/css; charset=utf-8"
         } else {
             "text/javascript; charset=utf-8"

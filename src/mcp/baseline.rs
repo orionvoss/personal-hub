@@ -7,7 +7,76 @@ use crate::{
         time::{events::Event, recurrence::Series, todos::Todo},
     },
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+// This is a private checkpoint, never a network vault Snapshot. The adapter only
+// needs versions and header references; ciphertext belongs in the vault client.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct VaultMetadata {
+    metadata_format: u8,
+    id: String,
+    kind: crate::modules::vault::Kind,
+    version: i64,
+    deleted: bool,
+    vault_id: Option<String>,
+    key_id: Option<String>,
+}
+
+pub(super) fn compact_vault(snapshot: &Value) -> Option<Value> {
+    use crate::modules::vault::{Data, Snapshot};
+    let snapshot: Snapshot = serde_json::from_value(snapshot.clone()).ok()?;
+    if !snapshot.valid() {
+        return None;
+    }
+    let (vault_id, key_id) = match snapshot.data {
+        Some(Data::Header(data)) => (Some(data.vault_id), Some(data.key_id)),
+        Some(Data::Item(data)) => (Some(data.vault_id), Some(data.key_id)),
+        None => (None, None),
+    };
+    serde_json::to_value(VaultMetadata {
+        metadata_format: 1,
+        id: snapshot.id,
+        kind: snapshot.kind,
+        version: snapshot.version,
+        deleted: snapshot.deleted,
+        vault_id,
+        key_id,
+    })
+    .ok()
+}
+
+pub(super) fn valid_cached(kind: &str, snapshot: &Value) -> bool {
+    use crate::modules::vault::{HEADER_ID, Kind};
+    if kind != "vault" {
+        return valid(kind, snapshot);
+    }
+    // Require the two nullable identities to be present too; do not accept a
+    // truncated or mixed wire/cache representation as a checkpoint.
+    if !snapshot.as_object().is_some_and(|fields| fields.len() == 7) {
+        return false;
+    }
+    let Ok(metadata) = serde_json::from_value::<VaultMetadata>(snapshot.clone()) else {
+        return false;
+    };
+    let identity = metadata.vault_id.as_deref().is_some_and(valid_id)
+        && metadata.key_id.as_deref().is_some_and(valid_id);
+    metadata.metadata_format == 1
+        && valid_id(&metadata.id)
+        && metadata.version > 0
+        && match metadata.kind {
+            Kind::Header => metadata.id == HEADER_ID && !metadata.deleted && identity,
+            Kind::Item => {
+                metadata.id != HEADER_ID
+                    && if metadata.deleted {
+                        metadata.vault_id.is_none() && metadata.key_id.is_none()
+                    } else {
+                        identity
+                    }
+            }
+        }
+}
 
 pub(super) fn valid(kind: &str, snapshot: &Value) -> bool {
     if !snapshot["id"].as_str().is_some_and(valid_id)
@@ -62,6 +131,8 @@ pub(super) fn valid(kind: &str, snapshot: &Value) -> bool {
         "series" => {
             serde_json::from_value::<Series>(snapshot.clone()).is_ok_and(|series| series.valid())
         }
+        "vault" => serde_json::from_value::<crate::modules::vault::Snapshot>(snapshot.clone())
+            .is_ok_and(|s| s.valid()),
         "finance" => {
             serde_json::from_value::<Snapshot>(snapshot.clone()).is_ok_and(|s| s.valid_public())
                 && matches!(
@@ -120,7 +191,12 @@ impl Session {
                 if snapshot["version"].as_i64() != expected {
                     return Err(Fault::local("invalid_baseline_version"));
                 }
-                state.snapshots.insert(key, snapshot.clone());
+                let checkpoint = if kind == "vault" {
+                    compact_vault(snapshot).ok_or_else(|| Fault::local("invalid_baseline"))?
+                } else {
+                    snapshot.clone()
+                };
+                state.snapshots.insert(key, checkpoint);
                 state.cursor = sequence;
                 applied += 1;
             }
@@ -170,6 +246,21 @@ impl Session {
     }
 
     fn check_links(&self) -> Result<(), Fault> {
+        let header = self.journal.state.snapshots.get("vault:vault-header");
+        for (key, snapshot) in &self.journal.state.snapshots {
+            if key.starts_with("vault:")
+                && snapshot["kind"] == "item"
+                && header.is_none_or(|h| {
+                    h["kind"] != "header"
+                        || h["deleted"] != false
+                        || (snapshot["deleted"] == false
+                            && (snapshot["vault_id"] != h["vault_id"]
+                                || snapshot["key_id"] != h["key_id"]))
+                })
+            {
+                return Err(Fault::local("incomplete_baseline_links"));
+            }
+        }
         let mut graph = crate::modules::time::relations::Graph::default();
         let mut projects = Vec::new();
         let mut todos = Vec::new();

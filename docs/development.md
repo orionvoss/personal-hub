@@ -2,7 +2,7 @@
 
 当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)。回归和真实客户端实测见[访问密钥与本机试用](history/29-access-key-preview.md)，历史验收见[路线索引](06-phase-one.md)。
 
-正式模块名称为**日程、记账**，技术目录及测试前缀继续使用 `time`、`finance`。项目／时期与子任务已交付，属于日程的既定内置范围；现有基础能力或 MCP 测试通过只验证对应子范围，不能用作整个日程模块完成的证明。当前需求与状态见[产品范围](01-product-scope.md)，本次澄清见[记录](25-product-scope-clarification.md)。
+正式模块名称为**日程、记账、资料、邮件、密码库**，技术目录及测试前缀继续使用 `time`、`finance`。项目／时期与子任务已交付，属于日程的既定内置范围；现有基础能力或 MCP 测试通过只验证对应子范围，不能用作整个日程模块完成的证明。当前需求与状态见[产品范围](01-product-scope.md)，本次澄清见[记录](25-product-scope-clarification.md)。
 
 ## 正式验收
 
@@ -10,7 +10,7 @@
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-入口按顺序执行网页源码语法与离线共享边界检查、fmt --check、全目标严格 Clippy --locked -D warnings、cargo test --locked 和正常构建。真实进程的配置、启动、重启、退出、迁移、健康及静态资源回归已归入 tests/device_sync/core/{startup,assets}.rs，由 cargo test 一次执行。入口成功后无需为同一状态再逐项重复这些命令。
+入口按顺序执行网页源码语法、离线共享边界和密码库密码学／锁定检查、fmt --check、全目标严格 Clippy --locked -D warnings、cargo test --locked 和正常构建。真实进程的配置、启动、重启、退出、迁移、健康及静态资源回归已归入 tests/device_sync/core/{startup,assets}.rs，由 cargo test 一次执行。入口成功后无需为同一状态再逐项重复这些命令。
 
 网页检查使用已安装的 Node.js（需要内置 fetch、Web Crypto 与 VM 模块支持），无 npm 依赖或前端构建步骤。单独执行 `node --experimental-vm-modules scripts/check-web.mjs`。完整入口默认查找 `node`，也接受 `PHUB_NODE` 指定现有可执行文件；WSL 可复用 Windows 的 `node.exe`，入口自动转换检查脚本路径。Node 只用于开发验证，Linux 运行服务不需要它。网页离线边界见[网页本地草稿](web-offline.md)。
 
@@ -89,7 +89,7 @@ web/time/、web/finance/ 是领域主目录，页面/样式和功能实现集中
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PHUB_BROWSER_PORT=3307 /root/Project/scripts/calendar-browser-fixture.sh
 ~~~
 
-在 http://127.0.0.1:3307/calendar 或 /finance 使用脚本输出的模拟访问密钥登录。先核对 Windows 和 WSL 端口，验收使用独立浏览器状态。其他程序以同一密钥创建自己的同步上下文。按改动范围验证刷新、页面切换、原请求恢复以及桌面和 390 像素交互。重用验收端口时，新的临时库有不同世代，需在登录后明确重新接入。夹具核对可执行文件身份和精确临时 DB 后退出并清理目录。
+在 http://127.0.0.1:3307/calendar、/finance 或 /vault 使用脚本输出的模拟访问密钥登录。先核对 Windows 和 WSL 端口，验收使用独立浏览器状态。其他程序以同一密钥创建自己的同步上下文。按改动范围验证刷新、页面切换、原请求恢复以及桌面和 390 像素交互。重用验收端口时，新的临时库有不同世代，需在登录后明确重新接入。夹具核对可执行文件身份和精确临时 DB 后退出并清理目录。
 
 同一夹具的 /finance 用于周期账单创建/编辑、未来/待处理/已处理、手动确认、关联交易编辑删除、跳过/结束/删除及双设备冲突。未知结果在临时页面使用 DevTools Fetch 资源拦截模拟，结束后清除拦截及视口覆盖。恢复用例使用私有恢复副本，分别截断尚未到达服务端的 ack 和已返回 200 的 ack，核对下次请求的游标及写入门禁。可把成功写回执替换为缺失字段的 JSON，确认刷新后按原正文重试只产生一笔变更。窄屏同时检查文档和冲突面板的 scrollWidth。
 

@@ -795,6 +795,13 @@ pub(super) fn catalog() -> Catalog {
             &["request_id", "id", "decision_id", "confirm"],
         ),
     );
+    add(
+        &mut c,
+        "vault_status",
+        "只读密码库是否初始化、密文条目数量与未解决冲突数量；网页锁定状态不可从服务端获知。不返回密文正文或秘密。",
+        false,
+        object(json!({}), &[]),
+    );
     c
 }
 

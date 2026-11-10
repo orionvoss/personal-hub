@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { checkOfflineShell } from "./check-offline-shell.mjs";
 import { checkOfflineState } from "./check-offline-state.mjs";
+import { checkVaultCrypto } from "./check-vault-crypto.mjs";
 
 async function sources(directory) {
   const files = [];
@@ -22,4 +23,5 @@ for (const file of await sources(new URL("../web/", import.meta.url))) {
 }
 await checkOfflineShell();
 await checkOfflineState();
-console.log("web-check=passed; syntax, static shell and offline state boundaries");
+await checkVaultCrypto();
+console.log("web-check=passed; syntax, static shell, offline state and vault crypto boundaries");

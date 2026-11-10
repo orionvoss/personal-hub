@@ -150,6 +150,18 @@ fn success_data(name: &str, writes: bool) -> Value {
         &["exact", "display"],
     );
     let balances = json!({"type":"object","additionalProperties":nullable(money.clone())});
+    if name == "vault_status" {
+        return object(
+            json!({"initialized":boolean,"item_count":seq,"unresolved_conflict_count":seq,"lock_state":{"const":"unknown"},"sequence":seq}),
+            &[
+                "initialized",
+                "item_count",
+                "unresolved_conflict_count",
+                "lock_state",
+                "sequence",
+            ],
+        );
+    }
     if name == "conflict_decide" {
         return object(
             json!({"saved":{"const":true},"decision_id":id(),"conflict_id":id()}),
@@ -164,7 +176,7 @@ fn success_data(name: &str, writes: bool) -> Value {
     }
     if name == "conflict_list" {
         return object(
-            json!({"conflict_api_version":{"const":1},"next_after":nullable(id()),"has_more":boolean,"conflicts":array(object(json!({"id":id(),"entity_type":choices(&["record","todo","event","series","finance","project","todo_series"]),"entity_id":id(),"client_id":id(),"request_id":id(),"reason":string(),"resolved":boolean}),&["id","entity_type","entity_id","client_id","request_id","reason","resolved"]))}),
+            json!({"conflict_api_version":{"const":1},"next_after":nullable(id()),"has_more":boolean,"conflicts":array(object(json!({"id":id(),"entity_type":choices(&["record","todo","event","series","finance","project","todo_series","vault"]),"entity_id":id(),"client_id":id(),"request_id":id(),"reason":string(),"resolved":boolean}),&["id","entity_type","entity_id","client_id","request_id","reason","resolved"]))}),
             &[
                 "conflict_api_version",
                 "next_after",
@@ -175,7 +187,7 @@ fn success_data(name: &str, writes: bool) -> Value {
     }
     if name == "conflict_get" {
         return object(
-            json!({"conflict_api_version":{"const":1},"conflict":object(json!({"id":id(),"client_id":id(),"entity_type":choices(&["record","todo","event","series","finance","project","todo_series"]),"entity_id":id(),"request_id":id(),"generation":string(),"base_version":seq,"base":nullable(any_object.clone()),"command":any_object,"local":any_object,"remote":nullable(any_object.clone()),"current":nullable(any_object.clone()),"occurrence_local":nullable(time_snapshot("todo")),"occurrence_remote":nullable(time_snapshot("todo")),"occurrence_current":nullable(time_snapshot("todo")),"reason":string(),"resolved":boolean,"base_available":boolean,"decisions":array(object(json!({"id":id(),"client_id":id(),"decision":any_object,"status":{"enum":[null,200,409]},"result":nullable(any_object)}),&["id","client_id","decision","status","result"]))}),&["id","client_id","entity_type","entity_id","request_id","generation","base_version","base","command","local","remote","current","reason","resolved","base_available","decisions"])}),
+            json!({"conflict_api_version":{"const":1},"conflict":object(json!({"id":id(),"client_id":id(),"entity_type":choices(&["record","todo","event","series","finance","project","todo_series","vault"]),"entity_id":id(),"request_id":id(),"generation":string(),"base_version":seq,"base":nullable(any_object.clone()),"command":any_object,"local":any_object,"remote":nullable(any_object.clone()),"current":nullable(any_object.clone()),"occurrence_local":nullable(time_snapshot("todo")),"occurrence_remote":nullable(time_snapshot("todo")),"occurrence_current":nullable(time_snapshot("todo")),"reason":string(),"resolved":boolean,"base_available":boolean,"browser_required":boolean,"decisions":array(object(json!({"id":id(),"client_id":id(),"decision":any_object,"status":{"enum":[null,200,409]},"result":nullable(any_object)}),&["id","client_id","decision","status","result"]))}),&["id","client_id","entity_type","entity_id","request_id","generation","base_version","base","command","local","remote","current","reason","resolved","base_available","decisions"])}),
             &["conflict_api_version", "conflict"],
         );
     }
@@ -231,7 +243,7 @@ fn success_data(name: &str, writes: bool) -> Value {
     }
     match name {
         "connection_status" => object(
-            json!({"device":object(json!({"device_id":id(),"sync_generation":string(),"sync_protocol":{"const":11},"acknowledged_cursor":seq,"baseline_required":boolean}),&["device_id","sync_generation","sync_protocol","acknowledged_cursor","baseline_required"]),
+            json!({"device":object(json!({"device_id":id(),"sync_generation":string(),"sync_protocol":{"const":crate::core::sync::PROTOCOL},"acknowledged_cursor":seq,"baseline_required":boolean}),&["device_id","sync_generation","sync_protocol","acknowledged_cursor","baseline_required"]),
             "pinned_generation":string(),"reference":reference(),"reference_sequence":seq,"allow_writes":boolean,"writes_ready":boolean,"baseline_complete":boolean,"cursor":seq,"snapshot_count":seq,"pending_request_id":nullable(id())}),
             &[
                 "device",

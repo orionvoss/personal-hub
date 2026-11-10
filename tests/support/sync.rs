@@ -74,6 +74,7 @@ impl Terminal {
                             | "finance"
                             | "project"
                             | "todo_series"
+                            | "vault"
                     ),
                     "unsupported business event"
                 );

@@ -135,6 +135,18 @@ pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<Value> {
                 .map(|s| serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery))
                 .transpose()?
         });
+    } else if kind == "vault" {
+        let encoded: String = row.get(28)?;
+        let snapshot: crate::modules::vault::Snapshot =
+            serde_json::from_str(&encoded).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        if !snapshot.valid()
+            || snapshot.id != row.get::<_, String>(27)?
+            || snapshot.version != row.get::<_, i64>(2)?
+            || snapshot.deleted != row.get::<_, bool>(3)?
+        {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        change["vault"] = json!(snapshot);
     } else if kind == "finance" {
         let encoded: String = row.get(17)?;
         change["finance"] =

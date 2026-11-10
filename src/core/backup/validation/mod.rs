@@ -7,4 +7,5 @@ mod projects;
 mod records;
 mod recurrence;
 mod todos;
+mod vault;
 pub(super) use database::database;

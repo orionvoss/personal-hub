@@ -66,11 +66,10 @@ impl Client {
         }
         let mut url = self.origin.clone();
         url.set_path(path);
-        let mut request = self
-            .http
-            .request(method, url)
-            .query(query)
-            .header("X-Personal-Hub-Sync-Protocol", "11");
+        let mut request = self.http.request(method, url).query(query).header(
+            "X-Personal-Hub-Sync-Protocol",
+            crate::core::sync::PROTOCOL.to_string(),
+        );
         if let Some(generation) = generation {
             request = request.header("X-Personal-Hub-Generation", generation);
         }

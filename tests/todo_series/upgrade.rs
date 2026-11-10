@@ -30,7 +30,7 @@ fn schema_sixteen_upgrade_preserves_execution_history_and_receipt_bytes() {
     backup_ok(&f, "create", &f.db, Some(&artifact));
     let bytes = artifact_bytes(&artifact);
     s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 17);
+    assert_eq!(f.count("PRAGMA user_version"), 18);
     assert_eq!(f.generation(), generation);
     assert_eq!(f.rows("SELECT json_array(request_json,response_status,response_json,reference_sequence) FROM todo_requests ORDER BY request_id"), receipts);
     assert_eq!(f.rows("SELECT json_array(sequence,todo_id,version,todo_extra_plans,todo_completed_at) FROM sync_changes ORDER BY sequence"), history);
@@ -38,7 +38,7 @@ fn schema_sixteen_upgrade_preserves_execution_history_and_receipt_bytes() {
     assert!(receipt["todo"].get("source").is_none());
     assert!(receipt["todo"].get("skipped").is_none());
     let restored = restore_fixture(&artifact, "schema16-restored");
-    assert_eq!(restored.count("PRAGMA user_version"), 17);
+    assert_eq!(restored.count("PRAGMA user_version"), 18);
     assert_eq!(restored.rows("SELECT json_array(request_json,response_status,response_json,reference_sequence) FROM todo_requests ORDER BY request_id"), receipts);
     assert_eq!(artifact_bytes(&artifact), bytes);
     s.stop();

@@ -8,6 +8,7 @@ mod journal;
 mod lifecycle;
 mod recovery;
 mod time;
+mod vault;
 
 fn event(title: &str) -> Value {
     json!({"title":title,"description":"private-body-marker","location":"地点","time":{"type":"timed","start_at":"2024-11-03T05:30:00.000000001Z","end_at":"2024-11-03T06:30:00.000000002Z","time_zone":"America/New_York"}})

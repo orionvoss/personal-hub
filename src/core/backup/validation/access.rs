@@ -73,6 +73,7 @@ fn receipt(
         "finance" => "finance_requests",
         "project" => "project_requests",
         "todo_series" => "todo_series_requests",
+        "vault" => "vault_requests",
         _ => return Err(invalid()),
     };
     let (body, response, status): (String, String, u16) = c
@@ -183,12 +184,23 @@ fn validate_result(
     if result["error"] == "conflict_remote_changed" {
         let version = result["current"]["version"].as_i64().unwrap_or(0);
         let current = source.snapshot(c, Some(version)).map_err(|_| invalid())?;
+        decision
+            .validate_current(source, &current)
+            .map_err(|_| invalid())?;
         let expected =
             json!({"error":"conflict_remote_changed","current":current,"decision_id":id});
         if status != 409 || version == decision.expected_version || *result != expected {
             return Err(invalid());
         }
         return Ok(());
+    }
+    if source.entity_type == "vault" && source.entity_id == "vault-header" {
+        let current = source
+            .snapshot(c, Some(decision.expected_version))
+            .map_err(|_| invalid())?;
+        decision
+            .validate_current(source, &current)
+            .map_err(|_| invalid())?;
     }
     let body = if let Some(canonical) = canonical {
         let (request, response, receipt_status) = receipt(c, &source.entity_type, client, id)?;

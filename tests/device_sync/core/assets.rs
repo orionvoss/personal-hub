@@ -23,6 +23,7 @@ fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'stati
                 "service-worker.js" => "/service-worker.js".to_owned(),
                 "time/index.html" => "/calendar".to_owned(),
                 "finance/index.html" => "/finance".to_owned(),
+                "vault/index.html" => "/vault".to_owned(),
                 _ => format!("/assets/{relative}"),
             };
             result.push((url, mime, fs::read_to_string(file).unwrap()));
@@ -91,7 +92,10 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             )
             .unwrap();
             assert_eq!(manifest["version"].as_str().unwrap().len(), 64);
-            assert_eq!(manifest["pages"], json!(["/", "/calendar", "/finance"]));
+            assert_eq!(
+                manifest["pages"],
+                json!(["/", "/calendar", "/finance", "/vault"])
+            );
             let files = manifest["files"].as_array().unwrap();
             let expected: std::collections::BTreeMap<_, _> = resources
                 .iter()

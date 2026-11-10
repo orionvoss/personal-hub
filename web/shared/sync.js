@@ -1,5 +1,6 @@
 import { validateFinance } from "/assets/finance/snapshot.js";
 import { validateTodo, validateProject, validateTodoSeries } from "/assets/time/snapshot.js";
+import { validateVault } from "/assets/vault/snapshot.js";
 import { isNetworkFailure, offlineChanged } from "/assets/shared/offline.js";
 // Apply complete typed snapshots in sequence order. Cross-page links can still be incomplete.
 // Only the caller finishing every page may mark a recovery baseline complete.
@@ -8,7 +9,7 @@ export function applyChanges(page, state, safe, fail, cursor) {
   let sequence = cursor;
   const staged = new Map();
   for (const change of page.changes) {
-    if (!["record", "todo", "event", "series", "finance", "project", "todo_series"].includes(change?.entity_type))
+    if (!["record", "todo", "event", "series", "finance", "project", "todo_series", "vault"].includes(change?.entity_type))
       throw fail("sync_protocol_upgrade_required");
     const snapshot = change[change.entity_type];
     if (typeof snapshot?.id !== "string" || !/^[\w-]{1,64}$/.test(snapshot.id)
@@ -20,6 +21,9 @@ export function applyChanges(page, state, safe, fail, cursor) {
     const prior=staged.get(key)||state.get(key);
     if (snapshot.version !== (prior?.version || 0)+1) throw fail("invalid_baseline_version");
     switch (change.entity_type) {
+      case "vault":
+        validateVault(snapshot, safe, fail);
+        break;
       case "todo":
         validateTodo(snapshot, safe, fail);
         break;
@@ -46,6 +50,12 @@ export function applyChanges(page, state, safe, fail, cursor) {
   for(const [key,snapshot] of staged)state.set(key,snapshot);
 }
 export function validateLinks(state) {
+  const header = state.get("vault:vault-header");
+  for (const [key,snapshot] of state) if (key.startsWith("vault:") && snapshot.kind === "item") {
+    if (!header || header.kind !== "header" || header.deleted || (!snapshot.deleted &&
+      (snapshot.data.vault_id !== header.data.vault_id || snapshot.data.key_id !== header.data.key_id)))
+      throw new Error("密码库密文基线与加密头不一致。");
+  }
   const active = (kind,id) => { const s=state.get(kind+":"+id);if(!s || s.deleted)throw new Error("恢复基线的项目／子任务关系不完整。");return s; };
   for (const [key,s] of state) {
     if (key.startsWith("todo:") && s.source) {
@@ -82,7 +92,7 @@ export function validateLinks(state) {
 
 async function device(io, own, safe, failure) {
   const me = await io.api("/devices/me", "GET", undefined, own, true);
-  if (me.sync_protocol !== 11) throw failure("sync_protocol_upgrade_required");
+  if (me.sync_protocol !== 12) throw failure("sync_protocol_upgrade_required");
   if (me.device_id !== own.clientId || typeof me.sync_generation !== "string"
       || !/^[0-9a-f]{64}$/.test(me.sync_generation)
       || typeof me.baseline_required !== "boolean") throw failure("invalid_device_response");
@@ -150,6 +160,7 @@ export function rebuildBaseline(io, access, own, safe, failure) {
   io.lock();
   own.syncPromise = pullBaseline(io, access, own, safe, failure).catch(async (error) => {
     if (error.status === 401 || ["sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(error.code)) {
+      io.beforeLogout?.();
       try { await access.invalidateLocal(error.code); }
       finally { if (own === io.session) io.disconnect(); }
     }
@@ -174,6 +185,7 @@ async function pullBaseline(io, access, own, safe, failure) {
     const saved = await access.load();
     try {
       applyChanges(page, own.state, safe, failure, own.cursor);
+      io.snapshotsChanged?.(own);
       if (!page.has_more) validateLinks(own.state);
       await access.save({
         cursor: page.next_cursor,

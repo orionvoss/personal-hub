@@ -20,6 +20,7 @@ pub(crate) fn historical(
         "event" => "event_id",
         "series" => "series_id",
         "todo_series" => "todo_series_id",
+        "vault" => "vault_id",
         "project" => "project_id",
         "finance" => "finance_id",
         _ => return Err(ApiError::bad_request("invalid_entity_type")),
@@ -48,8 +49,13 @@ pub(crate) fn historical(
     } else {
         "NULL,NULL,NULL,NULL"
     };
+    let vault_columns = if schema >= 18 {
+        "vault_id,vault_data"
+    } else {
+        "NULL,NULL"
+    };
     let sql = format!(
-        "SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan,finance_id,finance_data,{extra},{execution},{recurring} FROM sync_changes WHERE {column}=?1{predicate} ORDER BY version DESC LIMIT 1"
+        "SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan,finance_id,finance_data,{extra},{execution},{recurring},{vault_columns} FROM sync_changes WHERE {column}=?1{predicate} ORDER BY version DESC LIMIT 1"
     );
     let mut statement = c.prepare(&sql)?;
     let row = if let Some(version) = version {
@@ -68,6 +74,7 @@ fn entity_id<'a>(kind: &str, r: &'a Value) -> Option<&'a str> {
         "series" => "series_id",
         "todo_series" => "todo_series_id",
         "project" => "project_id",
+        "vault" => "vault_object_id",
         _ => "id",
     }]
     .as_str()
@@ -84,6 +91,7 @@ fn canonical_command(kind: &str, command: Value) -> Result<String, ApiError> {
         "series" => crate::modules::time::recurrence::sync_canonical(command),
         "todo_series" => crate::modules::time::todo_series::sync_canonical(command),
         "finance" => crate::modules::finance::sync_canonical(command),
+        "vault" => crate::modules::vault::sync_canonical(command),
         "project" => crate::modules::time::projects::sync_canonical(command),
         _ => Err(ApiError::bad_request("invalid_entity_type")),
     }
@@ -94,6 +102,16 @@ fn local_candidate(kind: &str, base: &Value, r: &Value) -> Value {
         local = json!({"id":entity_id(kind,r),"version":r["base_version"],"deleted":false});
     }
     let op = &r["operation"];
+    if kind == "vault" {
+        local["kind"] = json!(if entity_id(kind, r) == Some("vault-header") {
+            "header"
+        } else {
+            "item"
+        });
+        local["data"] = op.get("data").cloned().unwrap_or(Value::Null);
+        local["deleted"] = json!(op["type"] == "delete");
+        return local;
+    }
     match op["type"].as_str().unwrap_or("") {
         "put" if kind == "record" => local["content"] = op["content"].clone(),
         "put" | "replace" if matches!(kind, "event" | "finance") => {
@@ -292,10 +310,29 @@ pub(super) fn list(tx: &Transaction<'_>, q: List) -> Result<Reply, ApiError> {
         json!({"conflict_api_version":1,"next_after":rows.last().map(|r|r["id"].clone()),"has_more":more,"conflicts":rows}),
     ))
 }
-pub(super) fn detail(tx: &Transaction<'_>, id: &str) -> Result<Reply, ApiError> {
+pub(super) fn detail(tx: &Transaction<'_>, id: &str, vault_page: bool) -> Result<Reply, ApiError> {
     let conflict = Conflict::read(tx, id)?;
+    if vault_page && conflict.entity_type != "vault" {
+        return Err(ApiError::bad_request("vault_conflict_required"));
+    }
     let mut row = json!(&conflict);
     row["current"] = conflict.snapshot(tx, None)?;
+    if conflict.entity_type == "vault" && !vault_page {
+        // The ordinary UI and MCP receive identity/version metadata only.
+        for field in ["base", "local", "remote", "current"] {
+            let snapshot = &row[field];
+            row[field] = if snapshot.is_null() {
+                Value::Null
+            } else {
+                json!({"id":snapshot["id"],"kind":snapshot["kind"],"version":snapshot["version"],"deleted":snapshot["deleted"]})
+            };
+        }
+        row["command"] = json!({});
+        row["decisions"] = json!([]);
+        row["base_available"] = json!(conflict.base_available());
+        row["browser_required"] = json!(true);
+        return Ok(Reply::ok(json!({"conflict_api_version":1,"conflict":row})));
+    }
     occurrence_candidates(tx, &conflict, &mut row)?;
     let mut stmt=tx.prepare("SELECT id,client_id,decision_json,result_status,result_json FROM sync_decisions WHERE conflict_id=?1 ORDER BY client_id,id")?;
     row["decisions"]=json!(stmt.query_map([id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"client_id":r.get::<_,String>(1)?,"decision":parse(r.get(2)?)?,"status":r.get::<_,Option<u16>>(3)?,"result":r.get::<_,Option<String>>(4)?.map(parse).transpose()?})))?.collect::<rusqlite::Result<Vec<_>>>()?);
@@ -353,6 +390,36 @@ pub(crate) struct Decision {
     pub confirm: bool,
 }
 impl Decision {
+    pub(crate) fn validate_current(
+        &self,
+        conflict: &Conflict,
+        current: &Value,
+    ) -> Result<(), ApiError> {
+        if conflict.entity_type == "vault"
+            && self.action != "keep_remote"
+            && current["data"].is_object()
+        {
+            let candidate = &self
+                .command
+                .as_ref()
+                .ok_or_else(|| ApiError::bad_request("decision_command_required"))?["operation"]["data"];
+            if conflict.entity_id == "vault-header" {
+                if candidate["kdf"]["salt"] == current["data"]["kdf"]["salt"]
+                    || candidate["wrap"]["iv"] == current["data"]["wrap"]["iv"]
+                    || candidate["wrap"]["ciphertext"] == current["data"]["wrap"]["ciphertext"]
+                {
+                    return Err(ApiError::bad_request("vault_fresh_wrap_required"));
+                }
+            } else if self.action == "recreate"
+                && ["revision_id", "iv", "ciphertext"]
+                    .iter()
+                    .any(|key| candidate[*key] == current["data"][*key])
+            {
+                return Err(ApiError::bad_request("vault_reencrypt_required"));
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn validate_form(&self) -> Result<(), ApiError> {
         if !valid_id(&self.decision_id)
             || self.expected_version < 0
@@ -400,6 +467,20 @@ impl Decision {
         }
         if !recreate && target != conflict.entity_id {
             return Err(ApiError::bad_request("decision_entity_mismatch"));
+        }
+        if kind == "vault" {
+            let operation = &command["operation"];
+            if conflict.entity_id == "vault-header" {
+                if recreate || operation["type"] != "rewrap" {
+                    return Err(ApiError::bad_request("vault_header_requires_rewrap"));
+                }
+            } else if recreate && operation["type"] != "put" {
+                return Err(ApiError::bad_request("vault_reencrypt_required"));
+            }
+            // Reject reuse of every known candidate. The server still cannot authenticate AEAD.
+            for known in [&conflict.base, &conflict.local, &conflict.remote] {
+                self.validate_current(conflict, known)?;
+            }
         }
         Ok(Some(canonical))
     }
@@ -465,7 +546,11 @@ pub(super) fn apply(
     }
     let d: Decision = serde_json::from_str(&body).map_err(|_| ApiError::internal())?;
     let kind = conflict.entity_type.as_str();
+    if kind == "vault" {
+        d.validated_command(&conflict)?;
+    }
     let current = conflict.snapshot(tx, None)?;
+    d.validate_current(&conflict, &current)?;
     let reply = if current["version"].as_i64().unwrap_or(0) != d.expected_version {
         Reply::conflict(
             json!({"error":"conflict_remote_changed","current":current,"decision_id":d.decision_id}),
@@ -498,6 +583,7 @@ pub(super) fn apply(
                 crate::modules::time::todo_series::sync_command(tx, device.clone(), command)?
             }
             "finance" => crate::modules::finance::sync_command(tx, device.clone(), command)?,
+            "vault" => crate::modules::vault::sync_command(tx, device.clone(), command)?,
             "project" => crate::modules::time::projects::sync_command(tx, device.clone(), command)?,
             _ => return Err(ApiError::internal()),
         }

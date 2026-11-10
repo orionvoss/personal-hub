@@ -43,7 +43,7 @@ export function createSyncApi(io, access, failure, disconnect) {
       const headers = access.headers(own.clientId);
       if (!discovery) {
         headers["X-Personal-Hub-Generation"] = own.generation;
-        headers["X-Personal-Hub-Sync-Protocol"] = "11";
+        headers["X-Personal-Hub-Sync-Protocol"] = "12";
       }
       if (body !== undefined) headers["Content-Type"] = "application/json";
       const data = await requestJSON(path, { method, headers, body, signal: own.controller.signal }, failure);
@@ -58,6 +58,7 @@ export function createSyncApi(io, access, failure, disconnect) {
         catch (cachedError) { error = cachedError; }
       }
       if (["unauthorized", "sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(error.code)) {
+        io.beforeLogout?.();
         try { await access.invalidateLocal(error.code); }
         finally { disconnect(error); }
       } else if (error.code === "baseline_required") {
@@ -72,9 +73,14 @@ export function createSyncApi(io, access, failure, disconnect) {
 async function validReceipt(item, data) {
   const [, area, target, conflictId, action] = item.path.split("/");
   const body = item.body;
-  if (area === "sync" && target === "conflicts") {
+  if (["sync", "vault"].includes(area) && target === "conflicts") {
     if (data.conflict_id !== conflictId || data.decision_id !== body.decision_id) return false;
     return action === "decision" ? data.saved === true : action === "apply" && isObject(data.result);
+  }
+  if (area === "vault") {
+    const expectedId = target === "header" ? "vault-header" : (body.id ?? conflictId);
+    return Number.isSafeInteger(data.sequence) && data.sequence > 0 && isObject(data.vault)
+      && data.vault.id === expectedId && data.vault.version === body.base_version + 1;
   }
   if (area === "todo-series" && conflictId === "occurrences" && item.path.endsWith("/materialize")) {
     const todo = data.todo;

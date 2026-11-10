@@ -304,7 +304,7 @@ export function bindAccessControls(io, access, activate, on, show) {
   const originalLock = io.lock, originalDisconnect = io.disconnect;
   io.lock = (...args) => { const result = originalLock(...args); io.drafts?.refresh(); return result; };
   io.disconnect = (...args) => { const result = originalDisconnect(...args); io.drafts?.refresh(); return result; };
-  access.onBlocked(() => { io.drafts?.autoSave(); io.disconnect(); });
+  access.onBlocked(() => { io.beforeLogout?.(); io.drafts?.autoSave(); io.disconnect(); });
   async function run(action, { connecting = false, silentUnauthorized = false } = {}) {
     if (io.accessing || io.busy) return;
     io.accessing = true;
@@ -314,6 +314,7 @@ export function bindAccessControls(io, access, activate, on, show) {
     } catch (error) {
       const invalid = error.status === 401 || ["sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(error.code);
       if (invalid) {
+        io.beforeLogout?.();
         try { await access.invalidateLocal(error.code); }
         finally { io.disconnect(); }
       }
@@ -334,11 +335,11 @@ export function bindAccessControls(io, access, activate, on, show) {
       await activate(await access.login(key));
     }, { connecting: true });
   });
-  on("logout", "click", () => run(async () => {
+  on("logout", "click", () => { io.beforeLogout?.(); return run(async () => {
     io.drafts?.autoSave(); await io.drafts?.flush();
     const { remotePending } = await access.logout(); io.disconnect();
     if (remotePending) show(new Error("本机已退出，草稿仍保留。服务器会话尚未撤销；联网后将先撤销该会话，再重新登录。"));
-  }));
+  }); });
   on("reconnect", "click", () => {
     if (io.accessing || io.busy) return;
     if (!confirm("将保留旧上下文和未确认操作供核对，再建立独立的新同步上下文。旧操作不会在新身份下重发。继续重新接入？")) return;

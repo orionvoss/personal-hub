@@ -1,0 +1,17 @@
+import {validId,validateHeader,validateItem} from "./crypto.js";
+export function validateVault(snapshot,safe,fail) {
+  const invalid=()=>{throw fail?fail("invalid_baseline"):new Error("密码库快照无效。");};
+  if (!snapshot||typeof snapshot!=="object"||Array.isArray(snapshot)||Object.keys(snapshot).sort().join("|")!=="data|deleted|id|kind|version"
+      ||!validId(snapshot.id)||!["header","item"].includes(snapshot.kind)||!Number.isSafeInteger(snapshot.version)||snapshot.version<1||typeof snapshot.deleted!=="boolean") invalid();
+  if (safe) safe(snapshot.version);
+  if (snapshot.kind==="header") { if (snapshot.id!=="vault-header"||snapshot.deleted) invalid(); validateHeader(snapshot.data); }
+  else { if (snapshot.id==="vault-header") invalid(); if (snapshot.deleted) { if (snapshot.data!==null) invalid(); } else validateItem(snapshot.data); }
+  return snapshot;
+}
+export function vaultState(own) {
+  const header=own?.state.get("vault:vault-header")||null,items=[];
+  for (const [key,value] of own?.state||[]) { if (!key.startsWith("vault:")) continue; validateVault(value); if (value.kind==="item") items.push(value); }
+  if (header) validateVault(header);
+  if (items.some((s)=>!s.deleted&&(!header||s.data.vault_id!==header.data.vault_id||s.data.key_id!==header.data.key_id))) throw new Error("密码库条目与加密头不一致。");
+  return {header,items};
+}

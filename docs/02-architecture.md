@@ -2,7 +2,7 @@
 
 ## 当前实现
 
-Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 17、同步协议 11、冲突 API 1、备份格式 1**。同一二进制增加 MCP 命令模式，薄适配器作为已运行服务的 HTTP 客户端；rmcp 3.8.0、reqwest 0.13.5、jsonschema 0.60.2 保持；所有者访问密钥复用 getrandom 和 SHA-256，MCP 终端隐藏输入使用 rpassword 7.5.4。
+Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 18、同步协议 12、冲突 API 1、备份格式 1**。同一二进制增加 MCP 命令模式，薄适配器作为已运行服务的 HTTP 客户端；rmcp 3.8.0、reqwest 0.13.5、jsonschema 0.60.2 保持；所有者访问密钥复用 getrandom 和 SHA-256，MCP 终端隐藏输入使用 rpassword 7.5.4。
 
 产品模块名称为 **日程、记账、资料、邮件、密码库**。已实现的日程代码在 `src/modules/time/`、页面在 `web/time/`；记账对应 `src/modules/finance/`、`web/finance/` 和 `/finance` API。目录、路由、同步类型及持久标识沿用技术名称，本次术语澄清不重命名它们。
 
@@ -20,7 +20,7 @@ src/
     http/                  # 固定错误、Reply、缓存与认证响应头
     sync/                  # 协议门禁、record、统一历史/确认、手动冲突/决定
     backup/                # 命令、清单、快照、安全文件、校验和恢复
-      validation/          # record/todo/event/series/finance/project 的具体一致性适配
+      validation/          # 八类同步权威的有限一致性适配
   modules/time/
     todos/                 # 唯一待办权威、计划/截止、归属/关联与父子任务
     projects/              # 项目/时期权威、版本、日期与层次
@@ -36,14 +36,16 @@ src/
     queries/               # accounts、transactions、summary、reference
     bills/                 # 月计划/处理事实；model、schedule、rules、queries、http
     page.rs                # 记账 HTML/CSS、兼容入口和领域原生模块资源
-migrations/                # 1–14 保留；15 追加项目与任务关系
+  modules/vault/           # 密文头/条目、有限外壳、版本/收据及正式 HTTP
+migrations/                # 1–17 保留；18 追加密码库及密文历史
 web/
   calendar.js, finance.js   # 旧脚本 URL 的两行模块启动入口
   finance-snapshot.js      # 旧资源 URL 的显式导出兼容入口
   time/                    # 页面/样式、日历视图、事件、待办、系列、会话及时间显示
   finance/                 # 页面/样式、账户、交易、预算、会话、统一模态框
     bills/                 # 计划管理、账期处理与分页
-  shared/                  # DOM、密钥登录与持久上下文、HTTP 与冻结请求、冲突面板、六类型基线
+  vault/                   # 原生 Web Crypto、内存密钥、加密草稿与专用冲突
+  shared/                  # DOM、全站访问门、持久上下文、冻结请求、八类型基线及静态壳
 tests/device_sync.rs       # 单一进程/HTTP 测试二进制的模块入口
 tests/device_sync/
   mcp/                     # 官方 SDK 真实 stdio、写入/故障/取消/恢复及独立 HTTP 读回
@@ -57,11 +59,11 @@ mod.rs 仅声明模块与必要导出。没有多 package workspace、通用实�
 
 ## MCP 适配边界
 
-`main.rs` 在 Linux 服务配置之前将 MCP 命令交给 mcp/cli.rs。Windows 可构建同一 Cargo package 的本机适配器，服务器运行入口在 Linux。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 集中 67 个任务工具及输入合同，schema/output.rs 定义按工具区分的响应模型，reads.rs/writes.rs 只映射有限正式 API。client.rs 固定所有者配置的 HTTPS origin 或开发回环 HTTP 地址，禁代理、重定向和自动重试。服务端以所有者会话认证访问并独立核对同步身份。
+`main.rs` 在 Linux 服务配置之前将 MCP 命令交给 mcp/cli.rs。Windows 可构建同一 Cargo package 的本机适配器，服务器运行入口在 Linux。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 集中 68 个任务工具及输入合同，schema/output.rs 定义按工具区分的响应模型，reads.rs/writes.rs 只映射有限正式 API。client.rs 固定所有者配置的 HTTPS origin 或开发回环 HTTP 地址，禁代理、重定向和自动重试。服务端以所有者会话认证访问并独立核对同步身份。
 
 session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。writes.rs 在指定版本展开一次 patch 或准备明确的冲突决定。state.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果。private_fs 提供两端的私有文件校验、启动和日志互斥及状态发布。Linux 使用 Unix 权限和目录同步，Windows 使用本机 ACL 和写穿透替换。普通重登先核对日志绑定，再更新程序会话。完整接入和故障恢复规则见 [MCP 合同](mcp.md)。
 
-baseline.rs 处理并保存全部七种领域及五种记账 kind，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](history/24-mcp-delivery.md)。
+baseline.rs 处理全部八种同步类型及五种记账 kind；密码库完整网络快照验证后只保存身份、版本及头关联元数据，其他类型保存完整快照，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](history/24-mcp-delivery.md)。
 
 ## 数据权威和依赖方向
 
@@ -97,13 +99,13 @@ app 只组装。日程 HTTP 进入公共认证事务和世代/协议门禁，再
 
 系列和单次操作共用系列 version 与 series_requests 命名空间。任意单次写都推进系列版本，因此整组删除与单次编辑不能部分提交或互相静默覆盖。其他类型的版本和幂等命名空间独立。旧 record/event 及 series 操作的持久形状不改，series 新增独立 restore_instance；todo 旧操作保留字段顺序和标签，截止阶段的 create_with_deadline/set_deadline/set_details 原样保留；计划使用 create_with_plan/set_plan/set_planned_details。旧 SetDetails 保留已有计划，新 /details 接口才显式设置或清除计划。Todo 的缺省计划与截止只以“省略字段”表达，禁止重序列化为新增 null；旧成功/冲突直接重放存储响应，验证时与对应历史版本对照。
 
-协议 9 要求客户端理解完整 todo 计划/截止/关系及 record/todo/event/series/finance/project 六种快照和删除标记，全部共用全局 sequence、游标、确认和恢复基线；协议 8 及更早明确拒绝，不能忽略新增类型或关系后确认流。finance 含明确 kind=account/transaction/budget/bill_plan/bill_period，转账双端为单一完整快照。series 快照包含完整规则与所有例外，终端无需服务器提前查询某窗口即可重建未来实例。恢复通过同一完整快照的例外数组移除表达，不新增同步类型、字段或操作日志，当时协议 6 终端已能准确替换日程权威；记账基础阶段升至协议 7，周期账单阶段再升至 8。类别/关键词/窗口仅用于查询，绝不限制统一同步。
+协议 12 要求客户端理解完整 todo 计划/截止/关系/执行时段/来源及 record/todo/event/series/finance/project/todo_series/vault 八种快照和删除标记，全部共用全局 sequence、游标、确认和恢复基线；协议 11 及更早明确拒绝，不能忽略新增类型或关系后确认流。finance 含明确 kind=account/transaction/budget/bill_plan/bill_period，转账双端为单一完整快照。series 快照包含完整规则与所有例外，终端无需服务器提前查询某窗口即可重建未来实例。恢复通过同一完整快照的例外数组移除表达。类别/关键词/窗口仅用于查询，绝不限制统一同步；旧版本阶段演进保留在对应历史报告。
 
 ## 迁移、备份与恢复
 
 迁移 7 增加 calendar_series、series_requests，原子重建统一 sync_changes 以容纳 series_id/series_data，并逐行保留旧全局序号和数据。随后迁移 8 仅给 todos 和 sync_changes 追加可空 deadline 列及结构约束；迁移 9 再追加可空 plan 及活待办 JSON 约束。迁移 10 不改 SQL 布局，只用版本标记划定新 restore_instance 持久操作边界；迁移 1–9、旧行/原请求/原收据字节不变。全部待执行版本与 user_version 整体提交，失败整体回滚。
 
-格式 1 严格支持 schema 4–17，按对应迁移前缀建立精确预期结构。保留完整性、外键、历史、序号及旧业务检查；按版本检查系列规则/例外、待办截止与计划、每次转换和成功/冲突收据一致性。截止/计划 JSON 本身须是规范类型化编码，当前状态与末历史完全一致；旧 schema 只允许对应版本待办操作；schema 7–9 明确拒绝 restore_instance，schema 10 才允许并以实际历史前态验证。不能仅扩大枚举而让旧版本误收新请求。全局成功收据覆盖检查已按实测改为一次 UNION ALL、GROUP BY 与 EXCEPT，保留全部逐领域校验，避免按每条历史重复扫描收据。旧原件只读，只有已验证的同一私有恢复副本可升级。
+格式 1 严格支持 schema 4–18，按对应迁移前缀建立精确预期结构。保留完整性、外键、历史、序号及旧业务检查；按版本检查系列规则/例外、待办截止与计划、每次转换和成功/冲突收据一致性。截止/计划 JSON 本身须是规范类型化编码，当前状态与末历史完全一致；旧 schema 只允许对应版本待办操作；schema 7–9 明确拒绝 restore_instance，schema 10 才允许并以实际历史前态验证。不能仅扩大枚举而让旧版本误收新请求。全局成功收据覆盖检查已按实测改为一次 UNION ALL、GROUP BY 与 EXCEPT，保留全部逐领域校验，避免按每条历史重复扫描收据。旧原件只读，只有已验证的同一私有恢复副本可升级。
 
 SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准备、NOREPLACE 发布和新路径恢复保持。恢复生成新世代，撤销全部旧设备，新设备从零确认全类型基线；正常重启不换世代。
 
@@ -123,7 +125,7 @@ shared/access.js 管理 Cookie、IndexedDB 独立上下文与 Web Locks。shared
 
 ## 页面、验收与后续入口
 
-页面由当前二进制内置，访问会话用 HttpOnly Cookie，同源正式接口、无运行时 CDN/Service Worker/完整离线队列。月/周/议程、待办、单次/整组等业务入口保持。冲突候选与决定服务端持久保存，网络/500 的冻结原请求另在本地持久保存；两者不能混为确定失败或完整离线同步。
+页面由当前二进制内置，访问会话用 HttpOnly Cookie，同源正式接口、无运行时 CDN；Service Worker 仅缓存哈希核验的静态壳，独立本机草稿保存在 IndexedDB。月/周/议程、待办、单次/整组等业务入口保持。冲突候选与决定服务端持久保存，网络/500 的冻结原请求另在本地持久保存；两者与未发送草稿分开保存。重连不自动发送草稿；详细边界见[网页离线](web-offline.md)。
 
 使用、配置、页面和 API 维护在[运行指南](operations.md)，验证、测试支持及脚本调用关系维护在[开发指南](development.md)。本阶段修复和实测见[工程整理报告](history/28-engineering-consolidation.md)，原领域目录映射与当时的验收见[阶段 23](history/23-domain-organization.md)。产品完成边界维护在[产品范围](01-product-scope.md)。
 
@@ -166,4 +168,8 @@ finance/{money,model,rules} 持有定点金额、明确模型及纯业务约束�
 
 迁移 12 扩展有限 kind 与账期/关联唯一索引，原子重建记账及其引用表，旧数据、全局序号、原请求和收据原文保留。bill_plan 保存规则段，bill_period 仅保存跳过/确认的事实；未处理期按稳定月份键只读推导，不使用日程模块的重复系列作记账权威。bills/{model,schedule,rules,queries,http} 分别负责模型验证、直接月份定位、命令效果和只读页面适配。
 
-手动确认返回两个有序完整快照（交易、账期），在传入的公共认证事务内提交两个连续全局序号；不在领域内另开事务。新账单成功收据增加 changes 数组，统一覆盖逐个序号核对，旧单快照与 null sequence 收据形状不改。严格重放重新求出全部效果，再逐项验证历史；处理事实含原规则信息和首次实际交易，关联交易后续修改/删除不重开账期。新协议 8、两页记账校验和共享模拟终端理解所有五种记账 kind；正常升级保留世代和设备。格式 1 严格支持 schema 4–17，恢复仍为新世代及完整七类型基线。完整业务合同只维护在[记账合同](finance.md)，实测见[周期账单报告](history/22-recurring-bills-delivery.md)。
+手动确认返回两个有序完整快照（交易、账期），在传入的公共认证事务内提交两个连续全局序号；不在领域内另开事务。新账单成功收据增加 changes 数组，统一覆盖逐个序号核对，旧单快照与 null sequence 收据形状不改。严格重放重新求出全部效果，再逐项验证历史；处理事实含原规则信息和首次实际交易，关联交易后续修改/删除不重开账期。新协议 8、两页记账校验和共享模拟终端理解所有五种记账 kind；正常升级保留世代和设备。格式 1 严格支持 schema 4–18，恢复仍为新世代及完整八类型基线。完整业务合同只维护在[记账合同](finance.md)，实测见[周期账单报告](history/22-recurring-bills-delivery.md)。
+
+## 密码库与追加迁移 18
+
+`vault_objects` 只保存一个不可删除加密头和独立版本条目，`vault_requests` 保存规范请求、原收据及执行前水位。`vault` 是一个同步类型，kind 区分 header/item。迁移保留旧历史与收据，协议12要求全流理解密文。Web Crypto 在浏览器封装 DEK、加解密与搜索；服务端只验证有限外壳。普通冲突页与 MCP 只返回元数据，密文比较与新加密决定在 `/vault` 专用入口进行。备份重放复用领域规则，恢复不解密。当前实现与明确限制见[密码库](vault.md)及[安全模型](vault-security.md)。
