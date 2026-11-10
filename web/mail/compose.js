@@ -2,12 +2,14 @@ import {$,node} from "/assets/shared/dom.js";
 import {objects,current,validDraft} from "./snapshot.js";
 import {on,show,status} from "./session.js";
 import {htmlText,tags,links} from "./messages.js";
+import {createReferencePicker} from "/assets/shared/references.js";
 function recipients(value){return value.split(/[\n,;]/).map((v)=>v.trim()).filter(Boolean).map((value)=>{const match=/^(.*?)\s*<([^<>]+)>$/.exec(value);return match?{name:match[1].trim(),address:match[2].trim()}:{name:"",address:value};});}
 const format=(values)=>values.map((v)=>v.name?v.name+" <"+v.address+">":v.address).join(", ");
 export function createCompose({io,queue,accountLabel,getAccount}){
   let editing=null,attachments=[],serial=0;
   const fields=["to","cc","bcc","subject","body","tags","links"];
-  function reset(){serial++;editing=null;attachments=[];for(const f of fields)$("compose-"+f).value="";$("compose-files").value="";$("compose-attachments").replaceChildren();$("hub-drafts").replaceChildren();if($("compose-dialog").open)$("compose-dialog").close();}
+  const references=createReferencePicker({io,target:$("compose-links")});
+  function reset(){serial++;editing=null;attachments=[];for(const f of fields)$("compose-"+f).value="";references.reset();$("compose-files").value="";$("compose-attachments").replaceChildren();$("hub-drafts").replaceChildren();if($("compose-dialog").open)$("compose-dialog").close();}
   function controls(){const enabled=io.available?.(),online=io.online?.(),account=current(io,$("compose-account").value),cloud=account?.data.provider==="cloud_mail";
     $("new-message").disabled=!enabled||!objects(io,"account").length;
     for(const f of fields)$("compose-"+f).disabled=!enabled||!editing;
@@ -17,7 +19,7 @@ export function createCompose({io,queue,accountLabel,getAccount}){
     $("save-local-draft").disabled=!enabled||!editing;$("delete-hub-draft").hidden=!editing?.snapshot;
     $("remote-draft").hidden=cloud;$("cc-row").hidden=cloud&&!$("compose-cc").value;$("bcc-row").hidden=cloud&&!$("compose-bcc").value;
     $("compose-capabilities").textContent=cloud?"cloud-mail：草稿仅保存在 Hub，不支持 Cc/Bcc、回复全部或远端草稿。附件最多 10 个，每个 2 MiB；离线不能新增附件。":"Outlook：可明确保存到原邮箱草稿。附件最多 10 个，每个 2 MiB；离线不能新增附件。";
-    $("compose-attachments").querySelectorAll("button").forEach((b)=>b.disabled=!enabled);$("hub-drafts").querySelectorAll("button").forEach((b)=>b.disabled=!enabled);$("compose-close").disabled=!!io.preparing;}
+    $("compose-attachments").querySelectorAll("button").forEach((b)=>b.disabled=!enabled);$("hub-drafts").querySelectorAll("button").forEach((b)=>b.disabled=!enabled);$("compose-close").disabled=!!io.preparing;references.controls();}
   function capture(){if(!editing)return null;return{id:editing.draftId,entityId:editing.id,createId:editing.id,snapshot:editing.snapshot,
     form:{account_id:$("compose-account").value,mode:editing.mode,source_message_id:editing.source,values:Object.fromEntries(fields.map((f)=>[f,$("compose-"+f).value])),attachments:structuredClone(attachments)}};}
   function data(){const c=capture().form,v=c.values;const d={account_id:c.account_id,mode:c.mode,source_message_id:c.source_message_id,to:recipients(v.to),cc:recipients(v.cc),bcc:recipients(v.bcc),subject:v.subject,body_text:v.body,attachments:structuredClone(attachments),tags:tags(v.tags),links:links(v.links)};

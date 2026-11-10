@@ -1,18 +1,20 @@
 # Personal Hub
 
-Rust 模块化单体的个人自托管管理系统。正式模块为 **日程、记账、资料、邮件、密码库**。目前已交付日历和待办基础、多币种记账、筛选／月预算、每月周期账单，以及现有能力的本地 stdio MCP 接入。
+Rust 模块化单体的个人自托管管理系统。一个服务、SQLite 数据库和内置原生网页，提供 **日程、记账、资料、邮件、密码库** 五个模块。运行无需 Python、Node、前端构建服务或独立队列进程。
 
-**项目／时期、层次结构、任务归属／关联与子任务已交付，日程整体未完成。** 网页离线和[密码库](docs/vault.md)主要闭环已实现并隔离验证；[邮件](docs/mail.md)的 Graph／cloud-mail 正式适配器、网页、API、MCP 及实际内容备份已实现，已通过必要隔离验收，未连接真实邮箱。资料及五模块整合继续实施；完整边界和推进顺序见[产品范围](docs/01-product-scope.md)。
+日程包含项目／子任务、多执行时段、重复待办和网页提醒；记账保留精确多币种账本及明确确认的周期账单。[资料](docs/material.md)管理笔记、文件和书签；[邮件](docs/mail.md)使用正式 Graph／cloud-mail 适配器；[密码库](docs/vault.md)在浏览器内加解密。首页提供统一搜索和有限跨模块引用，完整边界见[产品范围](docs/01-product-scope.md)。
 
-当前为 schema **19**、同步协议 **13**、冲突 API **1**、备份格式 **1**。邮件凭据用独立服务器密钥加密；备份包含实际邮件 BLOB，但不包含该密钥。
+当前为 schema **20**、同步协议 **14**、冲突 API **1**、备份格式 **1**。邮件凭据用独立服务器密钥加密；备份包含实际邮件 BLOB，但不包含该密钥。
 
-邮件必要定向检查及浏览器主要闭环已在模拟邮箱中通过，证据见[邮件合同](docs/mail.md)。最终完整 `check-server.sh` 尚未运行；资料及整体产品仍未完成。
+各模块主要闭环已通过隔离定向和浏览器验证，最终集成状态与证据维护在[交付清单](docs/30-web-product-progress.md)。未接入真实邮箱、真实密码或真实用户数据，未执行生产部署。
 
 系统只有一个所有者。网页与 MCP 使用访问密钥换取会话，各端具有独立同步身份；同一对象的并发修改保留候选，由所有者手动决定。网页可保存独立本机草稿并在重连后明确提交，密码库只保存加密内容；具体边界见[网页离线](docs/web-offline.md)。
 
 ## 使用与开发
 
-[运行指南](docs/operations.md)提供本机试用、初始化和轮换密钥、邮箱配置与授权、页面、API 与备份恢复。[MCP 使用](docs/mcp.md)提供 82 个工具，只读配置发现 35 个（密码库只提供非秘密状态）：Windows 可直接运行原生适配器，以 stdio 连接 AI 客户端，再通过 HTTPS 访问服务；开发实例也支持回环 HTTP。
+[Linux 安装与部署](docs/deployment.md)提供构建打包、私有目录安装、启动、升级、恢复、诊断，以及 systemd／Caddy HTTPS 模板。首次安装后需在本机终端初始化访问密钥；正式域名、TLS 和邮箱授权由实际部署者配置。
+
+[运行指南](docs/operations.md)提供本机试用、初始化和轮换密钥、邮箱配置与授权、页面、API 与备份恢复。[MCP 使用](docs/mcp.md)提供 87 个工具，只读配置发现 37 个（密码库只提供非秘密状态）：Windows 可直接运行原生适配器，以 stdio 连接 AI 客户端，再通过 HTTPS 访问服务；开发实例也支持回环 HTTP。
 
 Windows PowerShell 中的完整开发验收：
 
@@ -30,8 +32,11 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | [架构](docs/02-architecture.md) | 源码职责、数据权威、事务和兼容合同 |
 | [认证与同步冲突](docs/26-owner-access-sync-design.md) | 访问密钥、会话、独立同步身份和手动决定 |
 | [运行指南](docs/operations.md) | 使用、配置、HTTP 与备份恢复 |
+| [安装与部署](docs/deployment.md) | 发布包、安装、升级、systemd／HTTPS 模板和恢复 |
+| [搜索与关联](docs/search.md) | 五模块首页、六类非秘密对象搜索和原对象跳转 |
 | [项目／时期与子任务](docs/time-projects.md) | 当前日程关系、日期、移动／完成／删除和 API 规则 |
 | [记账合同](docs/finance.md) | 当前记账、周期账单和页面规则 |
+| [资料合同](docs/material.md) | `/materials`、笔记／文件／书签、分类标签、有限关联及文件备份 |
 | [邮件合同与配置](docs/mail.md) | `/mail`、邮箱授权、来源副本、草稿、显式发送及附件备份 |
 | [密码库](docs/vault.md) / [安全模型](docs/vault-security.md) | 浏览器加解密、密文草稿、恢复与限制 |
 | [网页离线](docs/web-offline.md) | 静态壳、独立草稿和重连核对 |

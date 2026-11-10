@@ -141,6 +141,9 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
     if version >= 18 {
         super::vault::validate(connection)?;
     }
+    if version >= 20 {
+        super::material::validate(connection)?;
+    }
     if version >= 19 {
         super::mail::validate(connection)?;
     }
@@ -161,6 +164,7 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
         ("todo_series_requests", 17),
         ("vault_requests", 18),
         ("mail_requests", 19),
+        ("material_requests", 20),
     ];
     let mut selects = tables.iter().filter(|(_, since)| version >= *since).map(|(table, _)| {
         if *table=="finance_requests" && version>=12 {

@@ -7,11 +7,52 @@ use std::sync::Arc;
 
 const WORKER: &str = include_str!("../../web/service-worker.js");
 const FILES: &[(&str, &str)] = &[
-    ("/", include_str!("../../web/time/index.html")),
+    ("/", include_str!("../../web/home/index.html")),
+    (
+        "/assets/home/style.css",
+        include_str!("../../web/home/style.css"),
+    ),
+    (
+        "/assets/home/page.js",
+        include_str!("../../web/home/page.js"),
+    ),
+    (
+        "/assets/shared/references.js",
+        include_str!("../../web/shared/references.js"),
+    ),
     ("/calendar", include_str!("../../web/time/index.html")),
     ("/finance", include_str!("../../web/finance/index.html")),
     ("/vault", include_str!("../../web/vault/index.html")),
     ("/mail", include_str!("../../web/mail/index.html")),
+    ("/materials", include_str!("../../web/material/index.html")),
+    (
+        "/assets/material/style.css",
+        include_str!("../../web/material/style.css"),
+    ),
+    (
+        "/assets/material/page.js",
+        include_str!("../../web/material/page.js"),
+    ),
+    (
+        "/assets/material/snapshot.js",
+        include_str!("../../web/material/snapshot.js"),
+    ),
+    (
+        "/assets/material/session.js",
+        include_str!("../../web/material/session.js"),
+    ),
+    (
+        "/assets/material/editor.js",
+        include_str!("../../web/material/editor.js"),
+    ),
+    (
+        "/assets/material/conflicts.js",
+        include_str!("../../web/material/conflicts.js"),
+    ),
+    (
+        "/assets/material/list.js",
+        include_str!("../../web/material/list.js"),
+    ),
     (
         "/assets/mail/style.css",
         include_str!("../../web/mail/style.css"),
@@ -276,7 +317,7 @@ fn program() -> String {
             json!([path, hex(Sha256::digest(source.as_bytes()).as_slice())])
         })
         .collect();
-    let manifest = json!({"version":hex(build.finalize().as_slice()),"files":files,"pages":["/","/calendar","/finance","/vault","/mail"]});
+    let manifest = json!({"version":hex(build.finalize().as_slice()),"files":files,"pages":["/","/calendar","/finance","/vault","/mail","/materials"]});
     format!("const SHELL_MANIFEST = {manifest};\n{WORKER}")
 }
 
@@ -296,8 +337,13 @@ pub(super) fn routes() -> Router<Arc<Database>> {
         }),
     );
     for &(path, source) in FILES.iter().filter(|(path, _)| {
-        *path == "/vault"
+        *path == "/"
+            || *path == "/assets/shared/references.js"
+            || path.starts_with("/assets/home/")
+            || *path == "/vault"
             || *path == "/mail"
+            || *path == "/materials"
+            || path.starts_with("/assets/material/")
             || path.starts_with("/assets/mail/")
             || path.starts_with("/assets/vault/")
             || matches!(
@@ -309,7 +355,7 @@ pub(super) fn routes() -> Router<Arc<Database>> {
                     | "/assets/shared/offline.css"
             )
     }) {
-        let mime = if matches!(path, "/vault" | "/mail") {
+        let mime = if matches!(path, "/" | "/vault" | "/mail" | "/materials") {
             "text/html; charset=utf-8"
         } else if path.ends_with(".css") {
             "text/css; charset=utf-8"

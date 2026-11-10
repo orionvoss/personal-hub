@@ -2,6 +2,7 @@ import {$,node} from "/assets/shared/dom.js";
 import {offlineChanged} from "/assets/shared/offline.js";
 import {objects,current,validateMail,validLocal} from "./snapshot.js";
 import {on,show,status,failure} from "./session.js";
+import {createReferenceList,createReferencePicker} from "/assets/shared/references.js";
 export function htmlText(html){
   const template=document.createElement("template");template.innerHTML=html;
   template.content.querySelectorAll("script,style,template,head,noscript,form,iframe,object,embed,svg,math,link,meta,base").forEach((n)=>n.remove());
@@ -14,7 +15,8 @@ export function tags(value){return[...new Set(value.split(",").map((v)=>v.trim()
 export function links(value){return value.split("\n").map((v)=>v.trim()).filter(Boolean).map((v)=>{const[kind,id,...rest]=v.split(":");if(rest.length)throw new Error("关联格式为类型:ID，每行一项。");return{kind,id};});}
 export function createMessages({io,accountLabel,queue,compose}){
   let serial=0,selectedAccount="",next=null,detail=null,localEditor=null;
-  function reset(){serial++;next=null;detail=null;localEditor=null;$("messages").replaceChildren();$("message-detail").hidden=true;$("message-body").textContent="";$("attachments").replaceChildren();$("message-subject").textContent="";$("message-source").textContent="";$("message-addresses").textContent="";$("message-completeness").textContent="";$("local-dialog").close();}
+  const linksList=node("ul");$("message-detail").append(node("h3","关联"),linksList);const references=createReferenceList({io,container:linksList}),picker=createReferencePicker({io,target:$("local-links")});
+  function reset(){serial++;next=null;detail=null;localEditor=null;$("local-links").value="";references.reset();picker.reset();$("messages").replaceChildren();$("message-detail").hidden=true;$("message-body").textContent="";$("attachments").replaceChildren();$("message-subject").textContent="";$("message-source").textContent="";$("message-addresses").textContent="";$("message-completeness").textContent="";$("local-dialog").close();}
   function controls(){const available=io.available?.();for(const id of ["apply-search","more-messages","filter-account","filter-folder","filter-read","filter-archive","filter-tag","query"])$(id).disabled=!available;$("more-messages").hidden=!next;
     const online=io.online?.(),account=detail?current(io,detail.mail.data.account_id):null,graph=account?.data.provider==="graph";
     for(const id of ["reply","forward","edit-local"])$(id).disabled=!available||!detail;
@@ -22,7 +24,7 @@ export function createMessages({io,accountLabel,queue,compose}){
     $("mark-unread").hidden=!graph;$("move-row").hidden=!graph;
     for(const id of ["mark-read","mark-unread","move-message","move-folder","delete-message"])$(id).disabled=!online||!detail||detail.mail.data.remote_missing;
     $("attachments").querySelectorAll("button").forEach((b)=>b.disabled=!online);$("download-html").disabled=!detail?.content.html;$("download-mime").disabled=!online||!detail?.mail.data.mime;
-    $("save-local").disabled=!available||!localEditor;for(const id of ["local-tags","local-archived","local-links"])$(id).disabled=!available;$("local-close").disabled=!!io.preparing;}
+    $("save-local").disabled=!available||!localEditor;for(const id of ["local-tags","local-archived","local-links"])$(id).disabled=!available||!localEditor;$("local-close").disabled=!!io.preparing;picker.controls();}
   function filters(){return{account_id:$("filter-account").value,folder_id:$("filter-folder").value,q:$("query").value.trim(),tag:$("filter-tag").value.trim(),archived:$("filter-archive").value,is_read:$("filter-read").value};}
   function renderAccounts(){const select=$("filter-account"),old=selectedAccount;select.replaceChildren(new Option("所有邮箱",""));for(const a of objects(io,"account"))select.append(new Option(a.data.label+(a.data.address?" · "+a.data.address:""),a.id));select.value=old;selectedAccount=select.value;renderFolders();}
   function renderFolders(){const select=$("filter-folder"),old=select.value;select.replaceChildren(new Option("全部文件夹",""));const account=$("filter-account").value;
@@ -52,7 +54,7 @@ export function createMessages({io,accountLabel,queue,compose}){
     $("message-addresses").textContent="发件人："+(d.from?.address||"未知")+"\n收件人："+d.to.map((a)=>a.address).join(", ")+(d.cc.length?"\n抄送："+d.cc.map((a)=>a.address).join(", "):"");
     $("message-body").textContent=detail.content.text||htmlText(detail.content.html)||"（空正文）";$("message-completeness").textContent=(d.content_complete?"源 API 可取得内容已保存。":"内容尚不完整："+(d.content_error||"仍有内容或附件待取得"))+(!d.mime?" 此来源没有已保存的原始 MIME。":" 已保存原始 MIME。")+(detail.content.html&&!detail.content.text?" 正文由原 HTML 转为纯文本，外部资源未加载。":"");
     const files=$("attachments");files.replaceChildren();for(const a of d.attachments){const row=node("li",a.name+" · "+a.byte_length+" 字节 · "+(a.complete?a.reference_url?"外部引用，未保存文件字节":"已保存":"内容未完整保存"));if(a.blob){const b=node("button","下载附件");b.onclick=()=>download(a.blob,a.name).catch(show);row.append(b);}if(a.reference_url){const link=node("a","打开外部引用");link.href=a.reference_url;link.target="_blank";link.rel="noopener noreferrer";row.append(link);}files.append(row);}
-    const select=$("move-folder");select.replaceChildren();for(const folder of objects(io,"folder").filter((f)=>!f.data.remote_missing&&f.data.account_id===d.account_id))select.append(new Option(folder.data.display_name,folder.id));controls();}
+    references.render(d.local.links);const select=$("move-folder");select.replaceChildren();for(const folder of objects(io,"folder").filter((f)=>!f.data.remote_missing&&f.data.account_id===d.account_id))select.append(new Option(folder.data.display_name,folder.id));controls();}
   function saveFile(blob,name){const anchor=document.createElement("a"),url=URL.createObjectURL(blob);anchor.href=url;anchor.download=(name||"attachment").replace(/[\\/\u0000-\u001f]/g,"_");anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   async function download(hash,name){const own=io.session,r=await io.binary("/mail/blobs/"+hash),blob=await r.blob();if(own!==io.session)return;saveFile(blob,name);}
   async function remoteAction(type){if(!io.online()||!detail)return;const s=detail.mail,d=s.data;if(type==="delete"&&!confirm("从原邮箱删除此邮件？Hub 会保留来源与已取得内容，操作结果请核对。"))return;
@@ -69,5 +71,5 @@ export function createMessages({io,accountLabel,queue,compose}){
   for(const[kind,id]of [["reply","reply"],["reply_all","reply-all"],["forward","forward"]])on(id,"click",()=>compose(kind,detail));
   on("download-html","click",()=>{if(detail?.content.html)saveFile(new Blob([detail.content.html],{type:"text/plain"}),"original-message.html");});on("download-mime","click",()=>detail?.mail.data.mime&&download(detail.mail.data.mime.hash,"original-message.eml"));
   on("edit-local","click",()=>{if(detail&&io.available())installLocal(detail.mail);});on("local-form","submit",saveLocal);on("local-close","click",async()=>{io.drafts.autoSave("mail-local");await io.drafts.flush();localEditor=null;$("local-dialog").close();});$("local-form").addEventListener("input",()=>io.drafts.autoSave("mail-local"));$("local-form").addEventListener("change",()=>io.drafts.autoSave("mail-local"));$("local-dialog").addEventListener("cancel",(event)=>{event.preventDefault();$("local-close").click();});
-  return{reset,controls,renderAccounts,load,select,content,download,mountDrafts,get accountId(){return selectedAccount;},get detail(){return detail;}};
+  return{reset,controls,renderAccounts,load,select,open,content,download,mountDrafts,get accountId(){return selectedAccount;},get detail(){return detail;}};
 }

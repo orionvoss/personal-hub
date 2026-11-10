@@ -9,6 +9,8 @@ pub(super) fn reread(tool: &str) -> &'static str {
         "project_get"
     } else if tool.starts_with("mail_") {
         "mail_get"
+    } else if tool.starts_with("material_") {
+        "material_get"
     } else if tool.starts_with("todo_series_") {
         "todo_series_get"
     } else if tool.starts_with("todo_") {
@@ -95,6 +97,7 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
             "series" => "series_id",
             "todo_series" => "todo_series_id",
             "project" => "project_id",
+            "material" => "material_id",
             "finance" => "id",
             "mail" if local["kind"] == "draft" => "mail_object_id",
             _ => return Err(Fault::local("invalid_conflict_response")),
@@ -102,6 +105,10 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
         command[field] = args["new_id"].clone();
         command["base_version"] = json!(0);
         match kind {
+            "material" => {
+                command["operation"] =
+                    json!({"type":"create","kind":local["kind"],"data":local["data"]});
+            }
             "mail" => command["operation"]["type"] = json!("create_draft"),
             "event" | "series" | "project" | "todo_series" => {
                 command["operation"]["type"] = json!("create")
@@ -116,6 +123,9 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
             return Err(Fault::local("deleted_entity_requires_new_id"));
         }
         command["base_version"] = args["expected_version"].clone();
+        if kind == "material" && local["deleted"] != true {
+            command["operation"] = json!({"type":"replace","data":local["data"]});
+        }
         if kind == "mail" && command["operation"]["type"] == "create_draft" {
             command["operation"]["type"] = json!("replace_draft");
         }
@@ -166,6 +176,19 @@ impl Session {
         a: &Value,
     ) -> Result<(String, String, Value), Fault> {
         let id = a["id"].as_str().unwrap();
+        if tool.starts_with("material_") {
+            let operation = match tool {
+                "material_create" => json!({"type":"create","kind":a["kind"],"data":a["data"]}),
+                "material_update" => json!({"type":"replace","data":a["data"]}),
+                "material_delete" => json!({"type":"delete"}),
+                _ => return Err(Fault::local("unknown_tool")),
+            };
+            return Ok((
+                "POST".into(),
+                "/materials/commands".into(),
+                json!({"request_id":a["request_id"],"material_id":a["id"],"base_version":a["base_version"],"operation":operation}),
+            ));
+        }
         if tool.starts_with("mail_") {
             let path = match tool {
                 "mail_queue" => "/mail/operations".to_owned(),
@@ -512,6 +535,8 @@ pub(super) fn valid_receipt(request: &super::state::Frozen, data: &Value) -> boo
     }
     let field = if tool.starts_with("mail_") {
         "mail"
+    } else if tool.starts_with("material_") {
+        "material"
     } else if tool.starts_with("todo_series_") {
         "todo_series"
     } else if tool.starts_with("todo_") {
@@ -529,4 +554,13 @@ pub(super) fn valid_receipt(request: &super::state::Frozen, data: &Value) -> boo
         && data[field]["id"] == request.arguments["id"]
         && data[field]["version"].as_i64() == expected_version
         && data["sequence"].as_i64().is_some_and(|v| v > 0)
+        && (field != "material"
+            || if tool == "material_delete" {
+                data[field]["deleted"] == true
+            } else {
+                data[field]["deleted"] == false
+                    && data[field]["data"] == request.arguments["data"]
+                    && (tool != "material_create"
+                        || data[field]["kind"] == request.arguments["kind"])
+            })
 }

@@ -2,4 +2,5 @@
 mod cli;
 mod routes;
 mod runtime;
+mod search;
 pub(crate) use runtime::entry;

@@ -134,7 +134,7 @@ fn vault_call(
         method,
         path,
         Some(&body.to_string()),
-        (Some(&f.generation()), Some("13")),
+        (Some(&f.generation()), Some("14")),
     )
 }
 
@@ -325,7 +325,7 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
     backup_ok(&fixture, "create", &fixture.db, Some(&artifact));
     backup_ok(&fixture, "check", &artifact, None);
     let restored = restore_fixture(&artifact, "restored-ciphertext");
-    assert_eq!(restored.count("PRAGMA user_version"), 19);
+    assert_eq!(restored.count("PRAGMA user_version"), 20);
     assert_eq!(vault_bytes(&restored.connection()), before);
     let restored_header = object_data(&restored.connection(), "vault-header");
     let restored_item = object_data(&restored.connection(), ITEM_ID);
@@ -453,7 +453,7 @@ fn schema_seventeen_backup_restores_to_vault_schema_without_rewriting_old_histor
     backup_ok(&fixture, "create", &old, Some(&artifact));
     backup_ok(&fixture, "check", &artifact, None);
     let restored = restore_fixture(&artifact, "schema18-restored");
-    assert_eq!(restored.count("PRAGMA user_version"), 19);
+    assert_eq!(restored.count("PRAGMA user_version"), 20);
     assert_eq!(restored.count("SELECT count(*) FROM vault_objects"), 0);
     assert_eq!(restored.count("SELECT count(*) FROM vault_requests"), 0);
     assert_eq!(historical_state(&restored.connection()), original_history);

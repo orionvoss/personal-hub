@@ -2,9 +2,9 @@
 
 当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)。回归和真实客户端实测见[访问密钥与本机试用](history/29-access-key-preview.md)，历史验收见[路线索引](06-phase-one.md)。
 
-当前 schema 19、同步协议 13、备份格式 1；MCP 共 82 个工具，只读配置发现 35 个。邮件正式适配器、网页、API、MCP 和实际 BLOB 备份已实现，已通过必要隔离验收。下文历史成绩不作为邮件通过证据；开发只使用隔离协议对端、临时库、模拟身份和自建内容，不连接真实邮箱。
+当前 schema 20、同步协议 14、备份格式 1；MCP 共 87 个工具，只读配置发现 37 个。邮件正式适配器、网页、API、MCP 和实际 BLOB 备份已实现，已通过必要隔离验收。下文历史成绩不作为邮件通过证据；开发只使用隔离协议对端、临时库、模拟身份和自建内容，不连接真实邮箱。
 
-邮件阶段已通过 `cargo check --all-targets`、全目标严格 Clippy、三项邮件单元测试、两项综合 HTTP、一项真实官方 MCP SDK 和一项静态资源 HTTP 场景；fmt 已执行，全部网页语法及 shell 检查通过。离线状态检查的 `validateMailLinks` 模拟依赖已补齐并单独通过。浏览器验证了模拟授权、来源同步、正文附件、草稿与明确发送、离线保留、共同基准手动冲突及窄屏／键盘操作；OAuth query 的离线重载问题修复后已实际复验。详细证据见[邮件合同](mail.md)。最终完整 `check-server.sh` 尚未运行，资料与整体产品仍未完成。
+各阶段的必要检查与浏览器证据统一见[交付清单](30-web-product-progress.md)，邮件、资料和搜索的细节分别见对应当前合同。整体验收不重复各阶段浏览器场景；只修复实际失败并按影响范围复验。源码运行保持 Rust，浏览器使用原生 JavaScript，无前端构建进程。
 
 正式模块名称为**日程、记账、资料、邮件、密码库**，技术目录及测试前缀继续使用 `time`、`finance`。项目／时期与子任务已交付，属于日程的既定内置范围；现有基础能力或 MCP 测试通过只验证对应子范围，不能用作整个日程模块完成的证明。当前需求与状态见[产品范围](01-product-scope.md)，本次澄清见[记录](25-product-scope-clarification.md)。
 
@@ -14,9 +14,9 @@
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-入口按顺序执行网页源码语法、离线共享边界和密码库密码学／锁定检查、fmt --check、全目标严格 Clippy --locked -D warnings、cargo test --locked 和正常构建。真实进程的配置、启动、重启、退出、迁移、健康及静态资源回归已归入 tests/device_sync/core/{startup,assets}.rs，由 cargo test 一次执行。入口成功后无需为同一状态再逐项重复这些命令。
+入口按顺序执行安装脚本 Shell 语法检查、fmt --check、全目标严格 Clippy --locked -D warnings、cargo test --locked 和正常构建。真实进程的配置、启动、重启、退出、迁移、健康及静态资源回归已归入 tests/device_sync/core/{startup,assets}.rs；全新安装、备份恢复与升级在 core/install.rs，由 cargo test 一次执行。入口成功后无需为同一状态再逐项重复这些命令。
 
-网页检查使用已安装的 Node.js（需要内置 fetch、Web Crypto 与 VM 模块支持），无 npm 依赖或前端构建步骤。单独执行 `node --experimental-vm-modules scripts/check-web.mjs`。完整入口默认查找 `node`，也接受 `PHUB_NODE` 指定现有可执行文件；WSL 可复用 Windows 的 `node.exe`，入口自动转换检查脚本路径。Node 只用于开发验证，Linux 运行服务不需要它。网页离线边界见[网页本地草稿](web-offline.md)。
+当前完整验收使用 Rust 测试、fmt、严格 Clippy、构建及轻量 Shell 语法检查，不依赖 Python 或 Node。Rust 资源场景核对全部静态文件、同源安全响应头和原生模块引用图；新增网页行为在真实浏览器验证，包括离线、密码学和手动冲突边界。此前 `check-web.mjs` 等辅助检查保留已有断言与阶段证据，不作为当前安装或验收依赖。网页无需前端构建服务；离线边界见[网页本地草稿](web-offline.md)。
 
 有范围明确的变更时先运行相关场景：
 
@@ -35,6 +35,9 @@ tests/device_sync.rs 只登记模块；tests/device_sync/{core,time,finance,mcp}
 |---|---|
 | mcp/{lifecycle,time,finance,failures,recovery,journal,account,https}.rs | 官方 rmcp 真实 stdio、两版生命周期、当前工具发现及实际 outputSchema、首次登录互斥、旧配置拒绝与有效新身份无法套用旧日志、四个冲突工具、未知结果撤销及重登恢复、原业务与故障/基线、真实 TLS 登录及写入、证书和主机名失败 |
 | core/identity_sync.rs | 模拟会话/撤销、record 门禁、幂等、分页/确认、竞争、SQL 回滚与新进程重放 |
+| core/material_http.rs | 三类资料CRUD、实际文件、组合搜索、版本冲突、schema19升级及历史文件备份／损坏拒绝 |
+| core/install.rs | 私有前缀全新安装、初始化／启动／登录、实际备份恢复、停机升级与配置密钥保留 |
+| core/search.rs、mcp/material.rs | 六类原权威只读搜索／引用；资料真实 SDK 输出 Schema、长正文、手动候选与收据 |
 | core/owner_access.rs | 真实 CLI 生成密钥、Cookie/CSRF/同源、独立上下文、退出/到期、持久限速/轮换/撤销、schema 13 转换及原收据、严格旧备份与恢复 |
 | core/reconciliation.rs | 两个持久模拟端离线和在线独立增量、五类型/五记账 kind、同对象手动候选、文本及删除竞争、决定重启与第三次修改、SQL 整体回滚、备份中的候选及决定损坏拒绝 |
 | core/backup/{baselines,wal,io,legacy}.rs | 恢复身份/完整基线、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |

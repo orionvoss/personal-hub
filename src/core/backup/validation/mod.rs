@@ -4,6 +4,7 @@ mod database;
 mod events;
 mod finance;
 mod mail;
+mod material;
 mod projects;
 mod records;
 mod recurrence;

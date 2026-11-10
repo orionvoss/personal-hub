@@ -160,7 +160,7 @@ export async function checkOfflineState() {
   let pulls = 0;
   syncing.io.api = async (path) => {
     await tick();
-    if (path === "/devices/me") return { sync_protocol: 13, device_id: client.id, sync_generation: generation,
+    if (path === "/devices/me") return { sync_protocol: 14, device_id: client.id, sync_generation: generation,
       baseline_required: false, acknowledged_cursor: 0 };
     if (path.startsWith("/sync/changes")) { pulls++; return { changes: [], has_more: false, next_cursor: 0, high_watermark: 0 }; }
     if (path === "/sync/ack") return { acknowledged_cursor: 0 };
@@ -168,7 +168,7 @@ export async function checkOfflineState() {
   };
   const syncModule = await module("sync", ["rebuildBaseline"], { ...syncing.env, ...syncing.offline,
     validateFinance() {}, validateTodo() {}, validateProject() {}, validateTodoSeries() {},
-    validateMail() {}, validateMailLinks() {} });
+    validateMail() {}, validateMailLinks() {}, validateMaterial() {}, validateMaterialLinks() {} });
   const firstSync = syncModule.rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure);
   const secondSync = syncModule.rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure);
   assert.equal(firstSync, secondSync); await Promise.all([firstSync, secondSync]);

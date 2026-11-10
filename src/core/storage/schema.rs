@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
 pub(crate) const APPLICATION_ID: i32 = 0x5048_5542;
-pub(crate) const SCHEMA_VERSION: i32 = 19;
+pub(crate) const SCHEMA_VERSION: i32 = 20;
 
 pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
     if version > 0 {
@@ -160,6 +160,18 @@ pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(
             connection
                 .prepare(sql)
                 .map_err(|e| format!("invalid recurring todo schema: {e}"))?;
+        }
+    }
+    if version >= 20 {
+        for sql in [
+            "SELECT id,kind,version,deleted,data FROM material_entries LIMIT 0",
+            "SELECT device_id,request_id,request_json,response_status,response_json,reference_sequence FROM material_requests LIMIT 0",
+            "SELECT hash,byte_length,bytes FROM material_blobs LIMIT 0",
+            "SELECT material_id,material_data FROM sync_changes LIMIT 0",
+        ] {
+            connection
+                .prepare(sql)
+                .map_err(|e| format!("invalid material schema: {e}"))?;
         }
     }
     if version >= 19 {

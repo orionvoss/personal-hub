@@ -1,0 +1,119 @@
+# Linux 安装、升级与恢复
+
+本页维护云服务器＋网页形态的安装入口。产品运行是单个 Rust 程序和内置原生网页；有限安装控制脚本使用 Bash、GNU coreutils、util-linux 的 `flock` 和 `curl`。隔离安装验收复用现有 Rust 集成测试及 `script` 伪终端工具，不引入解释器或新依赖。二进制须与目标 Linux 架构、glibc/OpenSSL 运行库匹配，并安装 CA 证书。可执行安装／管理入口已通过单个 Rust 综合场景，systemd、Caddy 提供模板；这不代表已部署真实公网或配置真实邮箱。
+
+## 生成或取得发布包
+
+在源码目录按现有工具链构建，网页资源会编入二进制：
+
+```sh
+cargo build --release --locked
+scripts/package-release.sh \
+  --binary "$(pwd -P)/target/release/personal-hub" \
+  --version local-build \
+  --output /absolute/existing-directory/personal-hub-local-build.tar.gz
+```
+
+输出必须是新文件。包中只有指定二进制、有限安装脚本、部署模板、当前文档白名单、VERSION、SOURCE.txt 和 SHA256SUMS；不复制 `.git`、数据库、WAL/SHM、日志、环境、密钥、备份或其他 target 内容。源码生成方式和源码修订记录在 SOURCE.txt；工作区有改动时标记 dirty，不把它称为某个干净提交的可复现构建。摘要用于传输完整性，不是发布者签名。
+
+在私有新目录解包，进入包内目录后执行 `sha256sum --check SHA256SUMS`。正式安装前确认包来自可信源码／发布渠道；不要运行来历不明的安装脚本。也可直接从源码目录安装刚构建的二进制。
+
+## 首次安装与初始化
+
+选择一个规范绝对路径，其父目录已经存在，安装前该路径不存在。无需 root；以未来运行服务的同一 Linux 用户执行。目录默认 0700、配置和密钥 0600，不给组或其他用户读取权限，也不接受符号链接路径。系统服务使用专用用户时，先由主机管理员准备其可写父目录，再由该用户执行安装；不要把 root 所有的安装目录直接交给另一个服务用户。
+
+```sh
+# 在源码目录：显式传入构建产物；发布包可省略 --binary。
+scripts/install.sh --prefix /absolute/private/personal-hub \
+  --binary "$(pwd -P)/target/release/personal-hub" --version initial
+/absolute/private/personal-hub/bin/personal-hubctl diagnose
+```
+
+首次安装只写程序、模板与配置，**不创建数据库、不初始化访问密钥、不生成邮件密钥、不启动服务**。布局为：
+
+```text
+prefix/
+  bin/personal-hubctl     # 指向当前版本的管理入口
+  current                # 原子切换的版本链接
+  releases/<版本-摘要>/   # 保留二进制、脚本、模板和当前文档
+  config/personal-hub.env # 私有配置
+  config/mail.key        # 用户明确生成后才存在
+  data/                  # 默认数据库及 SQLite 辅助文件
+  backups/ restores/     # 显式备份与新路径恢复
+  run/ logs/             # 管理锁、精确进程记录、私有服务日志
+```
+
+编辑 `config/personal-hub.env`。格式是逐行 `KEY=原文`，不加引号、不写 `export`、不使用 `$变量`、反引号或 shell 替换；解析器不执行配置代码，只允许列出的应用变量。值中的空格按原样保留，空值视为未设置。管理入口以该文件为唯一应用环境来源，不继承调用 shell 的 `PERSONAL_HUB_*` 值。数据库路径保持在安装前缀内；后端监听仅支持 `127.0.0.1:端口` 或 `[::1]:端口`。
+
+然后在本机交互终端明确初始化：
+
+```sh
+/absolute/private/personal-hub/bin/personal-hubctl owner init
+/absolute/private/personal-hub/bin/personal-hubctl mail-key
+/absolute/private/personal-hub/bin/personal-hubctl start
+```
+
+访问密钥只显示一次，由所有者单独保管，不能重定向到普通日志。`mail-key` 使用系统随机源生成 32 个原始字节，以 0600 安全发布；已有文件时拒绝覆盖，也不显示字节。邮件密钥与访问密钥、浏览器密码库主密码相互独立；不启用邮件可暂不生成它，其他模块仍可运行。邮件授权、Graph 应用注册、准确回调及 cloud-mail 白名单见[邮件配置](mail.md)。网页入口为同一服务的 `/`，从首页进入各模块。
+
+## 启停、诊断与身份管理
+
+| 命令 | 行为 |
+|---|---|
+| `start` | 后台启动，等待本机 `/health`，日志写入私有 `logs/server.log` |
+| `serve` | 前台运行，供 systemd 等监督程序使用 |
+| `stop` | 核对 PID、进程起始时间、可执行 inode 和精确数据库路径，再发 SIGINT；不使用 killall 或强制 SIGKILL |
+| `status` / `diagnose` | 仅报告管理进程、配置、二进制、数据库／邮件密钥是否存在，以及升级门禁；不输出值、不读环境正文／日志，不打开数据库 |
+| `owner init` / `convert` / `rotate` / `revoke-all` | 服务停止后执行对应正式 CLI；生成密钥的命令要求本机输出终端 |
+| `owner status` | **会打开数据库并应用迁移**，不能当成无副作用诊断；同样要求服务停止 |
+
+管理入口使用文件锁串行化操作。进程身份不符时拒绝发送信号；停机超时保留进程与记录供核对，不暴力清理。不要绕过管理入口同时启动同一个数据库；改配置、切换数据库或版本前先停止服务。`diagnose` 是安装状态检查，不宣称检查了数据库业务一致性；业务一致性通过显式备份校验完成。
+
+`start` 是本机试运行入口，不替代监督程序。安装不会更改开机启动或主机服务。要使用 systemd，复制并人工修改 `current/deploy/personal-hub.service` 中的绝对路径和运行用户；以同一用户访问私有前缀。用户级 unit 省略 User/Group，并将 WantedBy 改为 `default.target`。模板的 SIGINT 对应程序的优雅退出，`SendSIGKILL=no` 防止超时后自动强杀。由 systemd 管理时使用 `systemctl stop/start`，不要再并行调用 `start`。权限和运行目录语义参见 [systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)。
+
+## HTTPS 入口
+
+`current/deploy/Caddyfile` 是模板，不会自动安装或重载 Caddy。由主机管理员准备真实域名、DNS 和可达的 80／443 端口，将模板域名与 `PERSONAL_HUB_PUBLIC_ORIGIN=https://实际域名` 保持完全一致，再按主机已有流程验证并加载配置。后端保持回环 HTTP，TLS 在 Caddy 终止。Caddy 可自动申请和续期合适域名的证书，实际证书申请需要可用 DNS／网络；本次开发不申请生产证书。[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)
+
+代理保留原 Host 和 Origin，不替换成回环地址，不缓存认证响应；模板不重试请求，不配置访问日志，以免将 OAuth code/state 查询写入访问日志。避免在外层 CDN／代理另加正文或查询日志。该模板允许最多 33,554,432 字节的请求体，满足 32 MiB 原始文件上传；应用自身的 JSON、正文及邮件附件限额仍有效。[反向代理](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)、[请求体限制](https://caddyserver.com/docs/caddyfile/directives/request_body)
+
+## 升级
+
+先取得并校验新发布包，在新目录解包。**明确停止当前服务**；systemd 实例先停止 unit，防止监督程序重启。用新包安装器升级，或通过当前控制入口指定新解包目录：
+
+```sh
+/absolute/private/personal-hub/bin/personal-hubctl stop
+/absolute/private/personal-hub/bin/personal-hubctl upgrade /absolute/extracted/personal-hub-new-version
+# 源码安装也可使用新源码中的 scripts/install.sh --prefix 原前缀 --binary 新二进制 --version 新标签 --upgrade
+/absolute/private/personal-hub/bin/personal-hubctl start
+```
+
+升级拒绝仍运行或无法识别的进程，保留配置、数据库、邮件密钥和旧版本目录。若存在数据库，先用旧版本创建并校验一致备份，再用新版本校验该备份；全部成功后才用新版本的 `owner status` 显式迁移选定数据库，最后原子切换 current。版本标签不能与已有的相同标签／二进制摘要重复；同一二进制也可用新的标签验证升级流程。
+
+开始迁移前会写 `run/upgrade-blocked`。失败或中断时不自动回滚数据库、不删备份、不让旧版本默认继续启动。检查私有错误输出、当前链接及升级备份，确认新版本和数据库状态后重试新标签升级，或用下节流程恢复到新路径。不要只把 current 指回旧版本来“回滚”已迁移的数据库，也不要未经核对删除门禁文件。没有自动删除旧版本或旧备份的命令。
+
+## 一致备份与新路径恢复
+
+```sh
+/absolute/private/personal-hub/bin/personal-hubctl backup
+/absolute/private/personal-hub/bin/personal-hubctl check /absolute/private/personal-hub/backups/选定备份
+/absolute/private/personal-hub/bin/personal-hubctl restore \
+  /absolute/private/personal-hub/backups/选定备份 \
+  /absolute/private/personal-hub/restores/新的目录
+```
+
+backup 可在服务运行时使用 SQLite Backup API，包括已提交 WAL；随后执行严格 check。备份／恢复目标必须是新路径，脚本不覆盖已有目标，不激活恢复副本。恢复成功后，先停止服务，再明确将私有配置的数据库路径改为返回的 `新的目录/database.sqlite3`，使用对应程序版本启动。恢复产生新世代并撤销旧会话／客户端；网页重新接入，MCP 使用新状态目录，旧未知请求仅供核对，不在新世代重发。
+
+数据库备份包含资料实际文件、邮件实际 BLOB、密码库密文和业务历史，不只是路径。备份容器本身未加密，必须按敏感数据保管。邮件凭据保持加密，但 `config/mail.key` **不在数据库备份内**，须单独安全备份；缺失时仍可读已存邮件，复用旧凭据需要对应密钥。密码库使用备份对应主密码；服务端不保存其明文密钥。备份不包含安装配置、Microsoft 应用 secret 或其它主机配置，这些也须按独立机密材料保管。
+
+## 隔离安装验收
+
+```sh
+cargo test --locked --test device_sync \
+  core::install::installed_prefix_initialization_backup_restore_upgrade -- --exact
+```
+
+也可在源码工作区运行 `scripts/check-install.sh`，它只转交上述精确 Cargo 测试，不再自建另一套验收流程。发布版的安装、启动、升级和备份无需 Rust 工具链；Cargo 仅在源码构建／开发验收时使用。
+
+单个场景位于 `tests/device_sync/core/install.rs`，复用 `Fixture`、真实 HTTP、Serde JSON、rusqlite 和受控命令，Rust 原生 socket 在服务所在 Linux／WSL 网络空间选择端口。只在私有 `TempDir` 内建立安装前缀、模拟访问密钥和合成资料，验证首次安装不建库、诊断不迁移、密钥不覆盖、实际初始化／启动／HTTP 登录、合成记录、一致备份和新路径恢复、运行中升级拒绝、同二进制升级保留配置／密钥／原数据及重启读取。内容／新世代比较读取稳定备份和恢复副本。失败仅报告检查阶段、退出状态及私有夹具路径，不打印密钥、令牌或环境正文；失败或无法确认停机时保留夹具，成功后清理自建目录。不操作 systemd、Caddy 或真实公网部署。
+
+2026-11-11 上述精确 Rust 场景通过，1 项成功、0 失败，耗时 2.86 秒；自建实例已优雅停止并由夹具清理。该次定向结果保存在本地忽略目录 `target/install-acceptance.log`，未重复运行其它场景。它证明当前安装／备份恢复／同二进制升级闭环，不构成跨版本回滚、真实公网 TLS 或长期运行性能的保证。

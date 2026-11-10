@@ -31,7 +31,7 @@ export function createMailSession(callbacks){
   io.command=(id,version,operation,draft)=>io.commit("/mail/commands","POST",{request_id:crypto.randomUUID(),mail_object_id:id,base_version:version,operation},undefined,draft);
   io.binary=async(path,{method="GET",body}={})=>{
     const own=io.session;if(!own||own.offline)throw failure("offline_unavailable");await access.assertAccess();if(own!==io.session)throw failure("cancelled");
-    const headers={...access.headers(own.clientId),"X-Personal-Hub-Generation":own.generation,"X-Personal-Hub-Sync-Protocol":"13"};if(body)headers["Content-Type"]="application/octet-stream";
+    const headers={...access.headers(own.clientId),"X-Personal-Hub-Generation":own.generation,"X-Personal-Hub-Sync-Protocol":"14"};if(body)headers["Content-Type"]="application/octet-stream";
     let r;try{r=await fetch(path,{method,headers,body,credentials:"same-origin",mode:"same-origin",redirect:"error",cache:"no-store",signal:own.controller.signal});}catch(_){throw failure("network");}
     if(own!==io.session)throw failure("cancelled");if(r.status===401){await access.invalidateLocal("unauthorized");disconnect();throw failure("unauthorized",401);}if(!r.ok)throw failure("mail_file_unavailable",r.status);return r;};
   on("refresh","click",refresh);on("retry","click",io.sendPending);on("reconnect-online","click",()=>io.reconnectOnline());

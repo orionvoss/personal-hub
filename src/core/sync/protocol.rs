@@ -1,7 +1,7 @@
 use crate::core::{http::ApiError, identity::Device};
 
 const PROTOCOL_HEADER: &str = "x-personal-hub-sync-protocol";
-pub(crate) const PROTOCOL: u8 = 13;
+pub(crate) const PROTOCOL: u8 = 14;
 
 const GENERATION_HEADER: &str = "x-personal-hub-generation";
 

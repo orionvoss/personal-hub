@@ -128,7 +128,7 @@ export function createProjects({io,getTodos}) {
       await io.commit("/projects/"+editing.id,"DELETE",{request_id:uid(),base_version:editing.version},async()=>{$("project-dialog").close();return io.refresh();});
     });
   }
-  return {load,render,lock,mount,select,projectOptions,taskOptions,title,taskTitle,
+  return {load,render,lock,mount,open,select,projectOptions,taskOptions,title,taskTitle,
     get projects(){return projects;},get tasks(){return tasks;},
     reset(){projects=[];tasks=[];selected=null;editing=null;$("project-dialog").close();render();},
     conflict(error,item){if(item.path.startsWith("/projects/")&&error.code==="version_conflict")$("reload-project").hidden=false;}

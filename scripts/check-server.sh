@@ -12,12 +12,12 @@ for tool in curl timeout script; do
     command -v "$tool" >/dev/null || { printf 'Missing acceptance tool: %s\n' "$tool" >&2; exit 1; }
 done
 printf 'Acceptance UTC: %s\n' "$(date -u +%FT%TZ)"
-web_node=${PHUB_NODE:-node}
-command -v "$web_node" >/dev/null || { printf 'Missing Node.js for browser checks; install Node or set PHUB_NODE.\n' >&2; exit 1; }
-web_check="$1/scripts/check-web.mjs"
-# WSL may reuse a pre-existing Windows Node executable without installing another toolchain.
-if [[ "$web_node" == *.exe ]] && command -v wslpath >/dev/null; then web_check=$(wslpath -w "$web_check"); fi
-"$web_node" --experimental-vm-modules "$web_check"
+# Runtime and required acceptance do not depend on Python or Node. Rust's
+# resource regression checks the shipped native module graph; core UI behavior
+# is accepted in a real browser, including offline/crypto/conflict boundaries.
+for file in deploy/common.sh scripts/install.sh scripts/personal-hubctl scripts/package-release.sh scripts/check-install.sh; do
+    bash -n "$file"
+done
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked

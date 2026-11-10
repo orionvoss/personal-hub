@@ -131,6 +131,10 @@ pub(super) fn valid(kind: &str, snapshot: &Value) -> bool {
         "series" => {
             serde_json::from_value::<Series>(snapshot.clone()).is_ok_and(|series| series.valid())
         }
+        "material" => {
+            serde_json::from_value::<crate::modules::material::Snapshot>(snapshot.clone())
+                .is_ok_and(|s| s.valid())
+        }
         "mail" => serde_json::from_value::<crate::modules::mail::Snapshot>(snapshot.clone())
             .is_ok_and(|s| s.valid()),
         "vault" => serde_json::from_value::<crate::modules::vault::Snapshot>(snapshot.clone())

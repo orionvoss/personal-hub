@@ -21,10 +21,12 @@ fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'stati
             };
             let url = match relative.as_str() {
                 "service-worker.js" => "/service-worker.js".to_owned(),
+                "home/index.html" => "/".to_owned(),
                 "time/index.html" => "/calendar".to_owned(),
                 "finance/index.html" => "/finance".to_owned(),
                 "vault/index.html" => "/vault".to_owned(),
                 "mail/index.html" => "/mail".to_owned(),
+                "material/index.html" => "/materials".to_owned(),
                 _ => format!("/assets/{relative}"),
             };
             result.push((url, mime, fs::read_to_string(file).unwrap()));
@@ -43,12 +45,6 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         "",
         &mut resources,
     );
-    resources.push((
-        "/".into(),
-        "text/html; charset=utf-8",
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("web/time/index.html"))
-            .unwrap(),
-    ));
     for (url, source) in [
         ("/assets/calendar.css", "web/time/calendar.css"),
         ("/assets/finance.css", "web/finance/finance.css"),
@@ -95,7 +91,14 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             assert_eq!(manifest["version"].as_str().unwrap().len(), 64);
             assert_eq!(
                 manifest["pages"],
-                json!(["/", "/calendar", "/finance", "/vault", "/mail"])
+                json!([
+                    "/",
+                    "/calendar",
+                    "/finance",
+                    "/vault",
+                    "/mail",
+                    "/materials"
+                ])
             );
             let files = manifest["files"].as_array().unwrap();
             let expected: std::collections::BTreeMap<_, _> = resources

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+payload=$(cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd -P)
+source "$payload/deploy/common.sh"
+prefix=$(dirname -- "$(dirname -- "$payload")")
+if [[ ${1:-} == --prefix ]]; then (($# >= 3)) || phub_die 'missing prefix or command'; prefix=$2; shift 2; fi
+command=${1:-help}; (($# == 0)) || shift
+if [[ $command == help ]]; then
+    printf '%s\n' 'personal-hubctl [--prefix ABS] start|stop|serve|status|diagnose' \
+        '  owner init|convert|rotate|status|revoke-all' '  mail-key' \
+        '  backup [NEW_ABSOLUTE_DIRECTORY] | check BACKUP | restore BACKUP NEW_DIRECTORY' \
+        '  upgrade EXTRACTED_RELEASE_DIRECTORY [NEW_LABEL]'
+    exit 0
+fi
+phub_prefix
+if [[ $command == upgrade ]]; then
+    (($# >= 1 && $# <= 2)) || phub_die 'upgrade requires a new extracted release directory and optional label';
+    phub_absolute "$1"
+    [[ -f $1/scripts/install.sh && -f $1/bin/personal-hub ]] || phub_die 'release payload is incomplete';
+    args=(--prefix "$prefix" --upgrade)
+    [[ $# == 1 ]] || args+=(--version "$2")
+    exec bash "$1/scripts/install.sh" "${args[@]}"
+fi
+phub_lock; phub_config; phub_binary
+case $command in
+    status|diagnose)
+        (($# == 0)) || phub_die 'status/diagnose take no arguments';
+        phub_process
+        printf 'service=%s\n' "$process_state"
+        [[ ! -f $prefix/run/upgrade-blocked ]] && printf 'upgrade=ready\n' || printf 'upgrade=blocked\n'
+        [[ ! -f $PERSONAL_HUB_DB_PATH ]] && printf 'database=not_initialized\n' || printf 'database=present\n'
+        [[ ! -f ${PERSONAL_HUB_MAIL_KEY_FILE:-/nonexistent} ]] && printf 'mail_key=not_configured\n' || printf 'mail_key=present\n'
+        printf 'configuration=private\nbinary=present\n'
+        # Never call owner status, SQLite, env, or cat a private log here.
+        ;;
+    stop)
+        (($# == 0)) || phub_die 'stop takes no arguments'; phub_stop; printf 'Service stopped.\n' ;;
+    start|serve)
+        (($# == 0)) || phub_die 'start/serve take no arguments';
+        [[ ! -f $prefix/run/upgrade-blocked ]] || phub_die 'unfinished upgrade blocks startup; inspect its backup and migration outcome';
+        [[ -f $PERSONAL_HUB_DB_PATH ]] || phub_die 'database is not initialized; run owner init explicitly';
+        phub_stopped
+        cd -- "$prefix"
+        if [[ $command == serve ]]; then
+            phub_record $$
+            flock -u 9; exec 9>&-
+            exec "$binary"
+        fi
+        phub_need curl
+        [[ ! -L $prefix/logs/server.log ]] || phub_die 'invalid log path';
+        nohup "$binary" </dev/null >>"$prefix/logs/server.log" 2>&1 9>&- &
+        child=$!
+        phub_record "$child"
+        ready=false
+        for ((attempt=0; attempt<100; attempt++)); do
+            sleep .1; phub_process
+            [[ $process_state == running ]] || break
+            if curl --noproxy '*' --silent --fail --max-time 1 "http://$PERSONAL_HUB_BIND/health" >/dev/null; then ready=true; break; fi
+        done
+        [[ $ready == true ]] || phub_die 'server failed readiness; private log retained, use diagnose/stop before retry';
+        printf 'Service started.\n' ;;
+    owner)
+        (($# == 1)) || phub_die 'owner requires one explicit action';
+        case $1 in init|convert|rotate|status|revoke-all) ;; *) phub_die 'unknown owner action';; esac
+        phub_stopped
+        [[ ! -f $prefix/run/upgrade-blocked ]] || phub_die 'unfinished upgrade requires inspection';
+        [[ $1 != status ]] || printf 'owner status opens the database and applies migrations; use diagnose for read-only checks.\n' >&2
+        "$binary" owner "$1" ;;
+    mail-key)
+        (($# == 0)) || phub_die 'mail-key takes no arguments';
+        key=${PERSONAL_HUB_MAIL_KEY_FILE:-}
+        [[ $key == "$prefix/config/mail.key" ]] || phub_die 'mail-key only creates the standard private config/mail.key';
+        [[ ! -e $key && ! -L $key ]] || phub_die 'mail key already exists; refusing replacement';
+        temporary=$(mktemp "$prefix/config/.mail-key.XXXXXX")
+        head -c 32 /dev/urandom >"$temporary"
+        [[ $(stat -c %s -- "$temporary") == 32 ]] || phub_die 'random key generation failed';
+        chmod 600 "$temporary"
+        ln -- "$temporary" "$key" || phub_die 'mail key destination appeared; not overwritten';
+        rm -- "$temporary"
+        printf 'Mail key created privately. Back it up separately; its bytes are never displayed.\n' ;;
+    backup)
+        (($# <= 1)) || phub_die 'backup takes at most one new directory';
+        [[ -f $PERSONAL_HUB_DB_PATH ]] || phub_die 'database is not initialized';
+        destination=${1:-$prefix/backups/manual-$(date -u +%Y%m%dT%H%M%SZ)-$$}
+        phub_absolute "$destination"
+        "$binary" backup create "$PERSONAL_HUB_DB_PATH" "$destination"
+        "$binary" backup check "$destination" ;;
+    check)
+        (($# == 1)) || phub_die 'check requires a backup directory'; phub_absolute "$1"
+        "$binary" backup check "$1" ;;
+    restore)
+        (($# == 2)) || phub_die 'restore requires a backup and a new absolute directory';
+        phub_absolute "$1"; phub_absolute "$2"
+        "$binary" backup restore "$1" "$2"
+        printf 'Restored to a new path. Active configuration is unchanged; select the restored database explicitly while stopped.\n' ;;
+    *) phub_die 'unknown command; use help' ;;
+esac

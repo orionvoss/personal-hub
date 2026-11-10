@@ -7,6 +7,7 @@ mod https;
 mod journal;
 mod lifecycle;
 mod mail;
+mod material;
 mod recovery;
 mod time;
 mod vault;

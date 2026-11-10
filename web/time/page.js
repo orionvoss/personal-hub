@@ -8,6 +8,7 @@ import { createProjects } from "./projects.js";
 import { createReminders } from "./reminders.js";
 import { createTodoSeries } from "./todo-series.js";
 import { showError } from "./ui.js";
+import { mountDeepLink } from "/assets/shared/references.js";
 // Composition only. Feature state stays in its owner; all writes share io.
 export function startCalendarPage() {
   let calendar, todos, events, series, projects, reminders, todoSeries;
@@ -57,6 +58,11 @@ export function startCalendarPage() {
   });
   series = createSeries({ io, time, openForm: (event) => events.openForm(event) });
   for (const feature of [calendar, todos, events, series, projects, reminders, todoSeries]) feature.mount();
+  mountDeepLink(io,{allowed:["todo","project","event"],open:(kind,id)=>{
+    if(io.session.state.get(kind+":"+id)?.deleted)throw new Error("这个日程对象已删除，原引用仍保留。");
+    if(kind==="event")return events.open({type:"event",id});
+    return(kind==="project"?projects:todos).open(id);
+  },show:showError});
   calendar.render();
   io.lock();
 }

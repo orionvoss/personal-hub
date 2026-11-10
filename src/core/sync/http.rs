@@ -23,7 +23,7 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         .route("/sync/conflicts/{id}", get(conflict_detail))
         .route(
             "/sync/conflicts/{id}/decision",
-            post(conflict_decide).layer(DefaultBodyLimit::max(256 * 1024)),
+            post(conflict_decide).layer(DefaultBodyLimit::max(512 * 1024)),
         )
         .route("/sync/conflicts/{id}/apply", post(conflict_apply))
         .route("/sync/history/{kind}/{id}", get(history))

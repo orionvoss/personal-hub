@@ -274,7 +274,9 @@ impl Session {
                     body: body.to_string(),
                     outcome: None,
                 };
-                let limit = if name.starts_with("mail_") || name == "conflict_decide" {
+                let limit = if name.starts_with("material_") || name == "conflict_decide" {
+                    512 * 1024
+                } else if name.starts_with("mail_") {
                     256 * 1024
                 } else {
                     32 * 1024

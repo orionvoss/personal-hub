@@ -16,11 +16,6 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
             include_str!("../../../web/time/index.html"),
         ),
         (
-            "/",
-            "text/html; charset=utf-8",
-            include_str!("../../../web/time/index.html"),
-        ),
-        (
             "/assets/calendar.js",
             "text/javascript; charset=utf-8",
             include_str!("../../../web/calendar.js"),

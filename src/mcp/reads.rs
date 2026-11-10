@@ -8,6 +8,7 @@ pub(super) fn request(name: &str, a: &Value) -> Result<ReadRequest, Fault> {
     let mut method = "GET";
     let mut body = None;
     let path = match name {
+        "material_get" => format!("/materials/entries/{id}"),
         "mail_get" => format!("/mail/objects/{id}"),
         "mail_message_content" => format!("/mail/messages/{id}/content"),
         "vault_status" => "/vault/status".into(),
@@ -32,6 +33,7 @@ pub(super) fn request(name: &str, a: &Value) -> Result<ReadRequest, Fault> {
         _ => {
             query = schema::query(a);
             match name {
+                "material_list" => "/materials/entries",
                 "mail_accounts" => "/mail/accounts",
                 "mail_folders" => "/mail/folders",
                 "mail_messages" => "/mail/messages",

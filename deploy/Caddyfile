@@ -1,0 +1,14 @@
+# Replace this DNS name and configure the same PERSONAL_HUB_PUBLIC_ORIGIN.
+hub.example.invalid {
+    # 32 MiB raw file uploads; app-specific JSON/attachment limits still apply.
+    request_body {
+        max_size 33554432
+    }
+    reverse_proxy 127.0.0.1:3000 {
+        # Preserve the incoming Host and Origin (Caddy's default).
+        # Do not retry business mutations or OAuth callbacks.
+        lb_retries 0
+    }
+    # No access log directive: query strings can contain OAuth code/state.
+    # Do not add a CDN/cache rule for authenticated responses.
+}

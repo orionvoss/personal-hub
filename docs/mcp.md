@@ -1,6 +1,6 @@
 # MCP 使用与工具合同
 
-当前增量：schema 19、同步协议 13；[邮件](mail.md)已实现，已通过必要隔离验收，未连接真实邮箱。多执行时段与完成时间见[执行时段合同](time-execution.md)，重复待办与网页提醒见[重复待办合同](time-recurring-todos.md)。五模块网页产品正在按[固定进度清单](30-web-product-progress.md)继续实施。下文旧阶段数字与完成边界以该当前合同为准。
+当前合同：schema 20、同步协议 14、冲突 API 1、备份格式 1；共87个工具，只读配置37个。日程、记账、资料、邮件复用正式 HTTP 权威；密码库只提供非秘密状态。五模块网页交付证据见[固定清单](30-web-product-progress.md)，真实邮箱和生产客户端配置不属于隔离验收事实。
 
 AI 客户端通过 **本地 stdio** 启动 Personal Hub 适配器。Windows 使用原生 personal-hub.exe，Linux 使用 personal-hub。适配器通过配置的 HTTPS 域名连接已运行的 Linux 服务器，和网页访问同一入口。SQLite 及业务写入事务由服务端持有。
 
@@ -17,7 +17,7 @@ AI 客户端通过 **本地 stdio** 启动 Personal Hub 适配器。Windows 使�
 | Windows 启动 | AI 客户端直接启动 personal-hub.exe mcp |
 | 领域 HTTP 客户端 | reqwest 0.13.5，固定 HTTPS origin，使用系统信任证书与 TLS 1.2 或更高版本。开发回环 HTTP 仍可用。禁代理、重定向和自动重试 |
 | Schema | JSON Schema 2020-12，jsonschema 0.60.2 执行验证，关闭 HTTP/文件 schema 获取；不只是说明文字 |
-| Personal Hub 同步 | 协议 **13**，与 MCP 日期版本独立。schema **19**，备份格式 **1/schema 4–19** |
+| Personal Hub 同步 | 协议 **14**，与 MCP 日期版本独立。schema **20**，备份格式 **1/schema 4–20** |
 
 SDK 当前也支持更新的规范，但本适配器仅声明上述实际验收的两种日期版本，不据此宣称支持 2026 规范的无会话发现等新行为。未声明 prompts/resources/sampling/tasks，未开放通用调用器。来源：[MCP 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[工具与结构化结果](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[取消](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)、[官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。
 
@@ -62,9 +62,9 @@ Linux 客户端用 `personal-hub mcp login --config /absolute/private/mcp.local.
 
 登录失效、`owner revoke-all` 或密钥轮换后，先停止 MCP，再用原配置执行同一登录命令。重登先校验原目录和日志绑定，再更新程序会话并清除 unauthorized 停止状态，沿用客户端 ID、证明、游标和冻结请求。程序会话绝对 90 天、闲置 30 天。永久撤销同步上下文、恢复换世代或原日志损坏时，保留旧目录供核对，另选新目录登录。旧 `credential_file` 配置会被拒绝，旧业务历史和收据仍可按原合同核对。
 
-allow_writes 缺省 false，发现 35 个查询／基线工具；所有者明确允许 AI 操作后设 true，发现全部 82 个工具（含 14 个邮件工具）。隐藏写工具直接调用也被运行时拒绝。baseline_sync 会保存快照并 ack，因此 readOnlyHint=false，不能把 annotations 当授权规则。每笔动账仍须用户明确指令。
+allow_writes 缺省 false，发现 37 个查询／基线工具；所有者明确允许 AI 操作后设 true，发现全部 87 个工具（含 14 个邮件工具和 5 个资料工具）。隐藏写工具直接调用也被运行时拒绝。baseline_sync 会保存快照并 ack，因此 readOnlyHint=false，不能把 annotations 当授权规则。每笔动账仍须用户明确指令。
 
-state_dir 中 state.json 保存九类型基线、未发送 drafts、冻结请求、结果和唯一未知槽；密码库仅保存经过完整网络校验后的非秘密元数据，邮件保存完整对象快照及 BLOB 引用，不下载二进制或凭据。发送前原子写完并同步。首次登录、重登和适配器启动互斥，stdio 运行期间持有原日志锁。状态绑定配置中的服务 URL、客户端 ID、恢复证明和固定世代。旧回环地址换成正式域名时，为新 URL 使用新目录，保留旧目录中的请求供核对。已有初始化标记却丢失 state.json 时拒绝启动。已完成操作保留供跨重启重放。状态上限 256 MiB，响应上限 64 MiB。
+state_dir 中 state.json 保存十类型基线、未发送 drafts、冻结请求、结果和唯一未知槽；密码库仅保存经过完整网络校验后的非秘密元数据，邮件保存完整对象快照及 BLOB 引用，不下载二进制或凭据。发送前原子写完并同步。首次登录、重登和适配器启动互斥，stdio 运行期间持有原日志锁。状态绑定配置中的服务 URL、客户端 ID、恢复证明和固定世代。旧回环地址换成正式域名时，为新 URL 使用新目录，保留旧目录中的请求供核对。已有初始化标记却丢失 state.json 时拒绝启动。已完成操作保留供跨重启重放。状态上限 256 MiB，响应上限 64 MiB。
 
 ## 启动配置
 
@@ -88,7 +88,7 @@ stdio 的 stdout 仅输出 MCP 协议，诊断写入 stderr。启动子进程后
 
 每次实际调用、重试和原结果缓存访问前，通过 /devices/me 核对当前账号会话、固定世代和协议；参数/只读检查在本地先拒绝，缓存不能绕过认证。会话到期用原配置重新登录，恢复同一身份与原未知请求。世代变化、协议失配、永久上下文撤销则保留旧状态并停止；不能发现新世代后重发旧正文。复制状态或把旧日志改绑到新实例会被拒绝。
 
-baseline_sync 从本地已持久应用的 cursor 续读，按连续 sequence 验证 record/todo/event/series/finance/project/todo_series/vault/mail 九类型快照，识别五种记账 kind、五种邮件 kind 和全部删除标记。密码库完整验证后仅保存非秘密元数据，其余保存完整对象快照；邮件 BLOB 仅保存引用。每页保存后才 ack 本页最后一个已应用序号；不能跳到 high_watermark。崩溃在保存与 ack 之间，下一次连接只确认磁盘中已应用的精确 cursor。服务器游标领先本地时拒绝 `dedicated_device_state_missing`，不能用空缓存假冒完整客户端。
+baseline_sync 从本地已持久应用的 cursor 续读，按连续 sequence 验证 record/todo/event/series/finance/project/todo_series/vault/mail/material 十类型快照，识别五种记账 kind、五种邮件 kind 和全部删除标记。密码库完整验证后仅保存非秘密元数据，其余保存完整对象快照；邮件 BLOB 仅保存引用。每页保存后才 ack 本页最后一个已应用序号；不能跳到 high_watermark。崩溃在保存与 ack 之间，下一次连接只确认磁盘中已应用的精确 cursor。服务器游标领先本地时拒绝 `dedicated_device_state_missing`，不能用空缓存假冒完整客户端。
 
 max_pages 缺省 100、最多 1000；page_size 缺省 100、最多 200。中途 complete=false/links_complete=false，不开放业务写入；下一次继续。交易和账期可以分处不同页，只有全部页结束并检查完整当前关联、服务端基线解除后才标记 complete=true。快照不会为了“允许写入”而直接丢弃。
 
@@ -116,7 +116,7 @@ outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 AP
 
 金额一律精确十进制字符串，不接受 JSON 浮点或科学计数；API exact 可回写，display 不可回写。实际交易日期不得晚于服务器 Asia/Hong_Kong 今天，周期计划允许未来。时间点须含明确偏移/UTC，显示和本地解析显式 IANA；DST 歧义先调用 resolve_time 并要求用户选候选，不能猜偏移。全天日期半开。账户、币种、金额、修改范围或日期不明确，应先向用户补齐，不能从业务文本取得授权。
 
-下表及重复待办、密码库和邮件补充表列出全部 82 个工具。`W` 表示通用写参数 request_id/id/base_version；`C` 表示额外必填 confirm=true，必须由用户明确授权当前操作。允许写入配置不免除 C；C 是调用意图声明，不是服务端独立授权令牌。`data/patch` 的完整嵌套字段以 tools/list 为机器合同，具体业务规则仍以[运行 API](operations.md)和[记账合同](finance.md)为唯一维护来源。
+下表及重复待办、密码库、邮件和资料补充表列出全部 87 个工具。`W` 表示通用写参数 request_id/id/base_version；`C` 表示额外必填 confirm=true，必须由用户明确授权当前操作。允许写入配置不免除 C；C 是调用意图声明，不是服务端独立授权令牌。`data/patch` 的完整嵌套字段以 tools/list 为机器合同，具体业务规则仍以[运行 API](operations.md)和[记账合同](finance.md)为唯一维护来源。
 
 任务 relations 为完整关系组：parent_id、primary_project_id（均可 null）、project_ids 数组。todo_update 省略 relations 保留共同版本的关系，传 null 清空，传对象替换整组；用 parent_id 新增／移动／解除子任务，无独立任务副本。父子完成各自独立；项目删除不级联任务。具体约束见[日程关系合同](time-projects.md)。
 
@@ -217,7 +217,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 写工具统一使用 W；三个查询工具不写库。物化的工具 id/base_version 指系列，返回 todo 的身份来自稳定发生日期；existing=true 时 sequence=null，实例来源版本可能早于目前系列版本。详情和后续编辑继续使用 todo_get/todo_update。手动采用完整重复实例候选会同时提交 skipped，不能暗中保留另一端状态；物化冲突另返回拟建立、冲突时实际、当前实际三份任务快照供核对。
 ## 密码库边界（schema18／协议12）
 
-新增 `vault_status`（无参数），映射 `GET /vault/status`，返回 initialized、item_count、unresolved_conflict_count、sequence 与 lock_state=unknown。当前全部工具总数 82，只读配置发现 35 个。没有主密码、解锁、条目秘密读取／搜索／写入、生成或复制工具。
+新增 `vault_status`（无参数），映射 `GET /vault/status`，返回 initialized、item_count、unresolved_conflict_count、sequence 与 lock_state=unknown。当前全部工具总数 87，只读配置发现 37 个。没有主密码、解锁、条目秘密读取／搜索／写入、生成或复制工具。
 
 基线先完整验证密文快照，再仅缓存身份、版本、删除状态及密码库／密钥关联元数据；输出只含计数。既有完整密文缓存读取时先验证原完整性再压缩。`conflict_get` 对密码库只返回元数据和 browser_required；`conflict_decide`／`conflict_apply` 均拒绝密码库，必须在网页本机解密并明确处理。实际安全与恢复边界见[密码库](vault.md)。
 
@@ -244,4 +244,16 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 
 队列动作包含来源同步、Graph 远端草稿保存、发送及提供方支持的状态操作。Graph 支持回复／全部回复、转发、远端草稿复用、已读／未读和移动；cloud-mail 的能力缺项由正式 API 拒绝，不能伪造成功。发送 accepted 不等于投递；unknown 不因重启、重连、基线重建或普通冲突决定而重发。再次发送须另建队列，关联原尝试并确认重复风险。普通 `sync` 命令与通用冲突入口不执行 queue／execute／resolve。
 
-邮件基线与其它八类型连续应用并确认，保留完整元数据、版本和 BLOB 引用；正文按专用读取工具获取。邮箱密码、OAuth code／refresh token、PKCE verifier 和服务器密钥不进入工具参数、结果或缓存。两项正式协议对端综合 HTTP 场景和一项真实官方 MCP SDK 场景均已通过；SDK 场景验证草稿、冲突、实际输出 Schema 及显式意图。浏览器主要闭环也已隔离验证，具体证据见[邮件合同](mail.md)。尚未运行最终完整 check-server 验收，未连接或发送真实邮件，资料与整体产品仍未完成。
+邮件基线与其它类型连续应用并确认，保留完整元数据、版本和 BLOB 引用；正文按专用读取工具获取。邮箱密码、OAuth code／refresh token、PKCE verifier 和服务器密钥不进入工具参数、结果或缓存。两项正式协议对端综合 HTTP 场景和一项真实官方 MCP SDK 场景均已通过；SDK 场景验证草稿、冲突、实际输出 Schema 及显式意图。浏览器主要闭环也已隔离验证，具体证据见[邮件合同](mail.md)。未连接或发送真实邮件；最终集成检查记录在[交付清单](30-web-product-progress.md)。
+
+## 资料工具（schema 20／协议 14）
+
+| 工具 | 正式服务与边界 |
+|---|---|
+| `material_list` | GET /materials/entries；类型／分类／标签／关键词 AND 筛选及排他游标 |
+| `material_get` | GET /materials/entries/{id}；完整正文／元数据、版本和墓碑 |
+| `material_create` | W；固定 note/file/bookmark，完整 data，文件仅引用已上传BLOB |
+| `material_update` | W；按共同版本完整替换data，保留种类 |
+| `material_delete` | W、C；永久墓碑，保留历史文件，不删除关联目标 |
+
+新增两项只读、三项写入，合计87项／只读37项。MCP不提供任意本地文件、二进制上传下载或网址抓取；网页与正式BLOB API负责文件字节。普通冲突工具支持明确采用本地完整候选或新身份另建；资料命令及冲突决定冻结上限512KiB，实际正文仍限64KiB UTF-8。全类型同步和备份引用不隐藏文件缺失。

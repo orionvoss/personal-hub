@@ -22,6 +22,7 @@ pub(crate) fn historical(
         "todo_series" => "todo_series_id",
         "vault" => "vault_id",
         "mail" => "mail_id",
+        "material" => "material_id",
         "project" => "project_id",
         "finance" => "finance_id",
         _ => return Err(ApiError::bad_request("invalid_entity_type")),
@@ -50,6 +51,11 @@ pub(crate) fn historical(
     } else {
         "NULL,NULL,NULL,NULL"
     };
+    let material_columns = if schema >= 20 {
+        "material_id,material_data"
+    } else {
+        "NULL,NULL"
+    };
     let mail_columns = if schema >= 19 {
         "mail_id,mail_data"
     } else {
@@ -61,7 +67,7 @@ pub(crate) fn historical(
         "NULL,NULL"
     };
     let sql = format!(
-        "SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan,finance_id,finance_data,{extra},{execution},{recurring},{vault_columns},{mail_columns} FROM sync_changes WHERE {column}=?1{predicate} ORDER BY version DESC LIMIT 1"
+        "SELECT sequence,record_id,version,deleted,content,device_id,entity_type,todo_id,title,completed,event_id,event_data,series_id,series_data,deadline,plan,finance_id,finance_data,{extra},{execution},{recurring},{vault_columns},{mail_columns},{material_columns} FROM sync_changes WHERE {column}=?1{predicate} ORDER BY version DESC LIMIT 1"
     );
     let mut statement = c.prepare(&sql)?;
     let row = if let Some(version) = version {
@@ -82,6 +88,7 @@ fn entity_id<'a>(kind: &str, r: &'a Value) -> Option<&'a str> {
         "project" => "project_id",
         "vault" => "vault_object_id",
         "mail" => "mail_object_id",
+        "material" => "material_id",
         _ => "id",
     }]
     .as_str()
@@ -100,6 +107,7 @@ fn canonical_command(kind: &str, command: Value) -> Result<String, ApiError> {
         "finance" => crate::modules::finance::sync_canonical(command),
         "vault" => crate::modules::vault::sync_canonical(command),
         "mail" => crate::modules::mail::sync_canonical(command),
+        "material" => crate::modules::material::sync_canonical(command),
         "project" => crate::modules::time::projects::sync_canonical(command),
         _ => Err(ApiError::bad_request("invalid_entity_type")),
     }
@@ -110,6 +118,14 @@ fn local_candidate(kind: &str, base: &Value, r: &Value) -> Value {
         local = json!({"id":entity_id(kind,r),"version":r["base_version"],"deleted":false});
     }
     let op = &r["operation"];
+    if kind == "material" {
+        if op["type"] == "create" {
+            local["kind"] = op["kind"].clone();
+        }
+        local["data"] = op.get("data").cloned().unwrap_or(Value::Null);
+        local["deleted"] = json!(op["type"] == "delete");
+        return local;
+    }
     if kind == "mail" {
         match op["type"].as_str().unwrap_or("") {
             "create_draft" | "replace_draft" => {
@@ -622,6 +638,7 @@ pub(super) fn apply(
             "finance" => crate::modules::finance::sync_command(tx, device.clone(), command)?,
             "vault" => crate::modules::vault::sync_command(tx, device.clone(), command)?,
             "mail" => crate::modules::mail::sync_command(tx, device.clone(), command)?,
+            "material" => crate::modules::material::sync_command(tx, device.clone(), command)?,
             "project" => crate::modules::time::projects::sync_command(tx, device.clone(), command)?,
             _ => return Err(ApiError::internal()),
         }

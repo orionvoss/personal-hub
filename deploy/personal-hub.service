@@ -1,0 +1,26 @@
+# Template only: replace /srv/personal-hub and service user/group yourself.
+# For a user unit, omit User/Group and use an absolute path in your home directory.
+[Unit]
+Description=Personal Hub
+After=network.target
+
+[Service]
+Type=simple
+User=personal-hub
+Group=personal-hub
+WorkingDirectory=/srv/personal-hub
+ExecStart=/srv/personal-hub/bin/personal-hubctl serve
+KillSignal=SIGINT
+TimeoutStopSec=60
+SendSIGKILL=no
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
