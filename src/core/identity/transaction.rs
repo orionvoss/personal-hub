@@ -4,10 +4,10 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
 
-/// Recheck a browser session previously bound to a one-use OAuth state. The
-/// caller must first consume the unpredictable state in this transaction; this
-/// does not accept an unauthenticated session hash supplied by a remote client.
-/// Check it again when publishing the external token exchange result.
+/// Recheck the owner session when saving/consuming a one-use OAuth state and
+/// again when publishing the external token exchange. The binding comes from
+/// an authenticated request or a stored unpredictable state, never a session
+/// hash supplied by an unauthenticated remote client.
 pub(crate) fn authorize_oauth_session(
     transaction: &Transaction<'_>,
     session_hash: &[u8],
@@ -24,8 +24,10 @@ pub(crate) fn authorize_oauth_session(
          JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL AND o.epoch=s.epoch
          JOIN devices d ON d.id=?2 AND d.revoked=0
          JOIN sync_history h ON h.singleton=1
-         WHERE s.token_hash=?1 AND s.program=0 AND s.revoked=0
-         AND s.expires_at>?3 AND s.last_seen>?3-604800",
+         WHERE s.token_hash=?1 AND s.revoked=0
+         AND (s.program=0 OR s.client_id=?2)
+         AND s.expires_at>?3
+         AND s.last_seen>?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END",
             rusqlite::params![session_hash, client_id, super::now()],
             |row| {
                 Ok(Device {

@@ -1,4 +1,5 @@
 import { node } from "/assets/shared/dom.js";
+import { readPreference, writePreference } from "/assets/shared/preferences.js";
 
 const sections = [
   ["/", "工作台", "home"], ["/calendar", "日程", "calendar"],
@@ -48,6 +49,8 @@ function selectPanel(id, focus = false) {
   document.dispatchEvent(new CustomEvent("personal-hub-panel-change", { detail: { id } }));
 }
 export function setupTabs() {
+  // Remember an explicit view choice only; deep links/recovery must not replace it.
+  const preferenceKey = ["/calendar", "/finance"].includes(location.pathname) ? "workspace-tab:" + location.pathname : null;
   for (const tabs of document.querySelectorAll("[data-workspace-tabs]:not([data-tabs-ready])")) {
     tabs.dataset.tabsReady = ""; tabs.setAttribute("role", "tablist");
     const buttons = [...tabs.querySelectorAll("[data-workspace-tab]")];
@@ -56,14 +59,19 @@ export function setupTabs() {
       button.type = "button"; button.id ||= "tab-" + id;
       button.setAttribute("role", "tab"); button.setAttribute("aria-controls", id);
       if (panel) { panel.setAttribute("role", "tabpanel"); panel.setAttribute("aria-labelledby", button.id); }
-      button.addEventListener("click", () => selectPanel(id));
+      const choose = (selectedId, focus = false) => {
+        selectPanel(selectedId, focus);
+        if (preferenceKey) writePreference(preferenceKey, selectedId);
+      };
+      button.addEventListener("click", () => choose(id));
       button.addEventListener("keydown", (event) => {
         const index = buttons.indexOf(button);
         const next = { ArrowRight: (index + 1) % buttons.length, ArrowLeft: (index + buttons.length - 1) % buttons.length, Home: 0, End: buttons.length - 1 }[event.key];
-        if (next !== undefined) { event.preventDefault(); selectPanel(buttons[next].dataset.workspaceTab, true); }
+        if (next !== undefined) { event.preventDefault(); choose(buttons[next].dataset.workspaceTab, true); }
       });
     }
-    if (buttons.length) selectPanel((buttons.find((b) => b.getAttribute("aria-selected") === "true") || buttons[0]).dataset.workspaceTab);
+    const preferred = preferenceKey ? readPreference(preferenceKey) : null;
+    if (buttons.length) selectPanel((buttons.find((b) => b.dataset.workspaceTab === preferred) || buttons.find((b) => b.getAttribute("aria-selected") === "true") || buttons[0]).dataset.workspaceTab);
   }
   if (location.hash) revealPanel(hashTarget());
 }

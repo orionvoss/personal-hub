@@ -6,7 +6,7 @@ import { createPendingWrites, createSyncApi } from "/assets/shared/requests.js";
 import { mountConflicts } from "/assets/shared/conflicts.js";
 import { failure, status, show, safe, on } from "./ui.js";
 
-export function createFinanceSession({ reset, lockFeatures, refresh, getEditor }) {
+export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, rememberTransaction }) {
   const access = createAccess("finance");
   const io = { access, session: null, pending: null, busy: false, accessing: false, epoch: 0, reference: null, refresh };
 
@@ -33,6 +33,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor }
     io.session = null;
     io.pending = null;
     io.busy = false;
+    io.preparing = false;
     io.reference = null;
     $("login-form").hidden = false;
     $("logout").hidden = true;
@@ -121,13 +122,16 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor }
       failure,
       canCommit: () => !io.session?.syncing,
       async confirmed(result, item) {
+        if (item.path === "/finance/commands" && item.body.operation.type === "put" &&
+            result.finance?.data.type === "transaction" && !result.finance.deleted)
+          rememberTransaction?.(result.finance.data);
         getEditor().close();
         if (item.success) {
           const text = await item.success(result);
-          if (io.session === item.own) status(typeof text === "string" ? text : "保存已确认。");
+          if (io.session === item.own) status(typeof text === "string" ? text : "已保存到服务器，结果已确认。");
         } else {
           await refresh();
-          if (io.session === item.own) status("保存已确认。");
+          if (io.session === item.own) status("已保存到服务器，结果已确认。");
         }
       },
       rejected: () => {},

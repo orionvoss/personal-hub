@@ -26,6 +26,7 @@ export function startFinancePage() {
     lockFeatures: () => features.forEach((f) => f.lock()),
     refresh,
     getEditor: () => editor,
+    rememberTransaction: (data) => transactions.remember(data),
   });
   editor = createEditor({
     io,

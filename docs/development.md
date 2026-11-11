@@ -12,6 +12,10 @@
 
 ## 正式验收
 
+2026-11-11 单人日常打磨完整检查通过 91 项单元、161 项进程／HTTP 测试（2 项手动夹具忽略）及全部质量门禁。后续窄屏排版与状态文字仅复验受影响静态资源场景、实际浏览器、fmt 和差异检查。具体操作、故障注入、截图及清理证据见[本轮交付](32-solo-daily-polish.md)，没有将较早成绩重复计为新验证。
+
+用户随后明确五模块分别对应五个 Android App；[客户端接入](native-clients.md)维护真实支持与全局同步限制。邮件程序会话授权补充由 `mail/http/program_authorization.rs` 的 3 项新场景及原 Graph／Cloud／owner 3 项场景定向验证，不重复全部业务测试，也不把原生 HTTP 验证写成 Android App 已交付。
+
 ~~~powershell
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
@@ -122,6 +126,8 @@ web/time/、web/finance/、web/material/、web/mail/、web/vault/ 是五个领�
 
 当前 UI 使用锁定版本的 `web/shared/basecoat-1.1.0.min.css`、共享 `workspace.css` 和原生 `shell.js`。CSS 顺序为 Basecoat → 共享工作区 → 领域布局；颜色使用共享设计变量，避免领域重新定义独立主题。Basecoat 许可在 `licenses/basecoat-1.1.0.txt`，升级须同时核对上游版本、许可、CSP 兼容及资源大小。没有运行时 CDN、远程字体、Tailwind 浏览器编译或新增前端构建步骤。
 
+单人日常打磨的领域入口为 `time/todos/quick.js`、`time/preferences.js`、`finance/entry-defaults.js` 和 `mail/message-order.js`；共用偏好容错在 `shared/preferences.js`。日程快捷动作要验证查看版本、完整计划／关系保留、重复发生项稳定身份与未知结果原样重试；记账默认值要验证已删除／尚未开账端点、两端金额清空及草稿核对；页面加载与偏好恢复不能产生业务写入。邮件新增 `mail_chronological_pages_and_mcp_cursor_reject_new_mail`，覆盖正式 HTTP 与官方 SDK 的完整分页、变更拒绝与查询一致性。真实浏览器证据及本轮结果见[单人日常使用打磨](32-solo-daily-polish.md)。
+
 共享外壳负责侧栏、顶部状态和标签页的可见性，领域仍负责编辑状态。需要打开折叠区或隐藏视图时调用 `revealPanel()`，保留原对象 ID、深链、表单事件和提交锁；不要通过重建表单节点丢失本机草稿或未确认请求。恢复工具收进状态详情后，异常、离线和未知结果仍须让用户发现并能到达原处理操作。密码库展示改动必须继续经过原有锁定清除回调，不能把解密内容复制到共享外壳或普通草稿。
 
 首页 `home/dashboard.js` 只组合现有待办 API 与已验证记账同步快照；待办分类依据服务端返回的日期，金额复用记账的精确字符串格式化。新增工作台展示不得新建业务权威、跨币种相加或把快捷新建变成自动写入。静态清单的内容哈希由 `app/offline.rs` 自动更新，测试与预览应确认新清单完整可取，不能通过清除站点数据掩盖升级或草稿恢复问题。
@@ -136,7 +142,7 @@ UI 工作区改动可使用下列入口同时启动正常服务和本机模拟�
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PHUB_UI_PORT=3391 /root/Project/scripts/ui-browser-fixture.sh
 ~~~
 
-脚本调用显式忽略的 `mail_workspace_browser_fixture`，输出隔离页面地址与模拟访问密钥。夹具只连接本机协议对端，预置模拟来源邮件和 Hub 草稿；`tests/support/ui_browser_seed.rs` 通过正式 API 创建日程、记账、资料及旧版本冲突样例，密码库由验收者以合成主密码初始化。不要使用真实邮箱、真实密码、真实数据库或已有用户浏览器状态。端口占用时换空闲端口，不停止不属于本次夹具的进程。按 Ctrl+C 或终止该入口后，脚本通过自有停止文件通知 Rust 夹具回收自己的服务、对端和临时目录；重新启动生成新的数据世代。本轮实际结果见 [UI 交付记录](31-ui-redesign.md)。
+脚本调用显式忽略的 `mail_workspace_browser_fixture`，输出隔离页面地址与模拟访问密钥。夹具只连接本机协议对端，预置 30 封含不同时刻、同时间和缺时间的模拟来源邮件及 Hub 草稿；`tests/support/ui_browser_seed.rs` 通过正式 API 创建日程、记账、资料及旧版本冲突样例，密码库由验收者以合成主密码初始化。不要使用真实邮箱、真实密码、真实数据库或已有用户浏览器状态。端口占用时换空闲端口，不停止不属于本次夹具的进程。按 Ctrl+C 或终止该入口后，脚本通过自有停止文件通知 Rust 夹具回收自己的服务、对端和临时目录；重新启动生成新的数据世代。先停止夹具再重编译正常二进制，避免运行中的可执行文件被替换而触发退出身份保护。实际结果见 [UI 交付记录](31-ui-redesign.md)和[日常打磨记录](32-solo-daily-polish.md)。
 
 按改动范围在代表性桌面尺寸与约 390px 手机尺寸验证真实页面，记录截图和具体操作结果。共享交互改动应核对模块导航、标签页键盘操作、深链到原对象、编辑／关闭、离线草稿恢复、手动冲突、退出，以及密码库解锁后锁定时的明文清除；邮件还应核对手机返回、独立写信、显式发送与未知结果入口。样式调整查看溢出、焦点和明暗主题，资源调整查看新增 CSS／JS 字节数、请求数和离线完整加载。已通过且不受后续修改影响的检查不重复执行，只有发现性能风险才追加针对性测量。这些是当前验收方法，不代表本轮已取得相应结果。
 

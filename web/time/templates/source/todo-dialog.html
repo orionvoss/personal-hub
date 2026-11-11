@@ -15,7 +15,41 @@
           <button id="skip-todo" type="button" data-write>跳过这一次</button>
           <p class="field-help">跳过／恢复只改变已保存任务的状态，不保存当前表单修改。已完成项须先保存为未完成再跳过；已跳过项须先恢复再完成。</p>
         </div>
-        <label for="todo-title">标题</label><input id="todo-title" required autocomplete="off" />
+        <label for="todo-title">标题</label><input id="todo-title" required autocomplete="off" enterkeyhint="done" />
+        <p id="todo-context" class="field-help" hidden></p>
+        <label for="todo-kind">截止信息</label
+        ><select id="todo-kind">
+          <option value="none">不设置</option>
+          <option value="date">仅日期（包含当天）</option>
+          <option value="instant">具体时间（到点即逾期）</option>
+        </select>
+        <div id="todo-date-fields" hidden>
+          <label for="todo-date">截止日期</label><input id="todo-date" type="date" />
+        </div>
+        <div id="todo-instant-fields" hidden>
+          <div class="form-row">
+            <div>
+              <label for="todo-local">截止时间</label
+              ><input id="todo-local" type="datetime-local" step="1" /><select
+                id="todo-choice"
+                aria-label="截止时间歧义偏移选择"
+                hidden
+              ></select>
+            </div>
+            <div>
+              <label for="todo-zone">输入与编辑时区（IANA）</label
+              ><input id="todo-zone" list="zones" spellcheck="false" />
+            </div>
+          </div>
+          <p class="field-help">
+            缺口时间拒绝；折叠须明确选择偏移。未改动的时间保留纳秒精度。切换日历显示时区不改变已保存的截止瞬间。
+          </p>
+        </div>
+        <p class="field-help">
+          截止是最晚日期或一个时间点，不表示执行时段或完成时间。标题、所有时段、截止与完成状态一次保存。清除计划保留截止；清除截止保留计划。
+        </p>
+        <details id="todo-advanced-details" class="editor-details">
+          <summary>更多选项：计划、完成与项目</summary>
         <label class="completion-field"><input id="todo-completed" type="checkbox" /> 已完成</label>
         <div id="todo-completion-fields" hidden>
           <div class="form-row">
@@ -76,37 +110,7 @@
           <p id="todo-plan-count" class="field-help" aria-live="polite"></p>
           <p class="field-help">每个时段都显示在日历，始终属于同一任务。移除一个时段保留其他时段；选择“未安排”会清除全部时段。</p>
         </div>
-        <label for="todo-kind">截止信息</label
-        ><select id="todo-kind">
-          <option value="none">不设置</option>
-          <option value="date">仅日期（包含当天）</option>
-          <option value="instant">具体时间（到点即逾期）</option>
-        </select>
-        <div id="todo-date-fields" hidden>
-          <label for="todo-date">截止日期</label><input id="todo-date" type="date" />
-        </div>
-        <div id="todo-instant-fields" hidden>
-          <div class="form-row">
-            <div>
-              <label for="todo-local">截止时间</label
-              ><input id="todo-local" type="datetime-local" step="1" /><select
-                id="todo-choice"
-                aria-label="截止时间歧义偏移选择"
-                hidden
-              ></select>
-            </div>
-            <div>
-              <label for="todo-zone">输入与编辑时区（IANA）</label
-              ><input id="todo-zone" list="zones" spellcheck="false" />
-            </div>
-          </div>
-          <p class="field-help">
-            缺口时间拒绝；折叠须明确选择偏移。未改动的时间保留纳秒精度。切换日历显示时区不改变已保存的截止瞬间。
-          </p>
-        </div>
-        <p class="field-help">
-          截止是最晚日期或一个时间点，不表示执行时段或完成时间。标题、所有时段、截止与完成状态一次保存。清除计划保留截止；清除截止保留计划。
-        </p>
+        </details>
         <p id="todo-error" class="form-error" role="alert"></p>
         <button id="retry-todo" type="button" hidden>重试此原请求</button
         ><button id="reload-todo" type="button" hidden>载入最新版本（替换当前表单）</button>

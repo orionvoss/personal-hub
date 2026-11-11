@@ -9,13 +9,14 @@ export function createDraftManager({ io, area, show = () => {} }) {
   panel.setAttribute("aria-label", "离线状态与本机草稿");
   const heading = node("h2", "本机草稿与离线副本"), mode = node("p", "登录后可保存本机草稿。", "offline-state");
   mode.setAttribute("role", "status");
-  const note = node("p", "草稿只保存在此浏览器，不会自动提交或入账。离线副本由本机浏览器资料保护；清理站点数据会移除草稿。密码库只允许保存加密内容。", "offline-help");
+  const note = node("p", "本机草稿不代表已保存到服务器。恢复后核对，再明确保存；不会自动入账或发送邮件。草稿与离线副本都在此浏览器中，清理站点数据会移除它们，更新网页外壳不会。", "offline-help");
+  const copies = node("p", "", "offline-help"), requests = node("p", "", "offline-state");
   const controls = node("div", undefined, "offline-controls"), reconnect = node("button", "重新连接并核对会话");
   reconnect.type = "button";
   const save = node("button", "保存当前本机草稿"); save.type = "button";
   const message = node("p", "", "offline-message"); message.setAttribute("role", "status");
   const list = node("div", undefined, "offline-draft-list");
-  controls.append(reconnect, save); panel.append(heading, mode, note, controls, message, list);
+  controls.append(reconnect, save); panel.append(heading, mode, copies, requests, note, controls, message, list);
   const main = document.querySelector("main") || document.body;
   main.insertBefore(panel, main.querySelector(":scope > footer"));
   if (!document.querySelector('link[data-personal-hub-offline]')) {
@@ -87,7 +88,7 @@ export function createDraftManager({ io, area, show = () => {} }) {
     if (!record) return null;
     currentKind = record.kind;
     const stored = await enqueue(record);
-    report("本机草稿已保存；联网后打开核对，再明确提交。");
+    report("已保存到本机；尚未提交服务器。联网后打开草稿核对，再明确保存。");
     return stored;
   }
   function autoSave(kind) {
@@ -136,18 +137,34 @@ export function createDraftManager({ io, area, show = () => {} }) {
     const ticket = ++renderSerial, own = io.session;
     const offline = own?.offline;
     mode.textContent = !own ? "尚未接入。本机草稿保留，接入原身份后可核对。" : offline
-      ? "离线本机副本 · 当前登录尚未验证" + (own.cachedAt ? " · 缓存截至 " + own.cachedAt : "")
-      : "已连接 · 本机草稿与服务器数据分开保存";
+      ? "正在查看离线副本 · 当前登录尚未验证"
+      : "已连接 · 保存到服务器须以确认回执为准";
+    requests.textContent = !own ? "" : io.pending
+      ? "尚待核对：有 1 个提交未取得确认回执，可能已经保存到服务器。请使用原请求核对入口，不要重复新建。" + (area === "mail" ? "邮件的外部发送结果另见操作记录。" : "")
+      : "没有尚待核对的提交请求；本机草稿仍须单独打开并保存。";
+    requests.classList.toggle("error", !!io.pending);
+    if (io.pending) message.textContent = "";
     reconnect.disabled = !own || io.busy || io.accessing;
     save.disabled = !own || !!io.pending || io.busy || io.accessing || restoring;
-    if (!own) { list.replaceChildren(); message.textContent = ""; return; }
+    if (!own) { list.replaceChildren(); message.textContent = ""; copies.textContent = ""; return; }
     try {
-      const drafts = await records(); if (ticket !== renderSerial || own !== io.session) return;
+      const saved = await io.access.load(); if (ticket !== renderSerial || own !== io.session) return;
+      const drafts = saved.drafts.filter((record) => ownBinding(record, own)).sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+      if (!drafts.length && !message.classList.contains("error")) message.textContent = "";
+      copies.textContent = own.syncIncomplete
+        ? "服务器快照的本机副本尚不完整，当前列表不能当作全部数据。请联网完成读取。"
+        : saved.syncedAt
+          ? "服务器已确认数据的本机副本保存于 " + saved.syncedAt + "。这是快照保存时间，不是最近联网时间，也不表示本机草稿已提交。"
+          : "尚无完整服务器快照的保存时间；只可查看已经缓存的查询。";
+      if (offline) copies.textContent += " 各查询可能保存于不同时间，具体以当前列表的读取依据为准；未缓存的范围需要联网读取。";
       list.replaceChildren();
       for (const record of drafts) {
         const row = node("div", undefined, "offline-draft-row"), adapter = adapters.get(record.kind);
         const label = typeof adapter?.label === "function" ? adapter.label(record) : adapter?.label || record.kind;
-        row.append(node("strong", label), node("small", "保存于 " + record.savedAt + " · 原版本 " + (record.snapshot?.version || 0)));
+        const basis = io.pending?.draftId === record.id ? " · 关联提交尚待核对"
+          : record.snapshot?.version ? " · 基于服务器版本 " + record.snapshot.version
+            : " · 新建草稿，尚未保存到服务器";
+        row.append(node("strong", label), node("small", "已保存到本机 · " + record.savedAt + basis));
         const actions = node("div", undefined, "offline-controls"), open = node("button", "恢复此草稿"), drop = node("button", "删除本机草稿");
         open.type = drop.type = "button"; open.disabled = !adapter || !!io.pending; drop.disabled = io.pending?.draftId === record.id;
         open.onclick = () => restore(record.id).catch((error) => report(error.message, true));

@@ -85,7 +85,7 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     }
     $("kind")?.dispatchEvent(new Event("change"));
     const options = $("fields").querySelector(".finance-editor-options");
-    if (options) options.open = !!$("note-value")?.value || $("budget-flag")?.checked === false;
+    if (options) options.open = true;
     restoring = false;
     $("draft-review").textContent = "已恢复原基准草稿（版本 " + (saved.snapshot?.version || 0) + "）。联网后先核对当前版本，再明确提交。";
     io.lock();
@@ -102,6 +102,8 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     } catch (e) { if (e.status !== 404) throw e; description = "；服务器尚无此记录"; }
     if (io.session.offline) throw new Error("当前只有缓存，尚未完成服务器核对。");
     if (editing !== original) return;
+    // A new/deleted record has no entry response; still refresh the date after an overnight draft.
+    if (!latestReference) latestReference = (await io.api("/finance/accounts?limit=1")).reference;
     let related = "";
     if (original.mode === "adjust") {
       const e = original.endpointContext[original.endpoint] || endpoint(original.endpoint);
@@ -139,9 +141,16 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
   }
   function mount() {
     const form = $("edit-form");
+    form.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.isComposing) return;
+      event.preventDefault();
+      if (!$("save").disabled && !$("save").hidden) form.requestSubmit($("save"));
+    });
     form.addEventListener("invalid", (event) => {
       if ($("form-error").textContent) return;
       const field = event.target;
+      const details = field.closest("details");
+      if (details) details.open = true;
       $("form-error").textContent = field.id === "date" && field.validity.rangeOverflow
         ? "实际交易日期不能晚于 " + field.max + "（Asia/Hong_Kong）。" : field.validationMessage;
     }, true);

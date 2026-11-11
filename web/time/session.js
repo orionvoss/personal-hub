@@ -121,8 +121,8 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
           typeof refreshed === "string"
             ? refreshed
             : refreshed === false
-              ? "已保存，但重新加载失败。请点击刷新数据。"
-              : "已保存。",
+              ? "已保存到服务器，但重新加载失败。请点击刷新数据。"
+              : "已保存到服务器。",
           refreshed === false,
         );
       },

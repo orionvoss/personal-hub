@@ -34,6 +34,7 @@ export function createMaterialSession(callbacks) {
     $("baseline").hidden = !io.session?.baseline || !!io.session?.offline;
     $("baseline").disabled = busy || !!io.pending;
     callbacks.controls();
+    io.drafts?.refresh();
   }
   function disconnect() {
     io.drafts?.autoSave();

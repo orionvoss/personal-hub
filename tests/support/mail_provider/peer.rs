@@ -159,6 +159,22 @@ impl MailProvider {
             .insert(id.into(), graph_message(id, "inbox", subject));
         state.epoch += 1;
     }
+    pub(crate) fn set_graph_message_times(
+        &self,
+        id: &str,
+        received: Option<&str>,
+        sent: Option<&str>,
+        outgoing: bool,
+    ) {
+        let mut state = self.state.lock().unwrap();
+        let message = state.graph.get_mut(id).expect("synthetic message exists");
+        message["receivedDateTime"] = serde_json::json!(received);
+        message["sentDateTime"] = serde_json::json!(sent);
+        if outgoing {
+            message["from"]["emailAddress"]["address"] = serde_json::json!("OUTLOOK@example.test");
+        }
+        state.epoch += 1;
+    }
     pub(crate) fn assert_clean(&self) {
         assert!(
             self.state.lock().unwrap().errors.is_empty(),

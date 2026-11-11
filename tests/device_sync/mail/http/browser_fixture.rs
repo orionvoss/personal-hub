@@ -16,6 +16,24 @@ fn mail_workspace_browser_fixture() {
     let peer = MailProvider::start();
     peer.add_graph_message("preview-planning", "项目评审：本周安排与待确认事项（模拟）");
     peer.add_graph_message("preview-notes", "资料已整理，会议记录供你查阅（模拟）");
+    peer.set_graph_message_times(
+        "preview-planning",
+        Some("2026-11-11T03:00:00.000000002Z"),
+        Some("2026-11-11T02:59:00Z"),
+        false,
+    );
+    peer.set_graph_message_times(
+        "preview-notes",
+        Some("2026-11-10T01:00:00Z"),
+        Some("2026-11-11T04:00:00Z"),
+        true,
+    );
+    for n in 0..25 {
+        let id = format!("preview-order-{n:02}");
+        peer.add_graph_message(&id, &format!("日常邮件排序样本 {n:02}（模拟）"));
+        let time = format!("2026-11-{:02}T01:00:00Z", 1 + n % 9);
+        peer.set_graph_message_times(&id, if n >= 23 { None } else { Some(&time) }, None, false);
+    }
     let mut command = f.command();
     peer.configure(&mut command);
     command
@@ -97,7 +115,7 @@ fn mail_workspace_browser_fixture() {
     println!("UI_BROWSER_DIRECTORY={}", f.directory.path().display());
     println!("UI_BROWSER_MOCK_KEY={key}");
     println!(
-        "UI_BROWSER_READY=1; 5 synthetic Graph messages and 1 Hub draft; no real mail connection"
+        "UI_BROWSER_READY=1; 30 synthetic Graph messages and 1 Hub draft; no real mail connection"
     );
     while !stop_file.exists() {
         thread::sleep(Duration::from_millis(200));

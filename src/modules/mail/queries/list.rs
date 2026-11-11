@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const LIST_RESPONSE_BYTES: usize = 1024 * 1024;
+pub(super) const LIST_RESPONSE_BYTES: usize = 1024 * 1024;
 // Includes an ASCII ID cursor, i64 sequence and the remaining envelope fields.
 const LIST_ENVELOPE_BYTES: usize = 256;
 
@@ -27,6 +27,9 @@ pub(crate) struct List {
 }
 
 pub(crate) fn list(c: &Connection, kind: Kind, q: List) -> Result<Reply, ApiError> {
+    if kind == Kind::Message {
+        return super::messages::list(c, q);
+    }
     let limit = q.limit.unwrap_or(25);
     if !(1..=100).contains(&limit)
         || [&q.account_id, &q.folder_id, &q.after]

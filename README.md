@@ -2,13 +2,15 @@
 
 Rust 模块化单体的个人自托管管理系统。一个服务、SQLite 数据库和内置原生网页，提供 **日程、记账、资料、邮件、密码库** 五个模块。运行无需 Python、Node、前端构建服务或独立队列进程。
 
+未来五个模块分别对应五个 Android App，网页才聚合。各 App 直接复用领域 HTTP 接口；已支持的独立程序接入、邮件授权与仍需决定的模块同步范围见[客户端合同](docs/native-clients.md)。
+
 日程包含项目／子任务、多执行时段、重复待办和网页提醒；记账保留精确多币种账本及明确确认的周期账单。[资料](docs/material.md)管理笔记、文件和书签；[邮件](docs/mail.md)使用正式 Graph／cloud-mail 适配器；[密码库](docs/vault.md)在浏览器内加解密。首页提供统一搜索和有限跨模块引用，完整边界见[产品范围](docs/01-product-scope.md)。
 
 当前为 schema **21**、同步协议 **14**、冲突 API **1**、备份格式 **1**。邮件凭据用独立服务器密钥加密；备份包含实际邮件 BLOB，但不包含该密钥。
 
 资源目标为 **1 核、700 MB 内存**。已用单逻辑 CPU、700 MB 硬上限和禁用交换空间完成隔离样本；方法、内存观测及覆盖边界见[性能与资源](docs/performance.md)。
 
-五模块云服务器＋网页既定阶段范围已交付，并通过隔离定向和浏览器验证。2026-11-11 UI 重设计的完整验收通过 90 项单元和 160 项进程／HTTP 测试，后续小修按影响范围复验；具体结果与维护状态见[交付清单](docs/30-web-product-progress.md)和[UI 交付记录](docs/31-ui-redesign.md)。未接入真实邮箱、真实密码或真实用户数据，未执行生产部署。
+五模块云服务器＋网页既定阶段范围已交付，并通过隔离定向和浏览器验证。随后完成[单人日常使用打磨](docs/32-solo-daily-polish.md)：待办快捷完成、简化新增与有效偏好恢复、记账明确复用、邮件完整时间分页及恢复状态说明；完整验收通过 91 项单元和 161 项进程／HTTP 测试。具体证据与历史见[交付清单](docs/30-web-product-progress.md)和[UI 交付记录](docs/31-ui-redesign.md)。未接入真实邮箱、真实密码或真实用户数据，未执行生产部署。
 
 系统只有一个所有者。网页与 MCP 使用访问密钥换取会话，各端具有独立同步身份；同一对象的并发修改保留候选，由所有者手动决定。网页可保存独立本机草稿并在重连后明确提交，密码库只保存加密内容；具体边界见[网页离线](docs/web-offline.md)。
 
@@ -35,6 +37,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | [产品范围](docs/01-product-scope.md) | 既定需求、完成边界和候选能力 |
 | [架构](docs/02-architecture.md) | 源码职责、数据权威、事务和兼容合同 |
 | [认证与同步冲突](docs/26-owner-access-sync-design.md) | 访问密钥、会话、独立同步身份和手动决定 |
+| [五个 Android App 接入](docs/native-clients.md) | 分别接入五领域的合同、当前全局同步限制及独立模块设计 |
 | [运行指南](docs/operations.md) | 使用、配置、HTTP 与备份恢复 |
 | [安装与部署](docs/deployment.md) | 发布包、安装、升级、systemd／HTTPS 模板和恢复 |
 | [搜索与关联](docs/search.md) | 五模块首页、六类非秘密对象搜索和原对象跳转 |
@@ -48,6 +51,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | [MCP 使用](docs/mcp.md) | 工具、配置、基线与未确认请求 |
 | [开发指南](docs/development.md) | 验收入口、测试责任和工具用途 |
 | [性能与资源](docs/performance.md) | 资源边界、局部测量及结果解释 |
+| [单人日常使用打磨](docs/32-solo-daily-polish.md) | 操作步骤、偏好与复用边界、时间分页、隔离预览及实际截图 |
 | [安全边界](docs/07-safety-and-report.md) / [Git 工作流](docs/10-git-workflow.md) | 数据保护与源码交付 |
 
 历史交付报告归档在 `docs/history/`，通过[阶段索引](docs/06-phase-one.md)查阅；报告中的旧命令和成绩仅说明当时状态。[术语与范围澄清](docs/25-product-scope-clarification.md)保留日程／记账名称及完成边界的决定。

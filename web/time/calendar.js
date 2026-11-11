@@ -2,13 +2,15 @@ import { $ } from "/assets/shared/dom.js";
 import { ApiFailure, safeInteger, notice, showError, on } from "./ui.js";
 import { calendarDate, iso, addDays } from "./dates.js";
 import { createCalendarView } from "./calendar-view.js";
+import { readTimeDisplay, saveTimeDisplay } from "./preferences.js";
 
 import { validateTodo as validateTodoSnapshot, validateTodoOccurrence } from "./snapshot.js";
 const validateTodo = (todo) =>
   validateTodoSnapshot(todo, safeInteger, (code) => new ApiFailure(code));
 export function createCalendar({ io, time, todoFeature, openEvent, projects, reminders, todoSeries }) {
-  let zone = "Asia/Hong_Kong",
-    view = "month",
+  const preference = readTimeDisplay();
+  let zone = preference.zone,
+    view = preference.view,
     events = [],
     calendarTodos = [],
     calendarPlans = [],
@@ -17,7 +19,12 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     todos = [],
     loaded = false,
     reference = null;
-  let calendarFilter = { categories: "events,todo_plans,todo_deadlines", q: "" };
+  let calendarFilter = { categories: preference.categories.join(",") || "none", q: "" };
+  $("display-zone").value = zone;
+  for (const [id, key] of [["todo-status", "status"], ["todo-due", "due"],
+    ["todo-plan-filter", "plan"], ["todo-include-recurring", "recurring"]]) $(id).value = preference[key];
+  for (const [id, category] of [["category-events", "events"], ["category-plans", "todo_plans"],
+    ["category-deadlines", "todo_deadlines"]]) $(id).checked = preference.categories.includes(category);
   const queryText = (value) => value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
   let selected = todayDate();
   $("selected-date").value = selected;
@@ -25,7 +32,12 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     time, todoFeature, todoSeries, openEvent, selectDay, todayDate,
   });
   function todayDate() {
-    return reference?.today || time.parts(new Date().toISOString()).date;
+    return reference?.today || time.parts(new Date().toISOString(), zone).date;
+  }
+  function rememberDisplay() {
+    saveTimeDisplay({ view, zone, categories: calendarFilter.categories === "none" ? [] : calendarFilter.categories.split(","),
+      status: $("todo-status").value, due: $("todo-due").value,
+      plan: $("todo-plan-filter").value, recurring: $("todo-include-recurring").value });
   }
   function range() {
     const d = calendarDate(selected),
@@ -192,6 +204,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       .filter(([id]) => $(id).checked)
       .map(([, name]) => name);
     calendarFilter = { categories: categories.join(",") || "none", q: $("calendar-keyword").value };
+    rememberDisplay();
     calendarFilterLabel();
     if (io.session) await refresh();
   }
@@ -245,12 +258,14 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     on("selected-date", "change", () => selectDay($("selected-date").value));
     on("month-view", "click", async () => {
       view = "month";
+      rememberDisplay();
       render();
       io.lock();
       if (io.session) await refresh();
     });
     on("week-view", "click", async () => {
       view = "week";
+      rememberDisplay();
       render();
       io.lock();
       if (io.session) await refresh();
@@ -263,12 +278,14 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
         throw new ApiFailure("unknown_time_zone");
       }
       zone = candidate;
+      rememberDisplay();
       reference = null;
       render();
       io.lock();
       if (io.session) await refresh();
     });
-    for (const id of ["todo-status", "todo-due", "todo-plan-filter", "todo-include-recurring"]) on(id, "change", refresh);
+    for (const id of ["todo-status", "todo-due", "todo-plan-filter", "todo-include-recurring"])
+      on(id, "change", () => { rememberDisplay(); return refresh(); });
     const canRefresh = () =>
       io.session?.generation &&
       !io.pending &&

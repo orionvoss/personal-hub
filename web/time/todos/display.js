@@ -1,8 +1,9 @@
 import { $, node } from "/assets/shared/dom.js";
 import { showError } from "../ui.js";
 
-// Read-only calendar chips and the classified task list.
-export function createTodoDisplay({ io, time, calendar, projects, getRepeats, openTodo }) {
+// Calendar chips and the classified task list, with explicit list commands.
+export function createTodoDisplay({ io, time, calendar, projects, getRepeats, openTodo,
+  completionButton, occurrenceCompletionButton }) {
   const statusLabel = (todo) =>
     (todo.source ? "↻ " : "") +
     (todo.skipped ? "↷ 已跳过" : todo.completed ? "☑ 已完成" : "☐ 待办");
@@ -133,11 +134,14 @@ export function createTodoDisplay({ io, time, calendar, projects, getRepeats, op
       );
       button.addEventListener("click", () => openTodo(todo.id).catch(showError));
       row.append(button);
+      const complete = completionButton(todo);
+      if (complete) row.append(complete);
       list.append(row);
     });
     for (const occurrence of occurrences) {
       const row = node("div", undefined, "todo-row");
       row.append(getRepeats().occurrenceButton(occurrence, "list"));
+      row.append(occurrenceCompletionButton(occurrence));
       list.append(row);
     }
     if (!todos.length && !occurrences.length)

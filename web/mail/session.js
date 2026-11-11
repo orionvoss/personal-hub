@@ -38,6 +38,7 @@ export function createMailSession(callbacks) {
     $("baseline").hidden = !io.session?.baseline || !!io.session?.offline;
     $("baseline").disabled = busy || !!io.pending;
     callbacks.controls();
+    io.drafts?.refresh();
   }
   function disconnect() {
     io.drafts?.autoSave();
@@ -100,7 +101,7 @@ export function createMailSession(callbacks) {
       async confirmed(result, item) {
         await callbacks.confirmed(result, item);
         if (io.session === item.own) await refresh();
-        if (io.session === item.own) status("Hub 操作已确认；外部结果请查看操作记录。");
+        if (io.session === item.own) status("已保存到 Hub 服务器；邮件是否发送成功请查看操作记录。");
       },
       rejected: (error) => callbacks.rejected(error),
       show,

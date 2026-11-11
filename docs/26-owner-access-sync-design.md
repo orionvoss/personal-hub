@@ -38,6 +38,8 @@ POST /auth/login 接收 `access_key`，检查 Origin 和唯一的 `X-Personal-Hu
 
 MCP 的 `mcp login` 使用隐藏输入换取独立程序会话，绝对 90 天、闲置 30 天。`state_dir/login.json` 只保存程序会话与恢复证明，普通重登保留原 ID 和日志。每个 MCP 实例使用独立 state_dir。详见[MCP 合同](mcp.md)。
 
+原生 App 同样可用 `POST /auth/login` 的 `program:true` 取得自身程序会话及独立同步身份，使用 Bearer 请求现有业务 API；不借用网页 Cookie 或 MCP 身份。邮件 Graph／cloud 授权现支持这一已认证程序会话，状态绑定原会话摘要及同步身份，继续核对 90 天绝对／30 天闲置期限、撤销、epoch、世代与账户版本。Graph 返回固定服务器回调的授权 URL，由系统浏览器完成；回调只给通用结果，App 通过账户读取确认，不在 URL 传递会话或邮箱凭据。浏览器授权的 Cookie、CSRF、独立上下文与 30 天／7 天期限保持原规则；细节见[邮件授权合同](mail.md#hub-正式-http-api)。
+
 ## 状态归属和持久顺序
 
 | 状态 | 服务端 | 当前客户端 |

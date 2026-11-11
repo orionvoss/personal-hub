@@ -47,7 +47,7 @@ async fn account(
     id: String,
 ) -> Result<(Snapshot, Device, [u8; 32]), ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    let binding = credential.browser_session_binding()?;
+    let binding = credential.oauth_session_binding();
     identity::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         let s =
@@ -255,7 +255,7 @@ pub(crate) async fn cloud_select(
     body: CloudSelect,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    let binding = credential.browser_session_binding()?;
+    let binding = credential.oauth_session_binding();
     let auth = identity::authorized(db.clone(), credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         let auth = consume(tx, &body.ticket, Provider::CloudMail, Some(&binding))?;

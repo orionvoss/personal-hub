@@ -6,6 +6,7 @@ import { createReferenceList } from "/assets/shared/references.js";
 import { createMessageContent, htmlText, saveFile } from "./content.js";
 import { createMailLocalEditor } from "./local-editor.js";
 import { showMailPane, selectMailRow, renderMailFolders, mailTimestamp } from "./workspace.js";
+import { messageTime, orderMessages } from "./message-order.js";
 export { htmlText } from "./content.js";
 export { tags, links } from "./fields.js";
 export function createMessages({ io, accountLabel, queue, compose }) {
@@ -13,7 +14,11 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     detailSerial = 0,
     selectedAccount = "",
     next = null,
-    detail = null;
+    detail = null,
+    listMode = null,
+    activeFilters = null,
+    offlineRows = [],
+    listLoading = false;
   const { cached, content, download } = createMessageContent({ io });
   const local = createMailLocalEditor({ io });
   const linksList = node("ul");
@@ -23,6 +28,10 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     listSerial++;
     detailSerial++;
     next = null;
+    listMode = null;
+    activeFilters = null;
+    offlineRows = [];
+    listLoading = false;
     detail = null;
     selectedAccount = "";
     references.reset();
@@ -56,10 +65,10 @@ export function createMessages({ io, accountLabel, queue, compose }) {
       "filter-tag",
       "query",
     ])
-      $(id).disabled = !available;
+      $(id).disabled = !available || listLoading;
     $("more-messages").hidden = !next;
     $("mail-folder-list").querySelectorAll("button").forEach((button) => {
-      button.disabled = !available;
+      button.disabled = !available || listLoading;
     });
     const online = io.online?.(),
       account = detail ? current(io, detail.mail.data.account_id) : null,
@@ -140,8 +149,9 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     await load();
     showMailPane("list");
   }
-  async function offlineList(after) {
-    const f = filters(),
+  async function offlineList(after, f) {
+    if (after) return offlinePage(after);
+    const
       cache = await cached();
     let rows = objects(io, "message")
       .filter((s) => !f.account_id || s.data.account_id === f.account_id)
@@ -166,43 +176,71 @@ export function createMessages({ io, accountLabel, queue, compose }) {
           .some((v) => v.toLocaleLowerCase().includes(q));
       });
     }
-    rows = rows
-      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-      .filter((s) => !after || s.id > after);
+    const sorted = orderMessages(rows, (id) => current(io, id)?.data);
+    return { ...offlinePage(0, sorted), offlineRows: sorted };
+  }
+  function offlinePage(offset, rows = offlineRows) {
     return {
-      items: rows.slice(0, 25),
-      has_more: rows.length > 25,
-      next_after: rows.length > 25 ? rows[24].id : null,
+      items: rows.slice(offset, offset + 25),
+      has_more: rows.length > offset + 25,
+      next_after: rows.length > offset + 25 ? offset + 25 : null,
     };
   }
   async function load(more = false) {
     if (!io.session || io.pending) return;
+    const ticket = ++listSerial;
+    listLoading = true;
+    controls();
+    try {
+      await loadPage(more, ticket);
+    } finally {
+      if (ticket === listSerial) {
+        listLoading = false;
+        controls();
+      }
+    }
+  }
+  async function loadPage(more, ticket) {
     const own = io.session,
-      ticket = ++listSerial,
-      after = more ? next : null;
+      f = more && activeFilters ? activeFilters : filters();
+    let append = more && listMode === (own.offline ? "offline" : "online"),
+      after = append ? next : null,
+      notice = "";
     $("list-status").textContent = "正在读取邮件…";
     let response;
-    if (own.offline) response = await offlineList(after);
+    if (own.offline) response = await offlineList(after, f);
     else {
       const q = new URLSearchParams();
-      for (const [k, v] of Object.entries(filters())) if (v !== "") q.set(k, v);
+      for (const [k, v] of Object.entries(f)) if (v !== "") q.set(k, v);
       q.set("limit", "25");
       if (after) q.set("after", after);
       try {
         response = await io.api("/mail/messages?" + q);
       } catch (error) {
+        if (own !== io.session || ticket !== listSerial) return;
+        if (error.code === "mail_list_changed") {
+          next = null;
+          controls();
+          $("list-status").textContent = "邮件已变化，现有列表尚待更新。请点击查找或刷新，从最新邮件重新读取。";
+          return;
+        }
         if (error.code !== "network") {
           if (own === io.session && ticket === listSerial)
             $("list-status").textContent = "邮件读取未完成，请核对状态后重试。";
           throw error;
         }
         offlineChanged(own, true);
-        response = await offlineList(after);
+        append = false;
+        notice = "连接已断开，列表已从本机副本重新开始。";
+        response = await offlineList(null, f);
       }
     }
     if (own !== io.session || ticket !== listSerial) return;
     if (!Array.isArray(response.items)) throw failure("invalid_mail_list");
-    if (!more) $("messages").replaceChildren();
+    if (!append) $("messages").replaceChildren();
+    activeFilters = f;
+    listMode = own.offline ? "offline" : "online";
+    if (response.offlineRows) offlineRows = response.offlineRows;
     for (const s of response.items) {
       validateMail(s);
       const d = s.data,
@@ -213,10 +251,10 @@ export function createMessages({ io, accountLabel, queue, compose }) {
       button.onclick = () => open(s).catch(show);
       const metadata = node("div", undefined, "mail-row-meta"),
         sender = node("span", d.from?.name || d.from?.address || "未知发件人", "mail-row-sender"),
-        timestamp = d.received_at || d.sent_at,
-        time = node("time", mailTimestamp(timestamp), "mail-row-time");
+        { timestamp, label, fallback } = messageTime(d, current(io, d.account_id)?.data),
+        time = node("time", timestamp ? label + " · " + mailTimestamp(timestamp) : "无时间", "mail-row-time");
       sender.title = d.from?.address || "未知发件人";
-      time.title = timestamp ? timestamp + " · 列表显示香港时间" : "时间未知";
+      time.title = timestamp ? label + " " + timestamp + " · 香港时间" + (fallback ? " · 主时间缺失，使用备用时间" : "") : "收件与已发时间都缺失，排在列表末尾";
       if (timestamp) time.dateTime = timestamp;
       metadata.append(sender, time);
       row.append(
@@ -242,8 +280,8 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     next = response.has_more ? response.next_after : null;
     selectMailRow(detail?.mail.id);
     $("list-status").textContent = own.offline
-      ? "离线结果：摘要与已缓存正文；未缓存正文不参与本机搜索。"
-      : $("messages").querySelectorAll("[data-message-id]").length + " 封邮件" + (response.has_more ? " · 可继续加载" : " · 已同步内容");
+      ? notice + "离线副本 · 最新优先；未缓存正文不参与本机搜索。"
+      : $("messages").querySelectorAll("[data-message-id]").length + " 封邮件 · 最新优先" + (response.has_more ? " · 可继续加载" : " · 已同步内容");
     controls();
   }
   async function open(snapshot) {
@@ -286,7 +324,9 @@ export function createMessages({ io, accountLabel, queue, compose }) {
       (d.from?.address || "未知") +
       "\n收件人：" +
       d.to.map((a) => a.address).join(", ") +
-      (d.cc.length ? "\n抄送：" + d.cc.map((a) => a.address).join(", ") : "");
+      (d.cc.length ? "\n抄送：" + d.cc.map((a) => a.address).join(", ") : "") +
+      "\n收件时间：" + mailTimestamp(d.received_at) +
+      "\n已发时间：" + mailTimestamp(d.sent_at) + "（香港时间）";
     $("message-body").textContent =
       detail.content.text || htmlText(detail.content.html) || "（空正文）";
     $("message-completeness").textContent =

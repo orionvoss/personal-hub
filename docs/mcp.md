@@ -235,7 +235,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 |---|---|
 | `mail_accounts` | GET /mail/accounts，账户配置状态，不含凭据 |
 | `mail_folders` | GET /mail/folders，按账户读取来源文件夹 |
-| `mail_messages` | GET /mail/messages，来源副本、搜索和本地整理筛选 |
+| `mail_messages` | GET /mail/messages，完整查询最新优先，来源副本、搜索和本地整理（含精确 tag）筛选 |
 | `mail_drafts` | GET /mail/drafts，Hub 草稿分页 |
 | `mail_operations` | GET /mail/operations，操作状态与待核对结果 |
 | `mail_get` | GET /mail/objects/{id}，完整 mail 快照及 sequence |
@@ -249,6 +249,8 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | `mail_resolve` | W、C；POST /mail/operations/{id}/resolve，明确核对未知结果，不发起网络发送 |
 
 队列动作包含来源同步、Graph 远端草稿保存、发送及提供方支持的状态操作。Graph 支持回复／全部回复、转发、远端草稿复用、已读／未读和移动；cloud-mail 的能力缺项由正式 API 拒绝，不能伪造成功。发送 accepted 不等于投递；unknown 不因重启、重连、基线重建或普通冲突决定而重发。再次发送须另建队列，关联原尝试并确认重复风险。普通 `sync` 命令与通用冲突入口不执行 queue／execute／resolve。
+
+`mail_messages` 使用所属邮箱发件地址识别本人发件，优先已发时间；其余优先收件时间，缺主时间回退另一值、同时间按 ID、无时间置尾。完整规则和别名限制见[邮件时间顺序](mail.md#邮件时间顺序与续页)。`has_more:true` 时须原样传回 `next_after`（最长 1024 字符的不透明游标，已经不是邮件 ID），不足请求条数也不能当作末页。筛选变化要从首屏读取。收到 `mail_list_changed` 时丢弃旧分页并从首屏重读，不能把旧页与新页合并成完整结果。其余邮件对象列表仍使用 ID seek。消息页仍按 1 MiB 目标字节预算，完整正文使用独立工具；没有新增工具、自动写入或自动重发边界。
 
 邮件基线与其它类型连续应用并确认，保留完整元数据、版本和 BLOB 引用；正文按专用读取工具获取。邮箱密码、OAuth code／refresh token、PKCE verifier 和服务器密钥不进入工具参数、结果或缓存。两项正式协议对端综合 HTTP 场景和一项真实官方 MCP SDK 场景均已通过；SDK 场景验证草稿、冲突、实际输出 Schema 及显式意图。浏览器主要闭环也已隔离验证，具体证据见[邮件合同](mail.md)。未连接或发送真实邮件；最终集成检查记录在[交付清单](30-web-product-progress.md)。
 

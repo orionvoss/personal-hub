@@ -60,6 +60,11 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     $("reload-todo").hidden = true;
     $("todo-choice").hidden = true;
     $("todo-dialog-title").textContent = todo ? "待办详情与编辑" : "新建待办";
+    $("todo-advanced-details").open = !!todo;
+    $("todo-context").hidden = !defaults.primary_project_id && !defaults.parent_id;
+    $("todo-context").textContent = defaults.parent_id
+      ? "新建子任务 · " + projects.taskTitle(defaults.parent_id)
+      : defaults.primary_project_id ? "主要归属 · " + projects.title(defaults.primary_project_id) : "";
     $("todo-version").textContent = todo
       ? "待办 " + todo.id + " · 服务器版本 " + todo.version
       : "标题、计划与截止原子创建";
@@ -332,6 +337,8 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
         deadlineInputZone = form.deadlineInputZone;
         restoreChoice($("todo-choice"), form.deadlineChoice);
         schedule.restore(form);
+        // Restored input may include fields outside the short create form.
+        $("todo-advanced-details").open = true;
         todoKindChanged();
         schedule.kindChanged();
         schedule.completionChanged();

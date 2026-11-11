@@ -1,6 +1,7 @@
 //! Mail object reads, bounded metadata pages and separately loaded content.
 mod content;
 mod list;
+mod messages;
 #[cfg(test)]
 mod tests;
 

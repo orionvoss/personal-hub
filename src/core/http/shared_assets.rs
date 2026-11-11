@@ -15,6 +15,10 @@ pub(crate) const ASSETS: &[StaticAsset] = &[
         include_str!("../../../web/shared/shell.js"),
     ),
     (
+        "/assets/shared/preferences.js",
+        include_str!("../../../web/shared/preferences.js"),
+    ),
+    (
         "/assets/shared/references.js",
         include_str!("../../../web/shared/references.js"),
     ),

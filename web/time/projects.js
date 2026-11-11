@@ -2,6 +2,8 @@ import { $, node } from "/assets/shared/dom.js";
 import { on, showError, safeInteger, ApiFailure } from "./ui.js";
 import { validateProject, validateTodo } from "./snapshot.js";
 import { fieldValues, restoreFields, bindDraftForm } from "./drafts.js";
+import { readPreference, writePreference } from "/assets/shared/preferences.js";
+import { revealPanel } from "/assets/shared/shell.js";
 const uid = () => crypto.randomUUID();
 export function createProjects({ io, getTodos }) {
   let projects = [],
@@ -13,6 +15,7 @@ export function createProjects({ io, getTodos }) {
     createId = null;
   let projectById = new Map(),
     taskById = new Map();
+  let restoreSelection = true;
   const draftFields = [
     "project-title",
     "project-kind",
@@ -35,7 +38,15 @@ export function createProjects({ io, getTodos }) {
     // These indexes follow the current arrays and are cleared with them on reset.
     projectById = new Map(projects.map((project) => [project.id, project]));
     taskById = new Map(tasks.map((task) => [task.id, task]));
-    if (selected && !projects.some((p) => p.id === selected)) selected = null;
+    if (restoreSelection) {
+      const saved = readPreference("time-project", null);
+      selected = typeof saved === "string" ? saved : null;
+      restoreSelection = false;
+    }
+    if (selected && !projectById.has(selected)) {
+      selected = null;
+      writePreference("time-project", null);
+    }
     render();
   }
   function options(select, items, current, none) {
@@ -82,8 +93,11 @@ export function createProjects({ io, getTodos }) {
     return b;
   }
   function select(id) {
+    if (!projectById.has(id)) return;
     selected = id;
+    writePreference("time-project", id);
     render();
+    revealPanel("projects-panel");
     $("projects-panel").scrollIntoView({ block: "start" });
   }
   function render() {
@@ -161,7 +175,12 @@ export function createProjects({ io, getTodos }) {
         () => getTodos().open(t.id),
       );
       b.className = "project-row";
-      detail.append(b);
+      const row = node("div", undefined, "todo-row");
+      b.classList.add("todo-open");
+      row.append(b);
+      const complete = getTodos().completionButton(t);
+      if (complete) row.append(complete);
+      detail.append(row);
     }
     if (!linked.length) detail.append(node("p", "暂无直接归属或关联的任务。", "empty"));
     io.lock();
@@ -245,6 +264,7 @@ export function createProjects({ io, getTodos }) {
         body,
         async (result) => {
           selected = result.project.id;
+          writePreference("time-project", selected);
           $("project-dialog").close();
           return io.refresh();
         },
@@ -341,6 +361,7 @@ export function createProjects({ io, getTodos }) {
       projectById.clear();
       taskById.clear();
       selected = null;
+      restoreSelection = true;
       editing = null;
       $("project-dialog").close();
       render();

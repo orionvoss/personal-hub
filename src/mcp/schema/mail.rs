@@ -7,6 +7,9 @@ fn array(items: Value) -> Value {
 fn boolean() -> Value {
     json!({"type":"boolean"})
 }
+fn message_cursor() -> Value {
+    json!({"type":"string","minLength":1,"maxLength":1024,"description":"原样传回 mail_messages 的 next_after；不得当作邮件 ID。筛选变化须从第一页开始。"})
+}
 fn address() -> Value {
     object(
         json!({"name":string(),"address":string()}),
@@ -167,7 +170,7 @@ pub(super) fn add_tools(c: &mut Catalog) {
         ("mail_folders", "按来源邮箱读取已同步文件夹。"),
         (
             "mail_messages",
-            "搜索已同步邮件摘要及本地整理；来源身份始终按邮箱隔离。",
+            "按最新时间分页读取已同步邮件摘要及本地整理。本人发件优先已发时间，其余优先收件时间，缺主时间回退另一值；同时间按ID、无时间置尾。has_more时用原next_after续读；mail_list_changed须丢弃旧分页并从首屏重读。正文另取，来源身份按邮箱隔离。",
         ),
         ("mail_drafts", "读取Hub草稿，保存草稿不会发送。"),
         (
@@ -180,9 +183,11 @@ pub(super) fn add_tools(c: &mut Catalog) {
             props.as_object_mut().unwrap().remove("account_id");
         }
         if name == "mail_messages" {
+            props["after"] = message_cursor();
             for (key, value) in [
                 ("folder_id", id()),
                 ("q", string()),
+                ("tag", string()),
                 ("is_read", boolean()),
                 ("archived", boolean()),
             ] {
@@ -283,7 +288,7 @@ pub(super) fn success(name: &str, writes: bool) -> Value {
         );
     }
     object(
-        json!({"items":array(snapshot()),"next_after":nullable(id()),"has_more":boolean(),"sequence":integer(0,i64::MAX)}),
+        json!({"items":array(snapshot()),"next_after":nullable(if name == "mail_messages" { message_cursor() } else { id() }),"has_more":boolean(),"sequence":integer(0,i64::MAX)}),
         &["items", "next_after", "has_more", "sequence"],
     )
 }
