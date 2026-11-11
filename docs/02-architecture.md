@@ -79,10 +79,14 @@ web/
     conflict-data.js       # 记账候选、账户重建限制和完整金额字段组
   vault/                   # 原生 Web Crypto、内存密钥、加密草稿与专用冲突
   material/                # 资料三类型编辑、文件上传下载、草稿与手动候选
-  home/                    # 五模块入口与有限全局搜索
+  home/                    # 实际工作台、五模块入口与有限全局搜索
+    dashboard.js           # 现有待办查询与记账同步快照的只读展示
   mail/                    # 账户/阅读/写信、离线草稿、正文缓存和显式操作队列
     compose-data.js        # 地址表示、收件摘要与回复/转发数据构造；compose.js 管理编辑状态
   shared/                  # DOM、全站访问门、持久上下文、冻结请求、十类型基线及静态壳
+    basecoat-1.1.0.min.css  # 锁定版本的预编译组件样式，本地内置；许可在 licenses/
+    workspace.css          # 共享设计变量、控件、侧栏、顶部工具区和明暗主题
+    shell.js               # 公共导航、状态详情、标签页与可见区域展开；不拥有领域写入
 tests/device_sync.rs       # 单一进程/HTTP 测试二进制的模块入口
 tests/device_sync/
   mcp/                     # 官方 SDK 真实 stdio、写入/故障/取消/恢复及独立 HTTP 读回
@@ -173,6 +177,18 @@ SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准
 记账页面的 accounts.js 拥有账户与端点清单，transactions.js 拥有交易表单、调整、分类和冻结的筛选/分页，budgets.js 拥有月视图，bills/{plans,periods}.js 分别拥有计划与账期状态。editor.js 统一拥有模态框编辑身份、关闭与删除确认；各功能只提供 operation/reload。finance/session.js 独占连接和未确认请求，冻结正文、键、版本、原会话与世代。读取或连接的旧异步清理只可释放自己的会话状态。
 
 shared/access.js 管理 Cookie、IndexedDB 独立上下文与 Web Locks。shared/requests.js 共用 HTTP、冻结请求及回执检查，页面协调器从持久化开始持有原写入锁。shared/conflicts.js 通过所属协调器保存和应用决定。shared/sync.js 验证整页并持久保存快照与 next_cursor，再确认该页。确认响应丢失时，先核对已保存位置，再续读。日程和记账分别保有自己的状态、编辑票据和界面锁定。恢复及确认规则见[认证与冲突合同](26-owner-access-sync-design.md)。
+
+## 统一工作区 UI
+
+首页和五领域页面共用 `web/shared/workspace.css` 与 `shell.js`，以本地托管的 **Basecoat 1.1.0** 预编译 CSS 为组件基础。页面依次加载 Basecoat、共享工作区、领域样式；领域文件负责自己的布局和业务交互，共享层负责设计变量、基础控件、侧栏、顶部工具区、明暗主题与手机导航。Tabler 仅用于工作区布局参考，不加载另一套组件样式。许可保留在 `licenses/basecoat-1.1.0.txt`。原生标签页、`details` 与 `dialog` 承担交互，不引入 Basecoat 全量 JavaScript、远程字体、运行时 CDN、浏览器 Tailwind 编译或新增 Python／Node 依赖。
+
+日程通过内部标签页组织日历、待办、项目／时期和提醒，重复事件及重复待办仍使用各自领域入口；记账分为流水、账户、周期账单与预算汇总。邮件以邮箱／文件夹、邮件列表、阅读区组成桌面工作区，窄屏按层级切换，写信使用独立编辑窗口。资料保留列表与阅读区、手机返回列表和独立编辑器。密码库以锁定／解锁、条目搜索列表与原生编辑窗口组织操作。共享的 `data-workspace-tabs`、`data-workspace-tab`、`data-workspace-panel` 只管理可见性与键盘导航；`revealPanel()` 展开深链、编辑或草稿所在区域，不重新解释领域对象。
+
+日常连接状态在顶部简短显示，重新接入、导出保留操作、恢复基线、本机草稿及通用冲突入口集中在状态详情；异常和离线提示仍须可见。各域原有会话与提交锁、异步结果票据、未知结果重试和冲突决定继续由其协调器管理。折叠或切换视图不清空浏览器数据，不把草稿变成提交队列；密码库的内存密钥、锁定清除和密文草稿边界保持在 `web/vault/`。
+
+首页 `web/home/dashboard.js` 读取现有 `/todos` 今日截止／计划查询，并显示相关未物化重复实例；最近记录来自首页已验证同步快照中的记账流水，按更新时间取最近五笔，复用记账金额格式化并显示原币种。工作台只组合已有权威的展示，不持久化第二份统计源，也不执行完成待办、生成交易或发送邮件。快捷新建在目标领域会话就绪后打开原编辑入口，提交仍需明确操作；全局搜索继续使用原 `/search` 与具体对象深链。
+
+共享 CSS／JS 登记在 `core/http/shared_assets.rs`，新增首页资源登记在 `app/home.rs`，领域资源登记在对应 Rust `page.rs`。`app/assets.rs` 的同一资源集合同时生成路由与 Service Worker 清单；`app/offline.rs` 将文件路径、内容、Worker 源码及安全响应头纳入构建哈希。资源变化会自动产生新的离线壳版本，不需要手改缓存版本号，也不能只添加 HTML 引用而漏登资源表。升级仍按完整静态清单核验和用户确认流程执行；不改变 IndexedDB、认证、同步或业务持久格式。
 
 ## 页面、验收与后续入口
 

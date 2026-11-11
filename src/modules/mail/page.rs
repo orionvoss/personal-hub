@@ -2,6 +2,10 @@
 use crate::core::http::StaticAsset;
 
 pub(crate) const ASSETS: &[StaticAsset] = &[
+    (
+        "/assets/mail/workspace.js",
+        include_str!("../../../web/mail/workspace.js"),
+    ),
     ("/mail", include_str!("../../../web/mail/index.html")),
     (
         "/assets/mail/style.css",

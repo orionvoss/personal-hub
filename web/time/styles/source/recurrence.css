@@ -1,6 +1,6 @@
 .recurrence-panel,
 .scope-panel {
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 12px;
   margin: 12px 0;
@@ -25,7 +25,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   margin: 8px 0 12px;
   padding: 10px;
 }
@@ -39,7 +39,7 @@
   align-items: center;
 }
 #repeat-weekdays input {
-  accent-color: var(--accent);
+  accent-color: var(--primary);
 }
 #repeat-count-field,
 #repeat-until-field {
@@ -52,5 +52,5 @@
   margin-bottom: 4px;
 }
 #schedule-lock {
-  color: #875b25;
+  color: var(--foreground);
 }

@@ -22,6 +22,7 @@ export function createMaterialList({ io, edit }) {
     references.reset();
     $("materials").replaceChildren();
     $("material-detail").hidden = true;
+    $("material-workspace").classList.remove("has-detail");
     for (const id of [
       "detail-title",
       "detail-meta",
@@ -152,6 +153,9 @@ export function createMaterialList({ io, edit }) {
         if (s.deleted) continue;
         const row = node("li"),
           button = node("button", s.data.title);
+        row.dataset.materialId = s.id;
+        row.classList.toggle("is-selected", selected?.id === s.id);
+        if (selected?.id === s.id) button.setAttribute("aria-current", "true");
         button.onclick = () => open(s.id, s).catch(show);
         row.append(
           button,
@@ -160,8 +164,6 @@ export function createMaterialList({ io, edit }) {
             kinds[s.kind] +
               " · " +
               (s.data.collection || "未分类") +
-              " · v" +
-              s.version +
               (s.data.file ? " · " + fileSize(s.data.file.bytes) : ""),
           ),
           node("small", s.data.tags.map((t) => "#" + t).join(" ")),
@@ -181,8 +183,7 @@ export function createMaterialList({ io, edit }) {
       if (selected) {
         const latest = current(io, selected.id);
         if (latest?.deleted) {
-          selected = null;
-          $("material-detail").hidden = true;
+          closeDetail(false);
         } else if (latest && latest.version !== selected.version) {
           selected = structuredClone(latest);
           renderDetail();
@@ -210,12 +211,39 @@ export function createMaterialList({ io, edit }) {
     validateMaterial(s);
     selected = structuredClone(s);
     renderDetail();
-    $("material-detail").scrollIntoView({ block: "start", behavior: "smooth" });
+    $("material-detail").scrollTop = 0;
+    $("detail-title").focus({ preventScroll: true });
+    if (window.matchMedia("(max-width: 900px)").matches)
+      $("material-workspace").scrollIntoView({ block: "start" });
+  }
+  function closeDetail(focus = true) {
+    const previous = selected?.id;
+    detailSerial++;
+    selected = null;
+    references.reset();
+    $("material-detail").hidden = true;
+    $("material-workspace").classList.remove("has-detail");
+    for (const row of $("materials").children) {
+      row.classList.remove("is-selected");
+      row.querySelector("button")?.removeAttribute("aria-current");
+    }
+    if (focus) {
+      const row = [...$("materials").children].find((item) => item.dataset.materialId === previous);
+      (row?.querySelector("button") || $("query")).focus();
+    }
   }
   function renderDetail() {
     const s = selected;
     if (!s) return;
     $("material-detail").hidden = false;
+    $("material-workspace").classList.add("has-detail");
+    for (const row of $("materials").children) {
+      const active = row.dataset.materialId === s.id;
+      row.classList.toggle("is-selected", active);
+      const button = row.querySelector("button");
+      if (active) button?.setAttribute("aria-current", "true");
+      else button?.removeAttribute("aria-current");
+    }
     $("detail-title").textContent = s.data.title;
     $("detail-meta").textContent =
       kinds[s.kind] +
@@ -289,6 +317,7 @@ export function createMaterialList({ io, edit }) {
     return load();
   });
   on("more-materials", "click", () => load(true));
+  on("close-material", "click", () => closeDetail());
   for (const event of ["input", "change"])
     $("search-form").addEventListener(event, () => {
       next = null;

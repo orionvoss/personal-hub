@@ -1,13 +1,44 @@
-<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Personal Hub · 首页</title><link rel="stylesheet" href="/assets/home/style.css"><script type="module" src="/assets/home/page.js"></script></head><body>
-<header><a class="brand" href="/">Personal Hub</a><nav aria-label="模块导航"><a href="/" aria-current="page">首页</a><a href="/calendar">日程</a><a href="/finance">记账</a><a href="/materials">资料</a><a href="/mail">邮件</a><a href="/vault">密码库</a></nav></header>
-<main><div class="hero"><p class="eyebrow">PERSONAL HUB / 个人工作台</p><h1>安排生活，留好记录。</h1><p>把时间、账目、资料和邮件放在各自的位置，需要时再找到它们。</p></div>
-<section class="access" aria-label="所有者登录"><form id="login-form"><label>访问密钥<input id="login-key" type="password" autocomplete="off" required></label><button id="connect">登录</button></form><div class="actions"><button id="logout" hidden>退出登录</button><button id="refresh">刷新工作台</button><button id="reconnect-online">联网核对会话</button><button id="reconnect">重新接入首页</button><button id="retained-export">导出保留操作</button></div><p id="status" role="status" aria-live="polite">正在接入…</p><button id="baseline" hidden>重建同步基线</button></section>
-<section class="module-section" aria-labelledby="modules-heading"><h2 id="modules-heading">从这里开始</h2><div class="modules">
-<a class="module time" href="/calendar"><span class="number">01 / TIME</span><h3>日程</h3><p>日历、任务、项目与重复计划。把截止和安排分清楚。</p><span class="go">打开日程 →</span></a>
-<a class="module finance" href="/finance"><span class="number">02 / FINANCE</span><h3>记账</h3><p>账户、收支、预算与周期账单。每笔动账由你明确操作。</p><span class="go">打开记账 →</span></a>
-<a class="module material" href="/materials"><span class="number">03 / LIBRARY</span><h3>资料</h3><p>写笔记、存文件、留书签，用分类、标签和关联整理。</p><span class="go">打开资料 →</span></a>
-<a class="module mail" href="/mail"><span class="number">04 / MAIL</span><h3>邮件</h3><p>聚合多个来源邮箱，阅读、回复与写信，保留发送结果。</p><span class="go">打开邮件 →</span></a>
-<a class="module vault" href="/vault"><span class="number">05 / VAULT</span><h3>密码库</h3><p>在浏览器解锁、生成和复制密码。锁定后隐藏明文。</p><span class="go">打开密码库 →</span></a>
-</div><p class="meta">离线时仍可打开已缓存的模块；本机草稿保留在各自页面，重连后不会自动提交。</p></section>
-<section aria-labelledby="search-heading"><h2 id="search-heading">找一个对象</h2><form id="search-form" class="search"><label>范围<select id="search-kind"><option value="">全部可搜索对象</option><option value="todo">日程任务</option><option value="project">项目／时期</option><option value="event">事件</option><option value="finance">记账</option><option value="material">资料</option><option value="mail">邮件</option></select></label><label class="query">关键词<input id="search-query" type="search" maxlength="256" placeholder="名称、标题或备注中的关键词"></label><button id="search-submit">搜索</button></form><p id="search-state" role="status" aria-live="polite">登录并联网后可搜索；选择一种类型可浏览前 20 项。</p><ul id="search-results"></ul><p class="meta">搜索只读取已同步到服务器的内容，不抓取网页或读取文件内部文字。密码库不进入服务器搜索，请解锁后在库内查找。</p></section>
-<footer>Personal Hub · 五个内置模块，共用登录，分别保留本机状态</footer></main></body></html>
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer"><title>工作台 · Personal Hub</title>
+  <link rel="stylesheet" href="/assets/shared/basecoat-1.1.0.min.css">
+  <link rel="stylesheet" href="/assets/shared/workspace.css">
+  <link rel="stylesheet" href="/assets/home/style.css">
+  <script type="module" src="/assets/shared/shell.js"></script>
+  <script type="module" src="/assets/home/page.js"></script>
+</head>
+<body><main>
+  <div class="home-heading"><div><p class="eyebrow">OVERVIEW</p><h1>工作台</h1><p id="today-label" class="muted">今天的安排，从这里开始。</p></div><a class="btn" href="/calendar?create=todo">＋ 新建待办</a></div>
+  <section class="access" aria-label="所有者登录">
+    <form id="login-form"><label>访问密钥<input id="login-key" type="password" autocomplete="off" required></label><button id="connect" class="primary">登录</button></form>
+    <div class="actions"><button id="logout" hidden>退出登录</button><button id="refresh">刷新工作台</button><button id="reconnect-online">联网核对会话</button><button id="reconnect">重新接入首页</button><button id="retained-export">导出保留操作</button></div>
+    <p id="status" role="status" aria-live="polite">正在接入…</p><button id="baseline" hidden>重建同步基线</button>
+  </section>
+  <section class="quick-actions" aria-label="快捷新建">
+    <a href="/calendar?create=event"><span class="quick-symbol">＋</span><span>安排事件<small>在日历中留出时间</small></span><span class="quick-arrow">↗</span></a>
+    <a href="/finance?create=transaction"><span class="quick-symbol">￥</span><span>记一笔<small>收入、支出或转账</small></span><span class="quick-arrow">↗</span></a>
+    <a href="/materials?create=note"><span class="quick-symbol">≡</span><span>写笔记<small>记录想法与资料</small></span><span class="quick-arrow">↗</span></a>
+  </section>
+  <div class="home-columns">
+    <section class="home-panel" aria-labelledby="today-heading">
+      <div class="panel-heading"><h2 id="today-heading">今日任务 <span id="today-count" class="count-badge"></span></h2><a href="/calendar#todos-panel">查看全部 →</a></div>
+      <p id="today-state" class="meta" role="status">登录后查看今日计划与截止。</p><ul id="today-tasks" class="home-list"></ul>
+    </section>
+    <section class="home-panel" aria-labelledby="recent-heading">
+      <div class="panel-heading"><h2 id="recent-heading">最近记录</h2><a href="/finance">全部流水 →</a></div>
+      <p id="recent-state" class="meta">最近更新的记账流水，按币种保留原金额。</p><ul id="recent-records" class="home-list"></ul>
+    </section>
+  </div>
+  <section class="home-panel home-search" aria-labelledby="search-heading">
+    <div class="panel-heading"><h2 id="search-heading">全局搜索</h2><span class="meta">直接打开原对象</span></div>
+    <form id="search-form" class="search">
+      <label>范围<select id="search-kind"><option value="">所有模块</option><option value="todo">日程任务</option><option value="project">项目／时期</option><option value="event">事件</option><option value="finance">记账</option><option value="material">资料</option><option value="mail">邮件</option></select></label>
+      <label class="query">关键词<input id="search-query" type="search" maxlength="256" placeholder="搜索任务、流水、资料或邮件…"></label><button id="search-submit" class="primary">搜索</button>
+    </form>
+    <p id="search-state" class="meta" role="status" aria-live="polite">登录并联网后可搜索；选择一种类型可浏览前 20 项。</p><ul id="search-results" class="home-list"></ul>
+    <p class="meta search-note">密码库请解锁后在库内搜索。文件内部文字不参与搜索。</p>
+  </section>
+  <footer>Personal Hub · 今日视图使用 Asia/Hong_Kong · 本机草稿在各模块中核对</footer>
+</main></body></html>

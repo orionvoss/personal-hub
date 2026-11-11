@@ -23,7 +23,9 @@ export function createAccounts({ io, queue, select }) {
     ticket = null;
     $("accounts-list").replaceChildren();
     $("cloud-choices").replaceChildren();
-    for (const id of ["cloud-email", "cloud-password"]) $(id).value = "";
+    for (const id of ["cloud-email", "cloud-password", "account-label"]) $(id).value = "";
+    for (const id of ["cloud-source", "config-status", "account-capabilities"]) $(id).textContent = "";
+    $("account-origin").replaceChildren();
     for (const id of ["account-dialog", "cloud-dialog"]) if ($(id).open) $(id).close();
   }
   function controls() {

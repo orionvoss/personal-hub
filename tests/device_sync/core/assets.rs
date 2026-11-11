@@ -207,10 +207,27 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         ) {
             assert!(source.contains("formatAmount(") && !source.contains(".display"));
         }
-        assert!(
-            !source.contains("https://") && !source.contains("http://"),
-            "runtime resources must stay local"
-        );
+        if path == "/assets/shared/basecoat-1.1.0.min.css" {
+            // The pinned upstream bundle contains a license URL and inline SVG
+            // namespaces, not remote requests. Native controls replace its data
+            // backgrounds under the unchanged self-only image CSP.
+            assert!(!source.contains("@import"));
+            for prefix in ["url(http", "url(\"http", "url('http", "url(//"] {
+                assert!(!source.contains(prefix), "external CSS request: {path}");
+            }
+            assert_eq!(
+                Sha256::digest(source.as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>(),
+                "e6354ef1e99adc94257e579507f18cb00307a08cc2b976deb320368eb7c28e70"
+            );
+        } else {
+            assert!(
+                !source.contains("https://") && !source.contains("http://"),
+                "runtime resources must stay local"
+            );
+        }
         // Check every static module import, including relative imports, against the served inventory.
         if path.ends_with(".js") {
             for marker in ["from \"", "import \""] {

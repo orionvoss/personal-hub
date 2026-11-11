@@ -58,6 +58,7 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
             $("bill-status").value = "processed";
             await loadPeriods(false);
             io.lock();
+            $("bill-filter").scrollIntoView({ block: "start" });
           }),
         );
         $("bill-plans").append(card);

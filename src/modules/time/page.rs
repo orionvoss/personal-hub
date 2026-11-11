@@ -27,6 +27,10 @@ pub(crate) const CALENDAR_CSS: &str = concat!(
 );
 
 pub(crate) const ASSETS: &[StaticAsset] = &[
+    (
+        "/assets/time/workspace.js",
+        include_str!("../../../web/time/workspace.js"),
+    ),
     ("/calendar", CALENDAR_HTML),
     ("/assets/calendar.css", CALENDAR_CSS),
     (

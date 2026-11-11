@@ -2,6 +2,7 @@ import { $, node } from "/assets/shared/dom.js";
 import { objects, current, validateMail } from "./snapshot.js";
 import { on, show, status } from "./session.js";
 import { recipientSummary } from "./compose-data.js";
+import { renderMailOperationNotice } from "./workspace.js";
 const labels = {
   sync: "同步原邮箱",
   save_draft: "保存到原邮箱草稿",
@@ -22,13 +23,13 @@ const states = {
 };
 export function createOutbox({ io, accountLabel, changed, openIndependentDraft }) {
   let timer = null,
-    epoch = 0,
-    selected = "";
+    epoch = 0;
   function reset() {
     epoch++;
     clearTimeout(timer);
     timer = null;
     $("operations").replaceChildren();
+    renderMailOperationNotice([]);
   }
   function controls() {
     $("operations")
@@ -97,16 +98,16 @@ export function createOutbox({ io, accountLabel, changed, openIndependentDraft }
       duplicate_warning_ack: true,
     });
   }
-  function render(accountId = selected) {
-    selected = accountId;
+  function render() {
+    renderMailOperationNotice(objects(io, "operation"));
     const list = $("operations");
     list.replaceChildren();
     for (const s of objects(io, "operation")
-      .filter((s) => !selected || s.data.account_id === selected)
       .sort((a, b) => b.id.localeCompare(a.id))) {
       const d = s.data,
         row = node("article"),
         buttons = node("div", undefined, "actions");
+      row.dataset.attention = String(["unknown", "conflict", "failed"].includes(d.state));
       row.append(
         node("strong", labels[d.action.type] + " · " + accountLabel(d.account_id)),
         node("p", states[d.state]),

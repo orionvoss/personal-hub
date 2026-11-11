@@ -1,7 +1,7 @@
     <dialog id="project-dialog" aria-labelledby="project-dialog-title">
       <form id="project-form">
         <div class="dialog-heading"><h2 id="project-dialog-title">新建项目／时期</h2><button type="button" id="close-project" aria-label="关闭项目窗口">×</button></div>
-        <p id="project-version" class="muted"></p>
+        <details class="help-details"><summary>版本与同步信息</summary><p id="project-version" class="muted"></p></details>
         <label for="project-title">名称</label><input id="project-title" required autocomplete="off" />
         <div class="form-row"><div><label for="project-kind">类型</label><select id="project-kind"><option value="project">项目</option><option value="period">时期</option></select></div>
         <div><label for="project-parent">父级</label><select id="project-parent"></select></div></div>

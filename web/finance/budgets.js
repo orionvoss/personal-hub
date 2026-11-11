@@ -19,17 +19,14 @@ export function createBudgets({ io, editor }) {
     for (const c of r.currencies) {
       const card = node("div");
       card.className = "card";
+      const values = node("dl", undefined, "summary-values");
+      for (const [label, amount] of [["收入", c.income], ["支出", c.expense], ["结余", c.net]]) {
+        const item = node("div");
+        item.append(node("dt", label), node("dd", formatAmount(amount.exact)));
+        values.append(item);
+      }
       card.append(
-        node(
-          "strong",
-          c.currency +
-            " · 收入 " +
-            formatAmount(c.income.exact) +
-            " · 支出 " +
-            formatAmount(c.expense.exact) +
-            " · 结余 " +
-            formatAmount(c.net.exact),
-        ),
+        node("strong", c.currency), values,
         node(
           "p",
           "预算 " +

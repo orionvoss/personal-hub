@@ -3,6 +3,18 @@ use super::StaticAsset;
 
 pub(crate) const ASSETS: &[StaticAsset] = &[
     (
+        "/assets/shared/basecoat-1.1.0.min.css",
+        include_str!("../../../web/shared/basecoat-1.1.0.min.css"),
+    ),
+    (
+        "/assets/shared/workspace.css",
+        include_str!("../../../web/shared/workspace.css"),
+    ),
+    (
+        "/assets/shared/shell.js",
+        include_str!("../../../web/shared/shell.js"),
+    ),
+    (
         "/assets/shared/references.js",
         include_str!("../../../web/shared/references.js"),
     ),

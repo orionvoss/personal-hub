@@ -3,6 +3,7 @@ import { createAccess, bindAccessControls } from "/assets/shared/access.js";
 import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
 import { createSyncApi } from "/assets/shared/requests.js";
 import { referenceKinds, searchReferences } from "/assets/shared/references.js";
+import { createDashboard } from "./dashboard.js";
 const status = (text, error = false) => {
     $("status").textContent = text;
     $("status").classList.toggle("error", error);
@@ -23,6 +24,7 @@ const failure = (code, status = 0) =>
   };
 const access = createAccess("home"),
   io = { access, session: null, pending: null, busy: false, accessing: false, preparing: false };
+const dashboard = createDashboard(io);
 let searchSerial = 0;
 function lock() {
   const busy = io.busy || io.accessing || io.session?.syncing;
@@ -33,10 +35,11 @@ function lock() {
   $("baseline").hidden = !io.session?.baseline || !!io.session?.offline;
   $("baseline").disabled = busy;
   if (io.session?.offline)
-    $("search-state").textContent = "当前离线，服务器搜索不可用。可通过上方卡片进入已缓存的模块。";
+    $("search-state").textContent = "当前离线，服务器搜索不可用。可通过侧栏进入已缓存的模块。";
 }
 function disconnect() {
   searchSerial++;
+  dashboard.clear();
   io.session?.controller.abort();
   io.session = null;
   io.pending = null;
@@ -55,12 +58,14 @@ async function activate(saved) {
   $("login-form").hidden = true;
   $("logout").hidden = false;
   $("search-results").replaceChildren();
+  $("search-state").textContent = own.offline ? "当前离线，服务器搜索不可用。" : "输入关键词搜索，或选择一种类型浏览前 20 项。";
   status(
     own.offline
       ? "离线首页 · 可导航到已缓存模块，登录尚未验证。"
       : "已登录。可打开模块或搜索已保存对象。",
   );
   lock();
+  await dashboard.load();
 }
 async function refresh() {
   const own = io.session;
@@ -69,6 +74,7 @@ async function refresh() {
   io.lock();
   try {
     await io.sync?.();
+    if (own === io.session) await dashboard.load();
     if (own === io.session)
       status(own.offline ? "当前为离线首页，可导航到已缓存模块。" : "工作台同步状态已更新。");
   } finally {

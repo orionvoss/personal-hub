@@ -45,6 +45,7 @@ export function createEntries({ io, secrets, drafts, changed }) {
     $("tag-filter").value = "";
     $("entry-list").replaceChildren();
     $("draft-list").replaceChildren();
+    $("draft-count").textContent = "";
   }
   function controls() {
     const enabled = available();
@@ -85,6 +86,7 @@ export function createEntries({ io, secrets, drafts, changed }) {
       savedRevision: 0,
     };
     fill(plain);
+    $("vault-entry-options").open = !!(plain.note || plain.links.length);
     $("entry-password").type = "password";
     $("reveal-password").textContent = "显示密码";
     $("entry-meta").textContent =

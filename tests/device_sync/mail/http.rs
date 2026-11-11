@@ -1,5 +1,6 @@
 use super::*;
 use crate::support::mail_provider::{CLOUD_PASSWORD, GRAPH_ATTACHMENT, GRAPH_MIME, MailProvider};
+mod browser_fixture;
 mod recipients;
 
 fn start(f: &Fixture, peer: &MailProvider) -> Server {

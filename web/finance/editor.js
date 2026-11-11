@@ -84,6 +84,8 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
       }
     }
     $("kind")?.dispatchEvent(new Event("change"));
+    const options = $("fields").querySelector(".finance-editor-options");
+    if (options) options.open = !!$("note-value")?.value || $("budget-flag")?.checked === false;
     restoring = false;
     $("draft-review").textContent = "已恢复原基准草稿（版本 " + (saved.snapshot?.version || 0) + "）。联网后先核对当前版本，再明确提交。";
     io.lock();

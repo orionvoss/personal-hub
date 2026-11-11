@@ -20,6 +20,7 @@ export function createEntryLists({
     if (serial !== renderSerial || own !== io.session) return;
     const list = $("draft-list");
     list.replaceChildren();
+    $("draft-count").textContent = own && records.length ? "（" + records.length + "）" : "";
     if (!own) return;
     for (const record of records) {
       const row = node("li"),

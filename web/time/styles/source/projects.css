@@ -4,16 +4,16 @@
 #projects-panel { scroll-margin-top:20px; }
 #project-list { max-height:520px; overflow:auto; min-width:0; }
 .project-row { display:block; width:100%; text-align:left; margin:4px 0; overflow-wrap:anywhere; }
-.project-row[aria-pressed="true"] { border-color:var(--accent, #236b55); background:#edf5f1; }
+.project-row[aria-pressed="true"] { border-color:var(--primary); background:var(--muted); }
 #project-detail { min-width:0; overflow-wrap:anywhere; }
 #project-detail h3 { margin-top:0; }
 .project-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
-.todo-relations { border:1px solid #dce5df; border-radius:8px; padding:12px; margin:12px 0; min-width:0; }
+.todo-relations { border:1px solid var(--border); border-radius:8px; padding:12px; margin:12px 0; min-width:0; }
 .todo-relations > label { display:block; font-size:12px; font-weight:600; margin:10px 0 5px; }
 .todo-relations select, .todo-relations > input { width:100%; min-width:0; margin-bottom:8px; }
 .todo-relations > button { margin-bottom:6px; }
 .todo-relations .field-help { margin-top:10px; }
-.relation-options { max-height:170px; overflow:auto; border:1px solid #dce5df; padding:8px; border-radius:6px; }
+.relation-options { max-height:170px; overflow:auto; border:1px solid var(--border); padding:8px; border-radius:6px; }
 .relation-options label { display:flex; align-items:start; gap:8px; overflow-wrap:anywhere; }
 .relation-options input { width:auto; margin-top:4px; flex:none; }
 #todo-children button { display:block; text-align:left; width:100%; margin:4px 0; overflow-wrap:anywhere; }

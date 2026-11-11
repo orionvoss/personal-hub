@@ -8,7 +8,7 @@
           </div>
           <button type="button" id="close-todo" aria-label="关闭待办窗口">×</button>
         </div>
-        <p id="todo-version" class="muted"></p>
+        <details class="help-details"><summary>版本与同步信息</summary><p id="todo-version" class="muted"></p></details>
         <p id="todo-source" class="field-help" hidden></p>
         <div id="todo-instance-actions" class="project-actions" hidden>
           <button id="open-todo-source" type="button">查看重复规则</button>
@@ -27,7 +27,7 @@
           </div>
           <p class="field-help">新勾选完成时预填当前时间，可改为实际完成时间。旧记录没有完成时间时保留空白，表示未记录。取消完成会清除完成时间；计划与截止保持独立。</p>
         </div>
-        <fieldset class="todo-relations"><legend>归属与子任务</legend>
+        <details id="todo-relations-details" class="editor-details"><summary>项目归属、关联与子任务</summary><fieldset class="todo-relations"><legend class="sr-only">归属与子任务</legend>
           <label for="todo-parent">父任务</label><select id="todo-parent"></select>
           <button id="open-parent-todo" type="button" hidden>查看父任务</button>
           <label for="todo-primary-project">主要归属（至多一个）</label><select id="todo-primary-project"></select>
@@ -36,7 +36,7 @@
           <div id="todo-project-links" class="relation-options" aria-label="关联项目／时期"></div>
           <p class="field-help">关联只引用同一任务。移动父任务或归属不会继承或改变日期、完成状态。父子独立完成；删除前须先移动或解除子任务。</p>
           <div id="todo-children"></div><button id="new-subtask" type="button" data-write hidden>＋ 新建子任务</button>
-        </fieldset>
+        </fieldset></details>
         <label for="todo-plan-kind">计划执行时段</label
         ><select id="todo-plan-kind">
           <option value="none">未安排 / 清除所有执行时段</option>

@@ -52,10 +52,9 @@ export function createTransactions({ io, editor, accounts }) {
       (offset / 25 + 1) +
       " 页 · 共 " +
       r.total +
-      " 笔 · 每日合计覆盖全部匹配记录；有并发变更须刷新 · 读取序号 " +
-      stamp;
+      " 笔 · 每日合计覆盖全部匹配记录";
     $("transactions").replaceChildren();
-    $("daily").textContent = "记账参考日期 " + r.reference.today + " · " + r.reference.time_zone + " · " + io.cacheLabel("每日合计");
+    $("daily").textContent = "记账参考日期 " + r.reference.today + " · " + r.reference.time_zone + " · " + io.cacheLabel("每日合计") + " · 读取序号 " + stamp + "；并发变更后须刷新。";
     let date = null;
     for (const s of r.transactions) {
       safe(s.version);
@@ -72,20 +71,23 @@ export function createTransactions({ io, editor, accounts }) {
         $("transactions").append(node("h3", title));
       }
       const card = node("div");
-      card.className = "card";
-      let text = labels[t.kind] + " " + t.minute + " · " + t.category;
-      for (const k of ["from", "to"])
-        if (t[k])
-          text +=
-            " · " +
-            (k === "from" ? "付 " : "收 ") +
-            accounts.text(t[k].endpoint) +
-            " " +
-            formatAmount(t[k].amount);
-      card.append(
-        node("strong", text),
+      card.className = "card transaction-row";
+      card.dataset.kind = t.kind;
+      const main = node("div", undefined, "transaction-main"),
+        amounts = node("div", undefined, "transaction-amounts");
+      main.append(
+        node("strong", t.category || labels[t.kind]),
+        node("small", labels[t.kind] + " · " + t.minute),
         node("p", t.note),
-        button("查看 / 编辑", () => openTransaction(s.id)),
+      );
+      for (const k of ["from", "to"])
+        if (t[k]) {
+          const amount = node("span", (k === "from" ? "− " : "+ ") + formatAmount(t[k].amount));
+          amount.append(node("small", accounts.text(t[k].endpoint)));
+          amounts.append(amount);
+        }
+      card.append(
+        main, amounts, button("查看 / 编辑", () => openTransaction(s.id)),
       );
       $("transactions").append(card);
     }
@@ -123,8 +125,12 @@ export function createTransactions({ io, editor, accounts }) {
     for (const x of new Set([...categories, "餐饮", "交通", "购物", "居住", "工资", "其他"]))
       option(suggestions, x, x);
     f.append(suggestions);
-    field(f, "note-value", "备注", t?.note || "", "textarea");
-    const budget = field(f, "budget-flag", "计入预算（只适用于普通支出）", "", "checkbox");
+    const options = node("details", undefined, "finance-editor-options");
+    options.append(node("summary", "备注与预算设置"));
+    options.open = !!t?.note || t?.included_in_budget === false;
+    f.append(options);
+    field(options, "note-value", "备注", t?.note || "", "textarea");
+    const budget = field(options, "budget-flag", "计入预算（只适用于普通支出）", "", "checkbox");
     budget.checked = t?.included_in_budget ?? true;
     function roles() {
       $("from-box").hidden = kind.value === "income";

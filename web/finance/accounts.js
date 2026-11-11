@@ -47,21 +47,23 @@ export function createAccounts({ io, editor, openAdjust }) {
       option(filter, a.id, a.data.name);
       const card = node("div");
       card.className = "card";
-      card.append(
+      const heading = node("div", undefined, "account-heading");
+      heading.append(
         node("strong", a.data.name),
         button("编辑账户", () => openAccount(a.id)),
       );
+      card.append(heading);
       for (const c of a.data.currencies) {
-        const p = node(
-          "p",
-          c.currency + " " + (balances[c.id] ? formatAmount(balances[c.id].exact) : "余额未知") +
-            " · 起始 " + c.start_date,
-        );
-        p.append(button("余额调整", () => openAdjust(null, c.id)));
-        card.append(p);
+        const row = node("div", undefined, "account-balance"), value = node("div");
+        value.append(node("small", c.currency),
+          node("div", balances[c.id] ? formatAmount(balances[c.id].exact) : "余额未知", "balance-amount"),
+          node("small", "起始 " + c.start_date));
+        row.append(value, button("余额调整", () => openAdjust(null, c.id)));
+        card.append(row);
       }
       $("account-list").append(card);
     }
+    if (!accounts.length) $("account-list").append(node("p", "还没有账户。先新建账户与币种，再记录收支。", "empty"));
     if ([...filter.options].some((o) => o.value === old)) filter.value = old;
   }
   function currencyRow(c, locked = !!c) {

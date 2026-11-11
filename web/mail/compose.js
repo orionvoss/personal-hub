@@ -19,6 +19,8 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
     for (const f of fields) $("compose-" + f).value = "";
     references.reset();
     $("compose-files").value = "";
+    $("compose-account").replaceChildren();
+    $("compose-meta").textContent = "";
     $("compose-attachments").replaceChildren();
     $("hub-drafts").replaceChildren();
     if ($("compose-dialog").open) $("compose-dialog").close();
@@ -39,6 +41,7 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
     $("remote-draft").hidden = cloud;
     $("cc-row").hidden = cloud && !$("compose-cc").value;
     $("bcc-row").hidden = cloud && !$("compose-bcc").value;
+    $("compose-recipients-more").hidden = cloud && !$("compose-cc").value && !$("compose-bcc").value;
     $("compose-capabilities").textContent = cloud
       ? "cloud-mail：草稿仅保存在 Hub，不支持 Cc/Bcc、回复全部或远端草稿。附件最多 10 个，每个 2 MiB；离线不能新增附件。"
       : "Outlook：可明确保存到原邮箱草稿。附件最多 10 个，每个 2 MiB；离线不能新增附件。";
@@ -153,6 +156,9 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
     }
     $("compose-meta").textContent =
       "Hub 草稿 " + editing.id + " · 原版本 " + (snapshot?.version || 0) + " · 保存与发送相互独立";
+    $("compose-recipients-more").open = !!($("compose-cc").value || $("compose-bcc").value);
+    $("compose-attachment-details").open = attachments.length > 0;
+    $("compose-organize").open = !!($("compose-tags").value || $("compose-links").value);
     $("compose-dialog").showModal();
     io.drafts.begin("mail-compose");
     controls();
@@ -368,7 +374,7 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
       );
       list.append(row);
     }
-    if (!list.children.length) list.append(node("li", "没有 Hub 草稿。本机未提交草稿见页面下方。"));
+    if (!list.children.length) list.append(node("li", "没有 Hub 草稿。本机未提交草稿可在状态详情恢复。"));
     controls();
   }
   function mountDrafts() {

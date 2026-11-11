@@ -1,10 +1,80 @@
-<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>资料 · Personal Hub</title><link rel="stylesheet" href="/assets/material/style.css"><script type="module" src="/assets/material/page.js"></script></head><body>
-<header><a href="/" class="brand">Personal Hub</a><nav aria-label="模块导航"><a href="/">首页</a><a href="/calendar">日程</a><a href="/finance">记账</a><a href="/materials" aria-current="page">资料</a><a href="/mail">邮件</a><a href="/vault">密码库</a></nav></header>
-<main><div class="heading"><div><p class="eyebrow">LIBRARY / 资料</p><h1>写下来，存起来，再找到。</h1><p>笔记、文件和书签，共用分类与标签，保留各自的内容。</p></div><div class="actions"><button id="new-note" class="primary">新建笔记</button><button id="new-file">上传文件</button><button id="new-bookmark">添加书签</button></div></div>
-<section class="access" aria-label="所有者登录"><form id="login-form"><label>访问密钥<input id="login-key" type="password" autocomplete="off" required></label><button id="connect">登录</button></form><div class="actions"><button id="logout" hidden>退出登录</button><button id="refresh">刷新资料</button><button id="reconnect-online">联网核对会话</button><button id="reconnect">重新接入此页面</button><button id="retained-export">导出保留操作</button></div><p id="status" role="status" aria-live="polite">正在接入…</p><button id="baseline" hidden>重建同步基线</button><div id="pending" hidden><p>上次请求结果未知，请原样重试。独立本机草稿不会自动提交。</p><button id="retry">原样重试资料请求</button></div></section>
-<section><div class="section-title"><h2>我的资料</h2><p id="collection-count" class="meta"></p></div><form id="search-form" class="filters"><label>类型<select id="filter-kind"><option value="">全部</option><option value="note">笔记</option><option value="file">文件</option><option value="bookmark">书签</option></select></label><label>分类<select id="filter-collection"><option value="">全部分类</option></select></label><label>精确标签<input id="filter-tag" maxlength="64" list="material-tags"></label><label class="wide">搜索标题、正文、网址或文件名<input id="query" type="search" maxlength="256"></label><button id="apply-search">查找</button></form><p id="list-status" class="meta" aria-live="polite"></p><ul id="materials" class="materials"></ul><button id="more-materials" hidden>下一页资料</button></section>
-<section id="material-detail" hidden aria-label="资料详情"><div class="section-title"><h2 id="detail-title"></h2><div class="actions"><button id="edit-material">编辑资料</button><button id="delete-material" class="danger">删除资料</button></div></div><p id="detail-meta" class="meta"></p><div id="detail-tags" class="tags"></div><div id="detail-source"></div><pre id="detail-content" class="body-text"></pre><h3>关联</h3><ul id="detail-links"></ul></section>
-<section id="conflicts"><div class="section-title"><h2>并发修改</h2><button id="load-conflicts">查看资料冲突</button></div><p>比较共同旧值、本地候选、冲突时服务器值和现在值，再明确选择内容。不会按修改时间覆盖。</p><div id="conflict-list" class="actions"></div><div id="conflict-detail"></div></section>
-<footer>Personal Hub · 书签只保存网址与备注，不抓取网页 · 文件最多 32 MiB</footer></main>
-<dialog id="editor-dialog" aria-labelledby="editor-heading"><form id="editor-form" autocomplete="off"><div class="section-title"><h2 id="editor-heading">编辑资料</h2><button id="editor-close" type="button">关闭</button></div><p id="editor-meta" class="meta"></p><label>标题<input id="editor-title" maxlength="256" required></label><label>分类<input id="editor-collection" maxlength="128" list="material-collections" placeholder="例如：工作、学习、生活"></label><label>标签（逗号或换行分隔）<input id="editor-tags"></label><label id="editor-url-row">书签网址<input id="editor-url" type="url" maxlength="4096" placeholder="输入完整网址"></label><div id="editor-file-row"><label>选择文件或替换内容<input id="editor-upload" type="file"></label><p id="editor-file-status" class="meta"></p><p class="meta">单文件最多 32 MiB。选择后立即上传文件字节，明确保存资料后才建立或更新引用；离线可编辑已有引用的元数据。</p><label>下载文件名<input id="editor-filename" maxlength="255"></label><label>文件类型说明<input id="editor-content-type" maxlength="255" placeholder="application/octet-stream"></label></div><label><span id="editor-content-label">正文</span><textarea id="editor-content" rows="14"></textarea></label><p class="meta">正文或备注最多 64 KiB UTF-8；以纯文本显示，不执行 HTML。</p><label>关联（每行 类型:ID）<textarea id="editor-links" rows="3" placeholder="todo:目标ID&#10;material:资料ID"></textarea></label><p class="meta">支持 todo（日程任务）、project（项目）、event（事件）、finance（记账）、mail（邮件）、material（资料）。保留明确对象身份，目标删除时不自动移除引用。</p><div class="actions"><button id="save-local" type="button">只保存本机草稿</button><button id="save-material" type="submit" class="primary">保存到服务器</button></div></form></dialog>
-<datalist id="material-collections"></datalist><datalist id="material-tags"></datalist></body></html>
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>资料 · Personal Hub</title>
+  <link rel="stylesheet" href="/assets/shared/basecoat-1.1.0.min.css">
+  <link rel="stylesheet" href="/assets/shared/workspace.css">
+  <link rel="stylesheet" href="/assets/material/style.css">
+  <script type="module" src="/assets/shared/shell.js"></script>
+  <script type="module" src="/assets/material/page.js"></script>
+</head>
+<body>
+<header><a href="/" class="brand">Personal Hub</a><nav aria-label="模块导航"><a href="/">工作台</a><a href="/calendar">日程</a><a href="/finance">记账</a><a href="/materials" aria-current="page">资料</a><a href="/mail">邮件</a><a href="/vault">密码库</a></nav></header>
+<main>
+  <div class="heading">
+    <div><h1>资料</h1><p class="meta">笔记、文件与书签，集中查找与整理。</p></div>
+    <div class="actions"><button id="new-note" class="primary">新建笔记</button><button id="new-file">上传文件</button><button id="new-bookmark">添加书签</button></div>
+  </div>
+  <section class="access" aria-label="所有者登录">
+    <form id="login-form"><label>访问密钥<input id="login-key" type="password" autocomplete="off" required></label><button id="connect">登录</button></form>
+    <div class="actions"><button id="logout" hidden>退出登录</button><button id="refresh">刷新资料</button><button id="reconnect-online">联网核对会话</button><button id="reconnect">重新接入此页面</button><button id="retained-export">导出保留操作</button></div>
+    <p id="status" role="status" aria-live="polite">正在接入…</p>
+    <button id="baseline" hidden>重建同步基线</button>
+    <div id="pending" hidden><p>上次请求结果未知，请原样重试。独立本机草稿不会自动提交。</p><button id="retry">原样重试资料请求</button></div>
+  </section>
+  <div id="material-workspace" class="material-workspace">
+    <section class="material-library" aria-label="资料列表">
+      <div class="section-title"><h2>我的资料</h2><p id="collection-count" class="meta"></p></div>
+      <form id="search-form" class="material-filters">
+        <div class="material-search-row"><label class="material-query">搜索<input id="query" type="search" maxlength="256" placeholder="标题、正文、网址或文件名"></label><button id="apply-search" type="submit">查找</button></div>
+        <label>类型<select id="filter-kind"><option value="">全部类型</option><option value="note">笔记</option><option value="file">文件</option><option value="bookmark">书签</option></select></label>
+        <label>分类<select id="filter-collection"><option value="">全部分类</option></select></label>
+        <label class="material-tag">精确标签<input id="filter-tag" maxlength="64" list="material-tags" placeholder="留空显示全部"></label>
+      </form>
+      <p id="list-status" class="meta" aria-live="polite"></p>
+      <ul id="materials" class="materials"></ul>
+      <button id="more-materials" hidden>下一页资料</button>
+    </section>
+    <section class="material-placeholder" aria-label="资料阅读区"><h2>选择一项资料</h2><p class="meta">从列表打开笔记、书签或文件，查看内容与关联。</p></section>
+    <section id="material-detail" hidden aria-label="资料详情">
+      <div class="material-detail-toolbar"><button id="close-material" type="button">返回列表</button><div class="actions"><button id="edit-material" class="primary">编辑资料</button><button id="delete-material" class="danger">删除</button></div></div>
+      <h2 id="detail-title" tabindex="-1"></h2>
+      <p id="detail-meta" class="meta"></p>
+      <div id="detail-tags" class="tags"></div>
+      <div id="detail-source"></div>
+      <pre id="detail-content" class="body-text"></pre>
+      <details class="material-links" open><summary>关联对象</summary><ul id="detail-links"></ul></details>
+    </section>
+  </div>
+  <section id="conflicts" class="conflict-panel"><div class="section-title"><h2>并发修改</h2><button id="load-conflicts">查看资料冲突</button></div><p class="meta">比较各端候选后明确选择内容，不会按修改时间覆盖。</p><div id="conflict-list" class="actions"></div><div id="conflict-detail"></div></section>
+  <footer>书签保存网址与备注 · 文件上传和下载需联网 · 单文件最多 32 MiB</footer>
+</main>
+<dialog id="editor-dialog" aria-labelledby="editor-heading">
+  <form id="editor-form" autocomplete="off">
+    <div class="section-title"><h2 id="editor-heading">编辑资料</h2><button id="editor-close" type="button">关闭</button></div>
+    <details class="editor-version"><summary>版本信息</summary><p id="editor-meta" class="meta"></p></details>
+    <label>标题<input id="editor-title" maxlength="256" required></label>
+    <label id="editor-url-row">书签网址<input id="editor-url" type="url" maxlength="4096" placeholder="输入完整网址"></label>
+    <div id="editor-file-row">
+      <label>选择文件或替换内容<input id="editor-upload" type="file"></label>
+      <p id="editor-file-status" class="meta"></p>
+      <p class="meta">选取后上传文件，保存资料后建立引用；单文件最多 32 MiB。</p>
+      <details><summary>文件信息</summary><label>下载文件名<input id="editor-filename" maxlength="255"></label><label>文件类型说明<input id="editor-content-type" maxlength="255" placeholder="application/octet-stream"></label></details>
+    </div>
+    <label><span id="editor-content-label">正文</span><textarea id="editor-content" rows="10" placeholder="记录内容…"></textarea></label>
+    <details id="material-editor-options" class="editor-options">
+      <summary>分类、标签与关联</summary>
+      <div class="material-editor-grid"><label>分类<input id="editor-collection" maxlength="128" list="material-collections" placeholder="工作、学习、生活…"></label><label>标签（逗号或换行分隔）<input id="editor-tags"></label></div>
+      <label>关联（每行 类型:ID）<textarea id="editor-links" rows="3" placeholder="todo:目标ID&#10;material:资料ID"></textarea></label>
+      <p class="meta">关联打开原对象，不复制数据。目标删除后保留引用。</p>
+    </details>
+    <p class="meta">正文与备注最多 64 KiB，以纯文本保存。</p>
+    <div class="actions editor-actions"><button id="save-local" type="button">只保存本机草稿</button><button id="save-material" type="submit" class="primary">保存到服务器</button></div>
+  </form>
+</dialog>
+<datalist id="material-collections"></datalist><datalist id="material-tags"></datalist>
+</body>
+</html>

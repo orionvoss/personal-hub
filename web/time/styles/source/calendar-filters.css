@@ -35,7 +35,7 @@
 }
 .series-card,
 .exception-card {
-  border: 1px solid var(--border, #ddd);
+  border: 1px solid var(--border, var(--border));
   border-radius: 10px;
   padding: 12px;
   margin: 10px 0;
@@ -49,13 +49,13 @@
   overflow-wrap: anywhere;
 }
 #series-detail {
-  border-top: 1px solid #ddd;
+  border-top: 1px solid var(--border);
   margin-top: 20px;
   padding-top: 12px;
 }
 #series-heading:focus,
 #series-detail-title:focus {
-  outline: 2px solid #50846f;
+  outline: 2px solid var(--ring);
   outline-offset: 4px;
 }
 @media (max-width: 600px) {

@@ -27,6 +27,7 @@ mod owner;
 mod process;
 mod replica;
 mod sync;
+pub(crate) mod ui_browser_seed;
 pub(crate) use backup::*;
 pub(crate) use history::*;
 pub(crate) use http::*;

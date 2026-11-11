@@ -9,6 +9,7 @@ import { createBudgets } from "./budgets.js";
 import { createBillPlans } from "./bills/plans.js";
 import { createBillPeriods } from "./bills/periods.js";
 import { mountFinanceReference } from "./reference.js";
+import { mountFinanceWorkspace } from "./workspace.js";
 export function startFinancePage() {
   let editor, accounts, transactions, budgets, plans, periods;
   let features = [];
@@ -150,6 +151,7 @@ export function startFinancePage() {
     if (editing.mode === "budget") return budgets.reload();
   }
   for (const feature of features) feature.mount();
+  mountFinanceWorkspace(io);
   mountFinanceReference({ io, accounts, targetPanel });
   io.lock();
 }

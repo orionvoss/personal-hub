@@ -20,7 +20,7 @@ function viewKey(path, method, body) {
 export function offlineChanged(own, offline) {
   own.offline = offline;
   if (offline) own.baseline = false; // Local editing is not permission to send; commit checks offline separately.
-  window.dispatchEvent(new CustomEvent("personal-hub-offline-change"));
+  window.dispatchEvent(new CustomEvent("personal-hub-offline-change", { detail: { offline } }));
 }
 export async function rememberView(access, own, path, method, body, data) {
   if (!cacheableView(path, method)) return;

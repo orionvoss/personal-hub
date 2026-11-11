@@ -1,19 +1,91 @@
 <!doctype html>
 <html lang="zh-Hans">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>密码库 · Personal Hub</title><link rel="stylesheet" href="/assets/vault/style.css"><script type="module" src="/assets/vault/page.js"></script></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>密码库 · Personal Hub</title>
+  <link rel="stylesheet" href="/assets/shared/basecoat-1.1.0.min.css">
+  <link rel="stylesheet" href="/assets/shared/workspace.css">
+  <link rel="stylesheet" href="/assets/vault/style.css">
+  <script type="module" src="/assets/shared/shell.js"></script>
+  <script type="module" src="/assets/vault/page.js"></script>
+</head>
 <body>
-<header><a class="brand" href="/">Personal Hub</a><nav aria-label="模块导航"><a href="/">首页</a><a href="/calendar">日程</a><a href="/finance">记账</a><a href="/materials">资料</a><a href="/mail">邮件</a><a href="/vault" aria-current="page">密码库</a></nav></header>
+<header><a class="brand" href="/">Personal Hub</a><nav aria-label="模块导航"><a href="/">工作台</a><a href="/calendar">日程</a><a href="/finance">记账</a><a href="/materials">资料</a><a href="/mail">邮件</a><a href="/vault" aria-current="page">密码库</a></nav></header>
 <main>
-<div class="heading"><div><p class="eyebrow">PRIVATE / 密码库</p><h1>你的秘密，留在这里。</h1><p>密码只在此浏览器解密。服务器保存密文，不持有主密码。</p></div><button id="lock-now" type="button">立即锁定</button></div>
-<section class="access-panel" aria-label="所有者登录"><form id="login-form"><label>访问密钥<input id="login-key" type="password" autocomplete="off" required></label><button id="connect" type="submit">登录</button></form><div class="actions"><button id="logout" type="button" hidden>退出登录</button><button id="refresh" type="button">同步密文</button><button id="reconnect-online" type="button">联网核对会话</button><button id="reconnect" type="button">重新接入此页面</button><button id="retained-export" type="button">导出保留密文操作</button></div><p id="status" role="status" aria-live="polite">正在读取本机上下文…</p><p id="vault-count">登录后读取密文状态。</p><p id="lock-status">密码库保持锁定。</p><button id="baseline" type="button" hidden>重建并确认同步基线</button><div id="pending" hidden><p>上次密文操作结果未知。原请求完整保留，不能更改后重发。</p><button id="retry" type="button">原样重试未确认请求</button></div></section>
-<section id="initialize-panel" hidden><h2>建立密码库</h2><p>请使用长且独立的主密码。访问密钥和主密码用途不同；服务器无法找回遗失的主密码。初始化需联网。</p><form id="initialize-form" class="compact-form"><label>设置主密码<input id="initialize-password" type="password" autocomplete="new-password" required></label><label>再次输入主密码<input id="initialize-repeat" type="password" autocomplete="new-password" required></label><button id="initialize" type="submit">加密并初始化密码库</button></form></section>
-<section id="unlock-panel" hidden><h2>解锁此页面</h2><form id="unlock-form" class="compact-form"><label>主密码<input id="master-password" type="password" autocomplete="off" required></label><button id="unlock" type="submit">在本机解锁</button></form><p>离线时可解锁已缓存密文，但登录状态尚未验证。页面隐藏、退出或五分钟无操作都会锁定。</p></section>
-<section id="vault-unlocked" hidden><div class="section-title"><h2>密码条目</h2><button id="new-entry" type="button">新建条目</button></div><div class="filters"><label>本机搜索<input id="search" type="search" placeholder="标题、用户名、网址、备注与标签" autocomplete="off"></label><label>精确标签<input id="tag-filter" placeholder="留空显示全部" autocomplete="off"></label></div><ul id="entry-list" class="entries" aria-label="已解锁条目"></ul></section>
-<section><div class="section-title"><h2>本机加密草稿</h2><button id="change-master" type="button">修改主密码</button></div><p>草稿与远端快照分开保存，不会自动提交。只有完成加密的修改可在锁定或重载后恢复；清理站点数据会删除本机草稿。锁定时不显示草稿秘密标题。</p><ul id="draft-list" class="drafts"></ul></section>
-<section aria-label="密码库并发修改"><div class="section-title"><h2>并发修改</h2><button id="load-conflicts" type="button">查看密码库冲突</button></div><p>不同条目分别同步，同一条目由你解锁比较后明确决定。密码库候选只在本机解密。</p><div id="conflict-list" class="actions"></div><div id="conflict-detail"></div></section>
-<details class="boundaries"><summary>主密码、恢复与网页安全边界</summary><p>主密码仅用于包装随机数据密钥。修改主密码会重新包装同一个数据密钥，不是数据密钥轮换，不能撤销曾持有旧主密码和旧包装密钥的人对未来密文的解密能力，也不能撤销已解锁设备。</p><p>备份包含加密头与密文。旧备份需要它当时对应的主密码；访问密钥重置不能解密密码库。没有恢复码、服务端托管密钥或管理员解密后门。</p><p>HTTPS 保护传输，无法防御被控制的服务器发送恶意页面、同源脚本漏洞、扩展或系统级恶意软件。锁定清除可控页面内容和密钥引用，不承诺可证明的内存擦除。复制无法撤回系统剪贴板历史。</p><p>本网页不提供系统或跨网站自动填充，也不会通过 MCP 暴露主密码、密码明文、解锁或秘密搜索。</p></details>
+  <div class="heading"><div><h1>密码库</h1><p class="meta">只在当前浏览器解密，服务器保存密文。</p></div><button id="lock-now" type="button">立即锁定</button></div>
+  <section class="access-panel" aria-label="所有者登录">
+    <form id="login-form"><label>访问密钥<input id="login-key" type="password" autocomplete="off" required></label><button id="connect" type="submit">登录</button></form>
+    <div class="actions"><button id="logout" type="button" hidden>退出登录</button><button id="refresh" type="button">同步密文</button><button id="reconnect-online" type="button">联网核对会话</button><button id="reconnect" type="button">重新接入此页面</button><button id="retained-export" type="button">导出保留密文操作</button></div>
+    <p id="status" role="status" aria-live="polite">正在读取本机上下文…</p>
+    <button id="baseline" type="button" hidden>重建并确认同步基线</button>
+    <div id="pending" hidden><p>上次密文操作结果未知。原请求完整保留，不能更改后重发。</p><button id="retry" type="button">原样重试未确认请求</button></div>
+  </section>
+  <div class="vault-state" aria-label="密码库状态"><p id="lock-status" role="status">密码库保持锁定。</p><p id="vault-count" class="meta">登录后读取密文状态。</p></div>
+  <section id="initialize-panel" class="vault-gate" hidden>
+    <span class="vault-gate-label">首次使用</span><h2>建立密码库</h2>
+    <p>设置独立的主密码，用于在此浏览器解密。请妥善保管，服务器无法找回。</p>
+    <form id="initialize-form" class="compact-form"><label>设置主密码<input id="initialize-password" type="password" autocomplete="new-password" required></label><label>再次输入主密码<input id="initialize-repeat" type="password" autocomplete="new-password" required></label><button id="initialize" type="submit" class="primary">加密并初始化密码库</button></form>
+    <p class="meta">首次初始化需要联网。主密码与站点访问密钥用途不同。</p>
+  </section>
+  <section id="unlock-panel" class="vault-gate" hidden>
+    <span class="vault-gate-label">已锁定</span><h2>解锁密码库</h2>
+    <p>输入主密码，查看与编辑已保存的条目。</p>
+    <form id="unlock-form" class="compact-form"><label>主密码<input id="master-password" type="password" autocomplete="off" required></label><button id="unlock" type="submit" class="primary">在本机解锁</button></form>
+    <p class="meta">页面隐藏、退出或五分钟无操作会自动锁定。离线可解锁缓存密文，登录状态需联网核对。</p>
+  </section>
+  <section id="vault-unlocked" hidden>
+    <div class="section-title"><div><h2>密码条目</h2><p class="meta">搜索在本机进行。选择标题查看与编辑。</p></div><button id="new-entry" type="button" class="primary">新建条目</button></div>
+    <div class="vault-filters"><label>搜索<input id="search" type="search" placeholder="标题、用户名、网址、备注或标签" autocomplete="off"></label><label>精确标签<input id="tag-filter" placeholder="全部标签" autocomplete="off"></label></div>
+    <ul id="entry-list" class="entries" aria-label="已解锁条目"></ul>
+  </section>
+  <details id="vault-drafts" class="vault-secondary">
+    <summary>本机加密草稿 <span id="draft-count" class="meta"></span></summary>
+    <p class="meta">已经加密的草稿可在锁定或重载后恢复，打开核对后再明确提交。锁定时不显示秘密标题。</p>
+    <ul id="draft-list" class="drafts"></ul>
+  </details>
+  <section id="conflicts" class="conflict-panel" aria-label="密码库并发修改"><div class="section-title"><h2>并发修改</h2><button id="load-conflicts" type="button">查看密码库冲突</button></div><p class="meta">解锁比较同一条目的候选后明确决定，秘密只在本机解密。</p><div id="conflict-list" class="actions"></div><div id="conflict-detail"></div></section>
+  <details class="vault-secondary boundaries">
+    <summary>安全设置与恢复说明</summary>
+    <div class="vault-settings-row"><div><h3>主密码</h3><p class="meta">修改主密码需要联网，并核对当前主密码。</p></div><button id="change-master" type="button">修改主密码</button></div>
+    <p>主密码仅用于包装随机数据密钥。修改主密码会重新包装同一个数据密钥，不是数据密钥轮换，不能撤销曾持有旧主密码和旧包装密钥的人对未来密文的解密能力，也不能撤销已解锁设备。</p>
+    <p>备份包含加密头与密文，恢复时需要它当时对应的主密码。访问密钥重置不能解密密码库；没有恢复码、服务端托管密钥或管理员解密后门。</p>
+    <p>HTTPS 无法防御被控制的服务器发送恶意页面、同源脚本漏洞、扩展或系统级恶意软件。锁定清除可控页面内容和密钥引用，不承诺可证明的内存擦除。复制无法撤回系统剪贴板历史。</p>
+    <p>本网页不提供系统或跨网站自动填充，也不会通过 MCP 暴露主密码、密码明文、解锁或秘密搜索。清理站点数据会删除本机加密草稿。</p>
+  </details>
+  <footer>密码库 · 明确提交后保存到服务器 · 主密码由你保管</footer>
 </main>
-<dialog id="entry-dialog" aria-labelledby="entry-heading"><form id="entry-form" autocomplete="off"><div class="section-title"><h2 id="entry-heading">密码条目</h2><button id="close-entry" type="button">关闭</button></div><p id="entry-meta" class="meta"></p><label>标题<input id="entry-title" maxlength="512" required></label><label>用户名<input id="entry-username" maxlength="2048" autocomplete="off"></label><label>密码<input id="entry-password" type="password" maxlength="8192" autocomplete="new-password"></label><div class="actions"><button id="reveal-password" type="button">显示密码</button><button id="copy-password" type="button">复制密码</button><label class="inline">生成长度<input id="password-length" type="number" min="12" max="128" value="24"></label><button id="generate-password" type="button">生成密码</button></div><label>网址（http 或 https）<input id="entry-url" type="url" maxlength="2048" autocomplete="off"></label><label>标签（逗号分隔）<input id="entry-tags" autocomplete="off"></label><label>备注<textarea id="entry-note" rows="4" maxlength="49152"></textarea></label><label>关联（每行一个类型:ID）<textarea id="entry-links" rows="2" placeholder="todo:任务ID&#10;project:项目ID"></textarea></label><p class="meta">类型：todo、event、project、finance、material、mail。关联保存在密文内，不将秘密标题复制到其他模块。</p><p id="entry-save-state" role="status"></p><div class="actions"><button id="save-cipher-draft" type="button">只保存加密草稿</button><button id="submit-entry" type="submit">明确提交到服务器</button><button id="delete-entry" type="button" class="danger">删除条目</button></div></form></dialog>
-<dialog id="rewrap-dialog" aria-labelledby="rewrap-heading"><form id="rewrap-form" autocomplete="off"><div class="section-title"><h2 id="rewrap-heading">修改主密码</h2><button id="rewrap-close" type="button">关闭</button></div><p id="rewrap-context"></p><p>这会重包同一个数据密钥，不撤销持有旧主密码与旧包装密钥的人的解密能力。旧备份仍需原主密码。</p><label>当前主密码<input id="current-password" type="password" autocomplete="off" required></label><label>新主密码<input id="next-password" type="password" autocomplete="new-password" required></label><label>再次输入新主密码<input id="next-repeat" type="password" autocomplete="new-password" required></label><button id="rewrap-submit" type="submit">重新包装并提交</button></form></dialog>
-<footer>Personal Hub · 密码库 · 加密内容由当前服务持久保存</footer>
-</body></html>
+<dialog id="entry-dialog" aria-labelledby="entry-heading">
+  <form id="entry-form" autocomplete="off">
+    <div class="section-title"><h2 id="entry-heading">密码条目</h2><button id="close-entry" type="button">关闭</button></div>
+    <details class="vault-version"><summary>版本信息</summary><p id="entry-meta" class="meta"></p></details>
+    <label>标题<input id="entry-title" maxlength="512" required></label>
+    <label>用户名<input id="entry-username" maxlength="2048" autocomplete="off"></label>
+    <label>密码<input id="entry-password" type="password" maxlength="8192" autocomplete="new-password"></label>
+    <div class="actions password-actions"><button id="reveal-password" type="button">显示密码</button><button id="copy-password" type="button">复制密码</button><label class="inline">生成长度<input id="password-length" type="number" min="12" max="128" value="24"></label><button id="generate-password" type="button">生成密码</button></div>
+    <label>网址<input id="entry-url" type="url" maxlength="2048" autocomplete="off" placeholder="输入完整网址"></label>
+    <label>标签（逗号分隔）<input id="entry-tags" autocomplete="off" placeholder="工作、个人…"></label>
+    <details id="vault-entry-options" class="vault-entry-options">
+      <summary>备注与关联</summary>
+      <label>备注<textarea id="entry-note" rows="4" maxlength="49152"></textarea></label>
+      <label>关联（每行一个类型:ID）<textarea id="entry-links" rows="2" placeholder="todo:任务ID&#10;project:项目ID"></textarea></label>
+      <p class="meta">类型：todo、event、project、finance、material、mail。关联保存在密文内，不将秘密标题复制到其他模块。</p>
+    </details>
+    <p id="entry-save-state" class="meta" role="status"></p>
+    <div class="vault-entry-footer"><button id="delete-entry" type="button" class="danger">删除条目</button><div class="actions"><button id="save-cipher-draft" type="button">只保存加密草稿</button><button id="submit-entry" type="submit" class="primary">明确提交到服务器</button></div></div>
+  </form>
+</dialog>
+<dialog id="rewrap-dialog" aria-labelledby="rewrap-heading">
+  <form id="rewrap-form" autocomplete="off">
+    <div class="section-title"><h2 id="rewrap-heading">修改主密码</h2><button id="rewrap-close" type="button">关闭</button></div>
+    <p id="rewrap-context"></p>
+    <p>这会重包同一个数据密钥，不撤销持有旧主密码与旧包装密钥的人的解密能力。旧备份仍需原主密码。</p>
+    <label>当前主密码<input id="current-password" type="password" autocomplete="off" required></label>
+    <label>新主密码<input id="next-password" type="password" autocomplete="new-password" required></label>
+    <label>再次输入新主密码<input id="next-repeat" type="password" autocomplete="new-password" required></label>
+    <button id="rewrap-submit" type="submit" class="primary">重新包装并提交</button>
+  </form>
+</dialog>
+</body>
+</html>

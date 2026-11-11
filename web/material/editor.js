@@ -115,6 +115,9 @@ export function createMaterialEditor({ io }) {
     };
     for (const name of fields)
       $("editor-" + name).value = record ? record.form.values[name] : values[name];
+    $("material-editor-options").open = ["collection", "tags", "links"].some(
+      (name) => $("editor-" + name).value.trim(),
+    );
     if (record) file = structuredClone(record.form.file);
     $("editor-heading").textContent = (snapshot ? "编辑" : "新建") + kinds[kind];
     $("editor-content-label").textContent = kind === "note" ? "正文" : "备注";

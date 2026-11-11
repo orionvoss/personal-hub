@@ -121,6 +121,7 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
       }
     }
     $("new-subtask").hidden = !todo;
+    $("todo-relations-details").open = !!todo || !!relation.parent_id || !!relation.primary_project_id || !!relation.project_ids.length;
     relationNavigation();
     schedule.initializeCompletion(todo);
     $("delete-todo").hidden = !todo;

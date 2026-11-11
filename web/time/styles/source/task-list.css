@@ -1,9 +1,9 @@
 .todo-panel {
-  background: #fff;
-  border: 1px solid var(--line);
+  background: var(--card);
+  border: 1px solid var(--border);
   border-radius: 14px;
   padding: 24px;
-  margin-top: 24px;
+  margin-top: 0;
 }
 .section-heading {
   display: flex;
@@ -29,23 +29,23 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
   padding: 10px 0;
 }
 .todo-row input[type="checkbox"] {
   width: 18px;
   height: 18px;
   flex: none;
-  accent-color: var(--accent);
+  accent-color: var(--primary);
 }
 .todo-row input[type="text"] {
   flex: 1;
   border-color: transparent;
-  background: #f8faf7;
+  background: var(--muted);
 }
 .todo-row.completed input[type="text"] {
   text-decoration: line-through;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 .todo-row button {
   font-size: 12px;
@@ -55,6 +55,6 @@ footer {
   text-align: center;
   font-size: 11px;
   letter-spacing: 0.5px;
-  color: var(--muted);
+  color: var(--muted-foreground);
   padding: 28px 0 8px;
 }

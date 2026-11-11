@@ -104,6 +104,7 @@ schema 21 邮件收据规则版本修复于 09:20:30 +08:00 开始完整检查�
 | scripts/check-server.sh | 唯一完整验收入口；编排唯一质量门禁；进程及资源测试在 core/，继续复用 support |
 | scripts/dev-env.sh | 所有 WSL 开发入口使用，仅向子进程补现有 PATH/代理默认值 |
 | scripts/calendar-browser-fixture.sh | 正常二进制、私有库和模拟访问密钥。使用 util-linux 的 script 在伪终端生成模拟密钥。退出前核对可执行 inode 和精确 DB 路径 |
+| scripts/ui-browser-fixture.sh | UI 工作区隔离浏览器入口；复用正常服务、私有数据库及现有 Rust 邮件协议对端，提供模拟邮件和独立访问密钥；退出由自有停止文件协调清理 |
 | examples/resource-baseline/ | 当前可选 Rust 资源测量：私有库、单 CPU、正式 HTTP、逐页落盘及 ACK；包含未计时的响应真实性核对，方法和实测见 performance.md |
 | scripts/performance-baseline.sh | 可选 release 构建/运行入口；必要时用现有 uv 准备临时 Python |
 | scripts/performance-baseline.py | 上一入口的实际数据生成、HTTP/CLI/并发计时及清理；Python 标准库 |
@@ -119,9 +120,25 @@ web/time/、web/finance/、web/material/、web/mail/、web/vault/ 是五个领�
 
 各领域的 session.js 拥有连接、编辑票据和界面锁，业务和冲突写入都走 commit/sendPending。shared/access.js 管理 Cookie 登录、每页独立 IndexedDB 与 Web Locks。shared/requests.js 统一请求发送、回执分类及持久槽更新。shared/sync.js 按整页验证、持久保存、确认顺序恢复，并处理游标已保存但确认丢失的续接。新增领域资源只登记该领域 Rust page.rs 的 `ASSETS`；首页与公共资源分别登记 app/home.rs、core/http/shared_assets.rs，app/assets.rs 为路由与离线 manifest 共用组装入口。core/assets 测试遍历 web 文件与 import，验证 MIME、安全头及缓存。
 
+当前 UI 使用锁定版本的 `web/shared/basecoat-1.1.0.min.css`、共享 `workspace.css` 和原生 `shell.js`。CSS 顺序为 Basecoat → 共享工作区 → 领域布局；颜色使用共享设计变量，避免领域重新定义独立主题。Basecoat 许可在 `licenses/basecoat-1.1.0.txt`，升级须同时核对上游版本、许可、CSP 兼容及资源大小。没有运行时 CDN、远程字体、Tailwind 浏览器编译或新增前端构建步骤。
+
+共享外壳负责侧栏、顶部状态和标签页的可见性，领域仍负责编辑状态。需要打开折叠区或隐藏视图时调用 `revealPanel()`，保留原对象 ID、深链、表单事件和提交锁；不要通过重建表单节点丢失本机草稿或未确认请求。恢复工具收进状态详情后，异常、离线和未知结果仍须让用户发现并能到达原处理操作。密码库展示改动必须继续经过原有锁定清除回调，不能把解密内容复制到共享外壳或普通草稿。
+
+首页 `home/dashboard.js` 只组合现有待办 API 与已验证记账同步快照；待办分类依据服务端返回的日期，金额复用记账的精确字符串格式化。新增工作台展示不得新建业务权威、跨币种相加或把快捷新建变成自动写入。静态清单的内容哈希由 `app/offline.rs` 自动更新，测试与预览应确认新清单完整可取，不能通过清除站点数据掩盖升级或草稿恢复问题。
+
 按一项功能组织单个文件，复杂功能再拆有明确名称的子功能，具体边界见[架构](02-architecture.md#文件组织与阅读顺序)。后续维护优先使用现有 Rust／PowerShell 工具，不新增 Python／Node 开发依赖。既有原生 JavaScript 是浏览器代码，历史辅助检查不会变成运行或构建服务。
 
 ## 浏览器与性能
+
+UI 工作区改动可使用下列入口同时启动正常服务和本机模拟邮件提供方；默认端口为 3391，可用 `PHUB_UI_PORT` 选择其他空闲端口：
+
+~~~powershell
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PHUB_UI_PORT=3391 /root/Project/scripts/ui-browser-fixture.sh
+~~~
+
+脚本调用显式忽略的 `mail_workspace_browser_fixture`，输出隔离页面地址与模拟访问密钥。夹具只连接本机协议对端，预置模拟来源邮件和 Hub 草稿；`tests/support/ui_browser_seed.rs` 通过正式 API 创建日程、记账、资料及旧版本冲突样例，密码库由验收者以合成主密码初始化。不要使用真实邮箱、真实密码、真实数据库或已有用户浏览器状态。端口占用时换空闲端口，不停止不属于本次夹具的进程。按 Ctrl+C 或终止该入口后，脚本通过自有停止文件通知 Rust 夹具回收自己的服务、对端和临时目录；重新启动生成新的数据世代。本轮实际结果见 [UI 交付记录](31-ui-redesign.md)。
+
+按改动范围在代表性桌面尺寸与约 390px 手机尺寸验证真实页面，记录截图和具体操作结果。共享交互改动应核对模块导航、标签页键盘操作、深链到原对象、编辑／关闭、离线草稿恢复、手动冲突、退出，以及密码库解锁后锁定时的明文清除；邮件还应核对手机返回、独立写信、显式发送与未知结果入口。样式调整查看溢出、焦点和明暗主题，资源调整查看新增 CSS／JS 字节数、请求数和离线完整加载。已通过且不受后续修改影响的检查不重复执行，只有发现性能风险才追加针对性测量。这些是当前验收方法，不代表本轮已取得相应结果。
 
 邮件复用 `tests/support/mail_provider/` 的独立 TCP 协议对端，模拟已核对的 Graph v1.0 和 cloud-mail 正式路径与响应，生产代码不含测试入口。`mail/http.rs` 两项综合场景覆盖 Graph code＋PKCE／刷新、子目录／分页 delta、完整 JSON／MIME／附件、远端草稿复用、发送接受及响应丢失后重启不重发；cloud-mail 覆盖两账户同远端 ID、51 条分页／空已发、UTC 来源时间、本地草稿竞争、明确发送、schema 18 升级保留旧收据，以及实际 BLOB 备份恢复和篡改拒绝。`mcp/mail.rs` 复用同一对端并校验正式 SDK 的实际输出 Schema。当前这些场景已通过必要隔离验收，不另建逐接口矩阵或重复全量测试。
 

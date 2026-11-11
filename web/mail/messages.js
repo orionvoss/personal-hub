@@ -5,6 +5,7 @@ import { on, show, status, failure } from "./session.js";
 import { createReferenceList } from "/assets/shared/references.js";
 import { createMessageContent, htmlText, saveFile } from "./content.js";
 import { createMailLocalEditor } from "./local-editor.js";
+import { showMailPane, selectMailRow, renderMailFolders, mailTimestamp } from "./workspace.js";
 export { htmlText } from "./content.js";
 export { tags, links } from "./fields.js";
 export function createMessages({ io, accountLabel, queue, compose }) {
@@ -23,6 +24,7 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     detailSerial++;
     next = null;
     detail = null;
+    selectedAccount = "";
     references.reset();
     local.reset();
     $("messages").replaceChildren();
@@ -33,6 +35,14 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     $("message-source").textContent = "";
     $("message-addresses").textContent = "";
     $("message-completeness").textContent = "";
+    $("filter-account").replaceChildren(new Option("所有邮箱", ""));
+    $("filter-folder").replaceChildren(new Option("全部文件夹", ""));
+    $("move-folder").replaceChildren();
+    for (const id of ["query", "filter-tag", "filter-read", "filter-archive"]) $(id).value = "";
+    $("list-status").textContent = "";
+    renderMailFolders();
+    $("mail-reading-empty").hidden = false;
+    $("mail-inbox").dataset.mailPane = "list";
   }
   function controls() {
     const available = io.available?.();
@@ -48,6 +58,9 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     ])
       $(id).disabled = !available;
     $("more-messages").hidden = !next;
+    $("mail-folder-list").querySelectorAll("button").forEach((button) => {
+      button.disabled = !available;
+    });
     const online = io.online?.(),
       account = detail ? current(io, detail.mail.data.account_id) : null,
       graph = account?.data.provider === "graph";
@@ -117,6 +130,7 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     }
     select.value = old;
     if (!select.value) select.value = "";
+    renderMailFolders();
   }
   async function select(accountId) {
     if (selectedAccount !== accountId) detailSerial++;
@@ -124,6 +138,7 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     $("filter-account").value = accountId;
     renderFolders();
     await load();
+    showMailPane("list");
   }
   async function offlineList(after) {
     const f = filters(),
@@ -165,6 +180,7 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     const own = io.session,
       ticket = ++listSerial,
       after = more ? next : null;
+    $("list-status").textContent = "正在读取邮件…";
     let response;
     if (own.offline) response = await offlineList(after);
     else {
@@ -175,7 +191,11 @@ export function createMessages({ io, accountLabel, queue, compose }) {
       try {
         response = await io.api("/mail/messages?" + q);
       } catch (error) {
-        if (error.code !== "network") throw error;
+        if (error.code !== "network") {
+          if (own === io.session && ticket === listSerial)
+            $("list-status").textContent = "邮件读取未完成，请核对状态后重试。";
+          throw error;
+        }
         offlineChanged(own, true);
         response = await offlineList(after);
       }
@@ -188,23 +208,27 @@ export function createMessages({ io, accountLabel, queue, compose }) {
       const d = s.data,
         row = node("li"),
         button = node("button", d.subject || "（无主题）");
+      row.dataset.messageId = s.id;
+      row.dataset.unread = String(!d.is_read);
       button.onclick = () => open(s).catch(show);
+      const metadata = node("div", undefined, "mail-row-meta"),
+        sender = node("span", d.from?.name || d.from?.address || "未知发件人", "mail-row-sender"),
+        timestamp = d.received_at || d.sent_at,
+        time = node("time", mailTimestamp(timestamp), "mail-row-time");
+      sender.title = d.from?.address || "未知发件人";
+      time.title = timestamp ? timestamp + " · 列表显示香港时间" : "时间未知";
+      if (timestamp) time.dateTime = timestamp;
+      metadata.append(sender, time);
       row.append(
         button,
-        node(
-          "span",
-          accountLabel(d.account_id) +
-            " · " +
-            (d.from?.address || "未知发件人") +
-            " · " +
-            (d.received_at || d.sent_at || "时间未知"),
-        ),
+        metadata,
         node(
           "small",
           [
+            accountLabel(d.account_id),
             d.is_read ? "已读" : "未读",
             d.remote_missing ? "原邮箱已不存在" : "",
-            d.content_complete ? "内容已保存" : "内容不完整",
+            d.content_complete ? "" : "内容不完整",
             d.local.archived ? "Hub 已归档" : "",
             d.local.tags.join(" · "),
           ]
@@ -216,9 +240,10 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     }
     if (!$("messages").children.length) $("messages").append(node("li", "没有匹配的邮件。"));
     next = response.has_more ? response.next_after : null;
+    selectMailRow(detail?.mail.id);
     $("list-status").textContent = own.offline
       ? "离线结果：摘要与已缓存正文；未缓存正文不参与本机搜索。"
-      : "搜索已同步到 Hub 的主题、地址、文本与标签；列表按稳定 ID 分页。";
+      : $("messages").querySelectorAll("[data-message-id]").length + " 封邮件" + (response.has_more ? " · 可继续加载" : " · 已同步内容");
     controls();
   }
   async function open(snapshot) {
@@ -239,11 +264,14 @@ export function createMessages({ io, accountLabel, queue, compose }) {
       throw failure("mail_source_changed");
     detail = result;
     renderDetail();
+    showMailPane("reading", true);
   }
   function renderDetail() {
     if (!detail) return;
     const d = detail.mail.data;
     $("message-detail").hidden = false;
+    $("mail-reading-empty").hidden = true;
+    selectMailRow(detail.mail.id);
     $("message-subject").textContent = d.subject || "（无主题）";
     $("message-source").textContent =
       accountLabel(d.account_id) +
@@ -298,6 +326,7 @@ export function createMessages({ io, accountLabel, queue, compose }) {
       }
       files.append(row);
     }
+    files.closest("details").open = d.attachments.length > 0;
     references.render(d.local.links);
     const select = $("move-folder");
     select.replaceChildren();
@@ -330,6 +359,7 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     renderFolders();
     return load();
   });
+  on("filter-folder", "change", () => load());
   on("search-form", "submit", (e) => {
     e.preventDefault();
     return load();

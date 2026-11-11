@@ -1,4 +1,5 @@
 import { node } from "/assets/shared/dom.js";
+import { revealPanel } from "/assets/shared/shell.js";
 
 // Local form drafts are never a command queue. Only a domain's explicit submit sends a mutation.
 export function createDraftManager({ io, area, show = () => {} }) {
@@ -160,7 +161,7 @@ export function createDraftManager({ io, area, show = () => {} }) {
       if (!drafts.length) list.append(node("p", "暂无当前上下文的本机草稿。", "offline-help"));
     } catch (error) { if (ticket === renderSerial) message.textContent = error.message; }
   }
-  function showPanel() { render(); panel.scrollIntoView({ block: "start" }); }
+  function showPanel() { render(); revealPanel(panel); panel.scrollIntoView({ block: "start" }); }
   const manager = { register, begin, saveCurrent, autoSave, flush, showPanel, refresh: render, list: records, restore, remove, discard: remove,
     get restoring() { return restoring; } };
   io.drafts = manager;

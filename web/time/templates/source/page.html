@@ -4,27 +4,16 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>日程 · Personal Hub</title>
+    <link rel="stylesheet" href="/assets/shared/basecoat-1.1.0.min.css" />
+    <link rel="stylesheet" href="/assets/shared/workspace.css" />
     <link rel="stylesheet" href="/assets/calendar.css" />
     <link rel="stylesheet" href="/assets/shared/access.css" />
+    <script type="module" src="/assets/shared/shell.js"></script>
     <script type="module" src="/assets/calendar.js"></script>
   </head>
   <body>
-    <nav aria-label="模块与日程导航"><a href="/">首页</a> · <a href="#projects-panel">项目／时期</a> · <a href="#todo-heading">待办</a> · <a href="#reminders-panel">提醒</a> · <a href="/finance">记账</a> · <a href="/materials">资料</a> · <a href="/mail">邮件</a> · <a href="/vault">密码库</a></nav>
-    <header class="app-header">
-      <a class="brand" href="/calendar"
-        ><span class="brand-mark">P</span
-        ><span>Personal Hub<small>你的时间，从容安排</small></span></a
-      ><span class="local-badge">本机工作空间</span>
-    </header>
     <main>
-      <section class="intro">
-        <div>
-          <p class="eyebrow">SCHEDULE / 日程</p>
-          <h1>日历</h1>
-          <p class="muted">为重要的事，留出时间。</p>
-        </div>
-        <button id="new-event" class="primary" data-write disabled>＋ 新建事件</button>
-      </section>
+      <div class="page-heading"><div><h1>日程</h1><p class="muted">安排时间，推进任务与项目。</p></div><button id="refresh" type="button">刷新数据</button></div>
       <section class="auth-panel" aria-label="所有者登录">
         <div><strong id="connection-label">登录 Personal Hub</strong><p id="connection-help">粘贴在实例主机生成的访问密钥。登录后可在日程和记账之间切换。</p></div>
         <form id="login-form" method="post" autocomplete="off">
@@ -45,7 +34,14 @@
         <span>上次保存结果尚未确认。保留了原请求，请先重试。</span
         ><button id="retry">重试原请求</button>
       </div>
-      <section class="calendar-shell" aria-label="日历">
+      <nav data-workspace-tabs aria-label="日程视图">
+        <button type="button" data-workspace-tab="calendar-panel">日历</button>
+        <button type="button" data-workspace-tab="todos-panel">待办</button>
+        <button type="button" data-workspace-tab="projects-panel">项目／时期</button>
+        <button type="button" data-workspace-tab="reminders-panel">提醒</button>
+      </nav>
+      <section id="calendar-panel" class="calendar-shell" aria-label="日历" data-workspace-panel>
+        <div class="section-heading calendar-heading"><div><h2>日历</h2><p class="muted">事件、执行时段与截止日期。</p></div><div class="project-actions"><button id="manage-series" type="button">重复事件</button><button id="new-event" class="btn primary" data-write disabled>＋ 新建事件</button></div></div>
         <div class="calendar-toolbar">
           <div class="period-nav">
             <button id="previous" aria-label="上一周期">‹</button><button id="today">今天</button
@@ -61,14 +57,14 @@
             </div>
           </div>
         </div>
+        <details class="calendar-options"><summary>筛选与显示时区</summary>
         <div class="zone-bar">
           <label for="display-zone">显示时区</label
           ><input id="display-zone" list="zones" value="Asia/Hong_Kong" spellcheck="false" /><button
             id="apply-zone"
           >
             应用时区</button
-          ><span>全天事件与日期型截止保持原日期</span
-          ><button id="refresh" class="link-button">刷新数据</button>
+          ><span>全天事件与日期型截止保持原日期</span>
         </div>
         <datalist id="zones">
           <option value="Asia/Hong_Kong"></option>
@@ -95,25 +91,20 @@
               maxlength="256"
               placeholder="事件文字或待办标题"
             /><button id="apply-filter">应用筛选</button
-            ><button id="clear-keyword" type="button">清除查找</button
-            ><button id="manage-series" type="button">管理重复系列</button>
+            ><button id="clear-keyword" type="button">清除查找</button>
           </div>
-          <p class="field-help">
-            事件查标题、描述、地点；待办查标题。字面子串，ASCII 大小写不敏感，其他 Unicode
-            原样匹配；忽略查询首尾空白，内部空白保留，最多 256 UTF-8 字节。由服务端查询完整范围。
-          </p>
-          <p id="calendar-filter-state" class="field-help" aria-live="polite"></p>
-          <p id="calendar-empty" class="empty" hidden>
-            当前范围和筛选没有结果。可调整日期、类别或清除查找。
-          </p>
+          <p class="field-help">事件查标题、描述和地点；待办查标题。按字面查找，最多 256 UTF-8 字节。</p>
         </form>
+        </details>
+        <p id="calendar-filter-state" class="field-help filter-summary" aria-live="polite"></p>
+        <p id="calendar-empty" class="empty" hidden>当前范围和筛选没有结果。可调整日期、类别或清除查找。</p>
         <div class="calendar-layout">
           <div class="calendar-scroll" tabindex="0" aria-label="可横向滚动的日历视图">
             <div id="calendar-grid"></div>
           </div>
           <aside class="agenda">
             <div class="agenda-heading">
-              <p class="eyebrow">AGENDA / 日议程</p>
+              <p class="eyebrow">当日安排</p>
               <h2 id="agenda-title"></h2>
               <p id="agenda-count" class="muted"></p>
             </div>
@@ -121,9 +112,9 @@
           </aside>
         </div>
       </section>
-      <section id="reminders-panel" class="todo-panel" aria-labelledby="reminders-heading">
+      <section id="reminders-panel" class="todo-panel" aria-labelledby="reminders-heading" data-workspace-panel>
         <div class="section-heading">
-          <div><p class="eyebrow">REMINDERS / 提醒</p><h2 id="reminders-heading">本浏览器提醒</h2></div>
+          <div><h2 id="reminders-heading">本浏览器提醒</h2></div>
           <button id="reminder-toggle" type="button" aria-pressed="false">启用本浏览器提醒</button>
         </div>
         <p id="reminder-state" class="field-help" role="status">默认关闭。启用后仅在当前已登录页面运行时检查。</p>
@@ -134,26 +125,24 @@
           <button id="reminder-permission" type="button">允许系统通知</button>
         </form>
         <p id="reminder-help" class="field-help">例如 15, 5, 0；0 表示到点提醒，每项为 0–10080 分钟。提醒事件开始、未完成任务每个计划开始及截止。全天事件和日期型截止按日历显示时区当天 09:00 提醒。</p>
-        <p class="field-help">仅检查当前日历范围、类别和关键词筛选中的内容；未显示的日期与类别不保证提醒。页面关闭后不提醒，后台定时可能受浏览器限制；回到页面最多补查最近 5 分钟。启用或更改提前时间不补历史提醒。设置仅对本浏览器生效，暂不提供逐项覆盖。</p>
-        <p class="field-help">系统通知需要单独允许；不支持或拒绝权限时仍显示页内提醒。浏览器存储被清理后设置与去重记录会重置。</p>
+        <details class="help-details"><summary>提醒范围与浏览器限制</summary><p class="field-help">仅检查当前日历范围、类别和关键词筛选中的内容；未显示的日期与类别不保证提醒。页面关闭后不提醒，后台定时可能受浏览器限制；回到页面最多补查最近 5 分钟。启用或更改提前时间不补历史提醒。设置仅对本浏览器生效，暂不提供逐项覆盖。</p><p class="field-help">系统通知需要单独允许；不支持或拒绝权限时仍显示页内提醒。浏览器存储被清理后设置与去重记录会重置。</p></details>
         <p id="reminder-error" class="form-error" role="alert"></p>
         <div class="reminder-list-heading"><span id="reminder-count" class="muted"></span><button id="reminder-clear" type="button" disabled>清除已显示提醒</button></div>
         <p id="reminder-announcement" class="sr-only" role="status" aria-live="polite"></p>
         <p id="reminder-empty" class="empty">暂无本页提醒。启用后保持页面运行。</p>
         <ul id="reminder-list" aria-label="日程提醒列表"></ul>
       </section>
-      <section id="projects-panel" class="todo-panel" aria-labelledby="projects-heading">
-        <div class="section-heading"><div><p class="eyebrow">PROJECTS / PERIODS</p><h2 id="projects-heading">项目／时期</h2></div>
+      <section id="projects-panel" class="todo-panel" aria-labelledby="projects-heading" data-workspace-panel>
+        <div class="section-heading"><div><h2 id="projects-heading">项目／时期</h2></div>
           <button id="new-project" class="primary" data-write disabled>＋ 新建项目／时期</button></div>
         <p class="field-help">用层次整理工作。日期可以留空，不会改变任务的计划或截止；这里展示直接归属与关联的同一份任务。</p>
         <div class="projects-layout"><div id="project-list" aria-label="项目与时期层次"><p class="empty">登录后查看项目／时期。</p></div>
           <section id="project-detail" aria-live="polite"><p class="empty">选择一个项目或时期，查看任务。</p></section></div>
       </section>
-      <section class="todo-panel" aria-labelledby="todo-heading">
+      <section id="todos-panel" class="todo-panel" aria-labelledby="todo-heading" data-workspace-panel>
         <div class="section-heading">
           <div>
-            <p class="eyebrow">TO DO / 待办</p>
-            <h2 id="todo-heading">把想做的事记下来</h2>
+            <h2 id="todo-heading">待办与子任务</h2>
           </div>
           <div class="project-actions"><button id="manage-todo-series" type="button">重复待办</button><button id="new-todo" class="primary" data-write disabled>＋ 新建待办</button></div>
         </div>
@@ -179,13 +168,12 @@
             <option value="none">未安排</option>
           </select>
         </div>
-        <p class="field-help">
+        <details class="help-details"><summary>计划、截止与重复任务的范围</summary><p class="field-help">
           截止日期包含当天，以显示时区判断今天；具体时间到点即逾期。完成后保留截止信息和日历位置。计划、截止和完成独立。重复规则的未生成项只展开当前日历日期范围，并遵守本清单筛选；已建任务仍按本清单条件查询。已跳过项不计入未完成，也不触发提醒。
-        </p>
-        <p id="todo-reference" class="field-help">
+        </p></details>
+        <details class="help-details"><summary>当前清单的读取依据</summary><p id="todo-reference" class="field-help">
           连接后取得服务器分类依据。每分钟、返回页面或手动刷新时更新；编辑期间保留当前依据。
-        </p>
+        </p></details>
         <div id="todo-list"><p class="empty">登录后查看待办。</p></div>
       </section>
-      <footer>Personal Hub · 单次与基础重复事件 · 数据保存在当前服务</footer>
     </main>

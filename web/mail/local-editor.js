@@ -11,6 +11,9 @@ export function createMailLocalEditor({ io }) {
   function reset() {
     localEditor = null;
     $("local-links").value = "";
+    $("local-tags").value = "";
+    $("local-archived").checked = false;
+    $("local-base").textContent = "";
     picker.reset();
     $("local-dialog").close();
   }

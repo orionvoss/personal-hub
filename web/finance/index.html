@@ -1,21 +1,23 @@
 <!doctype html>
-<html lang="zh-Hant">
-  <meta charset="utf-8" /><meta
-    name="viewport"
-    content="width=device-width,initial-scale=1"
-  /><title>记账 · Personal Hub</title
-  ><link rel="stylesheet" href="/assets/finance.css" />
-  <link rel="stylesheet" href="/assets/shared/access.css" />
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>记账 · Personal Hub</title>
+    <link rel="stylesheet" href="/assets/shared/basecoat-1.1.0.min.css" />
+    <link rel="stylesheet" href="/assets/shared/workspace.css" />
+    <link rel="stylesheet" href="/assets/finance.css" />
+    <link rel="stylesheet" href="/assets/shared/access.css" />
+    <script type="module" src="/assets/shared/shell.js"></script>
     <script type="module" src="/assets/finance.js"></script>
+  </head>
   <body>
-    <header>
-      <a href="/calendar">Personal Hub / 日程</a>
-      <nav aria-label="模块导航"><a href="/">首页</a> · <a href="/materials">资料</a> · <a href="/mail">邮件</a> · <a href="/vault">密码库</a></nav>
-      <h1>记账</h1>
-      <p>精确记账 · 多币种各自核算 · 记账日期 Asia/Hong_Kong</p>
-    </header>
     <main>
-      <section aria-label="所有者登录">
+      <div class="page-heading">
+        <div><h1>记账</h1><p class="muted">流水、账户与每月计划，清楚掌握每一笔。</p></div>
+        <button id="refresh" type="button">刷新数据</button>
+      </div>
+      <section class="auth-panel" aria-label="所有者登录">
         <form id="login-form" method="post" autocomplete="off">
           <label>访问密钥<input id="login-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" required /></label>
           <button id="connect" type="submit">登录</button>
@@ -27,124 +29,85 @@
           <button id="baseline" type="button" hidden>重建恢复基线</button>
         </div>
         <p id="status" role="status" aria-live="polite">粘贴在实例主机生成的访问密钥。</p>
-        <div id="pending" hidden>
-          <p>保存结果尚未确认，原请求已冻结。请按原键重试。</p>
-          <button id="retry">重试此原请求</button>
+      </section>
+      <div id="pending" class="pending-notice" hidden><p>保存结果尚未确认，原请求已冻结。请按原键重试。</p><button id="retry" type="button">重试此原请求</button></div>
+      <nav data-workspace-tabs aria-label="记账视图">
+        <button type="button" data-workspace-tab="history">流水</button>
+        <button type="button" data-workspace-tab="accounts">账户</button>
+        <button type="button" data-workspace-tab="bills">周期账单</button>
+        <button type="button" data-workspace-tab="month">预算与汇总</button>
+      </nav>
+      <section id="history" class="finance-panel" data-workspace-panel>
+        <div class="section-heading"><div><h2>流水</h2><p class="muted">金额保留最多八位小数，不同币种分别核算。</p></div><button id="new-transaction" class="btn primary" data-write>＋ 记一笔</button></div>
+        <form id="filters" class="filter-panel">
+          <div class="grid">
+            <label>开始日期<input id="start" type="date" /></label>
+            <label>结束日期<input id="end" type="date" /></label>
+            <label>账户<select id="account-filter"><option value="">全部账户</option></select></label>
+            <label>备注搜索<input id="note" type="search" maxlength="256" placeholder="查找账单备注" /></label>
+          </div>
+          <details class="filter-details">
+            <summary>分类、类型与精确金额筛选</summary>
+            <div class="grid">
+              <label>分类<select id="category"><option value="__all__">全部</option></select></label>
+              <label>金额币种<select id="currency"></select></label>
+              <label>金额条件<select id="amount-mode"><option value="range">含边界范围</option><option value="exact">精确值</option></select></label>
+              <label>金额下限 / 精确值<input id="minimum" inputmode="decimal" /></label>
+              <label>金额上限<input id="maximum" inputmode="decimal" /></label>
+            </div>
+            <fieldset class="type-filter"><legend>交易类型</legend>
+              <label><input type="checkbox" name="types" value="income" checked />收入</label>
+              <label><input type="checkbox" name="types" value="expense" checked />支出</label>
+              <label><input type="checkbox" name="types" value="transfer" checked />转账</label>
+              <label><input type="checkbox" name="types" value="adjustment" checked />余额调整</label>
+            </fieldset>
+          </details>
+          <button type="submit">应用筛选</button>
+        </form>
+        <p id="page-info" class="muted"></p>
+        <details class="query-details"><summary>筛选合计与读取依据</summary><div id="daily" aria-label="完整筛选结果每日合计"></div></details>
+        <div id="transactions"></div>
+        <div class="pagination"><button id="previous" type="button">上一页</button><button id="next" type="button">下一页</button></div>
+      </section>
+      <section id="accounts" class="finance-panel" data-workspace-panel>
+        <div class="section-heading"><div><h2>账户</h2><p class="muted">每个账户的余额按币种分别展示。</p></div><button id="new-account" class="btn primary" data-write>＋ 新建账户</button></div>
+        <p id="account-cache" class="muted"></p><div id="account-list"></div><button id="more-accounts" type="button">更多账户</button>
+      </section>
+      <section id="bills" class="finance-panel" data-workspace-panel>
+        <div class="section-heading"><div><h2>周期账单</h2><p class="muted">到期只提醒待处理；明确确认后才会入账。</p></div><button id="new-bill" class="btn primary" data-write>＋ 新建周期计划</button></div>
+        <div class="bills-layout">
+          <section class="bill-period-workspace" aria-label="单期处理">
+            <h3>待处理与处理记录</h3>
+            <form id="bill-filter" class="filter-panel">
+              <label>状态<select id="bill-status"><option value="pending">全部待处理（到期与逾期）</option><option value="due">今天到期</option><option value="overdue">逾期待处理</option><option value="future">未来计划</option><option value="processed">已处理（含跳过及交易已删除）</option></select></label>
+              <details class="filter-details"><summary>按计划与到期日筛选</summary><div class="grid">
+                <label>计划 ID（可留空）<input id="bill-plan-id" maxlength="64" /></label>
+                <label>到期日起（包含）<input id="bill-start" type="date" /></label>
+                <label>到期日止（包含）<input id="bill-end" type="date" /></label>
+              </div></details><button type="submit">查询账期</button>
+            </form>
+            <p id="bill-page-info" class="muted"></p><div id="bill-periods"></div><button id="bill-periods-next" type="button">下一页账期</button>
+          </section>
+          <section class="bill-plan-workspace" aria-label="周期计划">
+            <h3>周期计划</h3><form id="bill-plans-filter" class="inline-form"><label><input id="bill-deleted" type="checkbox" />包含已删除</label><button type="submit">查询计划</button></form>
+            <div id="bill-plans"></div><button id="bill-plans-next" type="button">下一页计划</button>
+          </section>
         </div>
       </section>
-      <nav aria-label="记账">
-        <a href="#accounts">账户</a><a href="#bills">周期账单</a><a href="#history">全部账单</a
-        ><a href="#month">月汇总 / 预算</a><button id="refresh">刷新数据</button>
-      </nav>
-      <section id="accounts">
-        <h2>账户</h2>
-        <button id="new-account" data-write>新建账户</button>
-        <p id="account-cache" class="muted"></p>
-        <div id="account-list"></div>
-        <button id="more-accounts">更多账户</button>
-      </section>
-      <section id="bills">
-        <h2>周期账单</h2>
-        <p>每月计划；到期保留待处理，手动确认才入账。以下是分页结果，金额为计划金额。</p>
-        <button id="new-bill" data-write>新建周期计划</button>
-        <form id="bill-plans-filter">
-          <label><input id="bill-deleted" type="checkbox" />包含已删除计划</label
-          ><button>读取计划第一页</button>
-        </form>
-        <div id="bill-plans"></div>
-        <button id="bill-plans-next">下一页计划</button>
-        <h3>单期待处理与处理记录</h3>
-        <form id="bill-filter">
-          <div class="grid">
-            <label
-              >状态<select id="bill-status">
-                <option value="pending">全部待处理（到期与逾期）</option>
-                <option value="due">今天到期</option>
-                <option value="overdue">逾期待处理</option>
-                <option value="future">未来计划</option>
-                <option value="processed">已处理（含跳过及交易已删除）</option>
-              </select></label
-            ><label>计划 ID（可留空）<input id="bill-plan-id" maxlength="64" /></label
-            ><label>到期日起（包含）<input id="bill-start" type="date" /></label
-            ><label>到期日止（包含）<input id="bill-end" type="date" /></label>
-          </div>
-          <button>读取账期第一页</button>
-        </form>
-        <p id="bill-page-info"></p>
-        <div id="bill-periods"></div>
-        <button id="bill-periods-next">下一页账期</button>
-      </section>
-      <section id="history">
-        <h2>全部账单</h2>
-        <button id="new-transaction" data-write>记一笔</button>
-        <form id="filters">
-          <div class="grid">
-            <label>开始日期（包含）<input id="start" type="date" /></label
-            ><label>结束日期（包含）<input id="end" type="date" /></label>
-            <label
-              >分类<select id="category">
-                <option value="__all__">全部</option>
-              </select></label
-            ><label>仅备注搜索<input id="note" maxlength="256" /></label>
-            <label
-              >账户流水<select id="account-filter">
-                <option value="">全部账户</option>
-              </select></label
-            >
-            <label>金额币种<select id="currency"></select></label
-            ><label
-              >金额条件<select id="amount-mode">
-                <option value="range">含边界范围</option>
-                <option value="exact">精确值</option>
-              </select></label
-            >
-            <label>金额下限 / 精确值<input id="minimum" inputmode="decimal" /></label
-            ><label>金额上限<input id="maximum" inputmode="decimal" /></label>
-          </div>
-          <fieldset>
-            <legend>交易类型</legend>
-            <label><input type="checkbox" name="types" value="income" checked />收入</label
-            ><label><input type="checkbox" name="types" value="expense" checked />支出</label
-            ><label><input type="checkbox" name="types" value="transfer" checked />转账</label
-            ><label
-              ><input type="checkbox" name="types" value="adjustment" checked />余额调整</label
-            >
-          </fieldset>
-          <button>应用筛选</button>
-        </form>
-        <p id="page-info"></p>
-        <div id="daily" aria-label="完整筛选结果每日合计"></div>
-        <div id="transactions"></div>
-        <button id="previous">上一页</button><button id="next">下一页</button>
-      </section>
-      <section id="month">
-        <h2>月汇总与预算</h2>
-        <form id="month-form">
-          <label>月份<input id="month-value" type="month" required /></label
-          ><button>查看月份</button>
-        </form>
-        <p id="month-cache" class="muted"></p>
-        <div id="month-list"></div>
-        <div id="category-totals"></div>
+      <section id="month" class="finance-panel" data-workspace-panel>
+        <div class="section-heading"><div><h2>预算与汇总</h2><p class="muted">收支与预算按月、按币种独立计算。</p></div>
+          <form id="month-form" class="inline-form"><label>月份<input id="month-value" type="month" required /></label><button type="submit">查看月份</button></form>
+        </div><p id="month-cache" class="muted"></p><div id="month-list"></div><div id="category-totals"></div>
       </section>
     </main>
     <dialog id="editor" aria-labelledby="editor-title">
       <h2 id="editor-title" tabindex="-1"></h2>
-      <form id="edit-form">
-        <p id="draft-review" role="status"></p>
-        <div id="fields"></div>
-        <div class="editor-footer">
-          <p id="form-error" role="alert"></p>
-          <div class="editor-actions">
-            <button id="save" type="submit" data-write>保存</button>
-            <button id="save-draft" type="button">保存草稿</button>
-            <button id="review-draft" type="button" hidden>核对当前版本</button>
-            <button id="delete" type="button" data-write hidden>删除</button>
-            <button id="retry-editor" type="button" hidden>重试此原请求</button>
-            <button id="reload" type="button" hidden>载入最新版本</button>
-            <button id="close" type="button">关闭</button>
-          </div>
-        </div>
+      <form id="edit-form"><p id="draft-review" role="status"></p><div id="fields"></div>
+        <div class="editor-footer"><p id="form-error" role="alert"></p><div class="editor-actions">
+          <button id="save" class="btn primary" type="submit" data-write>保存</button><button id="save-draft" type="button">保存草稿</button>
+          <button id="review-draft" type="button" hidden>核对当前版本</button><button id="delete" class="danger" type="button" data-write hidden>删除</button>
+          <button id="retry-editor" type="button" hidden>重试此原请求</button><button id="reload" type="button" hidden>载入最新版本</button><button id="close" type="button">关闭</button>
+        </div></div>
       </form>
     </dialog>
   </body>

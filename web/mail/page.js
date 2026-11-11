@@ -7,6 +7,7 @@ import { createCompose } from "./compose.js";
 import { createOutbox } from "./outbox.js";
 import { createMailConflicts } from "./conflicts.js";
 import { createMailReference } from "./reference.js";
+import { mountMailWorkspace } from "./workspace.js";
 const pageUrl = new URL(window.location.href),
   authorization = pageUrl.searchParams.get("authorization");
 let authorizationNotice =
@@ -29,7 +30,9 @@ let accounts,
 const targetPanel = node("section"),
   targetLinks = node("ul");
 targetPanel.hidden = true;
-$("message-detail").before(targetPanel);
+targetPanel.id = "mail-reference-detail";
+targetPanel.className = "mail-reference-detail";
+$("mail-inbox").before(targetPanel);
 const io = createMailSession({
   controls: () => features.forEach((f) => f.controls()),
   reset: () => features.forEach((f) => f.reset()),
@@ -88,4 +91,5 @@ $("filter-account").addEventListener("change", () => {
   outbox.render($("filter-account").value);
 });
 reference.mount();
+mountMailWorkspace();
 io.lock();

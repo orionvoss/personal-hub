@@ -7,7 +7,8 @@
           </div>
           <button type="button" id="close-dialog" aria-label="关闭事件窗口">×</button>
         </div>
-        <p id="event-version" class="muted"></p>
+        <details class="help-details"><summary>版本与同步信息</summary><p id="event-version" class="muted"></p></details>
+        <label for="event-title">标题</label><input id="event-title" required autocomplete="off" />
         <div id="scope-field" class="scope-panel" hidden>
           <label for="edit-scope">本次操作范围</label
           ><select id="edit-scope">
@@ -68,7 +69,6 @@
             已有单次例外：整组仅可修改标题、描述和地点。规则与时间已锁定，单次修改和取消均保留。
           </p>
         </div>
-        <label for="event-title">标题</label><input id="event-title" required autocomplete="off" />
         <div class="form-row">
           <div>
             <label for="event-kind">事件类型</label

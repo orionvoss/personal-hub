@@ -1,49 +1,4 @@
-:root {
-  font-family:
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    sans-serif;
-  color: #18302d;
-  background: #f3f5f0;
-  line-height: 1.6;
-  font-synthesis: none;
-}
-* {
-  box-sizing: border-box;
-}
-body {
-  margin: 0;
-}
-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 1.1rem max(1rem, calc((100vw - 1120px) / 2));
-  gap: 1rem;
-  border-bottom: 1px solid #ccd8cd;
-  background: #fff;
-}
-a {
-  color: #17684f;
-  text-decoration-thickness: 0.08em;
-  text-underline-offset: 0.2em;
-}
-nav {
-  display: flex;
-  gap: 1.1rem;
-  flex-wrap: wrap;
-}
-.brand {
-  font-size: 1.2rem;
-  font-weight: 750;
-  text-decoration: none;
-}
-main {
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 2rem 1rem 4rem;
-}
+/* Vault-specific layout. Secrets stay in the existing unlock session and dialogs. */
 .heading,
 .section-title {
   display: flex;
@@ -53,261 +8,269 @@ main {
   flex-wrap: wrap;
 }
 .heading {
-  padding: 1.4rem 0 2rem;
+  margin-bottom: 1.5rem;
 }
-.eyebrow {
-  font-size: 0.75rem;
-  letter-spacing: 0.2em;
-  color: #5f7169;
+.heading p,
+.section-title h2,
+.section-title p {
+  margin-bottom: 0;
 }
-h1 {
-  font-size: clamp(1.65rem, 4vw, 2.4rem);
-  line-height: 1.25;
-  margin: 0.4rem 0;
+#vault-unlocked,
+.vault-gate {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
 }
-h2 {
-  font-size: 1.25rem;
-  margin: 0.2rem 0 0.8rem;
-}
-h3,
-h4 {
-  font-size: 1.05rem;
-}
-p {
-  margin: 0.6rem 0;
-  overflow-wrap: anywhere;
-}
-section,
-.boundaries {
-  background: #fff;
-  padding: 1.3rem;
-  margin-bottom: 1.2rem;
-  border: 1px solid #d7dfd5;
-  border-radius: 14px;
-}
-.access-panel {
-  background: #eaf0e7;
-}
-.actions,
-.filters,
-#login-form {
-  display: flex;
-  align-items: end;
-  gap: 0.6rem;
-  flex-wrap: wrap;
-}
-.filters > label {
-  flex: 1;
-  min-width: min(240px, 100%);
+#vault-unlocked {
+  padding: 1.25rem;
 }
 label {
   display: grid;
-  gap: 0.25rem;
+  gap: 0.3rem;
+  margin: 0.8rem 0;
+}
+label > input,
+label > textarea {
+  width: 100%;
+}
+dialog .section-title {
+  position: sticky;
+  top: -24px;
+  z-index: 1;
+  padding: 0.5rem 0;
+  background: var(--card);
+}
+.conflict-panel {
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+.conflict-panel > p {
+  margin: 0.75rem 0;
+}
+.conflict-panel table {
+  table-layout: fixed;
+  margin: 1rem 0;
+}
+.conflict-panel :is(th, td) {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.vault-state {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  flex-wrap: wrap;
+  padding: 0.7rem 0;
+  margin-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+.vault-state p {
+  margin: 0;
+  font-size: 0.8rem;
+}
+#lock-status {
+  font-weight: 500;
+}
+.vault-gate {
+  width: min(100%, 480px);
+  margin: 2rem auto;
+  padding: 2rem;
+}
+.vault-gate h2 {
+  font-size: 1.35rem;
   margin: 0.7rem 0;
-  font-size: 0.9rem;
-  color: #354d43;
+}
+.vault-gate > p {
+  line-height: 1.7;
+}
+.vault-gate-label {
+  display: inline-block;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  background: var(--muted);
 }
 .compact-form {
-  max-width: 470px;
+  margin: 1.25rem 0;
 }
-input,
-textarea,
-select {
-  font: inherit;
-  min-width: 0;
+.compact-form > button {
   width: 100%;
-  padding: 0.65rem 0.75rem;
-  border: 1px solid #b7c7bc;
-  background: #fff;
-  color: #18302d;
-  border-radius: 7px;
+  margin-top: 0.5rem;
 }
-textarea {
-  resize: vertical;
+.vault-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(160px, 1fr);
+  gap: 1rem;
+  margin: 0.75rem 0;
 }
-button {
-  font: inherit;
-  line-height: 1.4;
-  padding: 0.6rem 0.85rem;
-  border: 1px solid #a8beb0;
-  border-radius: 7px;
-  background: #f6f9f3;
-  color: #214e3b;
-  cursor: pointer;
-}
-button[type="submit"],
-#new-entry {
-  background: #1c664d;
-  border-color: #1c664d;
-  color: white;
-}
-button:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
-}
-button:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible,
-a:focus-visible {
-  outline: 3px solid #a5771e;
-  outline-offset: 3px;
-}
-.danger {
-  color: #a13030;
-  background: #fff3f1;
-  border-color: #d8aaa5;
-}
-.error {
-  color: #9b2828 !important;
-}
-.meta {
-  font-size: 0.8rem;
-  color: #607069;
-  overflow-wrap: anywhere;
+.vault-filters label {
+  margin: 0;
 }
 .entries,
 .drafts {
   list-style: none;
   padding: 0;
-  margin: 0.8rem 0 0;
+  margin: 1rem 0 0;
 }
-.entries li,
-.drafts li {
-  border-top: 1px solid #e2e7df;
-  padding: 0.9rem 0;
-  display: flex;
+.entries li {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.8fr) minmax(0, 1.2fr);
   align-items: center;
-  gap: 0.7rem;
-  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.85rem 0.5rem;
+  border-top: 1px solid var(--border);
+}
+.entries li:has(button):hover {
+  background: var(--muted);
+}
+.entries button {
+  border: 0;
+  padding: 0.2rem 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  box-shadow: none;
+  font-weight: 600;
+  color: var(--foreground);
+  text-align: left;
+  justify-content: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .entries li > span {
-  font-size: 0.9rem;
-  color: #607069;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
   overflow-wrap: anywhere;
-  min-width: 0;
-  flex: 1 1 220px;
+}
+.vault-secondary {
+  margin: 1rem 0;
+  padding: 1rem 1.2rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  background: var(--card);
+}
+.vault-secondary > summary {
+  font-weight: 500;
+}
+.vault-secondary > p {
+  font-size: 0.85rem;
+  color: var(--muted-foreground);
+  line-height: 1.75;
+}
+#draft-count {
+  margin-left: 0.4rem;
+}
+.drafts li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--border);
 }
 .drafts li > span {
   flex: 1 1 100%;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
-.entries button {
-  text-align: left;
-  max-width: 100%;
-  overflow-wrap: anywhere;
+.vault-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin: 1.25rem 0;
 }
-.inline {
+.vault-settings-row h3,
+.vault-settings-row p {
+  margin: 0.3rem 0;
+}
+#entry-dialog {
+  width: min(680px, calc(100% - 2rem));
+}
+#rewrap-dialog {
+  width: min(540px, calc(100% - 2rem));
+}
+.vault-version {
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  margin: 0.75rem 0;
+}
+.password-actions {
+  margin: 0.5rem 0 1rem;
+}
+.password-actions button {
+  font-size: 0.8rem;
+}
+.password-actions .inline {
   display: flex;
   align-items: center;
   gap: 0.4rem;
   margin: 0;
+  font-size: 0.8rem;
 }
-.inline input {
-  width: 5rem;
+.password-actions .inline input {
+  width: 4.5rem;
 }
-dialog {
-  width: min(680px, calc(100% - 2rem));
-  max-height: 90dvh;
-  border: 1px solid #bbcbbd;
-  border-radius: 15px;
-  padding: 1.4rem;
-  color: inherit;
-  overflow-y: auto;
-  box-shadow: 0 24px 100px #16312238;
+.vault-entry-options {
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  padding: 0.8rem 0;
+  margin: 1rem 0;
 }
-dialog::backdrop {
-  background: #10291fd1;
+.vault-entry-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-top: 1rem;
 }
-dialog .section-title {
-  position: sticky;
-  top: -1.4rem;
-  background: white;
-  padding-top: 0.4rem;
-  z-index: 1;
+#entry-save-state {
+  min-height: 1.4em;
 }
-dialog form {
-  min-width: 0;
-}
-table {
-  border-collapse: collapse;
-  width: 100%;
-  table-layout: fixed;
-  font-size: 0.82rem;
-}
-th,
-td {
-  text-align: left;
-  vertical-align: top;
-  border: 1px solid #d5dfd5;
-  padding: 0.6rem;
-  overflow-wrap: anywhere;
-}
-th {
-  background: #eaf1e7;
-}
-td p {
+#conflict-detail td p {
   white-space: pre-wrap;
 }
-td button {
-  font-size: 0.8rem;
-}
-footer {
-  text-align: center;
-  color: #647367;
-  font-size: 0.8rem;
-  padding: 1.2rem;
-}
-.boundaries summary {
-  cursor: pointer;
-  font-weight: 650;
-}
-[hidden] {
-  display: none !important;
-}
 @media (max-width: 650px) {
-  main {
-    padding-top: 1rem;
-  }
-  .heading {
-    padding-top: 0.7rem;
-  }
-  section {
-    padding: 1rem;
-  }
-  header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  dialog {
-    padding: 1rem;
-  }
-  table,
-  tbody,
-  tr,
-  td {
+  .conflict-panel :is(table, tbody, tr, td) {
     display: block;
+    width: 100%;
   }
-  thead {
+  .conflict-panel thead {
     display: none;
   }
-  td:before {
+  .conflict-panel td::before {
     content: attr(data-label);
     display: block;
-    font-weight: 700;
-    color: #1c664d;
+    margin-bottom: 0.5rem;
+    font-weight: 600;
+    color: var(--foreground);
   }
-  .actions {
-    align-items: stretch;
+  .vault-gate {
+    margin: 1rem auto;
+    padding: 1.25rem;
   }
-  .actions button {
+  .vault-filters {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.6rem;
+  }
+  .entries li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
+  .password-actions > * {
     flex: 1 1 auto;
   }
-  .section-title h2 {
-    margin-bottom: 0.2rem;
+  .vault-entry-footer > .actions {
+    width: 100%;
   }
-  #login-form label {
-    flex: 1 1 100%;
+  .vault-entry-footer > .actions > button {
+    flex: 1 1 auto;
+  }
+  .vault-secondary {
+    padding: 0.9rem;
   }
 }
