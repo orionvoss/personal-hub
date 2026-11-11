@@ -47,9 +47,13 @@ pub(crate) fn authorize_oauth_session(
 
 impl Credential {
     pub(super) fn authenticate(&self, transaction: &Transaction<'_>) -> Result<Device, ApiError> {
+        // Cache the compiled SQL only. Each execution rebinds this request and
+        // reads current session/revocation state in the authorized transaction.
         let stored = transaction
-            .query_row(
+            .prepare_cached(
                 "SELECT s.token_hash, (s.revoked OR d.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3 OR s.last_seen<=?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END OR s.program!=?4), d.acknowledged_cursor, d.baseline_required, d.baseline_seen_cursor, s.csrf,d.sync_scope,d.baseline_target FROM owner_sessions s JOIN devices d ON d.id=s.client_id JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL WHERE d.id=?1 AND s.token_hash=?2",
+            )?
+            .query_row(
                 rusqlite::params![&self.device_id,self.digest.as_slice(),super::now(),self.program],
                 |row| {
                     Ok((
@@ -89,13 +93,14 @@ impl Credential {
         {
             return Err(ApiError::unauthorized());
         }
-        transaction.execute(
-            "UPDATE owner_sessions SET last_seen=max(last_seen,?1) WHERE token_hash=?2",
-            rusqlite::params![super::now(), self.digest.as_slice()],
-        )?;
+        transaction
+            .prepare_cached(
+                "UPDATE owner_sessions SET last_seen=max(last_seen,?1) WHERE token_hash=?2",
+            )?
+            .execute(rusqlite::params![super::now(), self.digest.as_slice()])?;
         let (client_id, cursor, baseline_required, baseline_seen_cursor, scope, target) =
             if let Some((id, proof)) = &self.context {
-                let data=transaction.query_row("SELECT token_hash,revoked,acknowledged_cursor,baseline_required,baseline_seen_cursor,sync_scope,baseline_target FROM devices WHERE id=?1",[id],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,bool>(1)?,r.get::<_,i64>(2)?,r.get::<_,bool>(3)?,r.get::<_,i64>(4)?,r.get::<_,Scope>(5)?,r.get::<_,i64>(6)?))).optional()?.ok_or_else(ApiError::unauthorized)?;
+                let data=transaction.prepare_cached("SELECT token_hash,revoked,acknowledged_cursor,baseline_required,baseline_seen_cursor,sync_scope,baseline_target FROM devices WHERE id=?1")?.query_row([id],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,bool>(1)?,r.get::<_,i64>(2)?,r.get::<_,bool>(3)?,r.get::<_,i64>(4)?,r.get::<_,Scope>(5)?,r.get::<_,i64>(6)?))).optional()?.ok_or_else(ApiError::unauthorized)?;
                 if data.1 || !bool::from(data.0.as_slice().ct_eq(proof)) {
                     return Err(ApiError::unauthorized());
                 }
@@ -117,11 +122,9 @@ impl Credential {
         Ok(Device {
             device_id: client_id,
             acknowledged_cursor: cursor,
-            sync_generation: transaction.query_row(
-                "SELECT generation FROM sync_history WHERE singleton=1",
-                [],
-                |row| row.get(0),
-            )?,
+            sync_generation: transaction
+                .prepare_cached("SELECT generation FROM sync_history WHERE singleton=1")?
+                .query_row([], |row| row.get(0))?,
             baseline_required,
             baseline_seen_cursor,
             sync_scope: scope,

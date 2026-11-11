@@ -53,6 +53,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | [MCP 使用](docs/mcp.md) | 工具、配置、基线与未确认请求 |
 | [开发指南](docs/development.md) | 验收入口、测试责任和工具用途 |
 | [性能与资源](docs/performance.md) | 资源边界、局部测量及结果解释 |
+| [服务端稳定性审计](docs/36-server-performance-stability.md) | 邮件／查询／上传／停机缺陷、备份与认证优化及验证证据 |
 | [单人日常使用打磨](docs/32-solo-daily-polish.md) | 操作步骤、偏好与复用边界、时间分页、隔离预览及实际截图 |
 | [安全边界](docs/07-safety-and-report.md) / [Git 工作流](docs/10-git-workflow.md) | 数据保护与源码交付 |
 

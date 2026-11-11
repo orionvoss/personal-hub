@@ -163,7 +163,16 @@ fn plain_html(html: &str) -> String {
         }
         rest = &rest[ch.len_utf8()..];
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    // A short word previously required a two-word slice entry in a temporary
+    // Vec. Stream normalization so large HTML does not allocate per-word metadata.
+    let mut normalized = String::with_capacity(out.len());
+    for word in out.split_whitespace() {
+        if !normalized.is_empty() {
+            normalized.push(' ');
+        }
+        normalized.push_str(word);
+    }
+    normalized
 }
 pub(crate) async fn missing(
     db: Arc<Database>,
@@ -244,4 +253,27 @@ pub(crate) async fn incomplete(
         Ok(())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_html;
+
+    #[test]
+    fn mail_html_projection_keeps_visible_words_entities_and_whitespace() {
+        assert_eq!(
+            plain_html(
+                "<head>not searchable</head><p title='>'>甲&nbsp;乙</p>\n<script>not searchable</script><style>hidden</style><p>&amp; &#x1F600; &#65; &#0; &unknown;</p>\u{2003}尾\0"
+            ),
+            "甲 乙 & 😀 A &unknown; 尾"
+        );
+        assert_eq!(
+            plain_html("one <broken quoted='> rest"),
+            "one <broken quoted='> rest"
+        );
+        let input = format!("<div>{}</div>", "a \t\n".repeat(100_000));
+        let output = plain_html(&input);
+        assert_eq!(output.len(), 199_999);
+        assert_eq!(output.split(' ').count(), 100_000);
+    }
 }

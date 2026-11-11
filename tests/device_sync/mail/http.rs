@@ -1,6 +1,7 @@
 use super::*;
 use crate::support::mail_provider::{CLOUD_PASSWORD, GRAPH_ATTACHMENT, GRAPH_MIME, MailProvider};
 mod browser_fixture;
+mod cloud_recovery;
 mod gmail;
 mod graph_recovery;
 mod hosted;

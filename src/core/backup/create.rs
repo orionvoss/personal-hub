@@ -3,7 +3,6 @@ use super::{
     files::{digest, new_file, open_regular, output_path, publish, stage_in},
     manifest::{APPLICATION, FORMAT, MANIFEST, Manifest, SNAPSHOT, random_id, utc_now},
     snapshot::{immutable, snapshot},
-    validation,
     verify::validate_files,
 };
 use crate::core::storage;
@@ -15,20 +14,40 @@ pub(super) fn create(source: &Path, target: &Path) -> Result<(), String> {
     let path = stage.path().join(SNAPSHOT);
     snapshot(source, &path)?;
     let connection = immutable(&path)?;
-    let state = validation::database(&connection)?;
+    // These fields only describe the private candidate. The full schema,
+    // history, receipts, checksum and manifest are validated together below,
+    // before publication, just as they are during check/restore. Do not replay
+    // the complete history twice merely to obtain three manifest fields.
+    let schema_version = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .context("cannot read candidate schema version")?;
+    let sync_generation = connection
+        .query_row(
+            "SELECT generation FROM sync_history WHERE singleton=1",
+            [],
+            |row| row.get(0),
+        )
+        .context("cannot read candidate history identity")?;
+    let high_watermark = connection
+        .query_row(
+            "SELECT coalesce(max(sequence),0) FROM sync_changes",
+            [],
+            |row| row.get(0),
+        )
+        .context("cannot read candidate high watermark")?;
     let manifest = Manifest {
         backup_format_version: FORMAT,
         application: APPLICATION.to_owned(),
         sqlite_application_id: storage::APPLICATION_ID,
-        schema_version: state.version,
+        schema_version,
         backup_id: random_id()?,
         created_at_utc: utc_now(&connection)?,
         snapshot_bytes: fs::metadata(&path)
             .context("cannot inspect snapshot length")?
             .len(),
         snapshot_sha256: digest(&mut open_regular(&path)?)?,
-        sync_generation: state.generation,
-        high_watermark: state.high,
+        sync_generation,
+        high_watermark,
     };
     connection
         .close()

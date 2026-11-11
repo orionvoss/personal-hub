@@ -16,6 +16,7 @@ pub(super) struct GmailState {
     pub(super) next: u64,
     pub(super) revoked: bool,
     pub(super) expire_history: bool,
+    pub(super) history_response: Option<Value>,
     pub(super) last_sent: Option<Vec<u8>>,
     pub(super) expire_page_once: bool,
     pub(super) revoke_on_message: bool,
@@ -52,6 +53,7 @@ impl GmailState {
             next: 1,
             revoked: false,
             expire_history: false,
+            history_response: None,
             last_sent: None,
             expire_page_once: false,
             revoke_on_message: false,
@@ -186,6 +188,9 @@ pub(super) fn dispatch(
         return Some(json_response(200, raw));
     }
     if endpoint == "history" {
+        if let Some(response) = state.gmail.history_response.take() {
+            return Some(json_response(200, response));
+        }
         if state.gmail.expire_history {
             state.gmail.expire_history = false;
             return Some(json_response(404, json!({"error":"history expired"})));

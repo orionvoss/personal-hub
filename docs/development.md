@@ -11,6 +11,11 @@
 正式模块名称为**日程、记账、资料、邮件、密码库**，技术目录及测试前缀继续使用 `time`、`finance`。项目／时期与子任务已交付，属于日程的既定内置范围；现有基础能力或 MCP 测试通过只验证对应子范围，不能用作整个日程模块完成的证明。当前需求与状态见[产品范围](01-product-scope.md)，本次澄清见[记录](25-product-scope-clarification.md)。
 
 ## 正式验收
+
+2026-11-11 晚间服务端审计修复邮件游标／状态／网络截止时间、重复待办筛选、上传预认证与 SIGTERM 停机，并减少身份 SQL 编译和重复备份验证。实现、失效样本及最终验证见[服务端审计记录](36-server-performance-stability.md)。下文邮件阶段成绩保留为该阶段历史，不替代本轮验收。
+
+当前最终门禁从 `2026-11-11T13:28:32Z` 开始，`scripts/check-server.sh` 完整通过 Shell 语法、fmt、全目标严格 Clippy、110 项单元（16.89 秒）、185 项集成／进程（15.21 秒）及正常构建。6 项手动夹具按设计忽略；日志为本地 `target/server-audit/server-check-final.log`。其中包括新补的停机传输收尾、半包无落库和原回执跨重启重放。
+
 构建注意：当前锁定的 `imap-proto 0.10.2` 在 Rust 1.99.1 下编译与测试通过，但 Cargo 会提示其代码将在未来 Rust 版本不兼容。该预警不是本次失败；后续升级工具链时须复核上游修复或替代版本。
 
 2026-11-11T12:57:30Z 开始的最终 `scripts/check-server.sh` 已完整通过：Shell 语法、fmt、全目标严格 Clippy、103 项单元（27.08 秒）、177 项集成／进程（31.50 秒）及正常构建；独立 Android 恢复夹具 1 项、device_sync 手动／Mox／资源夹具 5 项按设计忽略。正式日志为本地 `target/mail-providers/check-server-final.log`。本次包括新增 multipart 依赖与发送路径、schema 23 的历史观察／旧规则回执边界及 Hosted 开户绑定校验。新增 3 项备份回归先复现缺陷，再验证修复；现有 scope 回归也加入开户 actor 检查。

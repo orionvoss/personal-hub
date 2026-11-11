@@ -10,6 +10,8 @@ use rusqlite::{Connection, OptionalExtension, Row};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+#[cfg(test)]
+mod tests;
 impl TodoSeries {
     pub(crate) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
@@ -40,6 +42,19 @@ pub(crate) struct Range {
     pub(crate) q: Option<String>,
     pub(crate) project_id: Option<String>,
     pub(crate) parent_id: Option<String>,
+}
+impl Range {
+    pub(crate) fn bounds(&self) -> Result<(chrono::NaiveDate, chrono::NaiveDate), ApiError> {
+        let start = dates::date(&self.start_date).map_err(ApiError::bad_request)?;
+        let end = dates::date(&self.end_date).map_err(ApiError::bad_request)?;
+        if !(1..=366).contains(&(end - start).num_days())
+            || self.project_id.as_deref().is_some_and(|id| !valid_id(id))
+            || self.parent_id.as_deref().is_some_and(|id| !valid_id(id))
+        {
+            return Err(ApiError::bad_request("invalid_date_range"));
+        }
+        Ok((start, end))
+    }
 }
 pub(super) fn read(c: &Connection, id: &str) -> Result<Reply, ApiError> {
     if !valid_id(id) {
@@ -91,14 +106,7 @@ pub(super) fn list(c: &Connection, q: List) -> Result<Reply, ApiError> {
     ))
 }
 pub(crate) fn occurrences(c: &Connection, range: &Range) -> Result<Vec<Value>, ApiError> {
-    let start = dates::date(&range.start_date).map_err(ApiError::bad_request)?;
-    let end = dates::date(&range.end_date).map_err(ApiError::bad_request)?;
-    if !(1..=366).contains(&(end - start).num_days())
-        || range.project_id.as_deref().is_some_and(|id| !valid_id(id))
-        || range.parent_id.as_deref().is_some_and(|id| !valid_id(id))
-    {
-        return Err(ApiError::bad_request("invalid_date_range"));
-    }
+    let (start, end) = range.bounds()?;
     let search = Search::new(range.q.as_deref()).map_err(ApiError::bad_request)?;
     let series=c.prepare("SELECT id,version,deleted,data FROM todo_series WHERE deleted=0 ORDER BY id COLLATE BINARY LIMIT 1001")?.query_map([],TodoSeries::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     if series.len() > 1000 {
@@ -108,6 +116,19 @@ pub(crate) fn occurrences(c: &Connection, range: &Range) -> Result<Vec<Value>, A
     let (mut result, mut examined) = (vec![], 0);
     for s in series {
         let d = s.data.as_ref().ok_or_else(ApiError::internal)?;
+        if !d.title.to_ascii_lowercase().contains(search.text()) {
+            continue;
+        }
+        if range
+            .project_id
+            .as_deref()
+            .is_some_and(|id| !d.relations.as_ref().is_some_and(|r| r.references(id)))
+            || range.parent_id.as_deref().is_some_and(|id| {
+                d.relations.as_ref().and_then(|r| r.parent_id.as_deref()) != Some(id)
+            })
+        {
+            continue;
+        }
         let anchor = dates::date(&d.start_date).map_err(|_| ApiError::internal())?;
         let mut pos = repeat_dates::seek(anchor, &d.rule, start);
         while let Some(day) = repeat_dates::nominal(anchor, &d.rule, pos) {
@@ -125,19 +146,6 @@ pub(crate) fn occurrences(c: &Connection, range: &Range) -> Result<Vec<Value>, A
                 .is_some_and(|until| date.as_str() > until)
             {
                 break;
-            }
-            if !d.title.to_ascii_lowercase().contains(search.text()) {
-                continue;
-            }
-            if range
-                .project_id
-                .as_deref()
-                .is_some_and(|id| !d.relations.as_ref().is_some_and(|r| r.references(id)))
-                || range.parent_id.as_deref().is_some_and(|id| {
-                    d.relations.as_ref().and_then(|r| r.parent_id.as_deref()) != Some(id)
-                })
-            {
-                continue;
             }
             let id = occurrence_id(&s.id, &date);
             if existing.contains(&id) {

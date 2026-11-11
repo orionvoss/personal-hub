@@ -144,11 +144,26 @@ pub(super) async fn source_action(
             match op.action {
                 Action::SetRead { is_read, .. } => {
                     cloud.set_read(token, &base.remote_id, is_read).await?;
-                    let mut remote = cloud
-                        .hydrate(token, &remote)
+                    // The source revision hashes the raw record, including its
+                    // read flag. Observe the acknowledged mutation before storing
+                    // it, otherwise the next action conflicts with our own write.
+                    let observed = cloud
+                        .sync(
+                            token,
+                            a.remote_id
+                                .as_deref()
+                                .ok_or_else(|| ProviderError::new("mail_account_not_ready"))?,
+                        )
+                        .await
+                        .map_err(ProviderError::uncertain)?
+                        .messages
+                        .into_iter()
+                        .find(|m| m.id == base.remote_id)
+                        .ok_or_else(|| ProviderError::new("mail_remote_not_found").uncertain())?;
+                    let remote = cloud
+                        .hydrate(token, &observed)
                         .await
                         .map_err(ProviderError::uncertain)?;
-                    remote.is_read = is_read;
                     ingestion::message(
                         db.clone(),
                         op.actor_id.clone(),

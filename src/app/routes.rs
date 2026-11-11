@@ -1,6 +1,6 @@
 use super::{assets, offline};
 use crate::core::{identity, storage::Database, sync};
-use axum::{Json, Router, extract::DefaultBodyLimit, routing::get};
+use axum::{Json, Router, extract::DefaultBodyLimit, middleware, routing::get};
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -23,6 +23,10 @@ pub(super) fn router(database: Arc<Database>) -> Router {
         .merge(crate::modules::material::http::routes())
         .merge(crate::modules::vault::http::routes())
         .merge(sync::http::vault_routes())
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&database),
+            super::upload_admission::guard,
+        ))
         .with_state(database)
 }
 

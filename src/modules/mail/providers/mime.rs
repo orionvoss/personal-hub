@@ -165,8 +165,8 @@ pub(crate) fn build(
     };
     let mut builder = MessageBuilder::new()
         .from((from.name.clone(), from.address.clone()))
-        .subject(draft.subject.clone())
-        .text_body(draft.body_text.clone());
+        .subject(draft.subject.as_str())
+        .text_body(draft.body_text.as_str());
     if !draft.to.is_empty() {
         builder = builder.to(recipient(&draft.to));
     }
@@ -177,7 +177,7 @@ pub(crate) fn build(
         builder = builder.bcc(recipient(&draft.bcc));
     }
     if !draft.body_html.is_empty() {
-        builder = builder.html_body(draft.body_html.clone());
+        builder = builder.html_body(draft.body_html.as_str());
     }
     if let Some(reply) = reply {
         builder = builder
@@ -186,9 +186,9 @@ pub(crate) fn build(
     }
     for part in &draft.attachments {
         builder = builder.attachment(
-            part.content_type.clone(),
-            part.name.clone(),
-            part.bytes.clone(),
+            part.content_type.as_str(),
+            part.name.as_str(),
+            part.bytes.as_slice(),
         );
     }
     let bytes = builder

@@ -86,16 +86,18 @@ async fn perform(
         return Ok(());
     }
     if matches!(op.action, Action::Send { .. } | Action::SaveDraft { .. }) {
+        // Gmail owns MIME assembly and loads the frozen attachments itself.
+        // Dispatch before generic hydration to avoid a second full blob copy.
+        if account.provider == Provider::Gmail {
+            return super::gmail::draft(db, id, op, account, &Gmail::new(&config)?, token).await;
+        }
         let data = op
             .frozen_draft
             .as_ref()
             .ok_or_else(|| ProviderError::new("mail_invalid_draft"))?;
         let (draft, source) = draft(db.clone(), data.clone()).await.map_err(local)?;
         match account.provider {
-            Provider::Gmail => {
-                super::gmail::draft(db, id, op, account, &Gmail::new(&config)?, token).await
-            }
-            Provider::Hosted => Err(ProviderError::new("mail_invalid_action")),
+            Provider::Gmail | Provider::Hosted => Err(ProviderError::new("mail_invalid_action")),
             Provider::Graph => {
                 graph_draft(
                     db,

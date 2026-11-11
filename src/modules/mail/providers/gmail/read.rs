@@ -89,7 +89,13 @@ impl Gmail {
                     .as_array()
                     .ok_or_else(|| ProviderError::new("mail_invalid_remote_response"))?
                 {
-                    if let Some(messages) = record["messages"].as_array() {
+                    if !record.is_object() {
+                        return Err(ProviderError::new("mail_invalid_remote_response"));
+                    }
+                    if let Some(messages) = record.get("messages") {
+                        let messages = messages
+                            .as_array()
+                            .ok_or_else(|| ProviderError::new("mail_invalid_remote_response"))?;
                         for message in messages {
                             ids.insert(remote_id(message, "id")?);
                         }
@@ -100,7 +106,10 @@ impl Gmail {
                         "labelsAdded",
                         "labelsRemoved",
                     ] {
-                        if let Some(messages) = record[kind].as_array() {
+                        if let Some(messages) = record.get(kind) {
+                            let messages = messages.as_array().ok_or_else(|| {
+                                ProviderError::new("mail_invalid_remote_response")
+                            })?;
                             for entry in messages {
                                 ids.insert(remote_id(&entry["message"], "id")?);
                             }

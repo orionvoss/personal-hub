@@ -114,6 +114,31 @@ fn valid_backup_is_read_only_private_and_restorable_with_special_path_characters
 }
 
 #[test]
+fn backup_creation_rejects_inconsistent_source_before_publication() {
+    let (directory, source, original) = fixture();
+    let old_backup = files(&original);
+    let connection = Connection::open(&source).unwrap();
+    connection.execute(
+        "INSERT INTO sync_records(id,version,deleted,content) VALUES('unlogged',1,0,'missing history')",
+        [],
+    ).unwrap();
+    connection.close().unwrap();
+    let original_source = fs::read(&source).unwrap();
+    let candidate = directory.path().join("must-not-publish");
+    assert!(create(&source, &candidate).is_err());
+    assert!(!candidate.exists());
+    assert_eq!(files(&original), old_backup);
+    assert_eq!(fs::read(&source).unwrap(), original_source);
+    assert!(fs::read_dir(directory.path()).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .as_bytes()
+            .starts_with(PENDING.as_bytes())
+    }));
+}
+
+#[test]
 fn malformed_and_incompatible_artifacts_are_rejected_without_changes() {
     for case in [
         "missing-manifest",

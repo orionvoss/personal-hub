@@ -60,19 +60,19 @@ pub(in crate::modules::time::todos) fn list_at(
             .end_date
             .clone()
             .ok_or_else(|| ApiError::bad_request("recurring_range_required"))?;
-        let range = crate::modules::time::todo_series::Range {
+        let mut range = crate::modules::time::todo_series::Range {
             start_date,
             end_date,
             q: None,
             project_id: query.project_id.clone(),
             parent_id: query.parent_id.clone(),
         };
-        let mut entries = crate::modules::time::todo_series::occurrences(tx, &range)?;
-        if matches!(query.status, Status::Completed | Status::Skipped)
+        // Validate the requested window even when its filters exclude every
+        // virtual item. Only visible dates need recurrence expansion.
+        let (mut start, mut end) = range.bounds()?;
+        let excluded = matches!(query.status, Status::Completed | Status::Skipped)
             || matches!(query.plan, Some(PlanFilter::Today))
-        {
-            entries.clear();
-        }
+            || matches!(query.due, Some(Due::None));
         if let Some(due) = query.due {
             let zone = query
                 .time_zone
@@ -80,19 +80,34 @@ pub(in crate::modules::time::todos) fn list_at(
                 .ok_or_else(|| ApiError::bad_request("time_zone_required"))?;
             let today = as_of
                 .with_timezone(&dates::zone(zone).map_err(ApiError::bad_request)?)
-                .date_naive()
-                .to_string();
-            entries.retain(|v| {
-                let d = v["nominal_date"].as_str().unwrap_or("");
-                match due {
-                    Due::All => true,
-                    Due::Today => d == today,
-                    Due::Overdue => d < today.as_str(),
-                    Due::Future => d > today.as_str(),
-                    Due::None => false,
+                .date_naive();
+            match due {
+                Due::Today => {
+                    start = start.max(today);
+                    end = end.min(
+                        today
+                            .succ_opt()
+                            .ok_or_else(|| ApiError::bad_request("invalid_date_range"))?,
+                    );
                 }
-            });
+                Due::Overdue => end = end.min(today),
+                Due::Future => {
+                    start = start.max(
+                        today
+                            .succ_opt()
+                            .ok_or_else(|| ApiError::bad_request("invalid_date_range"))?,
+                    );
+                }
+                Due::All | Due::None => {}
+            }
         }
+        let entries = if excluded || start >= end {
+            Vec::new()
+        } else {
+            range.start_date = start.to_string();
+            range.end_date = end.to_string();
+            crate::modules::time::todo_series::occurrences(tx, &range)?
+        };
         Some(entries)
     } else {
         if query.start_date.is_some() || query.end_date.is_some() {

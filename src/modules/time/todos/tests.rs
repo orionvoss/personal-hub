@@ -3,6 +3,7 @@ mod deadlines;
 mod execution;
 mod legacy;
 mod planning;
+mod recurring_filters;
 
 use super::*;
 use rusqlite::Connection;

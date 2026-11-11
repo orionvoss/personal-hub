@@ -60,12 +60,7 @@ impl Hosted {
             .ok_or_else(|| unavailable("address"))?;
         let socket =
             TcpStream::connect_timeout(&addr, Duration::from_secs(10)).map_err(unavailable)?;
-        socket
-            .set_read_timeout(Some(Duration::from_secs(30)))
-            .map_err(unavailable)?;
-        socket
-            .set_write_timeout(Some(Duration::from_secs(30)))
-            .map_err(unavailable)?;
+        let socket = session_socket(socket, Duration::from_secs(30)).map_err(unavailable)?;
         let stream: Box<dyn Stream> = if self.config.imap_tls {
             Box::new(
                 native_tls::TlsConnector::new()
@@ -287,5 +282,109 @@ impl Hosted {
     pub(crate) async fn delete(&self, token: &str, id: &str) -> Result<()> {
         self.move_message(token, id, &URL_SAFE_NO_PAD.encode("Trash"))
             .await
+    }
+}
+
+// Bound the entire TLS/IMAP exchange, not each individual socket read. A peer
+// that keeps sending small fragments must not hold a worker/account indefinitely.
+#[derive(Debug)]
+struct DeadlineSocket {
+    socket: TcpStream,
+    deadline: std::time::Instant,
+}
+impl DeadlineSocket {
+    fn remaining(&self) -> std::io::Result<Duration> {
+        self.deadline
+            .checked_duration_since(std::time::Instant::now())
+            .filter(|remaining| !remaining.is_zero())
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "IMAP session deadline exceeded",
+                )
+            })
+    }
+}
+impl Read for DeadlineSocket {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        self.socket.set_read_timeout(Some(self.remaining()?))?;
+        self.socket.read(bytes)
+    }
+}
+impl Write for DeadlineSocket {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.socket.set_write_timeout(Some(self.remaining()?))?;
+        self.socket.write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.remaining()?;
+        self.socket.flush()
+    }
+}
+fn session_socket(socket: TcpStream, budget: Duration) -> std::io::Result<DeadlineSocket> {
+    let deadline = std::time::Instant::now()
+        .checked_add(budget)
+        .ok_or_else(|| std::io::Error::other("invalid IMAP deadline"))?;
+    Ok(DeadlineSocket { socket, deadline })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{net::TcpListener, thread, time::Instant};
+
+    #[test]
+    fn mail_imap_session_deadline_stops_a_progressing_peer() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer = listener.local_addr().unwrap();
+        let writer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            for _ in 0..100 {
+                if stream.write_all(b"x").is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let socket = TcpStream::connect(peer).unwrap();
+        let mut stream = session_socket(socket, Duration::from_millis(80)).unwrap();
+        let start = Instant::now();
+        let result = stream.read_to_end(&mut Vec::new());
+        let elapsed = start.elapsed();
+        drop(stream);
+        writer.join().unwrap();
+        assert!(
+            matches!(result, Err(ref e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock)),
+            "progressing peer outlived total budget: {result:?}, {elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "total deadline was reset by network progress: {elapsed:?}"
+        );
+    }
+    #[test]
+    fn mail_imap_session_deadline_preserves_completed_exchange() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let peer = listener.local_addr().unwrap();
+        let responder = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            let mut command = [0; 8];
+            socket.read_exact(&mut command).unwrap();
+            assert_eq!(&command, b"a NOOP\r\n");
+            socket.write_all(b"a OK complete\r\n").unwrap();
+        });
+        let mut socket =
+            session_socket(TcpStream::connect(peer).unwrap(), Duration::from_secs(1)).unwrap();
+        socket.write_all(b"a NOOP\r\n").unwrap();
+        socket.flush().unwrap();
+        let mut response = Vec::new();
+        socket.read_to_end(&mut response).unwrap();
+        assert_eq!(&response, b"a OK complete\r\n");
+        responder.join().unwrap();
     }
 }

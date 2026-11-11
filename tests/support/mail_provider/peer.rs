@@ -170,6 +170,9 @@ impl MailProvider {
     pub(crate) fn drop_next_send(&self) {
         self.state.lock().unwrap().drop_next_send = true;
     }
+    pub(crate) fn gmail_history_response(&self, response: Value) {
+        self.state.lock().unwrap().gmail.history_response = Some(response);
+    }
     pub(crate) fn send_count(&self) -> usize {
         self.state.lock().unwrap().send_count
     }

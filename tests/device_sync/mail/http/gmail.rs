@@ -368,3 +368,57 @@ fn mail_gmail_native_callback_revocation_unknown_send_and_restart_never_resend()
     restarted.stop();
     peer.assert_clean();
 }
+
+#[test]
+fn mail_gmail_malformed_history_never_advances_cursor() {
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let peer = MailProvider::start();
+    let mut s = start(&f, &peer);
+    let h = browser(&f, &s, &key);
+    create_account(&f, &s, &h, "gmail", "gmail", "gmail");
+    connect(&f, &s, &h, &peer, "gmail", false);
+    sync(&f, &s, &h, "valid-initial");
+    let cursor = || {
+        f.connection()
+            .query_row(
+                "SELECT cursor_json FROM mail_cursors WHERE account_id='gmail' AND scope='gmail'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    let initial = cursor();
+    for (index, history) in [
+        json!([{"id":"2","messages":{"id":"gm1"}}]),
+        json!([{"id":"2","labelsRemoved":{"message":{"id":"gm1"}}}]),
+        json!(["broken history record"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        peer.gmail_history_response(json!({"history":history,"historyId":"999"}));
+        let result = operation(
+            &f,
+            &s,
+            &h,
+            &format!("bad-history-{index}"),
+            "gmail",
+            json!({"type":"sync"}),
+        );
+        assert_eq!(
+            result["data"]["state"], "failed",
+            "malformed history was accepted: {result}"
+        );
+        assert_eq!(result["data"]["error"], "mail_invalid_remote_response");
+        assert_eq!(
+            cursor(),
+            initial,
+            "malformed history consumed the durable cursor"
+        );
+        sync(&f, &s, &h, &format!("recovered-history-{index}"));
+        assert_eq!(cursor(), initial);
+    }
+    peer.assert_clean();
+    s.stop();
+}
