@@ -1,5 +1,91 @@
+use super::RuleVersion;
 use crate::modules::mail::model::*;
 use serde_json::json;
+
+#[test]
+fn mail_recipient_rules_preserve_legacy_to_requirement_and_cloud_capabilities() {
+    let account: Snapshot = serde_json::from_value(json!({"id":"account","kind":"account","version":2,"deleted":false,
+        "data":{"provider":"graph","config_id":"graph","label":"test","enabled":true,"remote_id":"remote",
+        "address":"owner@example.test","status":"ready","error":null,"last_sync_at":null}})).unwrap();
+    let mut draft: DraftData = serde_json::from_value(json!({"account_id":"account","mode":"new","source_message_id":null,
+        "to":[],"cc":[],"bcc":[],"subject":"Recipients","body_text":"test","attachments":[],"tags":[],"links":[]})).unwrap();
+    let request = Mutation {
+        request_id: "send".into(),
+        mail_object_id: "attempt".into(),
+        base_version: 0,
+        operation: Operation::Queue {
+            account_id: "account".into(),
+            action: Action::Send {
+                draft_id: "draft".into(),
+                draft_version: 1,
+                retry_of: None,
+                duplicate_warning_ack: false,
+            },
+        },
+    };
+    let recipient = Address {
+        name: "Test".into(),
+        address: "recipient@example.test".into(),
+    };
+    for field in ["cc", "bcc", "none"] {
+        draft.cc = if field == "cc" {
+            vec![recipient.clone()]
+        } else {
+            vec![]
+        };
+        draft.bcc = if field == "bcc" {
+            vec![recipient.clone()]
+        } else {
+            vec![]
+        };
+        let mut ctx = Context {
+            objects: [
+                account.clone(),
+                Snapshot {
+                    id: "draft".into(),
+                    kind: Kind::Draft,
+                    version: 1,
+                    deleted: false,
+                    data: Some(Data::Draft(draft.clone())),
+                },
+            ]
+            .into_iter()
+            .map(|s| (s.id.clone(), s))
+            .collect(),
+            actor_id: "client".into(),
+            ..Context::default()
+        };
+        assert_eq!(
+            request.apply_with_rules(None, &ctx.view(), RuleVersion::ToRequired),
+            Err("mail_recipient_required")
+        );
+        let current = request.apply(None, &ctx);
+        if field == "none" {
+            assert_eq!(current, Err("mail_recipient_required"));
+        } else {
+            let Some(Data::Operation(op)) = current.unwrap().data else {
+                panic!("operation")
+            };
+            assert_eq!(op.frozen_draft, Some(draft.clone()));
+        }
+        let Some(Data::Account(a)) = &mut ctx.objects.get_mut("account").unwrap().data else {
+            panic!("account")
+        };
+        a.provider = Provider::CloudMail;
+        a.config_id = "https://cloud.example.test/".into();
+        for rules in [RuleVersion::ToRequired, RuleVersion::AnyRecipient] {
+            assert_eq!(
+                request.apply_with_rules(None, &ctx.view(), rules),
+                Err(if field == "none" {
+                    "mail_recipient_required"
+                } else {
+                    "mail_capability_unavailable"
+                })
+            );
+        }
+    }
+    assert_eq!(RuleVersion::try_from(3), Err("invalid_mail_rule_version"));
+}
 
 #[test]
 fn mail_unknown_retry_preserves_frozen_content_after_local_draft_changes() {

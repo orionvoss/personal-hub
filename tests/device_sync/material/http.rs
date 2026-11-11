@@ -128,7 +128,7 @@ fn material_kinds_conflicts_and_real_file_backup_preserve_schema19_history() {
     c.close().unwrap();
     f.db = legacy;
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 20);
+    assert_eq!(f.count("PRAGMA user_version"), 21);
     assert_eq!(f.rows("SELECT json_array(sequence,record_id,version,deleted,content,device_id) FROM sync_changes WHERE entity_type='record' ORDER BY sequence"), old_history);
     assert_eq!(f.rows("SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM sync_requests ORDER BY device_id,request_id"), old_receipts);
     let a = f.add("material-a");

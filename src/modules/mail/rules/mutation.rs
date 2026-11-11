@@ -1,4 +1,5 @@
 use super::{
+    RuleVersion,
     context::{account, message, validate_draft},
     line,
 };
@@ -53,6 +54,15 @@ impl Mutation {
         current: Option<&Snapshot>,
         ctx: &Context,
     ) -> Result<Snapshot, &'static str> {
+        self.apply_with_rules(current, &ctx.view(), RuleVersion::CURRENT)
+    }
+
+    pub(crate) fn apply_with_rules(
+        &self,
+        current: Option<&Snapshot>,
+        ctx: &ContextView<'_>,
+        rules: RuleVersion,
+    ) -> Result<Snapshot, &'static str> {
         if current.is_some_and(|s| s.deleted) {
             return Err("mail_object_deleted");
         }
@@ -105,7 +115,7 @@ impl Mutation {
                 if current.is_some_and(|s| s.account_id() != Some(data.account_id.as_str())) {
                     return Err("mail_account_mismatch");
                 }
-                validate_draft(data, ctx, false)?;
+                validate_draft(data, ctx, false, rules)?;
                 (Kind::Draft, Some(Data::Draft(data.clone())))
             }
             Operation::DeleteDraft {} => {
@@ -132,7 +142,7 @@ impl Mutation {
                     action: action.clone(),
                     state: OperationState::Queued,
                     phase: "initial".into(),
-                    actor_id: ctx.actor_id.clone(),
+                    actor_id: ctx.actor_id.to_owned(),
                     frozen_draft: None,
                     base_message: None,
                     remote_draft_id: None,
@@ -158,7 +168,7 @@ impl Mutation {
                         if d.account_id != *account_id {
                             return Err("mail_account_mismatch");
                         }
-                        validate_draft(d, ctx, false)?;
+                        validate_draft(d, ctx, false, rules)?;
                         op.frozen_draft = Some(d.clone());
                     }
                     Action::Send {
@@ -205,7 +215,7 @@ impl Mutation {
                         if d.account_id != *account_id {
                             return Err("mail_account_mismatch");
                         }
-                        validate_draft(d, ctx, true)?;
+                        validate_draft(d, ctx, true, rules)?;
                         op.frozen_draft = Some(d.clone());
                     }
                     Action::SetRead {

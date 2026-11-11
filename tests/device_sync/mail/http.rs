@@ -1,5 +1,6 @@
 use super::*;
 use crate::support::mail_provider::{CLOUD_PASSWORD, GRAPH_ATTACHMENT, GRAPH_MIME, MailProvider};
+mod recipients;
 
 fn start(f: &Fixture, peer: &MailProvider) -> Server {
     let mut command = f.command();
@@ -114,7 +115,7 @@ fn bytes(f: &Fixture, hash: &str) -> Vec<u8> {
 fn mail_rows(f: &Fixture) -> Vec<Vec<String>> {
     ["SELECT json_array(id,kind,version,deleted,data) FROM mail_objects ORDER BY id",
      "SELECT json_array(sequence,device_id,mail_id,version,deleted,mail_data) FROM sync_changes WHERE entity_type='mail' ORDER BY sequence",
-     "SELECT json_array(device_id,request_id,request_json,response_status,response_json,reference_sequence) FROM mail_requests ORDER BY device_id,request_id",
+     "SELECT json_array(device_id,request_id,request_json,response_status,response_json,reference_sequence,rule_version) FROM mail_requests ORDER BY device_id,request_id",
      "SELECT json_array(id,observation_json,response_json,reference_sequence) FROM mail_effect_receipts ORDER BY id",
      "SELECT json_array(hash,byte_length,hex(bytes)) FROM mail_blobs ORDER BY hash"].map(|sql|f.rows(sql)).to_vec()
 }
@@ -236,13 +237,8 @@ fn mail_graph_formal_oauth_delta_content_draft_and_uncertain_send_restart() {
         4
     );
 
-    draft(
-        &f,
-        &s,
-        &h,
-        "graph-draft",
-        draft_data("outlook", "Explicit Graph send"),
-    );
+    draft(&f, &s, &h, "graph-draft", recipients::bcc_only("outlook"));
+    recipients::legacy_rejection_remains_cached(&f, &s, &h);
     let saved = operation(
         &f,
         &s,
@@ -254,6 +250,7 @@ fn mail_graph_formal_oauth_delta_content_draft_and_uncertain_send_restart() {
     assert_eq!(saved["data"]["state"], "confirmed", "{saved}");
     let remote = saved["data"]["remote_draft_id"].clone();
     assert!(remote.as_str().is_some());
+    recipients::assert_graph_recipients(&f, remote.as_str().unwrap());
     let sent = operation(
         &f,
         &s,
@@ -271,6 +268,10 @@ fn mail_graph_formal_oauth_delta_content_draft_and_uncertain_send_restart() {
     );
     assert_eq!(sent["data"]["remote_draft_id"], remote);
     assert_eq!(peer.send_count(), 1);
+    assert_eq!(
+        f.count("SELECT rule_version FROM mail_requests WHERE request_id='queue-graph-send'"),
+        2
+    );
     draft(
         &f,
         &s,
@@ -351,7 +352,7 @@ fn mail_cloud_paging_account_identity_draft_conflict_and_blob_backup_upgrade() {
     f.db = old;
     let peer = MailProvider::start();
     let mut s = start(&f, &peer);
-    assert_eq!(f.count("PRAGMA user_version"), 20);
+    assert_eq!(f.count("PRAGMA user_version"), 21);
     assert_eq!(f.rows("SELECT json_array(sequence,record_id,version,deleted,content,device_id) FROM sync_changes WHERE entity_type='record' ORDER BY sequence"),legacy_rows);
     assert_eq!(f.rows("SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM sync_requests ORDER BY device_id,request_id"),legacy_receipts);
     let h = browser(&f, &s, &key);
@@ -368,6 +369,7 @@ fn mail_cloud_paging_account_identity_draft_conflict_and_blob_backup_upgrade() {
         );
         assert_eq!(synced["data"]["state"], "confirmed", "{synced}");
     }
+    recipients::cloud_still_rejects_bcc(&f, &s, &h);
     assert_eq!(
         f.count("SELECT count(*) FROM mail_objects WHERE kind='message'"),
         52

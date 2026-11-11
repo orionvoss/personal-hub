@@ -4,25 +4,13 @@ import { on, show, status } from "./session.js";
 import { htmlText } from "./content.js";
 import { tags, links } from "./fields.js";
 import { createReferencePicker } from "/assets/shared/references.js";
-function recipients(value) {
-  return value
-    .split(/[\n,;]/)
-    .map((v) => v.trim())
-    .filter(Boolean)
-    .map((value) => {
-      const match = /^(.*?)\s*<([^<>]+)>$/.exec(value);
-      return match
-        ? { name: match[1].trim(), address: match[2].trim() }
-        : { name: "", address: value };
-    });
-}
-const format = (values) =>
-  values.map((v) => (v.name ? v.name + " <" + v.address + ">" : v.address)).join(", ");
+import { recipients, formatRecipients, recipientSummary, initialDraft } from "./compose-data.js";
 export function createCompose({ io, queue, accountLabel, getAccount }) {
   let editing = null,
     attachments = [],
     serial = 0;
   const fields = ["to", "cc", "bcc", "subject", "body", "tags", "links"];
+  const typedFields = ["to", "cc", "bcc", "tags", "links"];
   const references = createReferencePicker({ io, target: $("compose-links") });
   function reset() {
     serial++;
@@ -65,6 +53,7 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
   }
   function capture() {
     if (!editing) return null;
+    const values = Object.fromEntries(fields.map((f) => [f, $("compose-" + f).value]));
     return {
       id: editing.draftId,
       entityId: editing.id,
@@ -74,7 +63,14 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
         account_id: $("compose-account").value,
         mode: editing.mode,
         source_message_id: editing.source,
-        values: Object.fromEntries(fields.map((f) => [f, $("compose-" + f).value])),
+        values,
+        // Keep only unchanged structured fields. The draft manager clones this
+        // bounded map before autosave; repeated captures never nest old records.
+        typedFields: Object.fromEntries(
+          typedFields
+            .filter((f) => editing.typedFields[f]?.text === values[f])
+            .map((f) => [f, editing.typedFields[f].value]),
+        ),
         attachments: structuredClone(attachments),
       },
     };
@@ -82,18 +78,20 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
   function data() {
     const c = capture().form,
       v = c.values;
+    const field = (name, parse) =>
+      Object.hasOwn(c.typedFields, name) ? structuredClone(c.typedFields[name]) : parse(v[name]);
     const d = {
       account_id: c.account_id,
       mode: c.mode,
       source_message_id: c.source_message_id,
-      to: recipients(v.to),
-      cc: recipients(v.cc),
-      bcc: recipients(v.bcc),
+      to: field("to", recipients),
+      cc: field("cc", recipients),
+      bcc: field("bcc", recipients),
       subject: v.subject,
       body_text: v.body,
       attachments: structuredClone(attachments),
-      tags: tags(v.tags),
-      links: links(v.links),
+      tags: field("tags", tags),
+      links: field("links", links),
     };
     if (!validDraft(d))
       throw new Error(
@@ -115,11 +113,14 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
         new Option(a.data.label + (a.data.address ? " · " + a.data.address : ""), a.id),
       );
     $("compose-account").value = d.account_id;
-    for (const f of ["to", "cc", "bcc"]) $("compose-" + f).value = format(d[f]);
+    for (const f of ["to", "cc", "bcc"]) $("compose-" + f).value = formatRecipients(d[f]);
     $("compose-subject").value = d.subject;
     $("compose-body").value = d.body_text;
     $("compose-tags").value = d.tags.join(", ");
     $("compose-links").value = d.links.map((v) => v.kind + ":" + v.id).join("\n");
+    editing.typedFields = Object.fromEntries(
+      typedFields.map((f) => [f, { text: $("compose-" + f).value, value: structuredClone(d[f]) }]),
+    );
     attachments = structuredClone(d.attachments);
     renderAttachments();
   }
@@ -131,11 +132,22 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
       mode: draftData.mode,
       source: draftData.source_message_id,
       revision: 0,
+      typedFields: {},
     };
     fill(draftData);
     if (record) {
       for (const f of fields) $("compose-" + f).value = record.form.values[f];
       $("compose-account").value = record.form.account_id;
+      // Older drafts omit this optional local metadata and retain their original
+      // text parsing behavior. Restored values are still checked by validDraft.
+      editing.typedFields = Object.fromEntries(
+        typedFields
+          .filter((f) => Array.isArray(record.form.typedFields?.[f]))
+          .map((f) => [f, {
+            text: record.form.values[f],
+            value: structuredClone(record.form.typedFields[f]),
+          }]),
+      );
       attachments = structuredClone(record.form.attachments);
       renderAttachments();
     }
@@ -145,7 +157,7 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
     io.drafts.begin("mail-compose");
     controls();
   }
-  async function open(mode = "new", message = null, snapshot = null) {
+  async function open(mode = "new", message = null, snapshot = null, conflict = null) {
     if (!io.available()) return;
     const own = io.session,
       ticket = ++serial;
@@ -161,6 +173,26 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
       }
     }
     if (own !== io.session || ticket !== serial || !io.available()) return;
+    if (conflict) {
+      const operation = current(io, conflict.id),
+        d = operation?.data;
+      if (
+        operation?.kind !== "operation" ||
+        operation.deleted ||
+        operation.version !== conflict.version ||
+        d.state !== "conflict" ||
+        !["send", "save_draft"].includes(d.action.type) ||
+        !d.frozen_draft
+      )
+        throw new Error("此冲突操作已变化，请刷新并重新核对。");
+      const draft = structuredClone(d.frozen_draft);
+      draft.mode = "new";
+      draft.source_message_id = null;
+      install(null, draft);
+      $("compose-meta").textContent +=
+        " · 从冲突内容另建的独立新邮件；原远端草稿和原冲突保留，尚未保存或发送。";
+      return;
+    }
     if (snapshot) {
       install(snapshot, snapshot.data);
       return;
@@ -168,60 +200,15 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
     const accountId =
       message?.mail.data.account_id || getAccount() || objects(io, "account")[0]?.id;
     if (!accountId) throw new Error("请先添加来源邮箱。");
-    const d = {
-      account_id: accountId,
+    const { draft, omittedAttachments } = initialDraft({
+      accountId,
       mode,
-      source_message_id: message?.mail.id || null,
-      to: [],
-      cc: [],
-      bcc: [],
-      subject: "",
-      body_text: "",
-      attachments: [],
-      tags: [],
-      links: [],
-    };
-    if (message) {
-      const m = message.mail.data,
-        text = message.content.text || htmlText(message.content.html),
-        prefix = mode === "forward" ? "Fwd: " : "Re: ";
-      d.subject = new RegExp("^" + prefix.trim(), "i").test(m.subject)
-        ? m.subject
-        : prefix + m.subject;
-      if (mode !== "forward")
-        d.to = structuredClone(m.reply_to.length ? m.reply_to : m.from ? [m.from] : []);
-      if (mode === "reply_all") {
-        const ownAddress = current(io, accountId)?.data.address?.toLocaleLowerCase();
-        const seen = new Set(d.to.map((a) => a.address.toLocaleLowerCase()));
-        d.cc = [...m.to, ...m.cc].filter((a) => {
-          const key = a.address.toLocaleLowerCase();
-          if (key === ownAddress || seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
-      }
-      d.body_text =
-        "\n\n--- " +
-        (mode === "forward" ? "转发原文" : "原邮件") +
-        " ---\n发件人：" +
-        (m.from?.address || "") +
-        "\n主题：" +
-        m.subject +
-        "\n\n" +
-        text;
-      if (mode === "forward")
-        d.attachments = m.attachments
-          .filter((a) => a.complete && a.blob && a.byte_length <= 2097152)
-          .slice(0, 10)
-          .map((a) => ({
-            hash: a.blob,
-            name: a.name,
-            content_type: a.content_type,
-            bytes: a.byte_length,
-          }));
-    }
-    install(null, d);
-    if (mode === "forward" && message.mail.data.attachments.length !== d.attachments.length)
+      message: message?.mail || null,
+      text: message ? message.content.text || htmlText(message.content.html) : "",
+      ownAddress: current(io, accountId)?.data.address,
+    });
+    install(null, draft);
+    if (omittedAttachments)
       status("转发仅附带已保存且符合大小限制的前 10 个附件，请核对附件列表。", true);
   }
   function input() {
@@ -314,7 +301,8 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
   async function send(remoteDraft = false) {
     if (!io.online() || !editing) return;
     const d = data();
-    if (!remoteDraft && !d.to.length) throw new Error("发送前请填写至少一个收件人。");
+    if (!remoteDraft && !d.to.length && !d.cc.length && !d.bcc.length)
+      throw new Error("发送前请在收件人、抄送或密送中填写至少一个地址。");
     const result = await save();
     if (!result || !io.online()) return;
     await queue(
@@ -375,7 +363,7 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
             " · Hub 版本 " +
             draft.version +
             " · " +
-            draft.data.to.map((a) => a.address).join(", "),
+            recipientSummary(draft.data),
         ),
       );
       list.append(row);
@@ -431,5 +419,13 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
     e.preventDefault();
     $("compose-close").click();
   });
-  return { reset, controls, render, open, mountDrafts, confirmed };
+  return {
+    reset,
+    controls,
+    render,
+    open,
+    mountDrafts,
+    confirmed,
+    openIndependentDraft: (operation) => open("new", null, null, operation),
+  };
 }

@@ -50,7 +50,11 @@ const io = createMailSession({
   confirmed: (result, item) => compose.confirmed(result, item),
   rejected: (error) => status(error.message, true),
 });
-outbox = createOutbox({ io, accountLabel: (id) => accounts.label(id) });
+outbox = createOutbox({
+  io,
+  accountLabel: (id) => accounts.label(id),
+  openIndependentDraft: (operation) => compose.openIndependentDraft(operation),
+});
 accounts = createAccounts({
   io,
   queue: outbox.queue,

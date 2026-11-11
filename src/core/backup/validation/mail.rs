@@ -4,6 +4,9 @@
 mod content;
 mod private;
 mod replay;
+mod search;
+#[cfg(test)]
+mod tests;
 
 use super::super::error::Context as ErrorContext;
 use crate::{
@@ -52,6 +55,9 @@ fn account<'a>(
 }
 
 pub(super) fn validate(c: &Connection) -> Result<(), String> {
+    let schema: i32 = c
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .context("cannot read mail schema version")?;
     let blobs = validate_blobs(c)?;
     let high: i64 = c
         .query_row(
@@ -72,7 +78,8 @@ pub(super) fn validate(c: &Connection) -> Result<(), String> {
     let mut next = next_change(&mut history)?;
     // Conflicts at a given reference observe the same pre-state as a successful
     // command at that reference. Never advance state merely by reading a receipt.
-    let mut receipts=c.prepare("SELECT reference_sequence,0,device_id,request_id,request_json,response_status,response_json,NULL,NULL FROM mail_requests UNION ALL SELECT reference_sequence,1,actor_device_id,id,observation_json,200,response_json,account_id,operation_id FROM mail_effect_receipts ORDER BY 1,2,3,4").context("cannot inspect mail receipts")?;
+    let rule_column = if schema >= 21 { "rule_version" } else { "1" };
+    let mut receipts=c.prepare(&format!("SELECT reference_sequence,0,device_id,request_id,request_json,response_status,response_json,NULL,NULL,{rule_column} FROM mail_requests UNION ALL SELECT reference_sequence,1,actor_device_id,id,observation_json,200,response_json,account_id,operation_id,NULL FROM mail_effect_receipts ORDER BY 1,2,3,4")).context("cannot inspect mail receipts")?;
     let mut receipts = receipts.query([]).context("cannot read mail receipts")?;
     while let Some(row) = receipts.next().context("cannot read mail receipt")? {
         let reference: i64 = row.get(0).context("invalid mail receipt reference")?;
@@ -118,7 +125,11 @@ pub(super) fn validate(c: &Connection) -> Result<(), String> {
             }
             let ctx = replay.command_context(&device, &request);
             let current = replay.objects.get(&request.mail_object_id);
-            match request.apply(current, &ctx) {
+            let rules = mail::RuleVersion::try_from(
+                row.get::<_, i64>(9)
+                    .context("invalid mail receipt rule version")?,
+            )?;
+            match request.apply_with_rules(current, &ctx, rules) {
                 Ok(candidate) => {
                     if status != 200 {
                         return Err("invalid successful mail receipt status".into());

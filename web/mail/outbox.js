@@ -1,6 +1,7 @@
 import { $, node } from "/assets/shared/dom.js";
 import { objects, current, validateMail } from "./snapshot.js";
 import { on, show, status } from "./session.js";
+import { recipientSummary } from "./compose-data.js";
 const labels = {
   sync: "同步原邮箱",
   save_draft: "保存到原邮箱草稿",
@@ -19,7 +20,7 @@ const states = {
   conflict: "原邮箱内容已变化，需重新核对",
   cancelled: "已取消",
 };
-export function createOutbox({ io, accountLabel, changed }) {
+export function createOutbox({ io, accountLabel, changed, openIndependentDraft }) {
   let timer = null,
     epoch = 0,
     selected = "";
@@ -32,7 +33,9 @@ export function createOutbox({ io, accountLabel, changed }) {
   function controls() {
     $("operations")
       .querySelectorAll("button")
-      .forEach((b) => (b.disabled = !io.online()));
+      .forEach((b) => {
+        b.disabled = b.dataset.localDraft === "true" ? !io.available() : !io.online();
+      });
     $("refresh-operations").disabled = !io.session || io.busy || io.accessing || io.preparing;
   }
   async function queue(accountId, action, { execute = true } = {}) {
@@ -113,16 +116,16 @@ export function createOutbox({ io, accountLabel, changed }) {
         row.append(
           node(
             "p",
-            "收件人：" +
-              d.frozen_draft.to.map((a) => a.address).join(", ") +
+            recipientSummary(d.frozen_draft) +
               " · " +
               d.frozen_draft.subject,
           ),
         );
       if (d.error) row.append(node("p", "提示：" + d.error, "error"));
       if (d.remote_draft_id) row.append(node("p", "原邮箱草稿身份：" + d.remote_draft_id, "meta"));
-      const add = (label, fn) => {
+      const add = (label, fn, localDraft = false) => {
         const b = node("button", label);
+        if (localDraft) b.dataset.localDraft = "true";
         b.onclick = () => Promise.resolve(fn()).catch(show);
         buttons.append(b);
       };
@@ -138,6 +141,14 @@ export function createOutbox({ io, accountLabel, changed }) {
       }
       if (["unknown", "failed"].includes(d.state) && d.action.type === "send")
         add("再次发送（可能重复）", () => retry(s));
+      if (
+        d.state === "conflict" &&
+        ["send", "save_draft"].includes(d.action.type) &&
+        d.frozen_draft
+      ) {
+        row.append(node("p", "原远端草稿和原冲突保留；另建的是独立新邮件，不会自动保存或发送。"));
+        add("用此内容另建独立草稿", () => openIndependentDraft(s), true);
+      }
       if (["unknown", "accepted", "conflict"].includes(d.state))
         add("只同步原邮箱以便核对", () => queue(d.account_id, { type: "sync" }));
       row.append(buttons);

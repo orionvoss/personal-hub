@@ -31,11 +31,11 @@ fn calendar_schema_nine_readonly_upgrade_preserves_old_receipts_and_rejects_new_
     let bytes = artifact_bytes(&artifact);
     backup_ok(&f, "check", &artifact, None);
     let restored = restore_fixture(&artifact, "restored");
-    assert_eq!(restored.count("PRAGMA user_version"), 20);
+    assert_eq!(restored.count("PRAGMA user_version"), 21);
     assert!(artifact_bytes(&artifact) == bytes);
     let mut next = Server::start(&f);
     f.reauthorize_mock(&a);
-    assert_eq!(f.count("PRAGMA user_version"), 20);
+    assert_eq!(f.count("PRAGMA user_version"), 21);
     assert!(
         call(
             &f,

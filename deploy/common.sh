@@ -114,7 +114,7 @@ phub_payload() {
         install -m 600 "$source/deploy/$doc" "$dest/deploy/$doc"
     done
     # Current-document allowlist: never package ignored environment reports/data.
-    for doc in 01-product-scope.md 02-architecture.md 26-owner-access-sync-design.md operations.md development.md deployment.md mcp.md mail.md material.md search.md vault.md vault-security.md web-offline.md time-projects.md time-execution.md time-recurring-todos.md finance.md; do
+    for doc in 01-product-scope.md 02-architecture.md 26-owner-access-sync-design.md operations.md development.md deployment.md performance.md mcp.md mail.md material.md search.md vault.md vault-security.md web-offline.md time-projects.md time-execution.md time-recurring-todos.md finance.md; do
         [[ ! -f $source/docs/$doc ]] || install -m 600 "$source/docs/$doc" "$dest/docs/$doc"
     done
     install -m 600 "$source/README.md" "$dest/README.md"

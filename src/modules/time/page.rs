@@ -39,6 +39,14 @@ pub(crate) const ASSETS: &[StaticAsset] = &[
         include_str!("../../../web/time/calendar.js"),
     ),
     (
+        "/assets/time/calendar-view.js",
+        include_str!("../../../web/time/calendar-view.js"),
+    ),
+    (
+        "/assets/time/conflict-data.js",
+        include_str!("../../../web/time/conflict-data.js"),
+    ),
+    (
         "/assets/time/dates.js",
         include_str!("../../../web/time/dates.js"),
     ),

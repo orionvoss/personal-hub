@@ -5,7 +5,7 @@ use super::{
 use crate::modules::mail::providers::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Method;
-use serde_json::json;
+use serde_json::{Value, json};
 
 impl Cloud {
     pub(crate) async fn send(
@@ -29,8 +29,7 @@ impl Cloud {
             DraftMode::Reply(id) | DraftMode::ReplyAll(id) => ("reply", Some(id_number(id)?)),
             DraftMode::Forward(_) => ("forward", None),
         };
-        let attachments:Vec<_>=draft.attachments.iter().map(|a|json!({"filename":a.name,"type":a.content_type,"content":STANDARD.encode(&a.bytes)})).collect();
-        let body = json!({"accountId":account_id,"name":name,"sendType":send_type,"emailId":email_id,"receiveEmail":draft.to.iter().map(|a|&a.address).collect::<Vec<_>>(),"subject":draft.subject,"text":draft.body_text,"content":draft.body_html,"attachments":attachments});
+        let body = send_body(account_id, name, send_type, email_id, draft);
         // This API may return failure after delivery when storing sent copies/attachments; all send errors require reconciliation.
         let raw = self
             .api(
@@ -74,5 +73,57 @@ impl Cloud {
             .append_pair("emailIds", &id_number(id)?.to_string());
         self.api(Method::DELETE, url, Some(token), None).await?;
         Ok(())
+    }
+}
+
+fn send_body(
+    account_id: i64,
+    name: &str,
+    send_type: &str,
+    email_id: Option<i64>,
+    draft: &Draft,
+) -> Value {
+    let attachments:Vec<_>=draft.attachments.iter().map(|a|json!({"filename":a.name,"type":a.content_type,"content":STANDARD.encode(&a.bytes)})).collect();
+    let mut body = json!({"accountId":account_id,"name":name,"sendType":send_type,"emailId":email_id,"receiveEmail":draft.to.iter().map(|a|&a.address).collect::<Vec<_>>(),"subject":draft.subject,"text":draft.body_text,"content":draft.body_html});
+    body["attachments"] = Value::Array(attachments);
+    body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mail_cloud_send_body_preserves_attachment_bytes_and_protocol_fields() {
+        let draft = Draft {
+            subject: "Source subject".into(),
+            body_text: "Text\nbody".into(),
+            body_html: "<p>HTML</p>".into(),
+            to: vec![Address {
+                name: "Receiver".into(),
+                address: "recipient@example.test".into(),
+            }],
+            cc: vec![],
+            bcc: vec![],
+            attachments: vec![Upload {
+                name: "中文.bin".into(),
+                content_type: "application/octet-stream".into(),
+                bytes: vec![0, 1, 255, 10],
+            }],
+        };
+        let body = send_body(11, "Sender", "reply", Some(7), &draft);
+        let expected = json!({"accountId":11,"name":"Sender","sendType":"reply","emailId":7,
+            "receiveEmail":["recipient@example.test"],"subject":"Source subject","text":"Text\nbody",
+            "content":"<p>HTML</p>","attachments":[{"filename":"中文.bin","type":"application/octet-stream","content":"AAH/Cg=="}]});
+        assert_eq!(
+            serde_json::to_vec(&body).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
+        assert_eq!(
+            STANDARD
+                .decode(body["attachments"][0]["content"].as_str().unwrap())
+                .unwrap(),
+            draft.attachments[0].bytes
+        );
     }
 }

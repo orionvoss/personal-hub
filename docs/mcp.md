@@ -1,6 +1,6 @@
 # MCP 使用与工具合同
 
-当前合同：schema 20、同步协议 14、冲突 API 1、备份格式 1；共87个工具，只读配置37个。日程、记账、资料、邮件复用正式 HTTP 权威；密码库只提供非秘密状态。五模块网页交付证据见[固定清单](30-web-product-progress.md)，真实邮箱和生产客户端配置不属于隔离验收事实。
+当前合同：schema 21、同步协议 14、冲突 API 1、备份格式 1；共87个工具，只读配置37个。日程、记账、资料、邮件复用正式 HTTP 权威；密码库只提供非秘密状态。五模块网页交付证据见[固定清单](30-web-product-progress.md)，真实邮箱和生产客户端配置不属于隔离验收事实。
 
 AI 客户端通过 **本地 stdio** 启动 Personal Hub 适配器。Windows 使用原生 personal-hub.exe，Linux 使用 personal-hub。适配器通过配置的 HTTPS 域名连接已运行的 Linux 服务器，和网页访问同一入口。SQLite 及业务写入事务由服务端持有。
 
@@ -17,7 +17,7 @@ AI 客户端通过 **本地 stdio** 启动 Personal Hub 适配器。Windows 使�
 | Windows 启动 | AI 客户端直接启动 personal-hub.exe mcp |
 | 领域 HTTP 客户端 | reqwest 0.13.5，固定 HTTPS origin，使用系统信任证书与 TLS 1.2 或更高版本。开发回环 HTTP 仍可用。禁代理、重定向和自动重试 |
 | Schema | JSON Schema 2020-12，jsonschema 0.60.2 执行验证，关闭 HTTP/文件 schema 获取；不只是说明文字 |
-| Personal Hub 同步 | 协议 **14**，与 MCP 日期版本独立。schema **20**，备份格式 **1/schema 4–20** |
+| Personal Hub 同步 | 协议 **14**，与 MCP 日期版本独立。schema **21**，备份格式 **1/schema 4–21** |
 
 SDK 当前也支持更新的规范，但本适配器仅声明上述实际验收的两种日期版本，不据此宣称支持 2026 规范的无会话发现等新行为。未声明 prompts/resources/sampling/tasks，未开放通用调用器。来源：[MCP 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[工具与结构化结果](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[取消](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)、[官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。
 
@@ -252,7 +252,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 
 邮件基线与其它类型连续应用并确认，保留完整元数据、版本和 BLOB 引用；正文按专用读取工具获取。邮箱密码、OAuth code／refresh token、PKCE verifier 和服务器密钥不进入工具参数、结果或缓存。两项正式协议对端综合 HTTP 场景和一项真实官方 MCP SDK 场景均已通过；SDK 场景验证草稿、冲突、实际输出 Schema 及显式意图。浏览器主要闭环也已隔离验证，具体证据见[邮件合同](mail.md)。未连接或发送真实邮件；最终集成检查记录在[交付清单](30-web-product-progress.md)。
 
-## 资料工具（schema 20／协议 14）
+## 资料工具（从 schema 20／协议 14 引入）
 
 | 工具 | 正式服务与边界 |
 |---|---|

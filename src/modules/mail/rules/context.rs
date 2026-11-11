@@ -1,6 +1,10 @@
+use super::RuleVersion;
 use crate::modules::mail::model::*;
 
-pub(super) fn account<'a>(ctx: &'a Context, id: &str) -> Result<&'a AccountData, &'static str> {
+pub(super) fn account<'a>(
+    ctx: &'a ContextView<'_>,
+    id: &str,
+) -> Result<&'a AccountData, &'static str> {
     match ctx
         .objects
         .get(id)
@@ -12,7 +16,7 @@ pub(super) fn account<'a>(ctx: &'a Context, id: &str) -> Result<&'a AccountData,
     }
 }
 pub(super) fn message<'a>(
-    ctx: &'a Context,
+    ctx: &'a ContextView<'_>,
     id: &str,
     version: i64,
     account_id: &str,
@@ -29,8 +33,9 @@ pub(super) fn message<'a>(
 }
 pub(super) fn validate_draft(
     d: &DraftData,
-    ctx: &Context,
+    ctx: &ContextView<'_>,
     sending: bool,
+    rules: RuleVersion,
 ) -> Result<(), &'static str> {
     let a = account(ctx, &d.account_id)?;
     if a.provider == Provider::CloudMail
@@ -38,7 +43,11 @@ pub(super) fn validate_draft(
     {
         return Err("mail_capability_unavailable");
     }
-    if sending && d.to.is_empty() {
+    let no_recipient = match rules {
+        RuleVersion::ToRequired => d.to.is_empty(),
+        RuleVersion::AnyRecipient => d.to.is_empty() && d.cc.is_empty() && d.bcc.is_empty(),
+    };
+    if sending && no_recipient {
         return Err("mail_recipient_required");
     }
     if let Some(id) = &d.source_message_id {

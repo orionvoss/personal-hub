@@ -2,7 +2,7 @@
 
 当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)。回归和真实客户端实测见[访问密钥与本机试用](history/29-access-key-preview.md)，历史验收见[路线索引](06-phase-one.md)。
 
-当前 schema 20、同步协议 14、备份格式 1；MCP 共 87 个工具，只读配置发现 37 个。五模块的云服务器＋网页范围已交付，后续职责整理和缺陷修复分别记录验收范围。开发只使用隔离协议对端、临时库、模拟身份和自建内容，不连接真实邮箱；较早版本的历史成绩不代替当前功能证据。
+当前 schema 21、同步协议 14、备份格式 1；MCP 共 87 个工具，只读配置发现 37 个。五模块的云服务器＋网页范围已交付，后续职责整理和缺陷修复分别记录验收范围。开发只使用隔离协议对端、临时库、模拟身份和自建内容，不连接真实邮箱；较早版本的历史成绩不代替当前功能证据。
 
 各阶段的必要检查与浏览器证据统一见[交付清单](30-web-product-progress.md)，邮件、资料和搜索的细节分别见对应当前合同。整体验收不重复各阶段浏览器场景；只修复实际失败并按影响范围复验。源码运行保持 Rust，浏览器使用原生 JavaScript，无前端构建进程。
 
@@ -56,7 +56,7 @@ tests/device_sync.rs 只登记模块；tests/device_sync/{time,finance,material,
 
 各领域 fixtures.rs 保存该领域的规范请求和特有断言，继续调用 tests/support。mod.rs 负责模块声明与导入。原场景名可继续用于筛选。阶段 23 的模块迁移与当时覆盖映射见[领域整理报告](history/23-domain-organization.md)。
 
-2026-11-11 文件职责整理保持 schema 20／同步协议 14、HTTP、MCP 工具与所有测试断言。较长测试文件按独立行为分组，函数名不变，完整 Rust 测试路径因新增子模块而改变；按函数名或领域前缀筛选即可。日程 HTML/CSS 的 source 片段通过 Rust 编译期拼接，assets 场景验证拼接后的完整响应、缓存清单和全部原生 JS 导入，片段不新增请求。现有历史报告保留旧路径，当前导航以[架构与文件组织](02-architecture.md)为准。
+2026-11-11 前两批文件职责整理保持当时的 schema 20／同步协议 14、HTTP、MCP 工具与所有测试断言。较长测试文件按独立行为分组，函数名不变，完整 Rust 测试路径因新增子模块而改变；按函数名或领域前缀筛选即可。日程 HTML/CSS 的 source 片段通过 Rust 编译期拼接，assets 场景验证拼接后的完整响应、缓存清单和全部原生 JS 导入，片段不新增请求。现有历史报告保留旧路径，当前导航以[架构与文件组织](02-architecture.md)为准。
 
 第二批继续保留原入口：记账从 `rules.rs` 进入 `rules/{shape,normalize,book,apply}.rs`，从 `validation.rs` 进入 `validation/{replay,receipts,projections}.rs`；日程从各自 `queries.rs` 进入 `todos/queries/{row,list,calendar}.rs` 或 `recurrence/queries/{series,instance,window}.rs`。搜索展示共用助手在 `core/search/labels.rs`，记账和邮件标签分别在 `labels/{finance,mail}.rs`。这些路径调整不改变原调用入口。
 
@@ -65,6 +65,14 @@ tests/device_sync.rs 只登记模块；tests/device_sync/{time,finance,material,
 同日第二批将五领域静态资源清单与公共资源分开，路由和离线缓存共用一份清单，并细分 MCP 输出合同、记账规则／重放和日程查询。整理后的完整 check-server.sh 再次通过 70 项单元＋159 项进程／HTTP 测试（1 项手动夹具忽略）及全部质量门禁；87 个 MCP 输出 Schema 与整理前逐项相同。此后进入缺陷与性能工作，结果按实际变更另记。
 
 随后首批缺陷／资源修复于 09:02:38 +08:00 开始完整检查，84 项单元与 160 项进程／HTTP 测试、Shell 语法、fmt、严格 Clippy 和正常构建全部通过，另 1 项手动邮件夹具忽略，见本地 `target/efficiency-acceptance.log`。新增回归覆盖连接取消／关闭、引用与分页索引、字节页／重启补 ACK、MCP 日志兼容与单页版本、午夜筛选、重复窗口、账期投影及净零流水引用；备份原始 JSON 非规范编码仍拒绝。邮件延迟正文、稳定空同步、ACK 请求丢失恢复和项目／父任务标题索引由隔离浏览器验证。后续改动只按实际影响复验。
+
+schema 21 邮件收据规则版本修复于 09:20:30 +08:00 开始完整检查，87 项单元和 160 项进程／HTTP 场景及全部质量门禁通过，1 项手动夹具忽略（`target/mail-rule-acceptance.log`）。之前格式换行和示例的 Clippy 建议已修正；它们不计作验收成功。测试文件进一步按 MCP 日程功能、项目生命周期／恢复／旧库、密码库密码学夹具拆分，原函数名和断言保留。
+
+同一隔离浏览器确认仅密送邮件被模拟 Graph 接受；源端编辑产生冲突后另建独立草稿，打开时不创建服务器草稿或新操作，改正文、保存本机、重载恢复再明确保存后，逗号姓名／单标签、实际附件引用与关联仍完整。新草稿为 `new`、来源为空，原 `forward` 草稿、原冲突及远端改动均保留；操作数没有增加。日历抽出渲染模块后，月／周显示同一事件，选次日议程为空，无控制台错误。测试服务、对端和私有目录已清理。
+
+之后仅复验受影响的邮件／资料备份路径：搜索索引逐条校验、BLOB 借用和 Cloud 附件移入后，7 项邮件单元和 3 项实际 Graph／Cloud／资料 HTTP 备份场景通过；邮件重放再改为借用上下文后，8 项邮件单元及 2 项 Graph／Cloud 场景通过。新增回归约束错误索引拒绝、附件字节等价及历史借用／规则版本语义。没有因这些有限优化重复完整业务矩阵；当前测试清单有 90 项单元，不将该数字写成一次完整运行结果。
+
+日程／记账的网页冲突规则随后分别归入各领域 `conflict-data.js`，公共面板保持原比较／决定流程。静态资源场景 1 项通过；真实浏览器加载两页无错误，并核对完成时间、普通待办重建身份、重复待办／结束系列／有例外系列的重建限制、跳过项禁手动合并、账户禁重建和交易金额整组字段。50 个标签、4 组字段及原面板门禁静态对照一致。收尾 fmt 与全目标严格 Clippy 通过。
 
 ## 测试责任与删减依据
 
@@ -90,6 +98,7 @@ tests/device_sync.rs 只登记模块；tests/device_sync/{time,finance,material,
 | scripts/check-server.sh | 唯一完整验收入口；编排唯一质量门禁；进程及资源测试在 core/，继续复用 support |
 | scripts/dev-env.sh | 所有 WSL 开发入口使用，仅向子进程补现有 PATH/代理默认值 |
 | scripts/calendar-browser-fixture.sh | 正常二进制、私有库和模拟访问密钥。使用 util-linux 的 script 在伪终端生成模拟密钥。退出前核对可执行 inode 和精确 DB 路径 |
+| examples/resource-baseline/ | 当前可选 Rust 资源测量：私有库、单 CPU、正式 HTTP、逐页落盘及 ACK；包含未计时的响应真实性核对，方法和实测见 performance.md |
 | scripts/performance-baseline.sh | 可选 release 构建/运行入口；必要时用现有 uv 准备临时 Python |
 | scripts/performance-baseline.py | 上一入口的实际数据生成、HTTP/CLI/并发计时及清理；Python 标准库 |
 | scripts/performance-query-plan.rs | Python 用 rustc 链接同版本 bundled SQLite，取得真实查询计划；非第二套性能入口 |
@@ -119,6 +128,10 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PH
 在 http://127.0.0.1:3307/ 使用脚本输出的模拟访问密钥登录，从首页进入五模块；邮件外部操作另需上一段的模拟提供方配置。先核对 Windows 和 WSL 端口，验收使用独立浏览器状态。其他程序以同一密钥创建自己的同步上下文。按改动范围验证刷新、页面切换、原请求恢复以及桌面和 390 像素交互。重用验收端口时，新的临时库有不同世代，需在登录后明确重新接入。夹具核对可执行文件身份和精确临时 DB 后退出并清理目录。
 
 同一夹具的 /finance 用于周期账单创建/编辑、未来/待处理/已处理、手动确认、关联交易编辑删除、跳过/结束/删除及双设备冲突。未知结果在临时页面使用 DevTools Fetch 资源拦截模拟，结束后清除拦截及视口覆盖。恢复用例使用私有恢复副本，分别截断尚未到达服务端的 ack 和已返回 200 的 ack，核对下次请求的游标及写入门禁。可把成功写回执替换为缺失字段的 JSON，确认刷新后按原正文重试只产生一笔变更。窄屏同时检查文档和冲突面板的 scrollWidth。
+
+新的低资源测量优先使用[性能与资源](performance.md#单-cpu-的实际-http-样本)中的 Rust example。它不增加解释器依赖；默认 1,000 对象的实际 release 测量与 51 对象的工具边界冒烟均已完成，二者用途和结果分开记录。
+
+下面保留旧阶段专用性能入口及数据口径，便于需要时对照当时的记账／日程结果；本次维护没有调用该 Python 工具，也不把它作为日常验收依赖。
 
 ~~~powershell
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-baseline.sh

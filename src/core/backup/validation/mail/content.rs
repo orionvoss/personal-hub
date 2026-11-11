@@ -2,7 +2,6 @@
 use super::{ErrorContext, Replay, account, bounded, hash, private::validate_cursors};
 use crate::modules::mail::{self, Action, Data, Kind, Provider, Snapshot};
 use rusqlite::Connection;
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 impl Replay {
@@ -47,11 +46,15 @@ pub(super) fn validate_blobs(c: &Connection) -> Result<BTreeMap<String, u64>, St
         let key: String = row.get(0).context("invalid mail blob hash")?;
         let length = u64::try_from(row.get::<_, i64>(1).context("invalid mail blob length")?)
             .map_err(|_| "invalid mail blob length")?;
-        let bytes: Vec<u8> = row.get(2).context("invalid mail blob bytes")?;
+        let bytes = row
+            .get_ref(2)
+            .context("invalid mail blob bytes")?
+            .as_blob()
+            .context("invalid mail blob bytes")?;
         if length > 32 * 1024 * 1024
             || bytes.len() as u64 != length
             || !hash(&key)
-            || Sha256::digest(&bytes)
+            || Sha256::digest(bytes)
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>()
@@ -66,7 +69,6 @@ pub(super) fn validate_blobs(c: &Connection) -> Result<BTreeMap<String, u64>, St
 
 pub(super) fn validate_relations(c: &Connection, replay: &Replay) -> Result<(), String> {
     let mut expected = BTreeMap::new();
-    let mut searches = BTreeMap::new();
     for s in replay.objects.values() {
         match &s.data {
             Some(Data::Folder(d)) => {
@@ -94,14 +96,6 @@ pub(super) fn validate_relations(c: &Connection, replay: &Replay) -> Result<(), 
                         return Err("mail message belongs to an invalid folder".into());
                     }
                 }
-                let body = if let Some(body) = &d.body {
-                    let raw =
-                        mail::storage::blob(c, &body.hash).map_err(|_| "cannot read mail body")?;
-                    serde_json::from_slice::<Value>(&raw).context("invalid stored mail body")?
-                } else {
-                    Value::Null
-                };
-                searches.insert(s.id.clone(), mail::storage::search_text(d, &body));
             }
             _ => {}
         }
@@ -126,22 +120,7 @@ pub(super) fn validate_relations(c: &Connection, replay: &Replay) -> Result<(), 
     if actual != expected {
         return Err("mail source mappings differ from objects".into());
     }
-    let mut actual = BTreeMap::new();
-    let mut query = c
-        .prepare("SELECT object_id,text FROM mail_message_search")
-        .context("cannot inspect mail search")?;
-    let mut rows = query.query([]).context("cannot read mail search")?;
-    while let Some(row) = rows.next().context("cannot read mail search row")? {
-        actual.insert(
-            row.get::<_, String>(0)
-                .context("invalid mail search identity")?,
-            row.get::<_, String>(1)
-                .context("invalid mail search text")?,
-        );
-    }
-    if actual != searches {
-        return Err("mail search differs from saved message content".into());
-    }
+    super::search::validate(c, &replay.objects)?;
     let mut claims = BTreeMap::new();
     let mut query = c
         .prepare("SELECT draft_id,draft_version,attempt_key,operation_id FROM mail_send_claims")

@@ -2,7 +2,7 @@
 use super::{Change, ErrorContext, Replay};
 use crate::{
     core::identity::valid_id,
-    modules::mail::{Action, Context, Data, Mutation, Operation, Snapshot},
+    modules::mail::{Action, ContextView, Data, Mutation, Operation, Snapshot},
 };
 use rusqlite::{Connection, Row, Rows};
 use serde_json::{Value, json};
@@ -72,7 +72,11 @@ impl Replay {
         self.history_count += 1;
         Ok(())
     }
-    pub(super) fn command_context(&self, device: &str, request: &Mutation) -> Context {
+    pub(super) fn command_context<'a>(
+        &'a self,
+        device: &'a str,
+        request: &Mutation,
+    ) -> ContextView<'a> {
         let send_claimed = match &request.operation {
             Operation::Queue {
                 action:
@@ -90,10 +94,10 @@ impl Replay {
             )),
             _ => false,
         };
-        Context {
-            objects: self.objects.clone(),
-            blobs: self.blobs.clone(),
-            actor_id: device.to_owned(),
+        ContextView {
+            objects: &self.objects,
+            blobs: &self.blobs,
+            actor_id: device,
             send_claimed,
         }
     }

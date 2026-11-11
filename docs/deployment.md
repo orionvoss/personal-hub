@@ -62,7 +62,7 @@ prefix/
 | `start` | 后台启动，等待本机 `/health`，日志写入私有 `logs/server.log` |
 | `serve` | 前台运行，供 systemd 等监督程序使用 |
 | `stop` | 核对 PID、进程起始时间、可执行 inode 和精确数据库路径，再发 SIGINT；不使用 killall 或强制 SIGKILL |
-| `status` / `diagnose` | 仅报告管理进程、配置、二进制、数据库／邮件密钥是否存在，以及升级门禁；不输出值、不读环境正文／日志，不打开数据库 |
+| `status` / `diagnose` | 仅报告管理进程、配置、二进制、数据库／邮件密钥是否存在，以及升级门禁；读取受管进程环境核对数据库身份，不输出环境内容、不读取日志、不打开数据库 |
 | `owner init` / `convert` / `rotate` / `revoke-all` | 服务停止后执行对应正式 CLI；生成密钥的命令要求本机输出终端 |
 | `owner status` | **会打开数据库并应用迁移**，不能当成无副作用诊断；同样要求服务停止 |
 

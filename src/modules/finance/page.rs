@@ -32,6 +32,10 @@ pub(crate) const ASSETS: &[StaticAsset] = &[
         include_str!("../../../web/finance/budgets.js"),
     ),
     (
+        "/assets/finance/conflict-data.js",
+        include_str!("../../../web/finance/conflict-data.js"),
+    ),
+    (
         "/assets/finance/editor.js",
         include_str!("../../../web/finance/editor.js"),
     ),

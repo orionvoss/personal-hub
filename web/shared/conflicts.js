@@ -1,30 +1,21 @@
 // Compare the saved candidates and send explicit decisions through the page's write coordinator.
 import { node } from "/assets/shared/dom.js";
+import * as timeConflict from "/assets/time/conflict-data.js";
+import * as financeConflict from "/assets/finance/conflict-data.js";
 
 const labels = {
-  relations:"父任务与项目关系",parent_id:"父级",primary_project_id:"主要归属",project_ids:"关联项目／时期",
-  title: "标题", description: "描述", location: "地点", time: "时间区间",
-  start_at: "开始", end_at: "结束", time_zone: "时区", start_date: "开始日期", end_date: "结束日期",
-  content: "内容", completed: "已完成", completed_at: "完成时间", extra_plans: "其他执行时段", deadline: "截止", plan: "第一个执行时段",
-  name: "名称", currencies: "币种设置", initial: "开账金额", currency: "币种",
-  kind: "类型", date: "日期", minute: "时间", from: "付款端", to: "收款端", endpoint: "账户端点",
-  amount: "金额", category: "分类", note: "备注", included_in_budget: "计入预算",
-  month: "月份", limit: "预算", terms: "计划内容", operation: "操作", type: "方式",
-  position: "重复位置", cancelled: "已取消", rule: "重复规则", exceptions: "单次例外",
-  event: "默认事件", data: "内容", deleted: "已永久删除",
-  source: "重复待办来源", nominal_date: "原定日期", series_version: "来源系列版本", skipped: "已跳过", ended_on: "系列结束日期",
+  ...timeConflict.labels,
+  ...financeConflict.labels,
+  content: "内容", kind: "类型", operation: "操作", type: "方式", data: "内容", deleted: "已永久删除",
 };
-const entityKeys = { record: "record_id", todo: "todo_id", event: "event_id", series: "series_id", todo_series: "todo_series_id", finance: "id", project: "project_id" };
-const fieldGroups = {
-  todo: [["标题", ["title"]], ["完成状态与时间", ["completed", "completed_at"]], ["跳过状态", ["skipped"]], ["截止信息", ["deadline"]], ["全部执行时段", ["plan", "extra_plans"]], ["父任务与项目关系", ["relations"]]],
-  event: [["标题", ["title"]], ["描述", ["description"]], ["地点", ["location"]], ["完整时间区间与时区", ["time"]]],
-  account: [["账户名称", ["name"]], ["币种、开账与起始日期", ["currencies"]]],
-  transaction: [
-    ["备注", ["note"]], ["分类", ["category"]], ["计入预算", ["included_in_budget"]],
-    ["交易类型、日期、双端与金额", ["kind", "date", "minute", "from", "to"]],
-  ],
-};
+const commonEntityKeys = { record: "record_id" };
 
+// Both domains remain available from either page's shared conflict panel.
+function domain(kind) {
+  if (kind === "finance") return financeConflict;
+  if (["todo", "event", "series", "todo_series", "project"].includes(kind)) return timeConflict;
+  return null;
+}
 function describe(value, level = 0) {
   if (value === null || value === undefined) return "无";
   if (typeof value === "boolean") return value ? "是" : "否";
@@ -38,50 +29,28 @@ function describe(value, level = 0) {
     .join("\n");
 }
 
-function todoDetails(todo) {
-  return {
-    type: todo.source ? "set_recurring_details" : "set_scheduled_details", title: todo.title, completed: todo.completed,
-    ...(todo.source ? {skipped:Boolean(todo.skipped)} : {}),
-    completed_at: todo.completed_at ?? null, extra_plans: todo.extra_plans ?? [],
-    deadline: todo.deadline ?? null, plan: todo.plan ?? null, relations:todo.relations ?? null,
-  };
+function canRecreate(conflict) {
+  return !conflict.local.deleted && !conflict.local.candidate_kind
+    && (domain(conflict.entity_type)?.canRecreate(conflict) ?? true);
 }
 
-function canRecreate({ entity_type: kind, local }) {
-  return !local.deleted && !local.candidate_kind
-    && !(kind === "todo" && local.source)
-    && !(kind === "todo_series" && local.data?.ended_on)
-    && !(kind === "series" && local.data?.exceptions?.length)
-    && !(kind === "finance" && local.kind === "account");
-}
-
-// Whole-candidate choices follow the same rules as the MCP adapter.
+// Keep decision/request identity allocation in the shared protocol coordinator.
 function candidateCommand(conflict, action) {
-  const { entity_type: kind, local } = conflict;
+  const kind = conflict.entity_type;
   const command = structuredClone(conflict.command);
-  if (action === "recreate") {
-    command[entityKeys[kind]] = crypto.randomUUID();
-    if (kind === "todo") {
-      command.operation = { ...todoDetails(local), type: "create_scheduled" };
-    } else if (["event", "series", "project", "todo_series"].includes(kind)) {
-      command.operation.type = "create";
-    }
-  } else if (!local.deleted && !local.candidate_kind) {
-    if (kind === "todo" && command.operation.type !== "set_skipped") command.operation = todoDetails(local);
-    if (["event", "series", "project", "todo_series"].includes(kind) && command.operation.type === "create")
-      command.operation.type = "replace";
-  }
+  const newId = action === "recreate" ? crypto.randomUUID() : null;
+  const adapter = domain(kind);
+  if (adapter) return adapter.candidateCommand(command, conflict, action, newId);
+  if (action === "recreate") command[commonEntityKeys[kind]] = newId;
   return command;
 }
-
 function manualChoice(conflict) {
   const { entity_type: kind, local, current } = conflict;
   if (!current || !local || current.deleted || local.deleted || local.candidate_kind) return null;
-  if (conflict.command?.operation?.type === "set_skipped") return null;
-  const groups = fieldGroups[kind === "finance" ? current.kind : kind];
-  if (!groups) return null;
-  const left = kind === "todo" ? local : local.data;
-  const right = kind === "todo" ? current : current.data;
+  const adapter = domain(kind);
+  const fields = adapter?.manualFields(conflict);
+  if (!fields) return null;
+  const { groups, left, right } = fields;
   const section = node("div");
   section.append(node("h4", "逐项手动决定"), node("p", "每个不同部分都需要你明确选择。本页不会替你组合并发修改。"));
   const choices = [];
@@ -110,7 +79,7 @@ function manualChoice(conflict) {
         }
       }
       const command = structuredClone(conflict.command);
-      command.operation = kind === "todo" ? todoDetails(data) : { type: kind === "event" ? "replace" : "put", data };
+      command.operation = adapter.mergedOperation(data, kind);
       return command;
     },
   };

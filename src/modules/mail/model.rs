@@ -251,6 +251,25 @@ pub(crate) struct Context {
     pub(crate) send_claimed: bool,
 }
 
+/// Rules borrow either the runtime's local context or the backup's existing history.
+pub(crate) struct ContextView<'a> {
+    pub(crate) objects: &'a BTreeMap<String, Snapshot>,
+    pub(crate) blobs: &'a BTreeMap<String, u64>,
+    pub(crate) actor_id: &'a str,
+    pub(crate) send_claimed: bool,
+}
+
+impl Context {
+    pub(crate) fn view(&self) -> ContextView<'_> {
+        ContextView {
+            objects: &self.objects,
+            blobs: &self.blobs,
+            actor_id: &self.actor_id,
+            send_claimed: self.send_claimed,
+        }
+    }
+}
+
 /// Internal observations never enter through the public mutation endpoint.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

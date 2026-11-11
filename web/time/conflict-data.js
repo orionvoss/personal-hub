@@ -1,0 +1,101 @@
+// Schedule-specific conflict candidates; no DOM or request coordination.
+export const labels = {
+  relations: "父任务与项目关系",
+  parent_id: "父级",
+  primary_project_id: "主要归属",
+  project_ids: "关联项目／时期",
+  title: "标题",
+  description: "描述",
+  location: "地点",
+  time: "时间区间",
+  start_at: "开始",
+  end_at: "结束",
+  time_zone: "时区",
+  start_date: "开始日期",
+  end_date: "结束日期",
+  completed: "已完成",
+  completed_at: "完成时间",
+  extra_plans: "其他执行时段",
+  deadline: "截止",
+  plan: "第一个执行时段",
+  position: "重复位置",
+  cancelled: "已取消",
+  rule: "重复规则",
+  exceptions: "单次例外",
+  event: "默认事件",
+  source: "重复待办来源",
+  nominal_date: "原定日期",
+  series_version: "来源系列版本",
+  skipped: "已跳过",
+  ended_on: "系列结束日期",
+};
+
+const entityKeys = {
+  todo: "todo_id",
+  event: "event_id",
+  series: "series_id",
+  todo_series: "todo_series_id",
+  project: "project_id",
+};
+const fieldGroups = {
+  todo: [
+    ["标题", ["title"]],
+    ["完成状态与时间", ["completed", "completed_at"]],
+    ["跳过状态", ["skipped"]],
+    ["截止信息", ["deadline"]],
+    ["全部执行时段", ["plan", "extra_plans"]],
+    ["父任务与项目关系", ["relations"]],
+  ],
+  event: [
+    ["标题", ["title"]],
+    ["描述", ["description"]],
+    ["地点", ["location"]],
+    ["完整时间区间与时区", ["time"]],
+  ],
+};
+
+function todoDetails(todo) {
+  return {
+    type: todo.source ? "set_recurring_details" : "set_scheduled_details", title: todo.title, completed: todo.completed,
+    ...(todo.source ? {skipped:Boolean(todo.skipped)} : {}),
+    completed_at: todo.completed_at ?? null, extra_plans: todo.extra_plans ?? [],
+    deadline: todo.deadline ?? null, plan: todo.plan ?? null, relations:todo.relations ?? null,
+  };
+}
+
+export function canRecreate({ entity_type: kind, local }) {
+  return !(kind === "todo" && local.source)
+    && !(kind === "todo_series" && local.data?.ended_on)
+    && !(kind === "series" && local.data?.exceptions?.length);
+}
+
+export function candidateCommand(command, { entity_type: kind, local }, action, newId) {
+  if (action === "recreate") {
+    command[entityKeys[kind]] = newId;
+    if (kind === "todo") {
+      command.operation = { ...todoDetails(local), type: "create_scheduled" };
+    } else if (["event", "series", "project", "todo_series"].includes(kind)) {
+      command.operation.type = "create";
+    }
+  } else if (!local.deleted && !local.candidate_kind) {
+    if (kind === "todo" && command.operation.type !== "set_skipped") command.operation = todoDetails(local);
+    if (["event", "series", "project", "todo_series"].includes(kind) && command.operation.type === "create")
+      command.operation.type = "replace";
+  }
+  return command;
+}
+
+export function manualFields({ entity_type: kind, local, current, command }) {
+  if (command?.operation?.type === "set_skipped") return null;
+  const groups = fieldGroups[kind];
+  if (!groups) return null;
+  return {
+    groups,
+    left: kind === "todo" ? local : local.data,
+    right: kind === "todo" ? current : current.data,
+  };
+}
+
+export function mergedOperation(data, kind) {
+  return kind === "todo" ? todoDetails(data) : { type: kind === "event" ? "replace" : "put", data };
+}

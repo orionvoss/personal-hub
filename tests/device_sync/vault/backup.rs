@@ -1,123 +1,12 @@
 use super::*;
-use openssl::{
-    base64::{decode_block, encode_block},
-    hash::MessageDigest,
-    pkcs5::pbkdf2_hmac,
-    rand::rand_bytes,
-    symm::{Cipher, decrypt_aead, encrypt_aead},
-};
+use crypto::{header_data, item_data, open_item, random_bytes, unlock_header};
 
-const VAULT_ID: &str = "fixture-vault";
-const KEY_ID: &str = "fixture-data-key";
+mod crypto;
+mod legacy;
+
 const ITEM_ID: &str = "fixture-entry";
 const OLD_PASSWORD: &str = "simulated old backup master phrase";
 const NEW_PASSWORD: &str = "simulated new backup master phrase";
-
-fn random_bytes<const N: usize>() -> [u8; N] {
-    let mut bytes = [0; N];
-    rand_bytes(&mut bytes).unwrap();
-    bytes
-}
-
-fn seal(key: &[u8], iv: &[u8], aad: &Value, plaintext: &[u8]) -> String {
-    let mut tag = [0; 16];
-    let mut ciphertext = encrypt_aead(
-        Cipher::aes_256_gcm(),
-        key,
-        Some(iv),
-        aad.to_string().as_bytes(),
-        plaintext,
-        &mut tag,
-    )
-    .unwrap();
-    ciphertext.extend(tag);
-    encode_block(&ciphertext)
-}
-
-fn unseal(key: &[u8], data: &Value, aad: &Value) -> Result<Vec<u8>, openssl::error::ErrorStack> {
-    let bytes = decode_block(data["ciphertext"].as_str().unwrap()).unwrap();
-    let iv = decode_block(data["iv"].as_str().unwrap()).unwrap();
-    let (ciphertext, tag) = bytes.split_at(bytes.len() - 16);
-    decrypt_aead(
-        Cipher::aes_256_gcm(),
-        key,
-        Some(&iv),
-        aad.to_string().as_bytes(),
-        ciphertext,
-        tag,
-    )
-}
-
-fn header_data(password: &str, key: &[u8]) -> Value {
-    let salt = random_bytes::<16>();
-    let iv = random_bytes::<12>();
-    let mut kek = [0; 32];
-    pbkdf2_hmac(
-        password.as_bytes(),
-        &salt,
-        600_000,
-        MessageDigest::sha256(),
-        &mut kek,
-    )
-    .unwrap();
-    let salt = encode_block(&salt);
-    let aad = json!([
-        "personal-hub-vault-wrap",
-        1,
-        VAULT_ID,
-        KEY_ID,
-        "PBKDF2",
-        "SHA-256",
-        600000,
-        salt
-    ]);
-    json!({"format":1,"vault_id":VAULT_ID,"key_id":KEY_ID,
-        "kdf":{"name":"PBKDF2","hash":"SHA-256","iterations":600000,"salt":salt},
-        "wrap":{"iv":encode_block(&iv),"ciphertext":seal(&kek,&iv,&aad,key)}})
-}
-
-fn unlock_header(data: &Value, password: &str) -> Result<Vec<u8>, openssl::error::ErrorStack> {
-    let salt = decode_block(data["kdf"]["salt"].as_str().unwrap()).unwrap();
-    let mut kek = [0; 32];
-    pbkdf2_hmac(
-        password.as_bytes(),
-        &salt,
-        600_000,
-        MessageDigest::sha256(),
-        &mut kek,
-    )
-    .unwrap();
-    let aad = json!([
-        "personal-hub-vault-wrap",
-        1,
-        data["vault_id"],
-        data["key_id"],
-        "PBKDF2",
-        "SHA-256",
-        600000,
-        data["kdf"]["salt"]
-    ]);
-    unseal(&kek, &data["wrap"], &aad)
-}
-
-fn item_data(key: &[u8], id: &str, revision: &str, plaintext: &Value) -> Value {
-    let iv = random_bytes::<12>();
-    let aad = json!(["personal-hub-vault-item", 1, VAULT_ID, KEY_ID, id, revision]);
-    json!({"format":1,"vault_id":VAULT_ID,"key_id":KEY_ID,"revision_id":revision,
-        "iv":encode_block(&iv),"ciphertext":seal(key,&iv,&aad,plaintext.to_string().as_bytes())})
-}
-
-fn open_item(key: &[u8], id: &str, data: &Value) -> Value {
-    let aad = json!([
-        "personal-hub-vault-item",
-        1,
-        data["vault_id"],
-        data["key_id"],
-        id,
-        data["revision_id"]
-    ]);
-    serde_json::from_slice(&unseal(key, data, &aad).unwrap()).unwrap()
-}
 
 fn vault_call(
     f: &Fixture,
@@ -325,7 +214,7 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
     backup_ok(&fixture, "create", &fixture.db, Some(&artifact));
     backup_ok(&fixture, "check", &artifact, None);
     let restored = restore_fixture(&artifact, "restored-ciphertext");
-    assert_eq!(restored.count("PRAGMA user_version"), 20);
+    assert_eq!(restored.count("PRAGMA user_version"), 21);
     assert_eq!(vault_bytes(&restored.connection()), before);
     let restored_header = object_data(&restored.connection(), "vault-header");
     let restored_item = object_data(&restored.connection(), ITEM_ID);
@@ -415,53 +304,5 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
     assert_no_pending(&fixture);
     println!(
         "PASS vault backup: actual AES-GCM data and both wraps retained; exact requests/history/tombstones; malformed envelope, foreign vault, missing receipt and false reference rejected without output publication"
-    );
-}
-
-#[test]
-fn schema_seventeen_backup_restores_to_vault_schema_without_rewriting_old_history() {
-    let fixture = Fixture::new();
-    let header = fixture.add("before-vault");
-    let mut server = Server::start(&fixture);
-    assert_eq!(
-        push(
-            &fixture,
-            &server,
-            &header,
-            &put(
-                "before-vault-write",
-                "legacy-record",
-                0,
-                "retained before vault"
-            )
-        )
-        .status,
-        200
-    );
-    server.stop();
-    let old = fixture.directory.path().join("schema17.sqlite3");
-    schema_sixteen_copy(&fixture, &old);
-    let connection = Connection::open(&old).unwrap();
-    connection
-        .execute_batch(include_str!("../../../migrations/0017_recurring_todos.sql"))
-        .unwrap();
-    connection.pragma_update(None, "user_version", 17).unwrap();
-    let original_history = historical_state(&connection);
-    connection.close().unwrap();
-    let original_bytes = fs::read(&old).unwrap();
-    let artifact = fixture.directory.path().join("schema17-backup");
-    backup_ok(&fixture, "create", &old, Some(&artifact));
-    backup_ok(&fixture, "check", &artifact, None);
-    let restored = restore_fixture(&artifact, "schema18-restored");
-    assert_eq!(restored.count("PRAGMA user_version"), 20);
-    assert_eq!(restored.count("SELECT count(*) FROM vault_objects"), 0);
-    assert_eq!(restored.count("SELECT count(*) FROM vault_requests"), 0);
-    assert_eq!(historical_state(&restored.connection()), original_history);
-    assert_eq!(fs::read(old).unwrap(), original_bytes);
-    let second = restored.directory.path().join("second-backup");
-    backup_ok(&restored, "create", &restored.db, Some(&second));
-    backup_ok(&restored, "check", &second, None);
-    println!(
-        "PASS schema17 backup: source unchanged, schema18 restore has empty vault and byte-identical historical receipts"
     );
 }

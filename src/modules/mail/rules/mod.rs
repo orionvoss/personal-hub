@@ -3,6 +3,8 @@ mod context;
 mod data;
 mod mutation;
 mod snapshot;
+mod version;
+pub(crate) use version::RuleVersion;
 #[cfg(test)]
 mod tests;
 

@@ -28,8 +28,12 @@ fn blobs(connection: &Connection) -> Result<BTreeMap<String, u64>, String> {
         if !(0..=32 * 1024 * 1024).contains(&length) || length != actual {
             return Err("material blob length is inconsistent or exceeds limit".into());
         }
-        let bytes: Vec<u8> = row.get(3).context("invalid material blob bytes")?;
-        let digest: String = Sha256::digest(&bytes)
+        let bytes = row
+            .get_ref(3)
+            .context("invalid material blob bytes")?
+            .as_blob()
+            .context("invalid material blob bytes")?;
+        let digest: String = Sha256::digest(bytes)
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();

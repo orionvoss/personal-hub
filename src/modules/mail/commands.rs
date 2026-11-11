@@ -1,4 +1,4 @@
-use super::{model::*, storage};
+use super::{RuleVersion, model::*, storage};
 use crate::core::{
     http::{ApiError, Reply},
     identity::Device,
@@ -71,6 +71,6 @@ pub(crate) fn mutate(
     ) {
         crate::core::sync::conflicts::capture(tx, &device.device_id, "mail", &canonical, &reply)?;
     }
-    tx.execute("INSERT INTO mail_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence) VALUES(?1,?2,?3,?4,?5,?6)",(&device.device_id,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference))?;
+    tx.execute("INSERT INTO mail_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence,rule_version) VALUES(?1,?2,?3,?4,?5,?6,?7)",(&device.device_id,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference,RuleVersion::CURRENT as i64))?;
     Ok(reply)
 }

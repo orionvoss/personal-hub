@@ -6,7 +6,9 @@
 
 实现范围为按原邮箱保存完整可取得的邮件内容，提供多邮箱列表、详情、附件、搜索、草稿、写信、回复、转发、明确发送及必要状态操作。网页入口为 `/mail`；邮件是 Rust 单体内置领域，不另建邮箱运营服务，不修改 cloud-mail 原项目。开发仅使用模拟身份、邮件和协议测试服务。
 
-当前运行使用 schema 20、同步协议 14、冲突 API 1、备份格式 1。邮件在 schema 19／协议 13 引入，追加对象、内容字节、来源映射、游标、凭据与执行收据表；后续升级不改写旧迁移和旧请求。邮件连接配置与当前服务器环境分离：数据库只记录来源选择，服务端从受控环境配置读取允许的连接信息。
+当前运行使用 schema 21、同步协议 14、冲突 API 1、备份格式 1。邮件在 schema 19／协议 13 引入，追加对象、内容字节、来源映射、游标、凭据与执行收据表；后续升级不改写旧迁移和旧请求。邮件连接配置与当前服务器环境分离：数据库只记录来源选择，服务端从受控环境配置读取允许的连接信息。
+
+schema 21 只为 `mail_requests` 增加内部 `rule_version`：原记录保留规则 1（发送必须有 To），新请求明确记录规则 2（Graph 的 To／Cc／Bcc 至少一栏非空）。重复请求仍原样返回旧收据；schema 19／20 备份按规则 1 校验，schema 21 按每条记录选择唯一规则，不尝试多套规则凑出可接受结果。原请求 JSON、快照、世代和同步序号不变，因此协议仍为 14。cloud-mail 仍不支持 Cc/Bcc。
 
 ## 权威、身份与数据保留
 
@@ -52,6 +54,8 @@
 `DraftData` 的固定字段为 `account_id,mode,source_message_id,to,cc,bcc,subject,body_text,attachments,tags,links`。地址是 `{name,address}`；附件是 `{hash,name,content_type,bytes}`。`mode` 为 `new/reply/reply_all/forward`，后三者必须引用同一来源账户的邮件。当前编辑器发送纯文本正文；保留和导出原邮件 HTML 不代表提供富文本撰写。草稿可以没有收件人，发送时必须有至少一个收件人。
 
 操作 `action` 为 `sync`、`save_draft{draft_id,draft_version}`、`send{draft_id,draft_version,retry_of,duplicate_warning_ack}`、`set_read{message_id,source_version,is_read}`、`move{message_id,source_version,folder_id}` 或 `delete{message_id,source_version}`，均用 `type` 标签编码。`save_draft` 仅 Graph 可用；`source_version` 是 Hub 当前来源副本版本。
+
+远端草稿变化使保存／发送进入 `conflict` 后，网页提供“用此内容另建独立草稿”：复制该操作的冻结内容，分配新的 Hub 草稿身份，改为独立新邮件，保留附件引用、地址、标签和关联。原远端草稿与原冲突不改写；点击只打开编辑器，保存或发送仍须明确操作。`unknown` 没有这个入口，继续使用原有核对／明确重试流程。未编辑的结构化地址、标签和关联在表单及本机草稿恢复中保留原值，避免显示名或标签中的逗号被重新拆开。
 
 ## Outlook：Microsoft Graph v1.0
 
@@ -219,6 +223,8 @@ cloud 附件默认使用已核对的同源 `/api/oss/{key}`。KV 部署可明确
 浏览器还发现 OAuth 结果 query 导致离线重新加载失败，已修复为保留结果提示并清理已知 query。实际复验确认失败提示仍可见、URL 回到 `/mail`，随后离线重载恢复原版本 3 草稿。390 像素视口下页面 scrollWidth/clientWidth 为 390/390，弹窗为 351/351；Tab 可聚焦账户选择。
 
 2026-11-11 在同一隔离模拟邮箱实例，用真实浏览器暂停成功正文响应，复现了刷新列表后正文不显示的问题。分离列表／详情票据后，相同操作释放响应可显示完整正文；暂停第一封再打开第二封，释放第一封仍保留第二封；暂停正文后退出，请求被取消且页面无旧正文回填。三项操作均无控制台错误。这是加载竞态的定向证据，不涉及真实邮箱或外部投递。
+
+随后 schema 21 的完整检查通过 87 项单元及 160 项进程／HTTP 场景；迁移回归保留旧请求原文／规则 1 收据，新 Graph Bcc-only 发送走规则 2，Cloud 拒绝 Cc/Bcc 不变。浏览器确认 Bcc-only 的 accepted 结果、远端编辑冲突后的独立副本及本机草稿重载；新副本保留带逗号的姓名／标签、附件和关联，原远端版本与冲突不变，不额外建立发送操作。范围及后续内存优化定向结果见[开发指南](development.md)。
 
 测试代码提供 ignored 的 `mail_provider_browser_fixture` 入口供上述隔离浏览器验收，没有生产测试后门。以上保留邮件阶段的定向证据；后续五模块集成及 2026-11-11 文件职责整理的完整验收已完成，该整理阶段为 70 项单元、159 项进程／HTTP 测试通过，1 项手动浏览器夹具按设计忽略。该计数不作为随后邮件分页和 MCP 资源优化的完整验收结果。阶段结果与实际边界见[交付清单](30-web-product-progress.md)。
 

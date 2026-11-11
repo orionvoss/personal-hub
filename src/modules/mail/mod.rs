@@ -20,6 +20,7 @@ use crate::core::{
 pub(crate) use driver::{recover_inflight, shutdown};
 pub(crate) use effects::validate_effect;
 pub(crate) use model::*;
+pub(crate) use rules::RuleVersion;
 pub(crate) fn sync_canonical(value: serde_json::Value) -> Result<String, ApiError> {
     let mut r: Mutation = serde_json::from_value(value)
         .map_err(|_| ApiError::bad_request("invalid_decision_command"))?;
