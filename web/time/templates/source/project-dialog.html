@@ -1,0 +1,18 @@
+    <dialog id="project-dialog" aria-labelledby="project-dialog-title">
+      <form id="project-form">
+        <div class="dialog-heading"><h2 id="project-dialog-title">新建项目／时期</h2><button type="button" id="close-project" aria-label="关闭项目窗口">×</button></div>
+        <p id="project-version" class="muted"></p>
+        <label for="project-title">名称</label><input id="project-title" required autocomplete="off" />
+        <div class="form-row"><div><label for="project-kind">类型</label><select id="project-kind"><option value="project">项目</option><option value="period">时期</option></select></div>
+        <div><label for="project-parent">父级</label><select id="project-parent"></select></div></div>
+        <div class="form-row"><div><label for="project-start">开始日期（可选）</label><input id="project-start" type="date" /></div>
+        <div><label for="project-end">结束日期（可选，包含当天）</label><input id="project-end" type="date" /></div></div>
+        <p class="field-help">可无日期、只填一端或填写两端；起止可为同一天。日期不约束子级或任务。移动到顶层请选择“无”。</p>
+        <label for="project-description">描述（可选）</label><textarea id="project-description" rows="3"></textarea>
+        <p id="project-error" class="form-error" role="alert"></p>
+        <p class="field-help">删除前须先移动子级，并在任务中解除主要归属和关联。不会连带删除任务。</p>
+        <div class="dialog-actions"><button id="delete-project" type="button" class="danger" data-write hidden>删除项目／时期</button>
+          <button id="reload-project" type="button" hidden>载入最新项目</button><button id="retry-project" type="button" hidden>重试原请求</button>
+          <button id="cancel-project" type="button">取消</button><button id="save-project" class="primary" data-write>保存</button></div>
+      </form>
+    </dialog>

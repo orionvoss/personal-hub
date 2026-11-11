@@ -13,16 +13,22 @@ src/
   main.rs
   app/                     # 命令分流、生命周期、路由组装
   mcp/                     # stdio/工具 Schema、固定 HTTP、基线、私有日志及写入协调
+    schema/                # 按 time/finance/material/mail/vault 分开的工具合同；common 为连接和冲突工具
+    writes/                # 各领域请求准备、候选决定及统一收据校验
   core/
     config.rs              # 配置与纯解析
     identity/              # 单所有者密钥验证、会话、同步上下文、认证事务
     storage/               # 连接、阻塞线程、原子迁移、schema 检查
     http/                  # 固定错误、Reply、缓存与认证响应头
     sync/                  # 协议门禁、record、统一历史/确认、手动冲突/决定
+      conflicts/           # 历史、候选、存储、查询、手动决定各司其职
+    search/                # 跨模块只读搜索/引用；HTTP、固定查询及展示标签
     backup/                # 命令、清单、快照、安全文件、校验和恢复
       validation/          # 十类同步权威的有限一致性适配
   modules/time/
-    todos/                 # 唯一待办权威、计划/截止、归属/关联与父子任务
+    todos/                 # 唯一待办权威；http/按基础操作、计划、关联、执行拆分
+      rules/               # 命令规范化、状态转移、快照校验
+      tests/               # 旧合同、截止、计划和执行的原有单元场景
     projects/              # 项目/时期权威、版本、日期与层次
     relations.rs           # 有限父子/归属图，正式写入及历史重放共用
     calendar.rs            # 只读组合事件、重复实例、计划与截止；筛选、排序和总量
@@ -39,13 +45,18 @@ src/
   modules/vault/           # 密文头/条目、有限外壳、版本/收据及正式 HTTP
   modules/material/        # 笔记/文件/书签、不可变文件BLOB、分类标签及有限引用
   modules/mail/            # 本地草稿/来源副本、BLOB、操作队列、OAuth 与正式 HTTP
-    providers/             # Graph/cloud-mail 固定 API、分页与实际内容读取
+    driver/                # 同步、草稿、外部操作及来源身份协调
+    rules/                 # 数据/快照校验、命令状态转移和上下文
+    http/                  # 读取、修改、授权、操作队列、实际字节
+    providers/{graph,cloud}/ # 各提供方的授权、读取、写入、编解码
     config.rs, secrets.rs  # 环境白名单、独立服务器密钥与凭据封装
 migrations/                # 1–19 保留；20 追加资料与文件字节及完整历史
 web/
   calendar.js, finance.js   # 旧脚本 URL 的两行模块启动入口
   finance-snapshot.js      # 旧资源 URL 的显式导出兼容入口
-  time/                    # 页面/样式、日历视图、事件、待办、系列、会话及时间显示
+  time/                    # 日历视图、事件、系列、会话及时间显示；todos/为待办编辑/显示/时段
+    styles/source/         # 按职责维护样式片段，编译期拼成一个CSS响应
+    templates/source/      # 页面主体与各编辑对话框，编译期拼成原HTML响应
   finance/                 # 页面/样式、账户、交易、预算、会话、统一模态框
     bills/                 # 计划管理、账期处理与分页
   vault/                   # 原生 Web Crypto、内存密钥、加密草稿与专用冲突
@@ -56,17 +67,28 @@ web/
 tests/device_sync.rs       # 单一进程/HTTP 测试二进制的模块入口
 tests/device_sync/
   mcp/                     # 官方 SDK 真实 stdio、写入/故障/取消/恢复及独立 HTTP 读回
-  core/                    # 身份/同步、启动、全资源合同、备份恢复
-  time/                    # todos、events、recurrence、calendar 的合同场景
+  core/                    # 身份/同步、启动、全资源合同、跨模块搜索和通用备份恢复
+  time/                    # todos、todo_series、events、recurrence、calendar 的合同场景
   finance/                 # 记账基础、查询、恢复与 bills 场景
+  material/                # 笔记/文件/书签及实际字节恢复
+  mail/                    # 正式提供方协议、草稿、发送和邮件备份
+  vault/                   # 密文管理及密码库备份恢复
 tests/support/             # 模拟设备/进程/HTTP/SQL/备份/旧库；mail_provider 正式协议对端
 ~~~
 
-mod.rs 仅声明模块与必要导出。没有多 package workspace、通用实体平台、trait 注册表、空业务模块、插件运行时或额外服务。
+mod.rs 主要声明模块、必要导出和简短组装，具体规则放在职责明确的子文件。没有多 package workspace、通用实体平台、trait 注册表、空业务模块、插件运行时或额外服务。
+
+## 文件组织与阅读顺序
+
+从 `src/app/routes.rs` 看服务组装，再进入对应 `src/modules/<领域>/` 的入口、HTTP、规则和存储；网页在同名 `web/<领域>/`，真实进程场景在同名 `tests/device_sync/<领域>/`。日程的时期、项目、子任务和重复待办都留在 time 内。MCP 是适配层，不保存第二份领域权威；其工具合同和请求准备同样按五领域归类。
+
+通用认证、存储、HTTP、同步、备份放 `src/core/`；共享网页访问状态、草稿、请求和DOM工具放 `web/shared/`；测试夹具放 `tests/support/`。领域内部共用实现留在领域目录，跨模块的固定查询／一致性适配由 core 中明确命名的目录承担，不建立任意实体或插件框架。
+
+入口文件负责组装和导出，职责文件通常保持约100–350行；达到约500行时先检查是否混合了独立职责，不按行号机械切割，不为缩短文件压缩代码。测试按行为分类，共用夹具只保留一份，完整业务场景不拆碎断言。网页HTML/CSS片段在Rust编译期拼接，保留原URL、内容顺序和请求数；JavaScript继续使用原生模块，无新构建服务或运行时依赖。
 
 ## MCP 适配边界
 
-`main.rs` 在 Linux 服务配置之前将 MCP 命令交给 mcp/cli.rs。Windows 可构建同一 Cargo package 的本机适配器，服务器运行入口在 Linux。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 集中 87 个任务工具及输入合同，只读配置发现 37 个，schema/output.rs 定义按工具区分的响应模型，reads.rs/writes.rs 只映射有限正式 API。client.rs 固定所有者配置的 HTTPS origin 或开发回环 HTTP 地址，禁代理、重定向和自动重试。服务端以所有者会话认证访问并独立核对同步身份。
+`main.rs` 在 Linux 服务配置之前将 MCP 命令交给 mcp/cli.rs。Windows 可构建同一 Cargo package 的本机适配器，服务器运行入口在 Linux。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 组装各领域的87个任务工具，只读配置发现37个；schema/output.rs 定义按工具区分的响应模型。reads.rs 与 writes/ 只映射有限正式API，writes.rs 协调公共读基准与领域请求准备。client.rs 固定所有者配置的 HTTPS origin 或开发回环 HTTP 地址，禁代理、重定向和自动重试。服务端以所有者会话认证访问并独立核对同步身份。
 
 session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。writes.rs 在指定版本展开一次 patch 或准备明确的冲突决定。state.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果。private_fs 提供两端的私有文件校验、启动和日志互斥及状态发布。Linux 使用 Unix 权限和目录同步，Windows 使用本机 ACL 和写穿透替换。普通重登先核对日志绑定，再更新程序会话。完整接入和故障恢复规则见 [MCP 合同](mcp.md)。
 

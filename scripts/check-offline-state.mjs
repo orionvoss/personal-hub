@@ -53,7 +53,8 @@ async function module(name, names, dependencies = {}) {
   const source = await readFile(new URL("../web/shared/" + name + ".js", import.meta.url), "utf8");
   const context = createContext({ structuredClone, TextEncoder, URL, AbortController, setTimeout, clearTimeout,
     crypto: webcrypto, CustomEvent: class { constructor(type) { this.type = type; } }, ...dependencies });
-  new Script(source.replace(/^import .*;\r?$/gm, "").replace(/^export /gm, "") +
+  // Static imports may span several lines after formatting.
+  new Script(source.replace(/^import\s+(?:[^;]*?\s+from\s+)?["'][^"'\r\n]+["'];[ \t]*\r?$/gm, "").replace(/^export /gm, "") +
     "\nglobalThis.exports = {" + names.join(",") + "};", { filename: name + ".js" }).runInContext(context);
   return context.exports;
 }

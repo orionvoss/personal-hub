@@ -1,0 +1,91 @@
+dialog {
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 26px;
+  width: 600px;
+  max-width: calc(100vw - 24px);
+  max-height: 92vh;
+  overflow: auto;
+  color: var(--ink);
+  box-shadow: 0 15px 70px #12352a30;
+}
+dialog::backdrop {
+  background: #173a3755;
+  backdrop-filter: blur(2px);
+}
+.dialog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.dialog-heading button {
+  border: 0;
+  font-size: 25px;
+  line-height: 1;
+}
+#event-version {
+  font-size: 12px;
+  margin-bottom: 16px;
+}
+#project-form > label,
+#event-form > label,
+.form-row label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+#project-form > input,
+#project-form > select,
+#project-form > textarea,
+#event-form > input,
+#event-form > textarea {
+  width: 100%;
+  margin-bottom: 14px;
+}
+.form-row {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.form-row > div {
+  flex: 1;
+  min-width: 0;
+}
+.form-row input,
+.form-row select {
+  width: 100%;
+}
+.field-help {
+  font-size: 11px;
+  margin: -2px 0 15px;
+}
+.dialog-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 20px;
+}
+.spacer {
+  flex: 1;
+}
+.form-error {
+  color: var(--danger);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+[hidden] {
+  display: none !important;
+}

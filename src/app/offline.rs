@@ -20,7 +20,7 @@ const FILES: &[(&str, &str)] = &[
         "/assets/shared/references.js",
         include_str!("../../web/shared/references.js"),
     ),
-    ("/calendar", include_str!("../../web/time/index.html")),
+    ("/calendar", crate::modules::time::page::CALENDAR_HTML),
     ("/finance", include_str!("../../web/finance/index.html")),
     ("/vault", include_str!("../../web/vault/index.html")),
     ("/mail", include_str!("../../web/mail/index.html")),
@@ -62,6 +62,10 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../web/mail/page.js"),
     ),
     (
+        "/assets/mail/reference.js",
+        include_str!("../../web/mail/reference.js"),
+    ),
+    (
         "/assets/mail/snapshot.js",
         include_str!("../../web/mail/snapshot.js"),
     ),
@@ -76,6 +80,18 @@ const FILES: &[(&str, &str)] = &[
     (
         "/assets/mail/messages.js",
         include_str!("../../web/mail/messages.js"),
+    ),
+    (
+        "/assets/mail/content.js",
+        include_str!("../../web/mail/content.js"),
+    ),
+    (
+        "/assets/mail/fields.js",
+        include_str!("../../web/mail/fields.js"),
+    ),
+    (
+        "/assets/mail/local-editor.js",
+        include_str!("../../web/mail/local-editor.js"),
     ),
     (
         "/assets/mail/compose.js",
@@ -122,12 +138,20 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../web/vault/entries.js"),
     ),
     (
+        "/assets/vault/entry-form.js",
+        include_str!("../../web/vault/entry-form.js"),
+    ),
+    (
+        "/assets/vault/entry-lists.js",
+        include_str!("../../web/vault/entry-lists.js"),
+    ),
+    (
         "/assets/vault/conflicts.js",
         include_str!("../../web/vault/conflicts.js"),
     ),
     (
         "/assets/calendar.css",
-        include_str!("../../web/time/calendar.css"),
+        crate::modules::time::page::CALENDAR_CSS,
     ),
     (
         "/assets/finance.css",
@@ -181,7 +205,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "/assets/time/calendar.css",
-        include_str!("../../web/time/calendar.css"),
+        crate::modules::time::page::CALENDAR_CSS,
     ),
     (
         "/assets/time/calendar.js",
@@ -235,6 +259,18 @@ const FILES: &[(&str, &str)] = &[
         "/assets/time/todos.js",
         include_str!("../../web/time/todos.js"),
     ),
+    (
+        "/assets/time/todos/display.js",
+        include_str!("../../web/time/todos/display.js"),
+    ),
+    (
+        "/assets/time/todos/editor.js",
+        include_str!("../../web/time/todos/editor.js"),
+    ),
+    (
+        "/assets/time/todos/schedule.js",
+        include_str!("../../web/time/todos/schedule.js"),
+    ),
     ("/assets/time/ui.js", include_str!("../../web/time/ui.js")),
     (
         "/assets/finance/accounts.js",
@@ -267,6 +303,10 @@ const FILES: &[(&str, &str)] = &[
     (
         "/assets/finance/page.js",
         include_str!("../../web/finance/page.js"),
+    ),
+    (
+        "/assets/finance/reference.js",
+        include_str!("../../web/finance/reference.js"),
     ),
     (
         "/assets/finance/presentation.js",

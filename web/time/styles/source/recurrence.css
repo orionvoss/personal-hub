@@ -1,0 +1,56 @@
+.recurrence-panel,
+.scope-panel {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 12px 0;
+}
+.recurrence-panel > label,
+.scope-panel > label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+.recurrence-panel > select,
+.scope-panel > select {
+  width: 100%;
+  margin-bottom: 10px;
+}
+.recurrence-panel .field-help,
+.scope-panel .field-help {
+  margin: 8px 0 0;
+}
+#repeat-weekdays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  border: 1px solid var(--line);
+  margin: 8px 0 12px;
+  padding: 10px;
+}
+#repeat-weekdays legend {
+  font-size: 12px;
+}
+#repeat-weekdays label {
+  font-size: 12px;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+#repeat-weekdays input {
+  accent-color: var(--accent);
+}
+#repeat-count-field,
+#repeat-until-field {
+  margin-top: 10px;
+}
+#repeat-count-field label,
+#repeat-until-field label {
+  display: block;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+#schedule-lock {
+  color: #875b25;
+}

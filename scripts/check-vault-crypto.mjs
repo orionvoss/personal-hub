@@ -19,11 +19,16 @@ async function checkLateCipherPersistence(vault,header){
     ticket(){return{epoch};},valid(token){return token.epoch===epoch&&!!key;},assert(token){if(!this.valid(token))throw new Error("locked");}};
   const {createCipherDrafts}=await import(new URL("../web/vault/drafts.js",import.meta.url));
   const io={session:own,access:{load:async()=>saved,updateState:async(change)=>{saved=structuredClone(change(saved));return saved;}},lock(){entries?.controls();}};
-  const source=await readFile(new URL("../web/vault/entries.js",import.meta.url),"utf8");
   const scope=createContext({$,node:(tag,text)=>Object.assign(element(tag),{textContent:text}),on,notice(){},show(error){throw error;},
     structuredClone,crypto:webcrypto,setTimeout,clearTimeout,Date,console,navigator:{},confirm:()=>true,...vault,
     encryptItem:async(...args)=>{const encrypted=await vault.encryptItem(...args);ready();await blocked;return encrypted;}});
-  new Script(source.replace(/^import .*;\r?$/gm,"").replace(/^export /gm,"")+"\nglobalThis.create=createEntries;",{filename:"vault/entries.js"}).runInContext(scope);
+  // Execute the actual extracted helpers in dependency order with the same DOM and crypto boundary.
+  for(const name of ["entry-form","entry-lists","entries"]){
+    const source=await readFile(new URL("../web/vault/"+name+".js",import.meta.url),"utf8");
+    const body=source.replace(/^import\s+(?:[^;]*?\s+from\s+)?["'][^"'\r\n]+["'];[ \t]*\r?$/gm,"").replace(/^export /gm,"");
+    new Script(body,{filename:"vault/"+name+".js"}).runInContext(scope);
+  }
+  new Script("globalThis.create=createEntries;").runInContext(scope);
   entries=scope.create({io,secrets,drafts:createCipherDrafts(io)});
   await handlers.get("new-entry:click")();$("entry-title").value="尚未保存的模拟标题";$("entry-password").value="never-persist-plain";
   $("entry-form").events.input();const saving=handlers.get("save-cipher-draft:click")();await entered;

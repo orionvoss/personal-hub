@@ -66,6 +66,11 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
             include_str!("../../../web/finance/page.js"),
         ),
         (
+            "/assets/finance/reference.js",
+            "text/javascript; charset=utf-8",
+            include_str!("../../../web/finance/reference.js"),
+        ),
+        (
             "/assets/finance/presentation.js",
             "text/javascript; charset=utf-8",
             include_str!("../../../web/finance/presentation.js"),

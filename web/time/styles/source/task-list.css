@@ -1,0 +1,60 @@
+.todo-panel {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 24px;
+  margin-top: 24px;
+}
+.section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.section-heading > span {
+  font-size: 12px;
+}
+#todo-create {
+  display: flex;
+  gap: 10px;
+}
+#todo-create input {
+  flex: 1;
+}
+#todo-list {
+  margin-top: 16px;
+}
+.todo-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.todo-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.todo-row input[type="text"] {
+  flex: 1;
+  border-color: transparent;
+  background: #f8faf7;
+}
+.todo-row.completed input[type="text"] {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.todo-row button {
+  font-size: 12px;
+  padding: 6px 10px;
+}
+footer {
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  color: var(--muted);
+  padding: 28px 0 8px;
+}

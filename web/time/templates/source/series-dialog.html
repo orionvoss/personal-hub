@@ -1,0 +1,43 @@
+    <dialog id="series-dialog" aria-labelledby="series-heading">
+      <div class="dialog-heading">
+        <div>
+          <p class="eyebrow">RECURRING SERIES</p>
+          <h2 id="series-heading" tabindex="-1">重复系列管理</h2>
+        </div>
+        <button id="close-series" type="button" aria-label="返回日历">×</button>
+      </div>
+      <p class="field-help">
+        独立于日历范围、类别和查找；包含窗口内没有可见实例或已全部取消的活系列。列表每页 25
+        项，不下载所有完整系列。系列查找匹配 ID 和默认标题、描述、地点。
+      </p>
+      <form id="series-search">
+        <label for="series-keyword">查找活系列</label>
+        <div class="search-row">
+          <input id="series-keyword" type="search" maxlength="256" /><button id="find-series">
+            查找系列</button
+          ><button id="clear-series" type="button">清除系列查找</button>
+        </div>
+      </form>
+      <p id="series-page-label" class="field-help" aria-live="polite"></p>
+      <div id="series-list"></div>
+      <div class="search-row">
+        <button id="series-previous" type="button">上一页系列</button
+        ><button id="series-next" type="button">下一页系列</button>
+      </div>
+      <section id="series-detail" hidden aria-labelledby="series-detail-title">
+        <h3 id="series-detail-title" tabindex="-1"></h3>
+        <p id="series-rule" class="field-help"></p>
+        <p id="series-default" class="field-help"></p>
+        <button id="edit-series" type="button" data-write>编辑整个系列</button
+        ><button id="reload-series" type="button">载入最新系列与例外</button>
+        <h3>单次修改、改期与取消</h3>
+        <p class="field-help">
+          原发生位置按系列时区标识，改期仍保持同一身份。恢复会撤销该位置的例外，采用当前系列默认内容。若默认规则遇
+          DST 缺口，则合法地没有实例；其他例外仍保留并继续锁定整组时间与规则。
+        </p>
+        <div id="series-exceptions"></div>
+      </section>
+      <p id="series-error" class="form-error" role="alert"></p>
+      <button id="retry-series" type="button" hidden>重试此原请求</button>
+      <div class="dialog-actions"><button id="return-calendar" type="button">返回日历</button></div>
+    </dialog>

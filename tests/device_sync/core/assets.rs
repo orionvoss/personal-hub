@@ -11,6 +11,13 @@ fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'stati
         let name = file.file_name().unwrap().to_str().unwrap();
         let relative = format!("{relative}{name}");
         if file.is_dir() {
+            // These are Rust compile-time fragments, not additional HTTP resources.
+            if matches!(
+                relative.as_str(),
+                "time/styles/source" | "time/templates/source"
+            ) {
+                continue;
+            }
             inventory(&file, &format!("{relative}/"), result);
         } else {
             let mime = match file.extension().unwrap().to_str().unwrap() {
@@ -34,6 +41,16 @@ fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'stati
     }
 }
 
+fn time_fragments(directory: &str, files: &[&str]) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("web/time")
+        .join(directory);
+    files
+        .iter()
+        .map(|name| fs::read_to_string(root.join(name)).unwrap())
+        .collect()
+}
+
 #[test]
 fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentials() {
     let f = Fixture::new();
@@ -45,16 +62,46 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         "",
         &mut resources,
     );
-    for (url, source) in [
-        ("/assets/calendar.css", "web/time/calendar.css"),
-        ("/assets/finance.css", "web/finance/finance.css"),
-    ] {
-        resources.push((
-            url.into(),
-            "text/css; charset=utf-8",
-            fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(source)).unwrap(),
-        ));
+    let calendar_css = time_fragments(
+        "styles/source",
+        &[
+            "base.css",
+            "calendar.css",
+            "task-list.css",
+            "forms.css",
+            "responsive.css",
+            "recurrence.css",
+            "task-editor.css",
+            "calendar-filters.css",
+            "projects.css",
+        ],
+    );
+    resources.push((
+        "/calendar".into(),
+        "text/html; charset=utf-8",
+        time_fragments(
+            "templates/source",
+            &[
+                "page.html",
+                "project-dialog.html",
+                "event-dialog.html",
+                "todo-dialog.html",
+                "todo-repeat-dialog.html",
+                "todo-occurrence-dialog.html",
+                "series-dialog.html",
+                "end.html",
+            ],
+        ),
+    ));
+    for url in ["/assets/calendar.css", "/assets/time/calendar.css"] {
+        resources.push((url.into(), "text/css; charset=utf-8", calendar_css.clone()));
     }
+    resources.push((
+        "/assets/finance.css".into(),
+        "text/css; charset=utf-8",
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("web/finance/finance.css"))
+            .unwrap(),
+    ));
     let urls: std::collections::BTreeSet<_> =
         resources.iter().map(|(url, _, _)| url.as_str()).collect();
     let credential = fs::read_to_string(&a).unwrap();

@@ -7,8 +7,4 @@ mod startup;
 
 mod assets;
 mod install;
-mod mail_http;
-mod material_http;
 mod search;
-mod vault_backup;
-mod vault_http;

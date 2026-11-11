@@ -1,0 +1,137 @@
+    <dialog id="event-dialog" aria-labelledby="event-dialog-title">
+      <form id="event-form">
+        <div class="dialog-heading">
+          <div>
+            <p class="eyebrow">CALENDAR EVENT</p>
+            <h2 id="event-dialog-title">新建事件</h2>
+          </div>
+          <button type="button" id="close-dialog" aria-label="关闭事件窗口">×</button>
+        </div>
+        <p id="event-version" class="muted"></p>
+        <div id="scope-field" class="scope-panel" hidden>
+          <label for="edit-scope">本次操作范围</label
+          ><select id="edit-scope">
+            <option value="instance">仅这一次 · 修改或取消当前实例</option>
+            <option value="series">整个系列 · 编辑默认内容或删除全部</option>
+          </select>
+          <p class="field-help">切换范围会重新载入对应表单。没有“这一次及以后”操作。</p>
+        </div>
+        <div class="recurrence-panel">
+          <label for="event-repeat">重复</label
+          ><select id="event-repeat">
+            <option value="none">不重复（单次事件）</option>
+            <option value="daily">每日</option>
+            <option value="weekly">每周</option>
+            <option value="monthly">每月</option>
+            <option value="yearly">每年</option>
+          </select>
+          <div id="repeat-configuration" hidden>
+            <div class="form-row">
+              <div>
+                <label for="repeat-interval">每 N 个周期（1–1000）</label
+                ><input id="repeat-interval" type="number" min="1" max="1000" value="1" />
+              </div>
+              <div>
+                <label for="repeat-ending">结束条件</label
+                ><select id="repeat-ending">
+                  <option value="never">不结束</option>
+                  <option value="count">指定次数</option>
+                  <option value="until">指定日期（包含）</option>
+                </select>
+              </div>
+            </div>
+            <fieldset id="repeat-weekdays" hidden>
+              <legend>每周发生日（须包含起始日）</legend>
+              <label><input type="checkbox" value="1" name="repeat-weekday" />周一</label
+              ><label><input type="checkbox" value="2" name="repeat-weekday" />周二</label
+              ><label><input type="checkbox" value="3" name="repeat-weekday" />周三</label
+              ><label><input type="checkbox" value="4" name="repeat-weekday" />周四</label
+              ><label><input type="checkbox" value="5" name="repeat-weekday" />周五</label
+              ><label><input type="checkbox" value="6" name="repeat-weekday" />周六</label
+              ><label><input type="checkbox" value="7" name="repeat-weekday" />周日</label>
+            </fieldset>
+            <div id="repeat-count-field" hidden>
+              <label for="repeat-count">总次数（包含起始实例，1–1000000）</label
+              ><input id="repeat-count" type="number" min="1" max="1000000" value="10" />
+            </div>
+            <div id="repeat-until-field" hidden>
+              <label for="repeat-until">最后发生日期（系列本地日期，包含）</label
+              ><input id="repeat-until" type="date" />
+            </div>
+          </div>
+          <p id="repeat-summary" class="field-help"></p>
+          <p id="repeat-policy" class="field-help" hidden>
+            起始计次，取消不补次；月末取当月最后一天。按事件时区重复，持续时长固定；未来 DST
+            缺口跳过并计次，折叠取较早时间点。全天日期不随显示时区移动。
+          </p>
+          <p id="schedule-lock" class="field-help" hidden>
+            已有单次例外：整组仅可修改标题、描述和地点。规则与时间已锁定，单次修改和取消均保留。
+          </p>
+        </div>
+        <label for="event-title">标题</label><input id="event-title" required autocomplete="off" />
+        <div class="form-row">
+          <div>
+            <label for="event-kind">事件类型</label
+            ><select id="event-kind">
+              <option value="timed">定时事件</option>
+              <option value="all_day">全天事件</option>
+            </select>
+          </div>
+          <div id="event-zone-field">
+            <label for="event-zone">事件时区</label
+            ><input id="event-zone" list="zones" spellcheck="false" />
+          </div>
+        </div>
+        <div id="timed-fields">
+          <div class="form-row">
+            <div>
+              <label for="event-start">开始时间</label
+              ><input id="event-start" type="datetime-local" step="1" /><select
+                id="start-choice"
+                aria-label="开始时间歧义偏移选择"
+                hidden
+              ></select>
+            </div>
+            <div>
+              <label for="event-end">结束时间</label
+              ><input id="event-end" type="datetime-local" step="1" /><select
+                id="end-choice"
+                aria-label="结束时间歧义偏移选择"
+                hidden
+              ></select>
+            </div>
+          </div>
+          <p class="field-help">
+            按事件时区输入。遇到夏令时歧义需选择偏移；不存在的时间会拒绝。未改动的时间保留原精度。
+          </p>
+        </div>
+        <div id="all-day-fields" hidden>
+          <div class="form-row">
+            <div>
+              <label for="event-start-date">开始日期（包含）</label
+              ><input id="event-start-date" type="date" />
+            </div>
+            <div>
+              <label for="event-last-date">结束日期（包含）</label
+              ><input id="event-last-date" type="date" />
+            </div>
+          </div>
+          <p class="field-help">
+            单日事件选择相同日期。保存时自动将最后一天的次日作为 API 排他结束日期。
+          </p>
+        </div>
+        <label for="event-location">地点（可选，最多 1024 UTF-8 字节）</label
+        ><input id="event-location" /><label for="event-description"
+          >描述（可选，最多 8192 UTF-8 字节）</label
+        ><textarea id="event-description" rows="3"></textarea>
+        <p class="field-help">标题最多 1024 UTF-8 字节；文字原样保存。</p>
+        <p id="form-error" class="form-error" role="alert"></p>
+        <button id="retry-event" type="button" hidden>重试此原请求</button
+        ><button id="reload-event" type="button" hidden>载入最新版本（替换当前表单）</button>
+        <div class="dialog-actions">
+          <button id="delete-event" type="button" class="danger" data-write hidden>删除事件</button
+          ><span class="spacer"></span><button id="cancel-event" type="button">取消</button
+          ><button id="save-event" class="primary" data-write>保存事件</button>
+        </div>
+      </form>
+    </dialog>

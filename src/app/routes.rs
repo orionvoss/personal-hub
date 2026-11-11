@@ -17,7 +17,7 @@ pub(super) fn router(database: Arc<Database>) -> Router {
         .merge(crate::modules::finance::page::routes())
         .merge(crate::core::http::asset_routes())
         .merge(offline::routes())
-        .merge(super::search::routes())
+        .merge(crate::core::search::routes())
         .route("/health", get(health))
         .merge(identity::http::routes())
         .merge(sync::http::routes())

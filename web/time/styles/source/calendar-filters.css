@@ -1,0 +1,72 @@
+
+.calendar-filter {
+  padding: 0 22px 14px;
+}
+.calendar-filter fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  border: 0;
+  padding: 0;
+  margin: 8px 0;
+}
+.calendar-filter legend {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.calendar-filter label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.calendar-filter input[type="checkbox"] {
+  width: auto;
+}
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.search-row input {
+  flex: 1;
+  min-width: 160px;
+  width: auto;
+}
+.series-card,
+.exception-card {
+  border: 1px solid var(--border, #ddd);
+  border-radius: 10px;
+  padding: 12px;
+  margin: 10px 0;
+}
+.series-card button {
+  display: block;
+  width: 100%;
+  text-align: left;
+}
+.exception-card p {
+  overflow-wrap: anywhere;
+}
+#series-detail {
+  border-top: 1px solid #ddd;
+  margin-top: 20px;
+  padding-top: 12px;
+}
+#series-heading:focus,
+#series-detail-title:focus {
+  outline: 2px solid #50846f;
+  outline-offset: 4px;
+}
+@media (max-width: 600px) {
+  .calendar-filter {
+    padding: 0 14px 12px;
+  }
+  .search-row {
+    align-items: stretch;
+  }
+  .calendar-filter fieldset {
+    flex-direction: column;
+    gap: 8px;
+  }
+}

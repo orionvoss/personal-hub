@@ -7,9 +7,13 @@ use support::*;
 mod core;
 #[path = "device_sync/finance/mod.rs"]
 mod finance;
+#[path = "device_sync/mail/mod.rs"]
+mod mail;
+#[path = "device_sync/material/mod.rs"]
+mod material;
 #[path = "device_sync/mcp/mod.rs"]
 mod mcp;
 #[path = "device_sync/time/mod.rs"]
 mod time;
-#[path = "todo_series/mod.rs"]
-mod todo_series;
+#[path = "device_sync/vault/mod.rs"]
+mod vault;

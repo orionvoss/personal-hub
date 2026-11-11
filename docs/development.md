@@ -29,29 +29,34 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync mcp:: -- --nocapture
 ~~~
 
-tests/device_sync.rs 只登记模块；tests/device_sync/{core,time,finance,mcp}/ 按领域保存实际合同场景；tests/support/ 管理私有目录与模拟设备、受控进程、curl 请求、完整分页终端、SQL 快照、备份及显式旧 schema 夹具。测试支持不依赖生产内部私有模块，也不向生产添加故障或改时入口。
+tests/device_sync.rs 只登记模块；tests/device_sync/{time,finance,material,mail,vault}/ 与五个业务领域对应，core/ 只放公共能力，mcp/ 放适配集成。重复待办在 time/todo_series/。tests/support/ 管理私有目录与模拟设备、受控进程、curl 请求、完整分页终端、SQL 快照、备份及显式旧 schema 夹具。测试支持不依赖生产内部私有模块，也不向生产添加故障或改时入口。
 
 | 场景位置（tests/device_sync/） | 覆盖 |
 |---|---|
 | mcp/{lifecycle,time,finance,failures,recovery,journal,account,https}.rs | 官方 rmcp 真实 stdio、两版生命周期、当前工具发现及实际 outputSchema、首次登录互斥、旧配置拒绝与有效新身份无法套用旧日志、四个冲突工具、未知结果撤销及重登恢复、原业务与故障/基线、真实 TLS 登录及写入、证书和主机名失败 |
 | core/identity_sync.rs | 模拟会话/撤销、record 门禁、幂等、分页/确认、竞争、SQL 回滚与新进程重放 |
-| core/material_http.rs | 三类资料CRUD、实际文件、组合搜索、版本冲突、schema19升级及历史文件备份／损坏拒绝 |
+| material/http.rs | 三类资料CRUD、实际文件、组合搜索、版本冲突、schema19升级及历史文件备份／损坏拒绝 |
 | core/install.rs | 私有前缀全新安装、初始化／启动／登录、实际备份恢复、停机升级与配置密钥保留 |
 | core/search.rs、mcp/material.rs | 六类原权威只读搜索／引用；资料真实 SDK 输出 Schema、长正文、手动候选与收据 |
 | core/owner_access.rs | 真实 CLI 生成密钥、Cookie/CSRF/同源、独立上下文、退出/到期、持久限速/轮换/撤销、schema 13 转换及原收据、严格旧备份与恢复 |
 | core/reconciliation.rs | 两个持久模拟端离线和在线独立增量、五类型/五记账 kind、同对象手动候选、文本及删除竞争、决定重启与第三次修改、SQL 整体回滚、备份中的候选及决定损坏拒绝 |
 | core/backup/{baselines,wal,io,legacy}.rs | 恢复身份/完整基线、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
 | core/{startup,assets}.rs | 默认/显式配置、路径与退出、真实迁移；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
-| core/mail_http.rs、mcp/mail.rs | 两项正式提供方综合 HTTP 场景及一项官方 SDK 场景已通过必要隔离验收，范围见下文 |
+| mail/http.rs、mcp/mail.rs | 两项正式提供方综合 HTTP 场景及一项官方 SDK 场景已通过必要隔离验收，范围见下文 |
+| vault/{http,backup}.rs | 密文头/条目、主密码重包和密文备份恢复；仅模拟秘密 |
 | time/projects.rs | 日期组合、归属唯一与多关联、循环、移动／删除／完成、schema 14 旧任务迁移、跨页同步、手动冲突、SQL 回滚和严格备份恢复；MCP 代表场景在 mcp/time.rs |
 | time/todos/{lifecycle,inputs,concurrency,restart,recovery,wal,legacy}.rs | 待办权威、严格门禁、版本/幂等/删除、SQL 回滚、新进程、schema 4 与恢复 |
-| time/todos/{deadlines,planning}.rs 及对应 *_recovery.rs | 截止/计划独立规则、UTC 纳秒/IANA/DST/限额、组合投影、旧版本与收据、WAL；原 10×8 keep-alive 回归在 deadlines.rs |
+| time/todos/{deadlines,planning}.rs 及同名子目录 | 入口只放共享夹具和场景声明；生命周期、查询、输入、并发、recovery/分别组织；原10×8 keep-alive回归在deadlines/concurrency.rs |
 | time/events/、time/recurrence/ | 单次/重复的生命周期、时间边界、查询、门禁/限额、并发回滚、旧 schema/收据与恢复 |
 | time/calendar/{queries,limits,series,restoration,legacy,recovery}.rs | 类别/关键词与有效实例、先过滤后限额、系列 seek 与例外、显式恢复竞争/回滚、schema 9/WAL/完整基线 |
 | finance/{entries,queries,recovery}.rs | 八位金额、八币种、交易/调整/预算、引用/日期/日末溢出、筛选/完整汇总/读取基准、竞争/重放/回滚、旧 schema 与严格损坏拒绝 |
 | finance/bills/{lifecycle,confirmation,concurrency,queries,gates,recovery}.rs | 月末/身份/下月编辑/生命周期、精确确认、版本/重放、三处回滚、长期待处理/分页、schema 11、WAL/跨页关联基线和损坏拒绝 |
 
 各领域 fixtures.rs 保存该领域的规范请求和特有断言，继续调用 tests/support。mod.rs 负责模块声明与导入。原场景名可继续用于筛选。阶段 23 的模块迁移与当时覆盖映射见[领域整理报告](history/23-domain-organization.md)。
+
+2026-11-11 文件职责整理保持 schema 20／同步协议 14、HTTP、MCP 工具与所有测试断言。较长测试文件按独立行为分组，函数名不变，完整 Rust 测试路径因新增子模块而改变；按函数名或领域前缀筛选即可。日程 HTML/CSS 的 source 片段通过 Rust 编译期拼接，assets 场景验证拼接后的完整响应、缓存清单和全部原生 JS 导入，片段不新增请求。现有历史报告保留旧路径，当前导航以[架构与文件组织](02-architecture.md)为准。
+
+本次整理后的 check-server.sh 通过：70 项单元测试、159 项进程／HTTP 测试，另 1 项手动邮件浏览器夹具保持忽略；Shell 语法、fmt、严格 Clippy 和正常构建通过。隔离浏览器确认首页与五模块加载、待办新建及编辑，无控制台错误。未重复运行完整浏览器或性能矩阵；未新增运行时、构建依赖或业务功能。
 
 ## 测试责任与删减依据
 
@@ -68,7 +73,7 @@ tests/device_sync.rs 只登记模块；tests/device_sync/{core,time,finance,mcp}
 
 该次历史整理前完整验收为 67 个单元测试、136 个进程／HTTP 场景；整理后为 58 和 136，均无失败或忽略，fmt、严格 Clippy 和正常构建通过。测试数量变化只反映上述删减，覆盖依据是表中保留的行为断言，不代表当前邮件验收结果。
 
-测试只创建私有临时数据库、模拟凭据和进程；curl 显式 --noproxy '*'，凭据从临时文件读入，不记录正文或认证头。停止前核对 PID、可执行文件及精确数据库路径，正常退出断言与失败清理共用支持模块。默认地址测试的 3000 端口须空闲；遇到占用先调查，不停止其他服务。10 轮 × 每轮 8 个认证 keep-alive 的退出/重启回归保留在 time/todos/deadlines.rs。
+测试只创建私有临时数据库、模拟凭据和进程；curl 显式 --noproxy '*'，凭据从临时文件读入，不记录正文或认证头。停止前核对 PID、可执行文件及精确数据库路径，正常退出断言与失败清理共用支持模块。默认地址测试的 3000 端口须空闲；遇到占用先调查，不停止其他服务。10 轮 × 每轮 8 个认证 keep-alive 的退出/重启回归保留在 time/todos/deadlines/concurrency.rs。
 
 ## 脚本用途审计
 
@@ -87,13 +92,13 @@ tests/device_sync.rs 只登记模块；tests/device_sync/{core,time,finance,mcp}
 
 ## 原生前端维护
 
-web/time/、web/finance/、web/vault/、web/mail/ 是领域主目录，页面/样式和功能实现集中于各自目录。根目录两个 *.js 只启动 page.js；finance-snapshot.js 保留原 URL 的显式导出。没有新增包管理清单、前端构建系统或运行时依赖。修改内置资源后须正常 cargo build 并重启隔离夹具，再重新加载浏览器；当前服务不是从磁盘热读 web。
+web/time/、web/finance/、web/material/、web/mail/、web/vault/ 是五个领域主目录，页面/样式和功能实现集中于各自目录；通用浏览器能力在 web/shared/。根目录两个 *.js 只启动 page.js；finance-snapshot.js 保留原 URL 的显式导出。没有新增包管理清单、前端构建系统或运行时依赖。修改内置资源后须正常 cargo build 并重启隔离夹具，再重新加载浏览器；当前服务不是从磁盘热读 web。
 
 每个页面的 session.js 拥有连接、编辑票据和界面锁，业务和冲突写入都走 commit/sendPending。shared/access.js 管理 Cookie 登录、每页独立 IndexedDB 与 Web Locks。shared/requests.js 统一请求发送、回执分类及持久槽更新。shared/sync.js 按整页验证、持久保存、确认顺序恢复，并处理游标已保存但确认丢失的续接。新增资源须登记内置路由。core/assets 遍历 web 文件与 import，验证 MIME、安全头及缓存。
 
 ## 浏览器与性能
 
-邮件复用 `tests/support/mail_provider.rs` 的独立 TCP 协议对端，模拟已核对的 Graph v1.0 和 cloud-mail 正式路径与响应，生产代码不含测试入口。`core/mail_http.rs` 两项综合场景覆盖 Graph code＋PKCE／刷新、子目录／分页 delta、完整 JSON／MIME／附件、远端草稿复用、发送接受及响应丢失后重启不重发；cloud-mail 覆盖两账户同远端 ID、51 条分页／空已发、UTC 来源时间、本地草稿竞争、明确发送、schema 18 升级保留旧收据，以及实际 BLOB 备份恢复和篡改拒绝。`mcp/mail.rs` 复用同一对端并校验正式 SDK 的实际输出 Schema。当前这些场景已通过必要隔离验收，不另建逐接口矩阵或重复全量测试。
+邮件复用 `tests/support/mail_provider/` 的独立 TCP 协议对端，模拟已核对的 Graph v1.0 和 cloud-mail 正式路径与响应，生产代码不含测试入口。`mail/http.rs` 两项综合场景覆盖 Graph code＋PKCE／刷新、子目录／分页 delta、完整 JSON／MIME／附件、远端草稿复用、发送接受及响应丢失后重启不重发；cloud-mail 覆盖两账户同远端 ID、51 条分页／空已发、UTC 来源时间、本地草稿竞争、明确发送、schema 18 升级保留旧收据，以及实际 BLOB 备份恢复和篡改拒绝。`mcp/mail.rs` 复用同一对端并校验正式 SDK 的实际输出 Schema。当前这些场景已通过必要隔离验收，不另建逐接口矩阵或重复全量测试。
 
 浏览器可单独启动忽略的 `mail_provider_browser_fixture` 测试，使用其输出的隔离 origin 和模拟密钥路径，为正常服务配置邮件环境及实际浏览器回调端口。此入口只在测试中存在，须手动停止，不能当作生产服务；不复用真实凭据或账户。邮件 `/mail` 核心操作、窄屏和键盘闭环只按本次新增范围验收。完整配置见[邮件合同](mail.md)。
 

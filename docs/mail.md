@@ -197,7 +197,7 @@ cloud 附件默认使用已核对的同源 `/api/oss/{key}`。KV 部署可明确
 
 验证使用本项目的临时 HTTP 协议服务和独立数据库，正式适配器只在测试配置中替换 base URL。协议服务不是生产业务替代实现。
 
-已通过的两个综合场景位于 `tests/device_sync/core/mail_http.rs`，共同使用 `tests/support/mail_provider.rs`：
+已通过的两个综合场景位于 `tests/device_sync/mail/http.rs`，共同使用 `tests/support/mail_provider/` 的共享协议夹具：
 
 1. Graph：浏览器会话 OAuth state/PKCE 与重复回调、refresh、子目录、多页 delta、源新增、MIME/实际附件、远端草稿复用、明确发送、响应丢失后的 unknown 与重启不重发、备份恢复原字节。
 2. cloud-mail：schema 18 到 19 保留旧记录和收据、两账户相同 emailId、51 条跨页与空已发集合、UTC 时间规范化、独立草稿并发、明确发送、备份恢复实际字节及重新计算外层摘要后仍拒绝内容篡改。

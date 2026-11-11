@@ -1,0 +1,450 @@
+import { $, node } from "/assets/shared/dom.js";
+import { ApiFailure, safeInteger, showError, on } from "../ui.js";
+import {
+  fieldValues,
+  restoreFields,
+  choiceState,
+  restoreChoice,
+  checkedLinks,
+  restoreLinks,
+  bindDraftForm,
+} from "../drafts.js";
+import { createTodoSchedule } from "./schedule.js";
+
+const uid = () => crypto.randomUUID();
+import { validateTodo as validateTodoSnapshot } from "../snapshot.js";
+const validateTodo = (todo) =>
+  validateTodoSnapshot(todo, safeInteger, (code) => new ApiFailure(code));
+export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
+  let todoEdit = null,
+    todoOriginal = null,
+    todoChoice = null,
+    todoDeleteArmed = false;
+  let deadlineInputZone = null;
+  let draftId = null,
+    createId = null;
+  const draftFields = [
+    "todo-title",
+    "todo-primary-project",
+    "todo-parent",
+    "todo-kind",
+    "todo-date",
+    "todo-zone",
+    "todo-local",
+    "todo-plan-kind",
+    "todo-plan-zone",
+    "todo-plan-start",
+    "todo-plan-end",
+    "todo-completed-zone",
+    "todo-completed-at",
+  ];
+  const schedule = createTodoSchedule({ io, time, calendar });
+  function todoKindChanged() {
+    const kind = $("todo-kind").value;
+    $("todo-date-fields").hidden = kind !== "date";
+    $("todo-instant-fields").hidden = kind !== "instant";
+    $("todo-date").required = kind === "date";
+    $("todo-local").required = $("todo-zone").required = kind === "instant";
+  }
+  function openTodoForm(todo = null, defaults = {}) {
+    io.drafts.autoSave("todo");
+    io.editSerial++;
+    todoEdit = todo;
+    createId = "t-" + uid();
+    draftId = "todo:" + uid();
+    todoOriginal = null;
+    todoChoice = null;
+    todoDeleteArmed = false;
+    $("todo-form").reset();
+    $("todo-error").textContent = "";
+    $("reload-todo").hidden = true;
+    $("todo-choice").hidden = true;
+    $("todo-dialog-title").textContent = todo ? "待办详情与编辑" : "新建待办";
+    $("todo-version").textContent = todo
+      ? "待办 " + todo.id + " · 服务器版本 " + todo.version
+      : "标题、计划与截止原子创建";
+    $("todo-source").hidden = !todo?.source;
+    $("todo-instance-actions").hidden = !todo?.source;
+    $("todo-source").textContent = todo?.source
+      ? "↻ 重复待办 · 原发生日期 " +
+        todo.source.nominal_date +
+        " · " +
+        (todo.skipped
+          ? "这一次已跳过，可恢复为未完成。"
+          : "这一次独立保存；改期、完成或编辑均不改变其他次。")
+      : "";
+    $("skip-todo").textContent = todo?.skipped ? "恢复这一次为未完成" : "跳过这一次";
+    $("todo-title").value = todo?.title || "";
+    const relation = todo?.relations || {
+      parent_id: null,
+      primary_project_id: null,
+      project_ids: [],
+      ...defaults,
+    };
+    projects.projectOptions($("todo-primary-project"), relation.primary_project_id);
+    projects.taskOptions($("todo-parent"), relation.parent_id, todo?.id);
+    const links = $("todo-project-links");
+    links.replaceChildren();
+    const linkedProjects = projects.projects.slice();
+    for (const id of relation.project_ids)
+      if (!linkedProjects.some((p) => p.id === id))
+        linkedProjects.push({ id, data: { title: id, kind: "project" } });
+    for (const p of linkedProjects) {
+      const label = node("label"),
+        check = node("input");
+      check.type = "checkbox";
+      check.value = p.id;
+      check.checked = relation.project_ids.includes(p.id);
+      label.append(
+        check,
+        document.createTextNode(
+          p.data.title + " · " + (p.data.kind === "period" ? "时期" : "项目"),
+        ),
+      );
+      links.append(label);
+    }
+    if (!projects.projects.length)
+      links.append(node("p", "暂无项目／时期，可先从日程页新建。", "muted"));
+    $("todo-project-search").value = "";
+    const children = $("todo-children");
+    children.replaceChildren();
+    if (todo) {
+      const rows = projects.tasks.filter((t) => t.relations?.parent_id === todo.id);
+      children.append(node("h3", "直接子任务 · " + rows.length + " 项"));
+      for (const child of rows) {
+        const b = node("button", (child.completed ? "☑ " : "☐ ") + child.title);
+        b.type = "button";
+        b.onclick = () => {
+          openTodo(child.id).catch(showError);
+        };
+        children.append(b);
+      }
+    }
+    $("new-subtask").hidden = !todo;
+    relationNavigation();
+    schedule.initializeCompletion(todo);
+    $("delete-todo").hidden = !todo;
+    $("delete-todo").textContent = "删除待办";
+    const d = todo?.deadline;
+    $("todo-kind").value = d?.type || "none";
+    $("todo-date").value = d?.type === "date" ? d.date : calendar.selected;
+    $("todo-zone").value = d?.type === "instant" ? d.time_zone : calendar.zone;
+    deadlineInputZone = $("todo-zone").value;
+    $("todo-local").value =
+      d?.type === "instant" ? time.localInput(d.at, d.time_zone) : calendar.selected + "T17:00:00";
+    if (d?.type === "instant")
+      todoOriginal = {
+        local: $("todo-local").value,
+        zone: d.time_zone,
+        deadline: structuredClone(d),
+      };
+    schedule.initializePlan(todo);
+    todoKindChanged();
+    schedule.kindChanged();
+    io.lock();
+    if (!$("todo-dialog").open) $("todo-dialog").showModal();
+    $("todo-title").focus();
+    io.drafts.begin("todo");
+  }
+  async function openTodo(id) {
+    if (io.pending || io.busy || io.preparing || io.loading)
+      throw new Error("请先完成或重试当前操作。");
+    const own = io.session,
+      ticket = ++io.editSerial;
+    io.preparing = true;
+    io.lock();
+    try {
+      const [result] = await Promise.all([io.api("/todos/" + id), projects.load()]);
+      if (own !== io.session || ticket !== io.editSerial) return;
+      validateTodo(result.todo);
+      io.preparing = false;
+      openTodoForm(result.todo);
+    } finally {
+      if (own === io.session) {
+        io.preparing = false;
+        io.lock();
+      }
+    }
+  }
+  async function todoDeadline() {
+    const kind = $("todo-kind").value;
+    if (kind === "none") return null;
+    if (kind === "date") return { type: "date", date: $("todo-date").value };
+    deadlineZoneChanged();
+    const local = $("todo-local").value,
+      tz = $("todo-zone").value,
+      select = $("todo-choice");
+    if (todoOriginal && local === todoOriginal.local && tz === todoOriginal.zone)
+      return structuredClone(todoOriginal.deadline);
+    const key = local + "|" + tz;
+    if (todoChoice === key && select.value)
+      return { type: "instant", at: select.value, time_zone: tz };
+    const result = await io.api("/calendar/resolve-time", "POST", { local, time_zone: tz });
+    if (result.candidates.length === 1) {
+      select.hidden = true;
+      return { type: "instant", at: result.candidates[0].instant, time_zone: tz };
+    }
+    if (todoChoice !== key) {
+      select.replaceChildren(new Option("请选择明确偏移…", ""));
+      result.candidates.forEach((c, i) =>
+        select.append(new Option((i ? "较晚一次 · " : "较早一次 · ") + c.offset_time, c.instant)),
+      );
+      todoChoice = key;
+      select.hidden = false;
+    }
+    throw new Error("截止时间存在夏令时歧义，请明确选择偏移，再保存。");
+  }
+  async function saveTodo(e) {
+    e.preventDefault();
+    if (!io.session || io.session.baseline || io.pending || io.busy || io.preparing || io.loading)
+      return;
+    if (await io.saveOfflineDraft("todo", () => $("todo-dialog").close())) return;
+    const own = io.session,
+      ticket = io.editSerial;
+    io.preparing = true;
+    io.lock();
+    $("todo-error").textContent = "";
+    try {
+      const deadline = await todoDeadline(),
+        plan = await schedule.plan();
+      const extra_plans = await schedule.extra(plan);
+      const body = {
+        request_id: uid(),
+        base_version: todoEdit?.version || 0,
+        title: $("todo-title").value,
+        deadline,
+        plan,
+        extra_plans,
+        completed: $("todo-completed").checked,
+        completed_at: await schedule.completedAt(),
+        relations: readRelations(),
+      };
+      if (!todoEdit) body.id = createId;
+      if (own !== io.session || ticket !== io.editSerial || !$("todo-dialog").open)
+        throw new ApiFailure("cancelled");
+      const draft = await io.drafts.saveCurrent("todo");
+      if (own !== io.session || ticket !== io.editSerial || !$("todo-dialog").open)
+        throw new ApiFailure("cancelled");
+      io.preparing = false;
+      await io.commit(
+        todoEdit ? "/todos/" + todoEdit.id + "/scheduled-details" : "/todos",
+        todoEdit ? "PUT" : "POST",
+        body,
+        async () => {
+          $("todo-dialog").close();
+          return io.refresh();
+        },
+        { draftId: draft.id, draftRevision: draft.revision },
+      );
+    } catch (error) {
+      showError(error);
+    } finally {
+      if (own === io.session) {
+        io.preparing = false;
+        io.lock();
+      }
+    }
+  }
+  function deadlineZoneChanged() {
+    const tz = $("todo-zone").value;
+    if (tz === deadlineInputZone) return;
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: tz }).format();
+    } catch (_) {
+      throw new ApiFailure("unknown_time_zone");
+    }
+    if (todoOriginal && $("todo-local").value === todoOriginal.local) {
+      $("todo-local").value = time.localInput(todoOriginal.deadline.at, tz);
+      todoOriginal.local = $("todo-local").value;
+      todoOriginal.zone = tz;
+      todoOriginal.deadline.time_zone = tz;
+    }
+    deadlineInputZone = tz;
+    todoChoice = null;
+    $("todo-choice").hidden = true;
+    $("todo-choice").replaceChildren();
+  }
+  function lock() {
+    $("todo-form")
+      .querySelectorAll("input,select")
+      .forEach((n) => {
+        n.disabled = !!io.pending || io.busy || io.preparing || io.loading;
+      });
+    schedule.labels();
+    if (todoEdit?.skipped) $("todo-completed").disabled = true;
+    $("skip-todo").disabled =
+      !io.session ||
+      io.session.baseline ||
+      !!io.pending ||
+      io.busy ||
+      io.preparing ||
+      io.loading ||
+      !!todoEdit?.completed;
+    $("retry-todo").hidden = !io.pending;
+    $("retry-todo").disabled = io.busy || !io.session;
+  }
+  function reset() {
+    todoEdit = null;
+    todoOriginal = null;
+    todoChoice = null;
+    deadlineInputZone = null;
+    schedule.reset();
+    $("todo-dialog").close();
+    $("todo-form").reset();
+  }
+  function conflict(e, item) {
+    if (e.code === "version_conflict" && todoEdit && item.path.startsWith("/todos/"))
+      $("reload-todo").hidden = false;
+  }
+  function mount() {
+    io.drafts.register("todo", {
+      label: (record) => "待办 · " + (record.form.values["todo-title"] || "未命名"),
+      capture: () =>
+        !$("todo-dialog").open
+          ? null
+          : {
+              id: draftId,
+              entityId: todoEdit?.id || createId,
+              createId,
+              snapshot: todoEdit,
+              form: {
+                values: fieldValues(draftFields),
+                completed: $("todo-completed").checked,
+                links: checkedLinks("todo-project-links"),
+                todoOriginal,
+                todoChoice,
+                deadlineInputZone,
+                deadlineChoice: choiceState($("todo-choice")),
+                ...schedule.capture(),
+              },
+            },
+      restore: (record) => {
+        openTodoForm(record.snapshot);
+        draftId = record.id;
+        createId = record.createId;
+        const form = record.form;
+        restoreFields(draftFields, form.values);
+        $("todo-completed").checked = form.completed;
+        restoreLinks("todo-project-links", form.links);
+        todoOriginal = form.todoOriginal;
+        todoChoice = form.todoChoice;
+        deadlineInputZone = form.deadlineInputZone;
+        restoreChoice($("todo-choice"), form.deadlineChoice);
+        schedule.restore(form);
+        todoKindChanged();
+        schedule.kindChanged();
+        schedule.completionChanged();
+        relationNavigation();
+        schedule.labels();
+        io.lock();
+      },
+    });
+    bindDraftForm(io, "todo-form", "todo");
+    on("new-todo", "click", () => newTask());
+    on("todo-parent", "change", relationNavigation);
+    on("todo-primary-project", "change", relationNavigation);
+    on("open-parent-todo", "click", () => openTodo($("todo-parent").value));
+    on("open-primary-project", "click", () => {
+      io.drafts.autoSave("todo");
+      $("todo-dialog").close();
+      projects.select($("todo-primary-project").value);
+    });
+    on("new-subtask", "click", () => newTask({ parent_id: todoEdit.id }));
+    on("open-todo-source", "click", () => {
+      const id = todoEdit?.source?.series_id;
+      if (!id) return;
+      io.drafts.autoSave("todo");
+      $("todo-dialog").close();
+      return getRepeats().open(id);
+    });
+    on("skip-todo", "click", async () => {
+      if (!todoEdit?.source || todoEdit.completed) return;
+      const own = io.session;
+      await io.commit(
+        "/todos/" + todoEdit.id + "/skip",
+        "PUT",
+        {
+          request_id: uid(),
+          base_version: todoEdit.version,
+          skipped: !todoEdit.skipped,
+        },
+        async (result) => {
+          const refreshed = await io.refresh();
+          if (own === io.session) openTodoForm(result.todo);
+          return refreshed;
+        },
+      );
+    });
+    on("todo-project-search", "input", () => {
+      const q = $("todo-project-search").value.toLocaleLowerCase();
+      for (const label of $("todo-project-links").querySelectorAll("label"))
+        label.hidden = !label.textContent.toLocaleLowerCase().includes(q);
+    });
+    on("todo-form", "submit", saveTodo);
+    on("todo-kind", "change", todoKindChanged);
+    schedule.mount();
+    on("todo-zone", "change", deadlineZoneChanged);
+    on("todo-local", "input", () => {
+      todoOriginal = null;
+      todoChoice = null;
+      $("todo-choice").hidden = true;
+      $("todo-choice").replaceChildren();
+    });
+    on("retry-todo", "click", io.sendPending);
+    on("reload-todo", "click", () => openTodo(todoEdit.id));
+    for (const id of ["close-todo", "cancel-todo"])
+      on(id, "click", () => {
+        io.drafts.autoSave("todo");
+        io.editSerial++;
+        $("todo-dialog").close();
+      });
+    on("delete-todo", "click", async () => {
+      if (!todoEdit) return;
+      if (!todoDeleteArmed) {
+        todoDeleteArmed = true;
+        $("delete-todo").textContent = "确认永久删除";
+        return;
+      }
+      await io.commit(
+        "/todos/" + todoEdit.id,
+        "DELETE",
+        { request_id: uid(), base_version: todoEdit.version },
+        async () => {
+          $("todo-dialog").close();
+          return io.refresh();
+        },
+      );
+    });
+    $("todo-dialog").addEventListener("cancel", () => {
+      io.drafts.autoSave("todo");
+      io.editSerial++;
+    });
+  }
+  function readRelations() {
+    const r = {
+      parent_id: $("todo-parent").value || null,
+      primary_project_id: $("todo-primary-project").value || null,
+      project_ids: [...$("todo-project-links").querySelectorAll("input:checked")]
+        .map((n) => n.value)
+        .sort(),
+    };
+    return !r.parent_id && !r.primary_project_id && !r.project_ids.length ? null : r;
+  }
+  function relationNavigation() {
+    $("open-parent-todo").hidden = !$("todo-parent").value;
+    $("open-primary-project").hidden = !$("todo-primary-project").value;
+  }
+  function newTask(defaults = {}) {
+    if (!io.session || io.session.baseline || io.pending || io.busy || io.preparing || io.loading)
+      return;
+    openTodoForm(null, defaults);
+  }
+  return {
+    newTask,
+    open: openTodo,
+    lock,
+    reset,
+    conflict,
+    mount,
+  };
+}

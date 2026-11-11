@@ -1,0 +1,8 @@
+    <dialog id="todo-occurrence-dialog" aria-labelledby="todo-occurrence-heading">
+      <div class="dialog-heading"><h2 id="todo-occurrence-heading">重复待办发生项</h2><button id="close-todo-occurrence" type="button" aria-label="关闭发生项">×</button></div>
+      <h3 id="todo-occurrence-title"></h3><p id="todo-occurrence-date" class="field-help"></p>
+      <p class="field-help">这一次尚未建立任务。下方操作只处理当前发生日期；之后可独立修改标题、时段、截止和归属，不会改变其他次。</p>
+      <div class="dialog-actions"><button id="materialize-todo-occurrence" type="button" class="primary" data-write>建立本次任务并编辑</button><button id="complete-todo-occurrence" type="button" data-write>完成这一次（现在）</button><button id="skip-todo-occurrence" type="button" data-write>跳过这一次</button></div>
+      <button id="occurrence-source" type="button">查看系列规则</button>
+      <p id="todo-occurrence-error" class="form-error" role="alert"></p><button id="retry-todo-occurrence" type="button" hidden>重试原请求</button>
+    </dialog>
