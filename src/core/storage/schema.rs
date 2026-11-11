@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
 pub(crate) const APPLICATION_ID: i32 = 0x5048_5542;
-pub(crate) const SCHEMA_VERSION: i32 = 21;
+pub(crate) const SCHEMA_VERSION: i32 = 22;
 
 pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
     if version > 0 {
@@ -161,6 +161,11 @@ pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(
                 .prepare(sql)
                 .map_err(|e| format!("invalid recurring todo schema: {e}"))?;
         }
+    }
+    if version >= 22 {
+        connection
+            .prepare("SELECT sync_scope,baseline_target FROM devices LIMIT 0")
+            .map_err(|e| format!("invalid module client sync schema: {e}"))?;
     }
     if version >= 21 {
         connection

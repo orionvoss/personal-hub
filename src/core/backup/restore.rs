@@ -46,7 +46,8 @@ pub(super) fn restore(source: &Path, target: &Path) -> Result<(), String> {
         (&generation, &manifest.sync_generation, &manifest.backup_id, restored_at, manifest.high_watermark),
     ).context("cannot establish restored sync history")?;
     transaction.execute(
-        "UPDATE devices SET revoked=1, acknowledged_cursor=0, baseline_required=1, baseline_seen_cursor=-1", [],
+        "UPDATE devices SET revoked=1, acknowledged_cursor=0, baseline_required=1, baseline_seen_cursor=-1,
+         baseline_target=CASE WHEN sync_scope='all' THEN 0 ELSE ?1 END", [manifest.high_watermark],
     ).context("cannot invalidate restored device authorizations")?;
     transaction
         .execute("UPDATE owner_sessions SET revoked=1", [])

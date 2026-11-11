@@ -42,6 +42,7 @@ async fn execute_owned(
     let track = reserved.clone();
     let result = identity::authorized(db.clone(), credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("mail")?;
         let cached: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM mail_requests WHERE device_id=?1 AND request_id=?2)",
             (&device.device_id, &request.request_id),

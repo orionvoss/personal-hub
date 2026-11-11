@@ -62,7 +62,10 @@ fn mail_backup_replays_each_receipts_exact_recipient_rule_across_schema_upgrade(
     // Only the mail validator is exercised at legacy versions here. The migration
     // test separately starts with the exact embedded schema 20 and checks rollback.
     c.execute_batch(
-        "ALTER TABLE mail_requests DROP COLUMN rule_version;
+        "DROP INDEX sync_changes_module_sequence;
+        ALTER TABLE devices DROP COLUMN baseline_target;
+        ALTER TABLE devices DROP COLUMN sync_scope;
+        ALTER TABLE mail_requests DROP COLUMN rule_version;
         PRAGMA user_version=20;
         INSERT INTO devices(id,token_hash) VALUES('test-client',zeroblob(32));",
     )

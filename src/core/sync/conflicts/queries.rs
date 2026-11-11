@@ -8,12 +8,16 @@ pub(in crate::core::sync) struct List {
     #[serde(default)]
     pub include_resolved: bool,
 }
-pub(in crate::core::sync) fn list(tx: &Transaction<'_>, q: List) -> Result<Reply, ApiError> {
+pub(in crate::core::sync) fn list(
+    tx: &Transaction<'_>,
+    scope: crate::core::identity::Scope,
+    q: List,
+) -> Result<Reply, ApiError> {
     if !q.after.is_empty() && !valid_id(&q.after) {
         return Err(ApiError::bad_request("invalid_cursor"));
     }
-    let mut stmt=tx.prepare("SELECT id,entity_type,entity_id,client_id,request_id,reason,resolved FROM sync_conflicts WHERE id>?1 AND (?2 OR resolved=0) ORDER BY id LIMIT 51")?;
-    let mut rows:Vec<Value>=stmt.query_map(rusqlite::params![q.after,q.include_resolved],|r|Ok(json!({"id":r.get::<_,String>(0)?,"entity_type":r.get::<_,String>(1)?,"entity_id":r.get::<_,String>(2)?,"client_id":r.get::<_,String>(3)?,"request_id":r.get::<_,String>(4)?,"reason":r.get::<_,String>(5)?,"resolved":r.get::<_,bool>(6)?})))?.collect::<rusqlite::Result<_>>()?;
+    let mut stmt=tx.prepare("SELECT id,entity_type,entity_id,client_id,request_id,reason,resolved FROM sync_conflicts WHERE id>?1 AND (?2 OR resolved=0) AND (?3='all' OR entity_type=?3 OR (?3='time' AND entity_type IN ('todo','event','series','project','todo_series'))) ORDER BY id LIMIT 51")?;
+    let mut rows:Vec<Value>=stmt.query_map(rusqlite::params![q.after,q.include_resolved,scope.as_str()],|r|Ok(json!({"id":r.get::<_,String>(0)?,"entity_type":r.get::<_,String>(1)?,"entity_id":r.get::<_,String>(2)?,"client_id":r.get::<_,String>(3)?,"request_id":r.get::<_,String>(4)?,"reason":r.get::<_,String>(5)?,"resolved":r.get::<_,bool>(6)?})))?.collect::<rusqlite::Result<_>>()?;
     let more = rows.len() > 50;
     rows.truncate(50);
     Ok(Reply::ok(
@@ -22,10 +26,12 @@ pub(in crate::core::sync) fn list(tx: &Transaction<'_>, q: List) -> Result<Reply
 }
 pub(in crate::core::sync) fn detail(
     tx: &Transaction<'_>,
+    scope: crate::core::identity::Scope,
     id: &str,
     vault_page: bool,
 ) -> Result<Reply, ApiError> {
     let conflict = Conflict::read(tx, id)?;
+    scope.check_entity(&conflict.entity_type)?;
     if vault_page && conflict.entity_type != "vault" {
         return Err(ApiError::bad_request("vault_conflict_required"));
     }

@@ -21,6 +21,7 @@ pub(super) async fn config(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized(db, credential, move |_, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("mail")?;
         let c = Config::load().map_err(oauth::provider_error)?;
         Ok(Reply::ok(json!({
             "graph": c.graph.is_some(),

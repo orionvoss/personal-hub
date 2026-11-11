@@ -1,5 +1,5 @@
 //! Exchange the owner's high-entropy key for a revocable session.
-use super::{context::ClientContext, digest, key, now};
+use super::{Scope, context::ClientContext, digest, key, now};
 use crate::core::{http::ApiError, storage::Database};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::Deserialize;
@@ -19,15 +19,23 @@ pub(super) struct Login {
     client: Option<ClientContext>,
     #[serde(default)]
     pub program: bool,
+    #[serde(default)]
+    sync_scope: Scope,
 }
 
 pub(super) struct Session {
     pub client: ClientContext,
     pub token: String,
     pub csrf: String,
+    pub sync_scope: Scope,
 }
 
 pub(super) async fn login(database: Arc<Database>, input: Login) -> Result<Session, ApiError> {
+    if !input.sync_scope.is_all() && !input.program {
+        return Err(ApiError::bad_request(
+            "module_sync_requires_program_session",
+        ));
+    }
     let permit = LOGIN_WORKERS
         .try_acquire()
         .map_err(|_| ApiError::limited())?;
@@ -68,7 +76,7 @@ pub(super) async fn login(database: Arc<Database>, input: Login) -> Result<Sessi
                 Ok(client) => client,
                 Err(error) => return Ok(Err(error)),
             };
-            if let Err(error) = client.register(&tx) {
+            if let Err(error) = client.register(&tx, input.sync_scope) {
                 return Ok(Err(error));
             }
             let (Ok(secret), Ok(csrf)) = (key::random(), key::random()) else {
@@ -78,6 +86,7 @@ pub(super) async fn login(database: Arc<Database>, input: Login) -> Result<Sessi
                 token: format!("phub2.{}.{secret}", client.id),
                 csrf,
                 client,
+                sync_scope: input.sync_scope,
             };
             let program = input.program;
             let expires = now + if program { PROGRAM_MAX_AGE } else { BROWSER_MAX_AGE };

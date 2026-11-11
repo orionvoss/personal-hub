@@ -1,4 +1,4 @@
-use super::{Credential, Device};
+use super::{Credential, Device, Scope};
 use crate::core::{http::ApiError, storage::Database};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 use std::sync::Arc;
@@ -18,7 +18,7 @@ pub(crate) fn authorize_oauth_session(
     }
     let result = transaction
         .query_row(
-            "SELECT d.acknowledged_cursor,d.baseline_required,d.baseline_seen_cursor,h.generation
+            "SELECT d.acknowledged_cursor,d.baseline_required,d.baseline_seen_cursor,h.generation,d.sync_scope,d.baseline_target
          FROM owner_sessions s
          JOIN devices original ON original.id=s.client_id AND original.revoked=0
          JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL AND o.epoch=s.epoch
@@ -36,6 +36,8 @@ pub(crate) fn authorize_oauth_session(
                     baseline_required: row.get(1)?,
                     baseline_seen_cursor: row.get(2)?,
                     sync_generation: row.get(3)?,
+                    sync_scope: row.get(4)?,
+                    baseline_target: row.get(5)?,
                 })
             },
         )
@@ -47,7 +49,7 @@ impl Credential {
     pub(super) fn authenticate(&self, transaction: &Transaction<'_>) -> Result<Device, ApiError> {
         let stored = transaction
             .query_row(
-                "SELECT s.token_hash, (s.revoked OR d.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3 OR s.last_seen<=?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END OR s.program!=?4), d.acknowledged_cursor, d.baseline_required, d.baseline_seen_cursor, s.csrf FROM owner_sessions s JOIN devices d ON d.id=s.client_id JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL WHERE d.id=?1 AND s.token_hash=?2",
+                "SELECT s.token_hash, (s.revoked OR d.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3 OR s.last_seen<=?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END OR s.program!=?4), d.acknowledged_cursor, d.baseline_required, d.baseline_seen_cursor, s.csrf,d.sync_scope,d.baseline_target FROM owner_sessions s JOIN devices d ON d.id=s.client_id JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL WHERE d.id=?1 AND s.token_hash=?2",
                 rusqlite::params![&self.device_id,self.digest.as_slice(),super::now(),self.program],
                 |row| {
                     Ok((
@@ -57,13 +59,23 @@ impl Credential {
                         row.get::<_, bool>(3)?,
                         row.get::<_, i64>(4)?,
                         row.get::<_, String>(5)?,
+                        row.get::<_, Scope>(6)?,
+                        row.get::<_, i64>(7)?,
                     ))
                 },
             )
             .optional()?;
         // Always compare a fixed-size digest; never compare a raw bearer secret.
-        let (expected, revoked, cursor, baseline_required, baseline_seen_cursor, csrf) =
-            stored.unwrap_or((vec![0; 32], true, 0, true, -1, String::new()));
+        let (
+            expected,
+            revoked,
+            cursor,
+            baseline_required,
+            baseline_seen_cursor,
+            csrf,
+            scope,
+            target,
+        ) = stored.unwrap_or((vec![0; 32], true, 0, true, -1, String::new(), Scope::All, 0));
         let matches = bool::from(expected.as_slice().ct_eq(self.digest.as_slice()));
         if !matches || revoked {
             return Err(ApiError::unauthorized());
@@ -81,24 +93,27 @@ impl Credential {
             "UPDATE owner_sessions SET last_seen=max(last_seen,?1) WHERE token_hash=?2",
             rusqlite::params![super::now(), self.digest.as_slice()],
         )?;
-        let (client_id, cursor, baseline_required, baseline_seen_cursor) = if let Some((
-            id,
-            proof,
-        )) = &self.context
-        {
-            let data=transaction.query_row("SELECT token_hash,revoked,acknowledged_cursor,baseline_required,baseline_seen_cursor FROM devices WHERE id=?1",[id],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,bool>(1)?,r.get::<_,i64>(2)?,r.get::<_,bool>(3)?,r.get::<_,i64>(4)?))).optional()?.ok_or_else(ApiError::unauthorized)?;
-            if data.1 || !bool::from(data.0.as_slice().ct_eq(proof)) {
-                return Err(ApiError::unauthorized());
-            }
-            (id.clone(), data.2, data.3, data.4)
-        } else {
-            (
-                self.device_id.clone(),
-                cursor,
-                baseline_required,
-                baseline_seen_cursor,
-            )
-        };
+        let (client_id, cursor, baseline_required, baseline_seen_cursor, scope, target) =
+            if let Some((id, proof)) = &self.context {
+                let data=transaction.query_row("SELECT token_hash,revoked,acknowledged_cursor,baseline_required,baseline_seen_cursor,sync_scope,baseline_target FROM devices WHERE id=?1",[id],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,bool>(1)?,r.get::<_,i64>(2)?,r.get::<_,bool>(3)?,r.get::<_,i64>(4)?,r.get::<_,Scope>(5)?,r.get::<_,i64>(6)?))).optional()?.ok_or_else(ApiError::unauthorized)?;
+                if data.1 || !bool::from(data.0.as_slice().ct_eq(proof)) {
+                    return Err(ApiError::unauthorized());
+                }
+                // The browser's independent page contexts always retain the all-module contract.
+                if !data.5.is_all() {
+                    return Err(ApiError::conflict("sync_scope_mismatch"));
+                }
+                (id.clone(), data.2, data.3, data.4, data.5, data.6)
+            } else {
+                (
+                    self.device_id.clone(),
+                    cursor,
+                    baseline_required,
+                    baseline_seen_cursor,
+                    scope,
+                    target,
+                )
+            };
         Ok(Device {
             device_id: client_id,
             acknowledged_cursor: cursor,
@@ -109,6 +124,8 @@ impl Credential {
             )?,
             baseline_required,
             baseline_seen_cursor,
+            sync_scope: scope,
+            baseline_target: target,
         })
     }
 }

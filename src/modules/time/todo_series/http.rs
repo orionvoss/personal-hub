@@ -71,6 +71,7 @@ async fn create(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         commands::mutate(
             tx,
@@ -94,6 +95,7 @@ async fn replace(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_series_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         commands::mutate(
@@ -118,6 +120,7 @@ async fn delete(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_series_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         commands::mutate(
@@ -142,6 +145,7 @@ async fn end(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_series_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         commands::mutate(
@@ -166,6 +170,7 @@ async fn materialize(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path((id, date)) = path.map_err(|_| ApiError::bad_request("invalid_todo_series_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         commands::mutate(
@@ -193,6 +198,7 @@ async fn read(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_series_id"))?;
         queries::read(tx, &id)
     })
@@ -206,6 +212,7 @@ async fn list(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
         queries::list(tx, q)
     })
@@ -219,6 +226,7 @@ async fn occurrences(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
         queries::range(tx, q)
     })

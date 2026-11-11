@@ -32,6 +32,7 @@ macro_rules! query_handler {
             let credential = Credential::from_headers(&headers)?;
             auth::authorized(db, credential, move |tx, device| {
                 sync::check_generation(&headers, &device)?;
+                device.sync_scope.check_entity("finance")?;
                 crate::modules::time::search::validate_query(raw.as_deref())
                     .map_err(ApiError::bad_request)?;
                 let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_bill_query"))?;
@@ -51,6 +52,7 @@ async fn detail(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("finance")?;
         let Path((id, month)) = path.map_err(|_| ApiError::bad_request("invalid_bill_identity"))?;
         queries::detail(tx, &id, &month)
     })

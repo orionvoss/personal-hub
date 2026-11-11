@@ -124,6 +124,10 @@ pub(in crate::core::sync) fn decide(
 ) -> Result<Reply, ApiError> {
     d.validate_form()?;
     let conflict = Conflict::read(tx, id)?;
+    device.sync_scope.check_entity(&conflict.entity_type)?;
+    if device.sync_scope.as_str() != "all" && device.baseline_required {
+        return Err(ApiError::conflict("baseline_required"));
+    }
     if conflict.generation != device.sync_generation {
         return Err(ApiError::conflict("conflict_generation_mismatch"));
     }
@@ -162,6 +166,7 @@ pub(in crate::core::sync) fn apply(
     a: Apply,
 ) -> Result<Reply, ApiError> {
     let conflict = Conflict::read(tx, id)?;
+    device.sync_scope.check_entity(&conflict.entity_type)?;
     let (generation,body,status,result):(String,String,Option<u16>,Option<String>)=tx.query_row("SELECT generation,decision_json,result_status,result_json FROM sync_decisions WHERE client_id=?1 AND id=?2 AND conflict_id=?3",(&device.device_id,&a.decision_id,id),|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or_else(||ApiError::not_found("decision_not_found"))?;
     if generation != device.sync_generation || conflict.generation != device.sync_generation {
         return Err(ApiError::conflict("conflict_generation_mismatch"));

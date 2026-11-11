@@ -40,6 +40,7 @@ async fn list(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("material")?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
         queries::list(tx, q)
     })
@@ -53,6 +54,7 @@ async fn read(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("material")?;
         queries::read(tx, &id)
     })
     .await
@@ -65,6 +67,7 @@ async fn command(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("material")?;
         let Json(body) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         commands::mutate(tx, device, body)
     })
@@ -78,12 +81,16 @@ async fn upload(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("material")?;
         if headers
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             != Some("application/octet-stream")
         {
             return Err(ApiError::bad_request("material_blob_content_type"));
+        }
+        if device.sync_scope.as_str() != "all" && device.baseline_required {
+            return Err(ApiError::conflict("baseline_required"));
         }
         Ok(Reply::ok(storage::put_blob(tx, &bytes)?))
     })
@@ -97,6 +104,7 @@ async fn download(
     let credential = Credential::from_headers(&headers)?;
     let bytes = identity::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("material")?;
         storage::blob(tx, &hash)
     })
     .await?;

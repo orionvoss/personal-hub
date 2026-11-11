@@ -1,6 +1,8 @@
 # MCP 使用与工具合同
 
-当前合同：schema 21、同步协议 14、冲突 API 1、备份格式 1；共87个工具，只读配置37个。日程、记账、资料、邮件复用正式 HTTP 权威；密码库只提供非秘密状态。五模块网页交付证据见[固定清单](30-web-product-progress.md)，真实邮箱和生产客户端配置不属于隔离验收事实。
+当前合同：schema 22、同步协议 14、冲突 API 1、备份格式 1；共87个工具，只读配置37个。日程、记账、资料、邮件复用正式 HTTP 权威；密码库只提供非秘密状态。五模块网页交付证据见[固定清单](30-web-product-progress.md)，真实邮箱和生产客户端配置不属于隔离验收事实。
+
+Android 的模块同步合同1不改变 MCP：适配器仍登录 `all` 身份、校验并确认完整连续的十类型流，不接受把已有私有状态目录改绑为某个 App 范围；工具数量、明确写入及未知请求恢复边界保持。模块客户端接口见[原生接入](native-clients.md)。
 
 AI 客户端通过 **本地 stdio** 启动 Personal Hub 适配器。Windows 使用原生 personal-hub.exe，Linux 使用 personal-hub。适配器通过配置的 HTTPS 域名连接已运行的 Linux 服务器，和网页访问同一入口。SQLite 及业务写入事务由服务端持有。
 
@@ -17,7 +19,7 @@ AI 客户端通过 **本地 stdio** 启动 Personal Hub 适配器。Windows 使�
 | Windows 启动 | AI 客户端直接启动 personal-hub.exe mcp |
 | 领域 HTTP 客户端 | reqwest 0.13.5，固定 HTTPS origin，使用系统信任证书与 TLS 1.2 或更高版本。开发回环 HTTP 仍可用。禁代理、重定向和自动重试 |
 | Schema | JSON Schema 2020-12，jsonschema 0.60.2 执行验证，关闭 HTTP/文件 schema 获取；不只是说明文字 |
-| Personal Hub 同步 | 协议 **14**，与 MCP 日期版本独立。schema **21**，备份格式 **1/schema 4–21** |
+| Personal Hub 同步 | 协议 **14**，与 MCP 日期版本独立。schema **22**，备份格式 **1/schema 4–22** |
 
 SDK 当前也支持更新的规范，但本适配器仅声明上述实际验收的两种日期版本，不据此宣称支持 2026 规范的无会话发现等新行为。未声明 prompts/resources/sampling/tasks，未开放通用调用器。来源：[MCP 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[工具与结构化结果](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[取消](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)、[官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。
 

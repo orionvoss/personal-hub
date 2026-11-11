@@ -75,7 +75,7 @@ offset 页使用第一次响应的 reference_sequence 作为 at_sequence；后�
 
 日程和记账共享所有者登录，各有独立同步上下文。记账编辑器与冲突面板共用页面的持久请求协调器，网络中断、500、超时或回执无法核对时保留原请求。账户币种配置、交易经济字段成组选择，结果仍由正式记账规则校验。登录、续接和手动决定见[认证与冲突合同](26-owner-access-sync-design.md)。
 
-恢复后页面按协议 14 应用并确认 record/todo/event/series/finance/project/todo_series/vault/mail/material 十种完整快照。finance 的 kind 为 account/transaction/budget/bill_plan/bill_period，转账两端同一快照。正常密钥转换保留世代、原客户端进度与业务收据。备份格式 1 当前严格支持 schema 4–21，schema 4–10 私有升级后记账为空，schema 11 的周期账单为空。备份按全局序号和每笔收据参考序号重放记账规则，对照当前权威、端点及 postings。当前态扫描同时复用原始 JSON 核对规范编码，不逐对象重新查询，也不只比较解析后的数值。schema 13 起核对冲突候选和决定。恢复产生新世代并撤销旧客户端和会话，新登录与独立上下文完成完整基线后才开放写入。
+恢复后页面按协议 14 应用并确认 record/todo/event/series/finance/project/todo_series/vault/mail/material 十种完整快照。finance 的 kind 为 account/transaction/budget/bill_plan/bill_period，转账两端同一快照。正常密钥转换保留世代、原客户端进度与业务收据。备份格式 1 当前严格支持 schema 4–22，schema 4–10 私有升级后记账为空，schema 11 的周期账单为空。备份按全局序号和每笔收据参考序号重放记账规则，对照当前权威、端点及 postings。当前态扫描同时复用原始 JSON 核对规范编码，不逐对象重新查询，也不只比较解析后的数值。schema 13 起核对冲突候选和决定。恢复产生新世代并撤销旧客户端和会话，新登录与独立上下文完成完整基线后才开放写入。
 
 ## 周期账单：已确认的首期范围
 

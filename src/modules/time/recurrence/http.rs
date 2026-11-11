@@ -77,6 +77,7 @@ async fn create(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
             tx,
@@ -103,6 +104,7 @@ async fn replace(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_series_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -130,6 +132,7 @@ async fn delete(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_series_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -153,6 +156,7 @@ async fn read(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_series_id"))?;
         queries::read(tx, &id)
     })
@@ -166,6 +170,7 @@ async fn read_instance(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path((id, position)) =
             path.map_err(|_| ApiError::bad_request("invalid_instance_position"))?;
         queries::read_instance(tx, &id, position)
@@ -181,6 +186,7 @@ async fn replace_instance(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path((id, position)) =
             path.map_err(|_| ApiError::bad_request("invalid_instance_position"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
@@ -209,6 +215,7 @@ async fn cancel_instance(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path((id, position)) =
             path.map_err(|_| ApiError::bad_request("invalid_instance_position"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
@@ -235,6 +242,7 @@ async fn list(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         crate::modules::time::search::validate_query(raw.as_deref())
             .map_err(ApiError::bad_request)?;
         let Query(query) = query.map_err(|_| ApiError::bad_request("invalid_query"))?;
@@ -251,6 +259,7 @@ async fn exceptions(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         if raw.as_deref().is_some_and(|query| !query.is_empty()) {
             return Err(ApiError::bad_request("invalid_query"));
         }
@@ -269,6 +278,7 @@ async fn restore_instance(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         if raw.as_deref().is_some_and(|query| !query.is_empty()) {
             return Err(ApiError::bad_request("invalid_query"));
         }

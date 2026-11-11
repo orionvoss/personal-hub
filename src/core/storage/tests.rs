@@ -1,4 +1,5 @@
 //! Storage connection safety and migration regressions, grouped by responsibility.
+mod client_scope_migration;
 mod connection;
 mod finance_migrations;
 mod mail_migration;

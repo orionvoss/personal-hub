@@ -25,6 +25,13 @@ pub(crate) fn schema_sixteen_copy(source: &Fixture, target: &Path) {
     );
     schema_prefix_copy(source, target, 16);
 }
+pub(crate) fn schema_twenty_one_copy(source: &Fixture, target: &Path) {
+    assert_eq!(
+        source.count("SELECT count(*) FROM devices WHERE sync_scope!='all'"),
+        0
+    );
+    schema_prefix_copy(source, target, 21);
+}
 fn schema_prefix_copy(source: &Fixture, target: &Path, version: i32) {
     if version < 15 {
         assert_eq!(source.count("SELECT count(*) FROM time_projects"), 0);
@@ -59,6 +66,11 @@ fn schema_prefix_copy(source: &Fixture, target: &Path, version: i32) {
         include_str!("../../migrations/0014_owner_access_key.sql"),
         include_str!("../../migrations/0015_time_projects_subtasks.sql"),
         include_str!("../../migrations/0016_todo_execution.sql"),
+        include_str!("../../migrations/0017_recurring_todos.sql"),
+        include_str!("../../migrations/0018_vault.sql"),
+        include_str!("../../migrations/0019_mail.sql"),
+        include_str!("../../migrations/0020_material.sql"),
+        include_str!("../../migrations/0021_mail_rule_version.sql"),
     ]
     .into_iter()
     .take(version as usize)

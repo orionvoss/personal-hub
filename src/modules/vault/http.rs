@@ -58,6 +58,7 @@ async fn status(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<R
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("vault")?;
         queries::status(tx)
     })
     .await
@@ -66,6 +67,7 @@ async fn header(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<R
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("vault")?;
         queries::header(tx)
     })
     .await
@@ -78,6 +80,7 @@ async fn list(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("vault")?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
         queries::list(tx, q)
     })
@@ -91,6 +94,7 @@ async fn read(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("vault")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_vault_item_id"))?;
         queries::item(tx, &id)
     })
@@ -104,6 +108,7 @@ async fn initialize(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("vault")?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         commands::mutate(
             tx,
@@ -126,6 +131,7 @@ async fn rewrap(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("vault")?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         commands::mutate(
             tx,
@@ -148,6 +154,7 @@ async fn create(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("vault")?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         if r.base_version != 0 {
             return Err(ApiError::bad_request("invalid_vault_mutation"));
@@ -174,6 +181,7 @@ async fn replace(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("vault")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_vault_item_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         if r.base_version < 1 {
@@ -201,6 +209,7 @@ async fn delete(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("vault")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_vault_item_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         commands::mutate(

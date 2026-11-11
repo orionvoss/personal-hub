@@ -2,11 +2,13 @@
 
 Rust 模块化单体的个人自托管管理系统。一个服务、SQLite 数据库和内置原生网页，提供 **日程、记账、资料、邮件、密码库** 五个模块。运行无需 Python、Node、前端构建服务或独立队列进程。
 
-未来五个模块分别对应五个 Android App，网页才聚合。各 App 直接复用领域 HTTP 接口；已支持的独立程序接入、邮件授权与仍需决定的模块同步范围见[客户端合同](docs/native-clients.md)。
+未来五个模块分别对应五个 Android App，本地数据各自独立，网页才聚合。服务端提供独立程序身份、模块同步与恢复基线；各 App 直接复用领域 HTTP 接口，见[客户端合同](docs/native-clients.md)与[模块同步交付](docs/33-module-client-sync.md)。本轮未创建 Android 工程。
 
 日程包含项目／子任务、多执行时段、重复待办和网页提醒；记账保留精确多币种账本及明确确认的周期账单。[资料](docs/material.md)管理笔记、文件和书签；[邮件](docs/mail.md)使用正式 Graph／cloud-mail 适配器；[密码库](docs/vault.md)在浏览器内加解密。首页提供统一搜索和有限跨模块引用，完整边界见[产品范围](docs/01-product-scope.md)。
 
-当前为 schema **21**、同步协议 **14**、冲突 API **1**、备份格式 **1**。邮件凭据用独立服务器密钥加密；备份包含实际邮件 BLOB，但不包含该密钥。
+当前为 schema **22**、同步协议 **14**、冲突 API **1**、备份格式 **1**。邮件凭据用独立服务器密钥加密；备份包含实际邮件 BLOB，但不包含该密钥。
+
+独立 App 另使用模块同步合同 **1**；后续服务端验收最终覆盖 96 项单元、174 项集成／进程全部通过，分次验证过程与兼容边界见[模块同步交付](docs/33-module-client-sync.md)。
 
 资源目标为 **1 核、700 MB 内存**。已用单逻辑 CPU、700 MB 硬上限和禁用交换空间完成隔离样本；方法、内存观测及覆盖边界见[性能与资源](docs/performance.md)。
 
@@ -37,7 +39,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | [产品范围](docs/01-product-scope.md) | 既定需求、完成边界和候选能力 |
 | [架构](docs/02-architecture.md) | 源码职责、数据权威、事务和兼容合同 |
 | [认证与同步冲突](docs/26-owner-access-sync-design.md) | 访问密钥、会话、独立同步身份和手动决定 |
-| [五个 Android App 接入](docs/native-clients.md) | 分别接入五领域的合同、当前全局同步限制及独立模块设计 |
+| [五个 Android App 接入](docs/native-clients.md) | 模块范围、原生授权、独立分页／确认、恢复及明确写入合同 |
 | [运行指南](docs/operations.md) | 使用、配置、HTTP 与备份恢复 |
 | [安装与部署](docs/deployment.md) | 发布包、安装、升级、systemd／HTTPS 模板和恢复 |
 | [搜索与关联](docs/search.md) | 五模块首页、六类非秘密对象搜索和原对象跳转 |

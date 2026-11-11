@@ -355,7 +355,7 @@ fn mail_cloud_paging_account_identity_draft_conflict_and_blob_backup_upgrade() {
     f.db = old;
     let peer = MailProvider::start();
     let mut s = start(&f, &peer);
-    assert_eq!(f.count("PRAGMA user_version"), 21);
+    assert_eq!(f.count("PRAGMA user_version"), 22);
     assert_eq!(f.rows("SELECT json_array(sequence,record_id,version,deleted,content,device_id) FROM sync_changes WHERE entity_type='record' ORDER BY sequence"),legacy_rows);
     assert_eq!(f.rows("SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM sync_requests ORDER BY device_id,request_id"),legacy_receipts);
     let h = browser(&f, &s, &key);

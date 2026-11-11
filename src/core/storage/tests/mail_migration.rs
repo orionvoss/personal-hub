@@ -28,7 +28,7 @@ fn mail_rule_migration_preserves_receipt_bytes_and_tags_existing_rows_as_one() {
     assert_eq!(schema_objects(&c).unwrap(), schema);
     assert_eq!(receipt(&c), before);
     migrate(&mut c, &MIGRATIONS).unwrap();
-    assert_eq!(version(&c), 21);
+    assert_eq!(version(&c), SCHEMA_VERSION);
     assert_eq!(receipt(&c), before);
     assert_eq!(
         c.query_row("SELECT rule_version FROM mail_requests", [], |r| r

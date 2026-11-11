@@ -1,13 +1,13 @@
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{self as auth, Credential},
+    identity::{self as auth, Credential, Scope},
     storage::Database,
 };
 use axum::{
     Json, Router,
     extract::{
         DefaultBodyLimit, Path, Query, State,
-        rejection::{JsonRejection, QueryRejection},
+        rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     http::HeaderMap,
     routing::{get, post},
@@ -19,6 +19,8 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         .route("/sync/push", post(push))
         .route("/sync/changes", get(pull))
         .route("/sync/ack", post(ack))
+        .route("/sync/modules/{scope}/changes", get(module_pull))
+        .route("/sync/modules/{scope}/ack", post(module_ack))
         .route("/sync/conflicts", get(conflict_list))
         .route("/sync/conflicts/{id}", get(conflict_detail))
         .route(
@@ -63,6 +65,7 @@ async fn history(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         super::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity(&kind)?;
         let version = q
             .map_err(|_| ApiError::bad_request("invalid_query"))?
             .0
@@ -88,7 +91,11 @@ async fn conflict_list(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         super::check_generation(&headers, &device)?;
-        super::conflicts::list(tx, q.map_err(|_| ApiError::bad_request("invalid_query"))?.0)
+        super::conflicts::list(
+            tx,
+            device.sync_scope,
+            q.map_err(|_| ApiError::bad_request("invalid_query"))?.0,
+        )
     })
     .await
 }
@@ -100,7 +107,7 @@ async fn conflict_detail(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         super::check_generation(&headers, &device)?;
-        super::conflicts::detail(tx, &id, false)
+        super::conflicts::detail(tx, device.sync_scope, &id, false)
     })
     .await
 }
@@ -151,7 +158,7 @@ async fn vault_conflict_detail(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         super::check_generation(&headers, &device)?;
-        super::conflicts::detail(tx, &id, true)
+        super::conflicts::detail(tx, device.sync_scope, &id, true)
     })
     .await
 }
@@ -232,6 +239,40 @@ async fn ack(
         super::check_generation(&headers, &device)?;
         let Json(request) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         super::changes::ack(transaction, device, request)
+    })
+    .await
+}
+
+async fn module_pull(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    scope: Result<Path<Scope>, PathRejection>,
+    query: Result<Query<super::model::Pull>, QueryRejection>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        super::check_generation(&headers, &device)?;
+        let Path(scope) = scope.map_err(|_| ApiError::bad_request("invalid_sync_scope"))?;
+        super::module_changes::check_request(&headers, &device, scope)?;
+        let Query(query) = query.map_err(|_| ApiError::bad_request("invalid_query"))?;
+        super::module_changes::pull(tx, device, query)
+    })
+    .await
+}
+
+async fn module_ack(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    scope: Result<Path<Scope>, PathRejection>,
+    body: Result<Json<super::model::Ack>, JsonRejection>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized(db, credential, move |tx, device| {
+        super::check_generation(&headers, &device)?;
+        let Path(scope) = scope.map_err(|_| ApiError::bad_request("invalid_sync_scope"))?;
+        super::module_changes::check_request(&headers, &device, scope)?;
+        let Json(request) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
+        super::module_changes::ack(tx, device, request)
     })
     .await
 }

@@ -17,7 +17,7 @@ fn recurrence_schema_six_backup_and_old_canonical_requests_and_receipts_remain_s
     );
     for n in 0..2 {
         let restored = restore_fixture(&artifact, &format!("restore-{n}"));
-        assert_eq!(restored.count("PRAGMA user_version"), 21);
+        assert_eq!(restored.count("PRAGMA user_version"), 22);
         assert_eq!(restored.count("SELECT count(*) FROM calendar_series"), 0);
         assert_eq!(
             restored.rows(
@@ -40,7 +40,7 @@ fn recurrence_schema_six_backup_and_old_canonical_requests_and_receipts_remain_s
         assert_no_pending(&restored);
     }
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 21);
+    assert_eq!(f.count("PRAGMA user_version"), 22);
     f.reauthorize_mock(&a);
     let body = json!({"request_id":"legacy-event-create","id":"legacy-event","base_version":0,"data":data("2026-10-25","2026-10-26")});
     let mut body = body;

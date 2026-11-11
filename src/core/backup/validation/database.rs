@@ -96,11 +96,19 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
         }
         _ => return Err("invalid snapshot restore provenance".to_owned()),
     }
-    for sql in [
+    let device_progress = if version >= 22 {
         "SELECT count(*) FROM devices WHERE length(id) NOT BETWEEN 1 AND 64 OR id GLOB '*[^A-Za-z0-9_-]*'
          OR acknowledged_cursor > (SELECT coalesce(max(sequence), 0) FROM sync_changes)
          OR baseline_seen_cursor > (SELECT coalesce(max(sequence), 0) FROM sync_changes)
-         OR (baseline_required=1 AND acknowledged_cursor>0 AND acknowledged_cursor>baseline_seen_cursor)",
+         OR (sync_scope='all' AND baseline_required=1 AND acknowledged_cursor>0 AND acknowledged_cursor>baseline_seen_cursor)"
+    } else {
+        "SELECT count(*) FROM devices WHERE length(id) NOT BETWEEN 1 AND 64 OR id GLOB '*[^A-Za-z0-9_-]*'
+         OR acknowledged_cursor > (SELECT coalesce(max(sequence), 0) FROM sync_changes)
+         OR baseline_seen_cursor > (SELECT coalesce(max(sequence), 0) FROM sync_changes)
+         OR (baseline_required=1 AND acknowledged_cursor>0 AND acknowledged_cursor>baseline_seen_cursor)"
+    };
+    no_violations(connection, device_progress)?;
+    for sql in [
         "SELECT count(*) FROM sync_records WHERE length(id) NOT BETWEEN 1 AND 64 OR id GLOB '*[^A-Za-z0-9_-]*'
          OR length(CAST(content AS BLOB))>8192",
         "SELECT count(*) FROM sync_changes WHERE sequence<=0 OR length(CAST(content AS BLOB))>8192",
@@ -121,6 +129,9 @@ pub(in crate::core::backup) fn database(connection: &Connection) -> Result<State
         "SELECT count(*) FROM (SELECT name FROM sqlite_sequence GROUP BY name HAVING count(*)!=1)",
     ] {
         no_violations(connection, sql)?;
+    }
+    if version >= 22 {
+        super::clients::validate(connection)?;
     }
     super::records::validate(connection)?;
     if version >= 5 {

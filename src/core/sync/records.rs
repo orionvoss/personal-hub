@@ -11,6 +11,9 @@ pub(super) fn push(
     device: Device,
     request: Push,
 ) -> Result<Reply, ApiError> {
+    if !device.sync_scope.is_all() {
+        return Err(ApiError::conflict("module_sync_required"));
+    }
     if device.baseline_required {
         return Err(ApiError::conflict("baseline_required"));
     }

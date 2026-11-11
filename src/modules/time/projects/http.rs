@@ -54,6 +54,7 @@ async fn create(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         commands::mutate(
             tx,
@@ -77,6 +78,7 @@ async fn replace(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_project_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         commands::mutate(
@@ -101,6 +103,7 @@ async fn delete(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_project_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         commands::mutate(
@@ -120,6 +123,7 @@ async fn list(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<Rep
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         queries::list(tx)
     })
     .await
@@ -132,6 +136,7 @@ async fn read(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_project_id"))?;
         queries::read(tx, &id)
     })

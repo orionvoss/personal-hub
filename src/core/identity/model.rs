@@ -6,6 +6,10 @@ pub(crate) struct Device {
     pub(crate) acknowledged_cursor: i64,
     pub(crate) sync_generation: String,
     pub(crate) baseline_required: bool,
+    #[serde(skip_serializing_if = "super::Scope::is_all")]
+    pub(crate) sync_scope: super::Scope,
+    #[serde(skip)]
+    pub(crate) baseline_target: i64,
     #[serde(skip)]
     pub(crate) baseline_seen_cursor: i64,
 }

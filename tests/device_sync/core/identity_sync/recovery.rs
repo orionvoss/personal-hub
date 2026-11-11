@@ -136,7 +136,7 @@ fn version_two_upgrade_and_mid_migration_failure_are_checked_in_real_processes()
     let fixture = Fixture::new();
     seed_v2(&fixture);
     let mut first = Server::start(&fixture);
-    assert_eq!(fixture.count("PRAGMA user_version"), 21);
+    assert_eq!(fixture.count("PRAGMA user_version"), 22);
     assert_eq!(
         fixture.rows("SELECT json_array(id, value, revision) FROM _storage_probe"),
         vec!["[17,\"old fixture\",7]"]

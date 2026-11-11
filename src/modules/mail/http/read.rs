@@ -19,6 +19,7 @@ pub(super) async fn read(
     let cred = Credential::from_headers(&headers)?;
     identity::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("mail")?;
         queries::read(tx, &id)
     })
     .await
@@ -31,6 +32,7 @@ pub(super) async fn content(
     let cred = Credential::from_headers(&headers)?;
     identity::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("mail")?;
         queries::content(tx, &id)
     })
     .await
@@ -45,6 +47,7 @@ macro_rules! list {
             let cred = Credential::from_headers(&headers)?;
             identity::authorized(db, cred, move |tx, device| {
                 sync::check_generation(&headers, &device)?;
+                device.sync_scope.check_entity("mail")?;
                 let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
                 queries::list(tx, Kind::$kind, q)
             })

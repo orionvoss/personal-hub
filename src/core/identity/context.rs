@@ -1,5 +1,5 @@
 //! A recovery proof selects a sync identity after owner authentication.
-use super::{digest, key, valid_id};
+use super::{Scope, digest, key, valid_id};
 use crate::core::{http::ApiError, sync::valid_generation};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -32,24 +32,35 @@ impl ClientContext {
         Ok(context)
     }
 
-    pub(super) fn register(&self, tx: &Transaction<'_>) -> Result<(), ApiError> {
+    pub(super) fn register(&self, tx: &Transaction<'_>, scope: Scope) -> Result<(), ApiError> {
         let proof = proof_digest(&self.id, &self.secret).ok_or_else(ApiError::internal)?;
         let existing = tx
             .query_row(
-                "SELECT token_hash, revoked FROM devices WHERE id=?1",
+                "SELECT token_hash, revoked, sync_scope FROM devices WHERE id=?1",
                 [&self.id],
-                |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, bool>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, Vec<u8>>(0)?,
+                        row.get::<_, bool>(1)?,
+                        row.get::<_, Scope>(2)?,
+                    ))
+                },
             )
             .optional()?;
-        if let Some((stored, revoked)) = existing {
+        if let Some((stored, revoked, original_scope)) = existing {
             if revoked || !bool::from(stored.as_slice().ct_eq(&proof)) {
                 return Err(ApiError::conflict("client_context_unavailable"));
             }
+            if original_scope != scope {
+                return Err(ApiError::conflict("sync_scope_mismatch"));
+            }
         } else {
             tx.execute(
-                "INSERT INTO devices(id,token_hash,baseline_required)
-                 SELECT ?1,?2,restored_from_generation IS NOT NULL FROM sync_history WHERE singleton=1",
-                params![&self.id, proof.as_slice()],
+                "INSERT INTO devices(id,token_hash,baseline_required,sync_scope,baseline_target)
+                 SELECT ?1,?2,(?3!='all' OR restored_from_generation IS NOT NULL),?3,
+                   CASE WHEN ?3='all' THEN 0 ELSE (SELECT coalesce(max(sequence),0) FROM sync_changes) END
+                 FROM sync_history WHERE singleton=1",
+                params![&self.id, proof.as_slice(), scope.as_str()],
             )?;
         }
         Ok(())

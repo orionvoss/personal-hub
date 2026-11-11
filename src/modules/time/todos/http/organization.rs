@@ -57,6 +57,7 @@ pub(super) async fn relations(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         super::super::mutate(
@@ -83,6 +84,7 @@ pub(super) async fn organized_details(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         super::super::mutate(

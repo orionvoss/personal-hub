@@ -54,6 +54,7 @@ async fn create(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         super::mutate(
             tx,
@@ -77,6 +78,7 @@ async fn replace(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_event_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         super::mutate(
@@ -101,6 +103,7 @@ async fn delete(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_event_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         super::mutate(
@@ -124,6 +127,7 @@ async fn read(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_event_id"))?;
         super::read(tx, &id)
     })
@@ -138,6 +142,7 @@ async fn list(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         crate::modules::time::search::validate_query(raw.as_deref())
             .map_err(ApiError::bad_request)?;
         let Query(r) = query.map_err(|_| ApiError::bad_request("invalid_query"))?;
@@ -153,6 +158,7 @@ async fn resolve(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |_, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("todo")?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         let candidates = dates::resolve(&r).map_err(ApiError::bad_request)?;
         Ok(Reply::ok(json!({"candidates":candidates})))

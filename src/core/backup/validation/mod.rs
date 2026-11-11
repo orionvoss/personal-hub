@@ -1,5 +1,6 @@
 //! Exact schema/history validation plus explicit record/todo/event receipt adapters.
 mod access;
+mod clients;
 mod database;
 mod events;
 mod finance;

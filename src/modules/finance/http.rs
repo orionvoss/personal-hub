@@ -33,6 +33,7 @@ async fn mutate(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("finance")?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         commands::mutate(tx, device, r)
     })
@@ -46,6 +47,7 @@ async fn read(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("finance")?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_finance_id"))?;
         queries::read(tx, &id)
     })
@@ -62,6 +64,7 @@ macro_rules! query_handler {
             let credential = Credential::from_headers(&headers)?;
             auth::authorized(db, credential, move |tx, device| {
                 sync::check_generation(&headers, &device)?;
+                device.sync_scope.check_entity("finance")?;
                 crate::modules::time::search::validate_query(raw.as_deref())
                     .map_err(ApiError::bad_request)?;
                 let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_finance_query"))?;
@@ -81,6 +84,7 @@ async fn categories(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("finance")?;
         queries::categories(tx)
     })
     .await

@@ -2,6 +2,46 @@
 //! or a client-supplied callback URL. Only the isolated provider is contacted.
 use super::*;
 
+#[test]
+fn module_sync_mail_client_requires_local_baseline_before_provider_authorization() {
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let peer = MailProvider::start();
+    let mut s = start(&f, &peer);
+    let writer = program_header(&f, &key_login(&f, &s, &key, None, true));
+    create_account(&f, &s, &writer, "native-graph", "graph", "graph");
+    create_account(&f, &s, &writer, "native-cloud", "cloud_mail", peer.origin());
+    let login = module_login(&f, &s, &key, "mail", None);
+    let h = module_header(&f, &login);
+    for (path, body) in [
+        ("/mail/accounts/native-graph/oauth/start", json!({})),
+        (
+            "/mail/accounts/native-cloud/cloud/authorize",
+            json!({"email":"owner@example.test","password":CLOUD_PASSWORD}),
+        ),
+    ] {
+        let response = call(&f, &s, &h, "POST", path, Some(&body));
+        assert_eq!(response.status, 409, "{}", response.body);
+        assert_eq!(response.body["error"], "baseline_required");
+    }
+    assert_eq!(f.count("SELECT count(*) FROM mail_authorizations"), 0);
+    let mut app = ModuleReplica::open(&f, &s, h, "mail");
+    app.sync(&f, &s, 1);
+    let state = graph_authorization(&f, &s, &app.header, &peer);
+    callback(&f, &s, &state, "complete");
+    assert_eq!(
+        object(&f, &s, &app.header, "accounts", "native-graph")["data"]["status"],
+        "ready"
+    );
+    cloud_connect(&f, &s, &app.header, "native-cloud", "11");
+    app.sync(&f, &s, 1);
+    assert_eq!(app.records().len(), 2);
+    assert!(app.records().keys().all(|key| key.starts_with("mail:")));
+    assert_eq!(peer.send_count(), 0);
+    peer.assert_clean();
+    s.stop();
+}
+
 fn graph_authorization(f: &Fixture, s: &Server, h: &Path, peer: &MailProvider) -> String {
     let response = call(
         f,

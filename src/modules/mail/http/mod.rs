@@ -74,6 +74,7 @@ async fn change(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
+        device.sync_scope.check_entity("mail")?;
         commands::mutate(tx, device, request?)
     })
     .await

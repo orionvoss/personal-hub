@@ -47,6 +47,10 @@ async fn login(
     }
     let session = login::login(db, body).await?;
     let mut data = json!({"authenticated":true,"client":session.client,"csrf":session.csrf});
+    if !session.sync_scope.is_all() {
+        data["sync_scope"] = json!(session.sync_scope);
+        data["module_sync_protocol"] = json!(sync::MODULE_PROTOCOL);
+    }
     if program {
         data["session_token"] = json!(session.token);
         Ok(response(data, None))
@@ -66,7 +70,11 @@ async fn session(
             [digest.as_slice()],
             |row| row.get(0),
         )?;
-        Ok(response(json!({"authenticated":true,"csrf":csrf,"device":device,"sync_protocol":sync::PROTOCOL}), None))
+        let mut body = json!({"authenticated":true,"csrf":csrf,"device":device,"sync_protocol":sync::PROTOCOL});
+        if !device.sync_scope.is_all() {
+            body["module_sync_protocol"] = json!(sync::MODULE_PROTOCOL);
+        }
+        Ok(response(body, None))
     }).await
 }
 async fn logout(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<Response, ApiError> {
@@ -93,7 +101,7 @@ async fn client(
     }
     let context = ClientContext::resolve(input)?;
     auth::authorized(db, credential, move |tx, _| {
-        context.register(tx)?;
+        context.register(tx, super::Scope::All)?;
         Ok(response(json!({"client":context}), None))
     })
     .await
@@ -107,6 +115,9 @@ async fn device(
     auth::authorized(database, credential, |_, device| {
         let mut body = json!(device);
         body["sync_protocol"] = json!(sync::PROTOCOL);
+        if !device.sync_scope.is_all() {
+            body["module_sync_protocol"] = json!(sync::MODULE_PROTOCOL);
+        }
         Ok(Reply::ok(body))
     })
     .await

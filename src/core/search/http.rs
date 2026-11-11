@@ -24,6 +24,9 @@ async fn search(
             return Err(ApiError::bad_request("invalid_search_query"));
         }
         let needle = q.q.trim().to_ascii_lowercase();
+        if let Some(kind) = q.kind {
+            device.sync_scope.check_entity(kind.as_str())?;
+        }
         let kinds = q.kind.map(|k| vec![k]).unwrap_or_else(|| {
             vec![
                 Kind::Event,
@@ -36,6 +39,9 @@ async fn search(
         });
         let mut items = vec![];
         for kind in kinds {
+            if !device.sync_scope.allows_entity(kind.as_str()) {
+                continue;
+            }
             let remaining = usize::from(limit) + 1 - items.len();
             if remaining == 0 {
                 break;

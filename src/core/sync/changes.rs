@@ -23,6 +23,9 @@ pub(super) fn pull(
     device: Device,
     query: Pull,
 ) -> Result<Reply, ApiError> {
+    if !device.sync_scope.is_all() {
+        return Err(ApiError::conflict("module_sync_required"));
+    }
     let high = high_watermark(transaction)?;
     if query.after < 0 || query.after > high {
         return Err(ApiError::bad_request("invalid_cursor"));
@@ -79,6 +82,9 @@ pub(super) fn ack(
     device: Device,
     request: Ack,
 ) -> Result<Reply, ApiError> {
+    if !device.sync_scope.is_all() {
+        return Err(ApiError::conflict("module_sync_required"));
+    }
     if request.cursor < 0 || request.cursor > high_watermark(transaction)? {
         return Err(ApiError::bad_request("invalid_cursor"));
     }

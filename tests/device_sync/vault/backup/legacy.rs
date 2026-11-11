@@ -37,7 +37,7 @@ fn schema_seventeen_backup_restores_to_vault_schema_without_rewriting_old_histor
     backup_ok(&fixture, "create", &old, Some(&artifact));
     backup_ok(&fixture, "check", &artifact, None);
     let restored = restore_fixture(&artifact, "schema18-restored");
-    assert_eq!(restored.count("PRAGMA user_version"), 21);
+    assert_eq!(restored.count("PRAGMA user_version"), 22);
     assert_eq!(restored.count("SELECT count(*) FROM vault_objects"), 0);
     assert_eq!(restored.count("SELECT count(*) FROM vault_requests"), 0);
     assert_eq!(historical_state(&restored.connection()), original_history);

@@ -14,6 +14,7 @@ pub(super) fn mutate(
     device: Device,
     mut r: Mutation,
 ) -> Result<Reply, ApiError> {
+    device.sync_scope.check_entity("finance")?;
     if device.baseline_required {
         return Err(ApiError::conflict("baseline_required"));
     }

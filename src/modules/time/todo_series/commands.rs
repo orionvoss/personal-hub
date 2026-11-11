@@ -13,6 +13,7 @@ pub(super) fn mutate(
     device: Device,
     mut request: Mutation,
 ) -> Result<Reply, ApiError> {
+    device.sync_scope.check_entity("todo_series")?;
     if device.baseline_required {
         return Err(ApiError::conflict("baseline_required"));
     }

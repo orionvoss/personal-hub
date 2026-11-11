@@ -2,7 +2,7 @@
 use super::super::*;
 
 pub(super) fn private_state(connection: &Connection) -> Vec<String> {
-    connection.prepare("SELECT json_array(id,hex(token_hash),revoked,acknowledged_cursor,baseline_required,baseline_seen_cursor) FROM devices ORDER BY id")
+    connection.prepare("SELECT json_array(id,hex(token_hash),revoked,acknowledged_cursor,baseline_required,baseline_seen_cursor,sync_scope,baseline_target) FROM devices ORDER BY id")
         .unwrap().query_map([], |row| row.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
 }
 
