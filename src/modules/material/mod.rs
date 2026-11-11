@@ -2,6 +2,7 @@
 pub(crate) mod commands;
 pub(crate) mod http;
 mod model;
+pub(crate) mod page;
 pub(crate) mod queries;
 mod rules;
 pub(crate) mod storage;

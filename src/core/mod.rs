@@ -1,4 +1,4 @@
-//! Shared infrastructure; concrete sync/backup adapters may read time snapshots.
+//! Shared infrastructure with finite cross-domain sync, backup and search adapters.
 #[cfg(target_os = "linux")]
 pub(crate) mod backup;
 #[cfg(target_os = "linux")]

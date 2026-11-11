@@ -198,11 +198,11 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 
 测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。完整验收包含官方 SDK 的真实 stdio、工具发现、业务读写、四个冲突工具、首次登录互斥以及丢响应后撤销重登与原请求恢复。SDK 调用按发现的 outputSchema 校验。故障在测试代理或临时库模拟。历史验收见[工程整理报告](history/28-engineering-consolidation.md)、[单所有者接入报告](history/27-owner-access-sync-delivery.md)和[阶段 24](history/24-mcp-delivery.md)。
 
-以下为历史验收，不能作为 schema 19 邮件集成的通过证据：2026-11-09 01:41 UTC 的完整验收通过 67 个单元测试和 135 个进程/HTTP 场景，其中 MCP 场景 19 个。HTTPS 回归使用隔离 TLS 代理与配置公开 origin 的 Linux 服务，验证登录、工具输出、基线及正式写入，且不受信证书和域名不匹配均在握手时失败。
+2026-11-11 文件职责整理后的完整验收通过 70 项单元、159 项进程／HTTP 测试，包含当前五模块 MCP 集成；具体阶段与日志见[交付清单](30-web-product-progress.md)。以下保留较早版本的验收事实，不代替当前全部功能证据：2026-11-09 01:41 UTC 的完整验收通过 67 个单元测试和 135 个进程/HTTP 场景，其中 MCP 场景 19 个。HTTPS 回归使用隔离 TLS 代理与配置公开 origin 的 Linux 服务，验证登录、工具输出、基线及正式写入，且不受信证书和域名不匹配均在握手时失败。
 
 同日用 `cargo build --release --locked --target x86_64-pc-windows-gnu` 构建 Windows 版，并对同一目标运行全目标严格 Clippy。官方 rmcp 3.8.0 客户端在 Windows 本机直接启动发布版 .exe，经临时回环实例实测 53/22 工具发现、实际输出 Schema、登录与重登、日志互斥、基线、写入及原收据重放。过宽 ACL 和额外硬链接配置均被拒绝，适配器没有创建数据库。HTTPS 回归与 Windows 本机验收均使用隔离实例。
 
-## 重复待办工具（schema 17 / 协议 11）
+## 重复待办工具（从 schema 17／协议 11 引入）
 
 | 工具 | 正式能力 |
 |---|---|
@@ -215,13 +215,13 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | todo_skip | 以实例版本跳过或恢复，要求 confirm |
 
 写工具统一使用 W；三个查询工具不写库。物化的工具 id/base_version 指系列，返回 todo 的身份来自稳定发生日期；existing=true 时 sequence=null，实例来源版本可能早于目前系列版本。详情和后续编辑继续使用 todo_get/todo_update。手动采用完整重复实例候选会同时提交 skipped，不能暗中保留另一端状态；物化冲突另返回拟建立、冲突时实际、当前实际三份任务快照供核对。
-## 密码库边界（schema18／协议12）
+## 密码库边界（从 schema 18／协议 12 引入）
 
 新增 `vault_status`（无参数），映射 `GET /vault/status`，返回 initialized、item_count、unresolved_conflict_count、sequence 与 lock_state=unknown。当前全部工具总数 87，只读配置发现 37 个。没有主密码、解锁、条目秘密读取／搜索／写入、生成或复制工具。
 
 基线先完整验证密文快照，再仅缓存身份、版本、删除状态及密码库／密钥关联元数据；输出只含计数。既有完整密文缓存读取时先验证原完整性再压缩。`conflict_get` 对密码库只返回元数据和 browser_required；`conflict_decide`／`conflict_apply` 均拒绝密码库，必须在网页本机解密并明确处理。实际安全与恢复边界见[密码库](vault.md)。
 
-## 邮件工具（schema 19／协议 13，已通过必要隔离验收）
+## 邮件工具（从 schema 19／协议 13 引入）
 
 邮箱先由所有者在 `/mail` 配置、授权。新增 14 个工具，其中 7 个读取；参数和完整输出以 `tools/list` 的实际 Schema 为准，领域合同见[邮件](mail.md)。以下均调用服务端正式 API，不读 SQLite，不直接连接邮箱提供方。
 

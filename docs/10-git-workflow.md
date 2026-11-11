@@ -6,12 +6,12 @@
 
 - GitHub： [orionvoss/personal-hub](https://github.com/orionvoss/personal-hub)，私有仓库。
 - `origin`：`git@github.com:orionvoss/personal-hub.git`，复用既有 SSH 身份、主机校验和代理路由。
-- 主分支：`main`；每项开发使用短期 `feat/...` 或 `fix/...` 分支，文档维护可用 `docs/...`。
+- 主分支：`main`；每项开发使用短期 `feat/...`、`fix/...` 或 `refactor/...` 分支，文档维护可用 `docs/...`。
 - 提交身份使用用户确认的 GitHub 账户姓名和邮箱，仅设置本仓库的 `user.name`、`user.email`，不修改全局 Git 配置。
 - 本仓库设置 `pull.ff=only`、`push.default=simple`、`fetch.prune=true`；不自动强制推送或重写共享历史。
 - `.gitattributes` 将跟踪的通常文本统一为 LF；原始环境证据不纳入 Git，原文件不改动。
 
-首次提交包含当前已验收的源码、迁移、Cargo.lock、产品/架构/运行/验收文档和必要脚本。原始环境证据、阶段 0 环境报告和环境专用交接文档只留本地并忽略；不上传原始交接 ZIP、数据库、凭据、备份、构建目录和本地临时文件。数据库备份不是 Git 仓库的用途，备份恢复另按产品阶段实施。
+源码交付包含当前已验收的源码、迁移、Cargo.lock、产品/架构/运行/验收文档和必要脚本。原始环境证据、阶段 0 环境报告和环境专用交接文档只留本地并忽略；不上传原始交接 ZIP、数据库、凭据、备份、构建目录和本地临时文件。数据库备份不进入 Git，备份与恢复按[运行指南](operations.md#本机备份校验和恢复)执行。
 
 ## 日常工作
 

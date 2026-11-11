@@ -2,7 +2,7 @@
 
 当前需求与完成边界以[产品范围](01-product-scope.md)为准；实现与版本见[架构](02-architecture.md)，使用和验收见[运行指南](operations.md)、[开发指南](development.md)。
 
-日程的项目、时期、层次结构与子任务已交付，规则见[当前合同](time-projects.md)，**日程整体未完成**。历史报告中的“完成”只适用于当次交付范围；下一阶段由用户明确选择。
+日程的项目／时期、子任务、多执行时段、重复待办、网页提醒与离线闭环，以及其余四模块和公共能力，已完成本次 Linux＋HTTPS 网页范围交付，证据见[交付清单](30-web-product-progress.md)。原生客户端、扩展及真实外部接入不属于该结论。历史报告中的“完成”只适用于当次交付范围；后续维护结果按日期和实际范围单独记录。
 
 ## 历史报告
 
@@ -30,7 +30,7 @@
 | 登录互斥、未确认请求与基线恢复修复 | [28 工程巩固](history/28-engineering-consolidation.md) |
 | 访问密钥、原生 MCP 与本机试用 | [29 访问密钥验收](history/29-access-key-preview.md) |
 
-[25 术语与范围澄清](25-product-scope-clarification.md)继续作为当前协作约定的依据；[26 认证与冲突合同](26-owner-access-sync-design.md)随实现维护。
+[25 术语与范围澄清](25-product-scope-clarification.md)保留正式名称、项目／子任务属于日程及阶段完成边界的决定，其中实施状态按记录日期阅读；[26 认证与冲突合同](26-owner-access-sync-design.md)随实现维护。
 
 ## 本地环境资料
 

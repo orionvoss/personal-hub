@@ -1,4 +1,4 @@
-# 记账合同与在线操作
+# 记账合同与网页操作
 
 本文件集中维护当前记账规则与 API；记账基础交付证据见[阶段 21](history/21-finance-delivery.md)，周期账单实测见[阶段 22](history/22-recurring-bills-delivery.md)。记账是独立内置模块，日程没有交易写权限或第二份账本。`finance` 路径及持久标识保持；正式模块名称为“记账”，见[产品范围](01-product-scope.md)。
 
@@ -33,7 +33,7 @@ AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通
 
 ## HTTP
 
-沿用[所有者访问密钥和独立客户端上下文](operations.md)，要求固定世代和同步协议 9。正文上限仍为 32 KiB。统一使用 POST /finance/commands 写入。
+沿用[所有者访问密钥和独立客户端上下文](operations.md)，要求固定世代和同步协议 14。正文上限仍为 32 KiB。统一使用 POST /finance/commands 写入。
 
 ~~~json
 {"request_id":"unique-key","id":"stable-id","base_version":0,"operation":{"type":"put","data":{"type":"account","name":"示例账户","currencies":[{"id":"cny-endpoint","currency":"CNY","initial":"0","start_date":"2026-10-01"}]}}}
@@ -69,7 +69,7 @@ offset 页使用第一次响应的 reference_sequence 作为 at_sequence；后�
 
 日程和记账共享所有者登录，各有独立同步上下文。记账编辑器与冲突面板共用页面的持久请求协调器，网络中断、500、超时或回执无法核对时保留原请求。账户币种配置、交易经济字段成组选择，结果仍由正式记账规则校验。登录、续接和手动决定见[认证与冲突合同](26-owner-access-sync-design.md)。
 
-恢复后页面应用并确认 record/todo/event/series/finance 五种完整快照。finance 的 kind 为 account/transaction/budget/bill_plan/bill_period，转账两端同一快照。协议仍为 8。正常密钥转换保留世代、原客户端进度与业务收据。备份格式 1 严格支持 schema 4–14，schema 4–10 私有升级后记账为空，schema 11 的周期账单为空。备份按全局序号和每笔收据参考序号重放记账规则，对照当前权威、端点及 postings。schema 13 起核对冲突候选和决定。恢复产生新世代并撤销旧客户端和会话，新登录与独立上下文完成完整基线后才开放写入。
+恢复后页面按协议 14 应用并确认 record/todo/event/series/finance/project/todo_series/vault/mail/material 十种完整快照。finance 的 kind 为 account/transaction/budget/bill_plan/bill_period，转账两端同一快照。正常密钥转换保留世代、原客户端进度与业务收据。备份格式 1 当前严格支持 schema 4–20，schema 4–10 私有升级后记账为空，schema 11 的周期账单为空。备份按全局序号和每笔收据参考序号重放记账规则，对照当前权威、端点及 postings。schema 13 起核对冲突候选和决定。恢复产生新世代并撤销旧客户端和会话，新登录与独立上下文完成完整基线后才开放写入。
 
 ## 周期账单：已确认的首期范围
 

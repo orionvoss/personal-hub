@@ -2,11 +2,11 @@
 
 ## 当前状态和交付范围
 
-2026-11-10：**正式适配器、领域 API、网页、MCP 及实际内容备份已实现，并通过必要隔离验收。** 两个正式协议综合 HTTP 场景、一个真实 MCP SDK 场景及浏览器主要闭环均通过，具体证据见本文件末尾。未连接真实邮箱、读取真实邮件或发送真实邮件；最终完整 `check-server.sh` 尚未运行，资料及五模块整体产品仍未完成。
+截至 2026-11-11，**正式适配器、领域 API、网页、MCP 及实际内容备份已实现，并通过隔离验收。** 两个正式协议综合 HTTP 场景、一个真实 MCP SDK 场景及浏览器主要闭环均通过，具体证据见本文件末尾。五模块云服务器＋网页范围已经交付；随后文件职责整理的完整 `check-server.sh` 通过 70 项单元和 159 项进程／HTTP 测试。阶段记录见[交付清单](30-web-product-progress.md)。未连接真实邮箱、读取真实邮件或发送真实邮件。
 
 实现范围为按原邮箱保存完整可取得的邮件内容，提供多邮箱列表、详情、附件、搜索、草稿、写信、回复、转发、明确发送及必要状态操作。网页入口为 `/mail`；邮件是 Rust 单体内置领域，不另建邮箱运营服务，不修改 cloud-mail 原项目。开发仅使用模拟身份、邮件和协议测试服务。
 
-本阶段使用 schema 19、同步协议 13，备份格式仍为 1。追加邮件对象、内容字节、来源映射、游标、凭据与执行收据表，不改写旧迁移和旧请求。邮件连接配置与当前服务器环境分离：数据库只记录来源选择，服务端从受控环境配置读取允许的连接信息。
+当前运行使用 schema 20、同步协议 14、冲突 API 1、备份格式 1。邮件在 schema 19／协议 13 引入，追加对象、内容字节、来源映射、游标、凭据与执行收据表；后续升级不改写旧迁移和旧请求。邮件连接配置与当前服务器环境分离：数据库只记录来源选择，服务端从受控环境配置读取允许的连接信息。
 
 ## 权威、身份与数据保留
 
@@ -126,7 +126,7 @@ Worker 将 `/api/` 前缀去除后路由。普通用户先以 `POST /api/login` 
 | `conflict` | 原邮箱状态与冻结共同基准不同，先查看新来源副本、核对后另行决定 |
 | `cancelled` | 用户取消尚未执行任务，未调用远端 |
 
-resolve `mark_sent` 仅用于 unknown/accepted 的 send；`mark_not_sent` 仅用于 unknown；`cancel` 仅用于 queued。resolve 只记核对结果，不发邮件。再次发送只接受同一草稿版本、指向 unknown/failed send 的 `retry_of`，并要求 `duplicate_warning_ack=true`；这个动作明确承认可能重复。初次发送为 `retry_of:null,duplicate_warning_ack:false`。每个草稿版本与重试来源都有唯一发送占位，换 request_id 不能重复创建同一次发送。
+resolve `mark_sent` 仅用于 unknown/accepted 的 send；`mark_not_sent` 仅用于 unknown；`cancel` 仅用于 queued。resolve 只记核对结果，不发邮件。再次发送的 `retry_of` 必须指向同账户、同一草稿版本的 unknown/failed send，并复用该次操作冻结的草稿内容；后来编辑或删除 Hub 草稿不会改变它。原结果为 unknown 时必须提供 `duplicate_warning_ack=true`，明确承认可能重复；明确 failed 的重试不强制此标记。初次发送为 `retry_of:null,duplicate_warning_ack:false`。每个草稿版本与重试来源都有唯一发送占位，换 request_id 不能重复创建同一次发送。
 
 Outlook SaveDraft 先创建远端草稿并持久保存 immutable ID，后续保存和发送复用该身份。再次写入前校验仍为 draft 且 changeKey 与最后保存的一致；正文/收件人按明确草稿更新，附件按实际名称、类型和字节增删。Hub 删除草稿不隐式删除这份远端草稿。回复由 Graph createReply/createReplyAll 建立，默认收件人优先原 `replyTo`；最终以用户确认的草稿地址为准。
 
@@ -213,7 +213,7 @@ cloud 附件默认使用已核对的同源 `/api/oss/{key}`。KV 部署可明确
 
 浏览器还发现 OAuth 结果 query 导致离线重新加载失败，已修复为保留结果提示并清理已知 query。实际复验确认失败提示仍可见、URL 回到 `/mail`，随后离线重载恢复原版本 3 草稿。390 像素视口下页面 scrollWidth/clientWidth 为 390/390，弹窗为 351/351；Tab 可聚焦账户选择。
 
-测试代码提供 ignored 的 `mail_provider_browser_fixture` 入口供上述隔离浏览器验收，没有生产测试后门。以上是邮件阶段的必要定向验收，最终完整 `check-server.sh` 尚未运行；资料及五模块整体仍未完成。
+测试代码提供 ignored 的 `mail_provider_browser_fixture` 入口供上述隔离浏览器验收，没有生产测试后门。以上保留邮件阶段的定向证据；后续五模块集成及 2026-11-11 文件职责整理的完整验收已完成，最新结果为 70 项单元、159 项进程／HTTP 测试通过，1 项手动浏览器夹具按设计忽略。阶段结果与实际边界见[交付清单](30-web-product-progress.md)。
 
 真实接入仍需以后配置 Microsoft 应用信息和准确 HTTPS 回调、cloud-mail 允许源及本人登录、必要的附件 base，以及独立服务器凭据 key。当前没有真实授权、真实收发或生产部署证据。
 

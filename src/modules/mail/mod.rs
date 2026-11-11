@@ -7,6 +7,7 @@ pub(crate) mod http;
 mod ingestion;
 mod model;
 mod oauth;
+pub(crate) mod page;
 pub(crate) mod providers;
 pub(crate) mod queries;
 mod rules;

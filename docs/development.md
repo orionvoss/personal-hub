@@ -2,7 +2,7 @@
 
 当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)。回归和真实客户端实测见[访问密钥与本机试用](history/29-access-key-preview.md)，历史验收见[路线索引](06-phase-one.md)。
 
-当前 schema 20、同步协议 14、备份格式 1；MCP 共 87 个工具，只读配置发现 37 个。邮件正式适配器、网页、API、MCP 和实际 BLOB 备份已实现，已通过必要隔离验收。下文历史成绩不作为邮件通过证据；开发只使用隔离协议对端、临时库、模拟身份和自建内容，不连接真实邮箱。
+当前 schema 20、同步协议 14、备份格式 1；MCP 共 87 个工具，只读配置发现 37 个。五模块的云服务器＋网页范围已交付，后续职责整理和缺陷修复分别记录验收范围。开发只使用隔离协议对端、临时库、模拟身份和自建内容，不连接真实邮箱；较早版本的历史成绩不代替当前功能证据。
 
 各阶段的必要检查与浏览器证据统一见[交付清单](30-web-product-progress.md)，邮件、资料和搜索的细节分别见对应当前合同。整体验收不重复各阶段浏览器场景；只修复实际失败并按影响范围复验。源码运行保持 Rust，浏览器使用原生 JavaScript，无前端构建进程。
 
@@ -56,7 +56,11 @@ tests/device_sync.rs 只登记模块；tests/device_sync/{time,finance,material,
 
 2026-11-11 文件职责整理保持 schema 20／同步协议 14、HTTP、MCP 工具与所有测试断言。较长测试文件按独立行为分组，函数名不变，完整 Rust 测试路径因新增子模块而改变；按函数名或领域前缀筛选即可。日程 HTML/CSS 的 source 片段通过 Rust 编译期拼接，assets 场景验证拼接后的完整响应、缓存清单和全部原生 JS 导入，片段不新增请求。现有历史报告保留旧路径，当前导航以[架构与文件组织](02-architecture.md)为准。
 
-本次整理后的 check-server.sh 通过：70 项单元测试、159 项进程／HTTP 测试，另 1 项手动邮件浏览器夹具保持忽略；Shell 语法、fmt、严格 Clippy 和正常构建通过。隔离浏览器确认首页与五模块加载、待办新建及编辑，无控制台错误。未重复运行完整浏览器或性能矩阵；未新增运行时、构建依赖或业务功能。
+第二批继续保留原入口：记账从 `rules.rs` 进入 `rules/{shape,normalize,book,apply}.rs`，从 `validation.rs` 进入 `validation/{replay,receipts,projections}.rs`；日程从各自 `queries.rs` 进入 `todos/queries/{row,list,calendar}.rs` 或 `recurrence/queries/{series,instance,window}.rs`。搜索展示共用助手在 `core/search/labels.rs`，记账和邮件标签分别在 `labels/{finance,mail}.rs`。这些路径调整不改变原调用入口。
+
+第一批职责整理（`c035f06`）的 check-server.sh 通过：70 项单元测试、159 项进程／HTTP 测试，另 1 项手动邮件浏览器夹具保持忽略；Shell 语法、fmt、严格 Clippy 和正常构建通过。隔离浏览器确认首页与五模块加载、待办新建及编辑，无控制台错误。未重复运行完整浏览器或性能矩阵；未新增运行时、构建依赖或业务功能。后续批次的验收结果单独记录，不由此结果代替。
+
+同日第二批将五领域静态资源清单与公共资源分开，路由和离线缓存共用一份清单，并细分 MCP 输出合同、记账规则／重放和日程查询。整理后的完整 check-server.sh 再次通过 70 项单元＋159 项进程／HTTP 测试（1 项手动夹具忽略）及全部质量门禁；87 个 MCP 输出 Schema 与整理前逐项相同。此后进入缺陷与性能工作，结果按实际变更另记。
 
 ## 测试责任与删减依据
 
@@ -94,7 +98,9 @@ tests/device_sync.rs 只登记模块；tests/device_sync/{time,finance,material,
 
 web/time/、web/finance/、web/material/、web/mail/、web/vault/ 是五个领域主目录，页面/样式和功能实现集中于各自目录；通用浏览器能力在 web/shared/。根目录两个 *.js 只启动 page.js；finance-snapshot.js 保留原 URL 的显式导出。没有新增包管理清单、前端构建系统或运行时依赖。修改内置资源后须正常 cargo build 并重启隔离夹具，再重新加载浏览器；当前服务不是从磁盘热读 web。
 
-每个页面的 session.js 拥有连接、编辑票据和界面锁，业务和冲突写入都走 commit/sendPending。shared/access.js 管理 Cookie 登录、每页独立 IndexedDB 与 Web Locks。shared/requests.js 统一请求发送、回执分类及持久槽更新。shared/sync.js 按整页验证、持久保存、确认顺序恢复，并处理游标已保存但确认丢失的续接。新增资源须登记内置路由。core/assets 遍历 web 文件与 import，验证 MIME、安全头及缓存。
+各领域的 session.js 拥有连接、编辑票据和界面锁，业务和冲突写入都走 commit/sendPending。shared/access.js 管理 Cookie 登录、每页独立 IndexedDB 与 Web Locks。shared/requests.js 统一请求发送、回执分类及持久槽更新。shared/sync.js 按整页验证、持久保存、确认顺序恢复，并处理游标已保存但确认丢失的续接。新增领域资源只登记该领域 Rust page.rs 的 `ASSETS`；首页与公共资源分别登记 app/home.rs、core/http/shared_assets.rs，app/assets.rs 为路由与离线 manifest 共用组装入口。core/assets 测试遍历 web 文件与 import，验证 MIME、安全头及缓存。
+
+按一项功能组织单个文件，复杂功能再拆有明确名称的子功能，具体边界见[架构](02-architecture.md#文件组织与阅读顺序)。后续维护优先使用现有 Rust／PowerShell 工具，不新增 Python／Node 开发依赖。既有原生 JavaScript 是浏览器代码，历史辅助检查不会变成运行或构建服务。
 
 ## 浏览器与性能
 
@@ -106,7 +112,7 @@ web/time/、web/finance/、web/material/、web/mail/、web/vault/ 是五个领�
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PHUB_BROWSER_PORT=3307 /root/Project/scripts/calendar-browser-fixture.sh
 ~~~
 
-在 http://127.0.0.1:3307/calendar、/finance 或 /vault 使用脚本输出的模拟访问密钥登录。先核对 Windows 和 WSL 端口，验收使用独立浏览器状态。其他程序以同一密钥创建自己的同步上下文。按改动范围验证刷新、页面切换、原请求恢复以及桌面和 390 像素交互。重用验收端口时，新的临时库有不同世代，需在登录后明确重新接入。夹具核对可执行文件身份和精确临时 DB 后退出并清理目录。
+在 http://127.0.0.1:3307/ 使用脚本输出的模拟访问密钥登录，从首页进入五模块；邮件外部操作另需上一段的模拟提供方配置。先核对 Windows 和 WSL 端口，验收使用独立浏览器状态。其他程序以同一密钥创建自己的同步上下文。按改动范围验证刷新、页面切换、原请求恢复以及桌面和 390 像素交互。重用验收端口时，新的临时库有不同世代，需在登录后明确重新接入。夹具核对可执行文件身份和精确临时 DB 后退出并清理目录。
 
 同一夹具的 /finance 用于周期账单创建/编辑、未来/待处理/已处理、手动确认、关联交易编辑删除、跳过/结束/删除及双设备冲突。未知结果在临时页面使用 DevTools Fetch 资源拦截模拟，结束后清除拦截及视口覆盖。恢复用例使用私有恢复副本，分别截断尚未到达服务端的 ack 和已返回 200 的 ack，核对下次请求的游标及写入门禁。可把成功写回执替换为缺失字段的 JSON，确认刷新后按原正文重试只产生一笔变更。窄屏同时检查文档和冲突面板的 scrollWidth。
 

@@ -12,6 +12,9 @@ Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单�
 src/
   main.rs
   app/                     # 命令分流、生命周期、路由组装
+    assets.rs              # 组装首页、共享和五领域资源清单，供路由与离线壳共用
+    home.rs                # 首页 HTML、样式和搜索入口资源
+    offline.rs             # Service Worker 与静态壳 manifest，不另维护领域资源表
   mcp/                     # stdio/工具 Schema、固定 HTTP、基线、私有日志及写入协调
     schema/                # 按 time/finance/material/mail/vault 分开的工具合同；common 为连接和冲突工具
     writes/                # 各领域请求准备、候选决定及统一收据校验
@@ -20,31 +23,41 @@ src/
     identity/              # 单所有者密钥验证、会话、同步上下文、认证事务
     storage/               # 连接、阻塞线程、原子迁移、schema 检查
     http/                  # 固定错误、Reply、缓存与认证响应头
+      assets.rs            # 通用静态响应、安全头和路由注册
+      shared_assets.rs     # 仅登记 web/shared 与公共离线入口资源
     sync/                  # 协议门禁、record、统一历史/确认、手动冲突/决定
       conflicts/           # 历史、候选、存储、查询、手动决定各司其职
     search/                # 跨模块只读搜索/引用；HTTP、固定查询及展示标签
+      labels.rs            # 公共展示助手；labels/{finance,mail}.rs 处理各自搜索标签
     backup/                # 命令、清单、快照、安全文件、校验和恢复
       validation/          # 十类同步权威的有限一致性适配
   modules/time/
     todos/                 # 唯一待办权威；http/按基础操作、计划、关联、执行拆分
       rules/               # 命令规范化、状态转移、快照校验
+      queries.rs           # 查询入口；queries/{row,list,calendar}.rs 分别解码、列表、日历投影
       tests/               # 旧合同、截止、计划和执行的原有单元场景
     projects/              # 项目/时期权威、版本、日期与层次
     relations.rs           # 有限父子/归属图，正式写入及历史重放共用
     calendar.rs            # 只读组合事件、重复实例、计划与截止；筛选、排序和总量
     events/                # 单次事件权威、规则、写入与单项读取
     recurrence/            # model、rules、schedule、queries、commands、http、tests
+      queries.rs           # 查询入口；queries/{series,instance,window}.rs 分别系列、实例、窗口
     dates.rs               # 严格日期、UTC、IANA/DST、查询边界
     text.rs                # 原有共用标题规则
-    page.rs                # 同服务页面和静态资源
+    page.rs                # 日程页面、兼容 URL 和单份 ASSETS 清单；编译期拼接 HTML/CSS
   modules/finance/         # 独立记账权威、规则、写入和历史重放
+    rules.rs               # 规则入口；rules/{shape,normalize,book,apply}.rs 按功能实现
+    validation.rs          # 校验入口；validation/{replay,receipts,projections}.rs 分别重放、收据、投影
     storage/               # codec：整数持久 JSON；book：SQL 读取适配及行解码
     queries/               # accounts、transactions、summary、reference
     bills/                 # 月计划/处理事实；model、schedule、rules、queries、http
-    page.rs                # 记账 HTML/CSS、兼容入口和领域原生模块资源
+    page.rs                # 记账 HTML/CSS、兼容入口和单份 ASSETS 清单
   modules/vault/           # 密文头/条目、有限外壳、版本/收据及正式 HTTP
+    page.rs                # 密码库页面和领域资源清单
   modules/material/        # 笔记/文件/书签、不可变文件BLOB、分类标签及有限引用
+    page.rs                # 资料页面和领域资源清单
   modules/mail/            # 本地草稿/来源副本、BLOB、操作队列、OAuth 与正式 HTTP
+    page.rs                # 邮件页面和领域资源清单
     driver/                # 同步、草稿、外部操作及来源身份协调
     rules/                 # 数据/快照校验、命令状态转移和上下文
     http/                  # 读取、修改、授权、操作队列、实际字节
@@ -84,11 +97,11 @@ mod.rs 主要声明模块、必要导出和简短组装，具体规则放在职�
 
 通用认证、存储、HTTP、同步、备份放 `src/core/`；共享网页访问状态、草稿、请求和DOM工具放 `web/shared/`；测试夹具放 `tests/support/`。领域内部共用实现留在领域目录，跨模块的固定查询／一致性适配由 core 中明确命名的目录承担，不建立任意实体或插件框架。
 
-入口文件负责组装和导出，职责文件通常保持约100–350行；达到约500行时先检查是否混合了独立职责，不按行号机械切割，不为缩短文件压缩代码。测试按行为分类，共用夹具只保留一份，完整业务场景不拆碎断言。网页HTML/CSS片段在Rust编译期拼接，保留原URL、内容顺序和请求数；JavaScript继续使用原生模块，无新构建服务或运行时依赖。
+单个文件尽量承担所属模块的一项功能；功能本身较复杂时，再按有独立含义的子功能拆分。入口文件负责组装和导出，领域特有规则留在领域内部，不为了缩短文件放入公共工具。行数只提示检查职责，不能替代边界判断，也不通过压缩代码缩短文件。测试按行为分类，共用夹具只保留一份，完整业务场景不拆碎断言。网页 HTML/CSS 片段在 Rust 编译期拼接，保留原 URL、内容顺序和请求数；JavaScript 继续使用原生模块，无新构建服务或运行时依赖。
 
 ## MCP 适配边界
 
-`main.rs` 在 Linux 服务配置之前将 MCP 命令交给 mcp/cli.rs。Windows 可构建同一 Cargo package 的本机适配器，服务器运行入口在 Linux。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 组装各领域的87个任务工具，只读配置发现37个；schema/output.rs 定义按工具区分的响应模型。reads.rs 与 writes/ 只映射有限正式API，writes.rs 协调公共读基准与领域请求准备。client.rs 固定所有者配置的 HTTPS origin 或开发回环 HTTP 地址，禁代理、重定向和自动重试。服务端以所有者会话认证访问并独立核对同步身份。
+`main.rs` 在 Linux 服务配置之前将 MCP 命令交给 mcp/cli.rs。Windows 可构建同一 Cargo package 的本机适配器，服务器运行入口在 Linux。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 组装各领域的 87 个任务工具，只读配置发现 37 个；schema/output.rs 分派响应模型，output/{common,time,finance}.rs 与 schema/{material,mail,vault}.rs 分别维护对应合同。reads.rs 与 writes/ 只映射有限正式 API，writes.rs 协调公共读基准与领域请求准备。client.rs 固定所有者配置的 HTTPS origin 或开发回环 HTTP 地址，禁代理、重定向和自动重试。服务端以所有者会话认证访问并独立核对同步身份。
 
 session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。writes.rs 在指定版本展开一次 patch 或准备明确的冲突决定。state.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果。private_fs 提供两端的私有文件校验、启动和日志互斥及状态发布。Linux 使用 Unix 权限和目录同步，Windows 使用本机 ACL 和写穿透替换。普通重登先核对日志绑定，再更新程序会话。完整接入和故障恢复规则见 [MCP 合同](mcp.md)。
 
@@ -144,7 +157,7 @@ SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准
 
 ## 页面模块与状态所有权
 
-`/assets/calendar.js`、`/assets/finance.js` 仅启动所属领域的 page.js。各 page 通过工厂和显式接口组装功能，不把功能状态放到全局对象。HTML/CSS 在领域目录，旧页面与 CSS/脚本 URL 继续由对应 page.rs 内置服务；所有新原生模块走同一 asset 响应、安全头和 no-store。app 仅合并路由；共享静态资源由 core/http 装配，记账 HTTP 不再混放页面函数。
+`/assets/calendar.js`、`/assets/finance.js` 仅启动所属领域的 page.js。各 page 通过工厂和显式接口组装功能，不把功能状态放到全局对象。五领域各自的 Rust page.rs 维护一份 `ASSETS`，首页资源在 app/home.rs，公共资源在 core/http/shared_assets.rs。app/assets.rs 合并这七份清单，同时供路由注册和 offline.rs 的 manifest 使用，URL 与内嵌源码无需登记两次。HTML/CSS 留在领域目录，所有资源复用 core/http/assets.rs 的安全响应和 no-store；原页面及兼容 CSS／脚本 URL 保持。
 
 日程页面的 calendar.js 拥有视图、范围数据、筛选和刷新；events.js、todos.js、projects.js、series.js 分别持有自己的编辑/歧义选择或分页/选中状态。dates.js 保留 ICU 格式化器复用和每次 render 清空的展示缓存；原 UTC 端点只在实际输入改变时失效。time/session.js 唯一持有连接、写入队列和 busy/preparing/loading、连接/加载/编辑票据；所有功能共用其 commit/sendPending，锁定通过各功能的 lock 接口组合。
 

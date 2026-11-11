@@ -6,7 +6,7 @@ Rust 模块化单体的个人自托管管理系统。一个服务、SQLite 数�
 
 当前为 schema **20**、同步协议 **14**、冲突 API **1**、备份格式 **1**。邮件凭据用独立服务器密钥加密；备份包含实际邮件 BLOB，但不包含该密钥。
 
-各模块主要闭环已通过隔离定向和浏览器验证，最终集成状态与证据维护在[交付清单](docs/30-web-product-progress.md)。未接入真实邮箱、真实密码或真实用户数据，未执行生产部署。
+五模块云服务器＋网页范围已交付，并通过隔离定向和浏览器验证。2026-11-11 文件职责整理后的完整验收通过 70 项单元和 159 项进程／HTTP 测试；阶段范围与后续维护状态见[交付清单](docs/30-web-product-progress.md)。未接入真实邮箱、真实密码或真实用户数据，未执行生产部署。
 
 系统只有一个所有者。网页与 MCP 使用访问密钥换取会话，各端具有独立同步身份；同一对象的并发修改保留候选，由所有者手动决定。网页可保存独立本机草稿并在重连后明确提交，密码库只保存加密内容；具体边界见[网页离线](docs/web-offline.md)。
 
@@ -28,13 +28,14 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 
 | 当前文档 | 维护内容 |
 |---|---|
-| [产品范围](docs/01-product-scope.md) | 既定需求、完成边界和推进顺序 |
+| [产品范围](docs/01-product-scope.md) | 既定需求、完成边界和候选能力 |
 | [架构](docs/02-architecture.md) | 源码职责、数据权威、事务和兼容合同 |
 | [认证与同步冲突](docs/26-owner-access-sync-design.md) | 访问密钥、会话、独立同步身份和手动决定 |
 | [运行指南](docs/operations.md) | 使用、配置、HTTP 与备份恢复 |
 | [安装与部署](docs/deployment.md) | 发布包、安装、升级、systemd／HTTPS 模板和恢复 |
 | [搜索与关联](docs/search.md) | 五模块首页、六类非秘密对象搜索和原对象跳转 |
 | [项目／时期与子任务](docs/time-projects.md) | 当前日程关系、日期、移动／完成／删除和 API 规则 |
+| [执行时段](docs/time-execution.md) / [重复待办与提醒](docs/time-recurring-todos.md) | 多时段、独立完成时间、日期重复实例与浏览器提醒边界 |
 | [记账合同](docs/finance.md) | 当前记账、周期账单和页面规则 |
 | [资料合同](docs/material.md) | `/materials`、笔记／文件／书签、分类标签、有限关联及文件备份 |
 | [邮件合同与配置](docs/mail.md) | `/mail`、邮箱授权、来源副本、草稿、显式发送及附件备份 |

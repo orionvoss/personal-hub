@@ -10,3 +10,18 @@ pub(super) fn add_tools(c: &mut Catalog) {
         object(json!({}), &[]),
     );
 }
+
+pub(super) fn success() -> Value {
+    let seq = integer(0, i64::MAX);
+    let boolean = json!({"type":"boolean"});
+    object(
+        json!({"initialized":boolean,"item_count":seq,"unresolved_conflict_count":seq,"lock_state":{"const":"unknown"},"sequence":seq}),
+        &[
+            "initialized",
+            "item_count",
+            "unresolved_conflict_count",
+            "lock_state",
+            "sequence",
+        ],
+    )
+}

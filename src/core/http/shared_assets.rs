@@ -1,0 +1,49 @@
+//! Browser primitives shared by the five built-in modules.
+use super::StaticAsset;
+
+pub(crate) const ASSETS: &[StaticAsset] = &[
+    (
+        "/assets/shared/references.js",
+        include_str!("../../../web/shared/references.js"),
+    ),
+    (
+        "/assets/shared/access.css",
+        include_str!("../../../web/shared/access.css"),
+    ),
+    (
+        "/assets/shared/access.js",
+        include_str!("../../../web/shared/access.js"),
+    ),
+    (
+        "/assets/shared/conflicts.js",
+        include_str!("../../../web/shared/conflicts.js"),
+    ),
+    (
+        "/assets/shared/dom.js",
+        include_str!("../../../web/shared/dom.js"),
+    ),
+    (
+        "/assets/shared/requests.js",
+        include_str!("../../../web/shared/requests.js"),
+    ),
+    (
+        "/assets/shared/sync.js",
+        include_str!("../../../web/shared/sync.js"),
+    ),
+    (
+        "/assets/shared/service-worker.js",
+        include_str!("../../../web/shared/service-worker.js"),
+    ),
+    (
+        "/assets/shared/drafts.js",
+        include_str!("../../../web/shared/drafts.js"),
+    ),
+    (
+        "/assets/shared/offline.js",
+        include_str!("../../../web/shared/offline.js"),
+    ),
+    (
+        "/assets/shared/offline.css",
+        include_str!("../../../web/shared/offline.css"),
+    ),
+];
