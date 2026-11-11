@@ -5,12 +5,13 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::task::spawn_blocking;
+use tokio::{sync::Semaphore, task::spawn_blocking};
 
-/// One local connection. SQL and mutex waits always run outside Tokio's async workers.
+/// One local connection. Admission waits asynchronously; SQL runs on blocking workers.
 /// This is a connection boundary, not a domain repository or an HTTP CRUD API.
 pub(crate) struct Database {
     connection: Arc<Mutex<Connection>>,
+    admission: Arc<Semaphore>,
     path: PathBuf,
 }
 
@@ -22,6 +23,7 @@ impl Database {
             .map_err(|_| format!("database {}: open worker failed", path.display()))??;
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
+            admission: Arc::new(Semaphore::new(1)),
             path,
         })
     }
@@ -31,9 +33,17 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
     {
+        let permit = Arc::clone(&self.admission)
+            .acquire_owned()
+            .await
+            .expect("database admission is never closed");
         let connection = Arc::clone(&self.connection);
         let result = spawn_blocking(move || {
-            let mut connection = connection
+            // Keep admission through cancellation and panic. Drop the connection
+            // reference before releasing it so close can safely unwrap the Arc.
+            let _permit = permit;
+            let owned_connection = connection;
+            let mut connection = owned_connection
                 .lock()
                 .map_err(|_| "connection lock is poisoned".to_owned())?;
             action(&mut connection).map_err(|error| error.to_string())
@@ -54,8 +64,14 @@ impl Database {
     }
 
     pub(crate) async fn close(self) -> Result<(), String> {
+        let permit = self
+            .admission
+            .acquire_owned()
+            .await
+            .expect("database admission is never closed");
         let path = self.path;
         let result = spawn_blocking(move || {
+            let _permit = permit;
             let connection = Arc::try_unwrap(self.connection)
                 .map_err(|_| "connection is still in use".to_owned())?
                 .into_inner()
@@ -120,3 +136,6 @@ pub(super) fn open_file(path: &Path) -> Result<Connection, String> {
     super::migrations::upgrade(&mut connection).map_err(context)?;
     Ok(connection)
 }
+
+#[cfg(test)]
+mod concurrency;

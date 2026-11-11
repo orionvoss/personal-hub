@@ -11,6 +11,8 @@ export function createProjects({ io, getTodos }) {
     armed = false;
   let draftId = null,
     createId = null;
+  let projectById = new Map(),
+    taskById = new Map();
   const draftFields = [
     "project-title",
     "project-kind",
@@ -19,8 +21,8 @@ export function createProjects({ io, getTodos }) {
     "project-end",
     "project-parent",
   ];
-  const title = (id) => projects.find((p) => p.id === id)?.data.title || id;
-  const taskTitle = (id) => tasks.find((t) => t.id === id)?.title || id;
+  const title = (id) => projectById.get(id)?.data.title || id;
+  const taskTitle = (id) => taskById.get(id)?.title || id;
   const busy = () => !io.session || io.pending || io.busy || io.preparing || io.loading;
   async function load() {
     const own = io.session;
@@ -30,6 +32,9 @@ export function createProjects({ io, getTodos }) {
     t.todos.forEach((t) => validateTodo(t, safeInteger, (c) => new ApiFailure(c)));
     projects = p.projects;
     tasks = t.todos;
+    // These indexes follow the current arrays and are cleared with them on reset.
+    projectById = new Map(projects.map((project) => [project.id, project]));
+    taskById = new Map(tasks.map((task) => [task.id, task]));
     if (selected && !projects.some((p) => p.id === selected)) selected = null;
     render();
   }
@@ -333,6 +338,8 @@ export function createProjects({ io, getTodos }) {
     reset() {
       projects = [];
       tasks = [];
+      projectById.clear();
+      taskById.clear();
       selected = null;
       editing = null;
       $("project-dialog").close();

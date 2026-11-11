@@ -197,6 +197,18 @@ async function pullBaseline(io, access, own, safe, failure) {
       applyChanges(page, own.state, safe, failure, own.cursor);
       io.snapshotsChanged?.(own);
       if (!page.has_more) validateLinks(own.state);
+      const alreadyConfirmed = own.baseline === false && own.syncIncomplete === false
+        && saved.baselinePending === false && saved.localAccess === true && saved.invalidReason === null
+        && saved.client?.id === own.clientId && saved.generation === own.generation
+        && saved.cursor === own.cursor && saved.pending === null && io.pending === null
+        && !me.baseline_required && me.acknowledged_cursor === own.cursor;
+      if (alreadyConfirmed && !page.has_more && !page.changes.length && page.next_cursor === own.cursor) {
+        // A live server confirmation proves this unchanged cursor was already acknowledged.
+        // Keep the final identity/baseline check, but do not rewrite every snapshot for a timestamp.
+        const after = await device(io, own, safe, failure);
+        if (after.baseline_required || after.acknowledged_cursor !== own.cursor) throw failure("baseline_required");
+        return;
+      }
       await access.save({
         cursor: page.next_cursor,
         snapshots: [...own.state],

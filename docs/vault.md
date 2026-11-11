@@ -40,6 +40,8 @@
 | `PUT /vault/items/{id}` | `{request_id,base_version,data:ItemData}`，版本大于 0 | `{vault:Snapshot,sequence}` |
 | `DELETE /vault/items/{id}` | `{request_id,base_version}`，版本大于 0 | `{vault:墓碑Snapshot,sequence}` |
 
+密文列表每页采用包含响应外壳的 1 MiB JSON 字节预算，完整保留每个条目。`limit` 仅为条数上限；不足该条数也可能 `has_more:true`，此时用返回的 `next_after` 作为下一次 `after`，直到 `has_more:false`。全局 `/sync/changes` 同样以 1 MiB 为目标，但首个历史项单独超预算时完整返回；同步客户端按 `next_cursor` 续读，并在持久保存本页后才 ACK，不能用列表条数或 `high_watermark` 推进游标。
+
 每次确认写入推进对象版本和全局序号。相同客户端／请求 ID 携带相同规范请求会返回原收据；更改内容后复用 ID 拒绝为 `idempotency_key_reused`。常见拒绝包括 `baseline_required`、`version_conflict`、`vault_not_initialized`、`vault_identity_mismatch`、`vault_item_deleted`、`vault_item_limit` 及格式错误。以 HTTP 状态和 `error` 处理，不将未知结果当成成功。
 
 服务器只检查固定字段、参数、规范 Base64、长度、身份、版本与引用一致性；它没有解密密钥，不能验证 GCM tag 或明文语义。条目密文解码为 17–65,552 字节，头包装密文为 48 字节，IV 为 12 字节，KDF salt 为 16 字节。客户端在解密认证成功后继续校验明文。

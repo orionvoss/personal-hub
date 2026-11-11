@@ -9,34 +9,26 @@ use std::collections::BTreeMap;
 
 pub(super) fn validate(c: &Connection, replay: &Replay) -> Result<(), String> {
     let mut actual = BTreeMap::new();
+    let mut canonical = true;
     let mut stmt = c
         .prepare(&format!("SELECT {COLUMNS} FROM finance_entries"))
         .map_err(error)?;
-    for s in stmt.query_map([], storage::row).map_err(error)? {
-        let s = s.map_err(error)?;
+    for entry in stmt.query_map([], storage::row_with_raw).map_err(error)? {
+        let (s, raw) = entry.map_err(error)?;
+        canonical &= raw
+            == s.data
+                .as_ref()
+                .map(storage::storage_data)
+                .transpose()
+                .map_err(error)?;
         actual.insert(s.id.clone(), s);
     }
     if actual != replay.entries {
         return Err("finance current state differs from last history".into());
     }
     // Reject noncanonical raw integer encodings, even if a permissive parser could read them.
-    for s in actual.values() {
-        let raw: Option<String> = c
-            .query_row(
-                "SELECT data FROM finance_entries WHERE id=?1",
-                [&s.id],
-                |r| r.get(0),
-            )
-            .map_err(error)?;
-        if raw
-            != s.data
-                .as_ref()
-                .map(storage::storage_data)
-                .transpose()
-                .map_err(error)?
-        {
-            return Err("noncanonical finance storage".into());
-        }
+    if !canonical {
+        return Err("noncanonical finance storage".into());
     }
     let mut identities = BTreeMap::new();
     let mut stmt = c

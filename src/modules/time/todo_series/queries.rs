@@ -23,6 +23,8 @@ impl TodoSeries {
         })
     }
 }
+pub(crate) const LIST_SQL: &str = "SELECT id,version,deleted,data FROM todo_series WHERE deleted=0 AND id>?1 COLLATE BINARY AND instr(lower(json_extract(data,'$.title')),?2)>0 ORDER BY id COLLATE BINARY LIMIT ?3";
+
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(super) struct List {
@@ -66,7 +68,17 @@ pub(super) fn list(c: &Connection, q: List) -> Result<Reply, ApiError> {
         return Err(ApiError::bad_request("invalid_todo_series_query"));
     }
     let search = Search::new(q.q.as_deref()).map_err(ApiError::bad_request)?;
-    let mut rows=c.prepare("SELECT id,version,deleted,data FROM todo_series WHERE deleted=0 AND (?1 IS NULL OR id>?1 COLLATE BINARY) AND instr(lower(json_extract(data,'$.title')),?2)>0 ORDER BY id COLLATE BINARY LIMIT ?3")?.query_map((q.after,search.text(),i64::from(limit)+1),TodoSeries::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut rows = c
+        .prepare(LIST_SQL)?
+        .query_map(
+            (
+                q.after.as_deref().unwrap_or(""),
+                search.text(),
+                i64::from(limit) + 1,
+            ),
+            TodoSeries::from_row,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let more = rows.len() > usize::from(limit);
     rows.truncate(usize::from(limit));
     let next = if more {

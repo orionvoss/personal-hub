@@ -7,6 +7,16 @@ use crate::modules::time::{
 use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDate, TimeZone, Utc};
 use chrono_tz::Tz;
 
+#[cfg(test)]
+std::thread_local! {
+    static CONSTRUCTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_construction_count() -> u64 {
+    CONSTRUCTIONS.with(|count| count.replace(0))
+}
+
 pub(super) struct Schedule<'a> {
     event: &'a EventData,
     rule: &'a Rule,
@@ -17,6 +27,8 @@ pub(super) struct Schedule<'a> {
 }
 impl<'a> Schedule<'a> {
     pub(super) fn new(event: &'a EventData, rule: &'a Rule) -> Result<Self, &'static str> {
+        #[cfg(test)]
+        CONSTRUCTIONS.with(|count| count.set(count.get() + 1));
         let (anchor, start, tz, duration) = match &event.time {
             EventTime::Timed {
                 start_at,

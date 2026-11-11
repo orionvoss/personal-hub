@@ -1,6 +1,7 @@
 use super::*;
 use rmcp::model::ProtocolVersion;
 mod account;
+mod byte_pages;
 mod failures;
 mod finance;
 mod https;

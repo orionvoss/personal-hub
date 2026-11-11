@@ -4,6 +4,8 @@ pub(crate) mod http;
 mod model;
 pub(crate) mod page;
 mod queries;
+#[cfg(test)]
+pub(crate) use queries::LIST_SQL;
 mod rules;
 mod storage;
 pub(crate) use model::{Data, HeaderData, ItemData, Kind, Mutation, Operation, Snapshot};

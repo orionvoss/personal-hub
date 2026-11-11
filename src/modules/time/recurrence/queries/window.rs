@@ -1,5 +1,5 @@
 //! Window seeking and bounded expansion, including independently moved exceptions.
-use super::{RESULT_LIMIT, instance::project, overlaps};
+use super::{RESULT_LIMIT, instance::project_with_schedule, overlaps};
 use crate::{
     core::http::ApiError,
     modules::time::{
@@ -18,6 +18,10 @@ use serde_json::Value;
 
 const SERIES_LIMIT: i64 = 1000;
 const WORK_LIMIT: usize = 50_000;
+
+#[cfg(test)]
+mod tests;
+
 pub(in crate::modules::time) fn instances(
     tx: &Transaction<'_>,
     start: &str,
@@ -82,7 +86,7 @@ pub(in crate::modules::time) fn instances(
             {
                 push_visible(
                     &mut result,
-                    project(&series, position, Some(upper))?,
+                    project_with_schedule(&series, &schedule, position, Some(upper))?,
                     start,
                     end,
                     from,
@@ -101,7 +105,7 @@ pub(in crate::modules::time) fn instances(
             if !ex.cancelled {
                 push_visible(
                     &mut result,
-                    project(&series, ex.position, Some(upper))?,
+                    project_with_schedule(&series, &schedule, ex.position, Some(upper))?,
                     start,
                     end,
                     from,

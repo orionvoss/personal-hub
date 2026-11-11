@@ -40,6 +40,7 @@ fn finance_rehashed_corruption_is_rejected_for_money_references_history_projecti
     backup_ok(&f, "create", &f.db, Some(&artifact));
     s.stop();
     for(i,sql)in[
+ "UPDATE finance_entries SET data=' '||data WHERE id='income'",
  "UPDATE finance_entries SET data=json_set(data,'$.to.amount','100000000') WHERE id='income'",
  "UPDATE finance_entries SET data=json_set(data,'$.to.amount',1.5) WHERE id='income'",
  "UPDATE finance_entries SET data=json_set(data,'$.date','9999-12-31') WHERE id='income'",

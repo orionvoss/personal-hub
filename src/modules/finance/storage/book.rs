@@ -9,28 +9,46 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 pub(in crate::modules::finance) fn row(r: &Row<'_>) -> rusqlite::Result<Snapshot> {
-    let data: Option<String> = r.get(4)?;
-    let data = data
+    row_with_raw(r).map(|(snapshot, _)| snapshot)
+}
+pub(in crate::modules::finance) fn row_with_raw(
+    r: &Row<'_>,
+) -> rusqlite::Result<(Snapshot, Option<String>)> {
+    let raw: Option<String> = r.get(4)?;
+    let data = raw
+        .as_deref()
         .map(|s| {
             let mut v: Value =
-                serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery)?;
+                serde_json::from_str(s).map_err(|_| rusqlite::Error::InvalidQuery)?;
             convert(&mut v, false)?;
             serde_json::from_value(v).map_err(|_| rusqlite::Error::InvalidQuery)
         })
         .transpose()?;
-    Ok(Snapshot {
-        id: r.get(0)?,
-        kind: r.get(1)?,
-        version: r.get(2)?,
-        deleted: r.get(3)?,
-        data,
-        created_at: r.get(5)?,
-        updated_at: r.get(6)?,
-    })
+    Ok((
+        Snapshot {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            version: r.get(2)?,
+            deleted: r.get(3)?,
+            data,
+            created_at: r.get(5)?,
+            updated_at: r.get(6)?,
+        },
+        raw,
+    ))
 }
 pub(in crate::modules::finance) const COLUMNS: &str =
     "id,kind,version,deleted,data,created_at,updated_at";
 impl Book for SqlBook<'_> {
+    fn has_postings(&self, id: &str) -> Result<bool, String> {
+        self.0
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM finance_postings WHERE endpoint_id=?1)",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(err)
+    }
     fn get(&self, id: &str) -> Result<Option<Snapshot>, String> {
         self.0
             .query_row(
@@ -82,3 +100,6 @@ impl Book for SqlBook<'_> {
         self.0.query_row("SELECT id FROM finance_entries WHERE kind='budget' AND deleted=0 AND json_extract(data,'$.month')=?1 AND json_extract(data,'$.currency')=?2",(month,currency),|r|r.get(0)).optional().map_err(err)
     }
 }
+
+#[cfg(test)]
+mod tests;

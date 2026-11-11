@@ -22,6 +22,18 @@ pub(super) fn project(
         return Ok(None);
     };
     let schedule = Schedule::new(&data.event, &data.rule).map_err(|_| ApiError::internal())?;
+    project_with_schedule(series, &schedule, position, upper)
+}
+
+pub(super) fn project_with_schedule(
+    series: &Series,
+    schedule: &Schedule<'_>,
+    position: u32,
+    upper: Option<DateTime<Utc>>,
+) -> Result<Option<Instance>, ApiError> {
+    let Some(data) = &series.data else {
+        return Ok(None);
+    };
     let Some(nominal) = schedule.nominal(position) else {
         return Ok(None);
     };

@@ -19,6 +19,9 @@ use std::sync::Arc;
 mod http;
 mod labels;
 mod queries;
+mod sql;
+#[cfg(test)]
+mod tests;
 pub(crate) use http::routes;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]

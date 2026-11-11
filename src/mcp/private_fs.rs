@@ -1,7 +1,7 @@
 //! Private local files used by the adapter. The wire and journal formats are portable.
 use std::{
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, BufWriter, Read, Write},
     path::Path,
 };
 
@@ -88,7 +88,13 @@ pub(super) fn publish(
 ) -> Result<(), String> {
     let mut temporary = tempfile::NamedTempFile::new_in(directory).map_err(|_| error)?;
     platform::protect_temp(temporary.as_file()).map_err(|_| error)?;
-    serde_json::to_writer(&mut temporary, value).map_err(|_| error)?;
+    // JSON emits many small tokens. Buffer them before the file boundary while
+    // still surfacing flush failures before fsync and atomic replacement.
+    {
+        let mut writer = BufWriter::with_capacity(64 * 1024, &mut temporary);
+        serde_json::to_writer(&mut writer, value).map_err(|_| error)?;
+        writer.flush().map_err(|_| error)?;
+    }
     temporary
         .flush()
         .and_then(|()| temporary.as_file().sync_all())

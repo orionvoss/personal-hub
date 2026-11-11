@@ -121,9 +121,16 @@ pub(in crate::modules::time::todos) fn list_at(
     // A date-only classification needs no midnight conversion, even on a
     // civil day whose local midnight was skipped. Timed candidates retain
     // the explicit IANA boundary rejection used by calendar range queries.
+    // Only candidates in this list's scope can require instant boundaries.
     let has_instants = matches!(due, Due::Today | Due::Future) && tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM todos WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND (?2 IS NULL OR coalesce(skipped,0)=?2) AND json_extract(deadline,'$.type')='instant')",
-        (query.status.completed(),skipped_filter), |row| row.get::<_, bool>(0),
+        "SELECT EXISTS(SELECT 1 FROM todos WHERE deleted=0
+         AND (?1 IS NULL OR completed=?1) AND (?2 IS NULL OR coalesce(skipped,0)=?2)
+         AND (?3 IS NULL OR json_extract(relations,'$.primary_project_id')=?3 OR EXISTS(SELECT 1 FROM json_each(relations,'$.project_ids') WHERE value=?3))
+         AND (?4 IS NULL OR json_extract(relations,'$.parent_id')=?4)
+         AND (NOT ?5 OR plan IS NULL)
+         AND json_extract(deadline,'$.type')='instant')",
+        rusqlite::params![query.status.completed(), skipped_filter, query.project_id, query.parent_id, matches!(query.plan, Some(PlanFilter::None))],
+        |row| row.get::<_, bool>(0),
     )?;
     let planned_today = matches!(query.plan, Some(PlanFilter::Today));
     let (from, until) = if has_instants || planned_today {

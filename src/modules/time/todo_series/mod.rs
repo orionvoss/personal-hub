@@ -3,6 +3,8 @@ mod commands;
 pub(crate) mod http;
 mod model;
 mod queries;
+#[cfg(test)]
+pub(crate) use queries::LIST_SQL;
 mod rules;
 pub(crate) use model::{Action, Mutation, Operation, SeriesData, TodoSeries};
 pub(crate) use queries::{Range, occurrences};

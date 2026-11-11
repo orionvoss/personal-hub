@@ -1,10 +1,14 @@
 use super::model::{Ack, Pull};
 use crate::core::{
-    http::{ApiError, Reply},
+    http::{ApiError, Reply, json_bytes},
     identity::Device,
 };
 use rusqlite::Transaction;
 use serde_json::{Value, json};
+
+const PAGE_RESPONSE_BYTES: usize = 1024 * 1024;
+// Field names, punctuation, boolean and two i64 cursors fit within this reserve.
+const PAGE_ENVELOPE_BYTES: usize = 256;
 
 fn high_watermark(transaction: &Transaction<'_>) -> Result<i64, ApiError> {
     Ok(transaction.query_row(
@@ -33,14 +37,26 @@ pub(super) fn pull(
         "SELECT sequence, record_id, version, deleted, content, device_id, entity_type, todo_id, title, completed, event_id, event_data, series_id, series_data, deadline, plan, finance_id, finance_data, project_id, project_data, relations, todo_extra_plans, todo_completed_at, todo_source, todo_skipped, todo_series_id, todo_series_data, vault_id, vault_data, mail_id, mail_data, material_id, material_data
          FROM sync_changes WHERE sequence>?1 ORDER BY sequence ASC LIMIT ?2",
     )?;
-    let mut changes: Vec<Value> = statement
-        .query_map(
-            (query.after, query.limit as i64 + 1),
-            super::snapshots::from_row,
-        )?
-        .collect::<rusqlite::Result<_>>()?;
-    let has_more = changes.len() > query.limit;
-    changes.truncate(query.limit);
+    let mut rows = statement.query((query.after, query.limit as i64 + 1))?;
+    let mut changes = Vec::new();
+    let mut response_bytes = PAGE_ENVELOPE_BYTES;
+    let mut has_more = false;
+    while let Some(row) = rows.next()? {
+        if changes.len() == query.limit {
+            has_more = true;
+            break;
+        }
+        let change = super::snapshots::from_row(row)?;
+        let item_bytes = json_bytes(&change)? + usize::from(!changes.is_empty());
+        // A whole oversized historical change must still advance the cursor.
+        // Later rows remain unacknowledged and are read again on the next page.
+        if !changes.is_empty() && response_bytes + item_bytes > PAGE_RESPONSE_BYTES {
+            has_more = true;
+            break;
+        }
+        response_bytes += item_bytes;
+        changes.push(change);
+    }
     let next_cursor = changes
         .last()
         .and_then(|change| change["sequence"].as_i64())
@@ -51,9 +67,11 @@ pub(super) fn pull(
             (next_cursor, &device.device_id),
         )?;
     }
-    Ok(Reply::ok(json!({
-        "changes": changes, "next_cursor": next_cursor, "has_more": has_more, "high_watermark": high
-    })))
+    let mut body = json!({
+        "next_cursor": next_cursor, "has_more": has_more, "high_watermark": high
+    });
+    body["changes"] = Value::Array(changes);
+    Ok(Reply::ok(body))
 }
 
 pub(super) fn ack(

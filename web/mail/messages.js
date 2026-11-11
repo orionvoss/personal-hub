@@ -8,7 +8,8 @@ import { createMailLocalEditor } from "./local-editor.js";
 export { htmlText } from "./content.js";
 export { tags, links } from "./fields.js";
 export function createMessages({ io, accountLabel, queue, compose }) {
-  let serial = 0,
+  let listSerial = 0,
+    detailSerial = 0,
     selectedAccount = "",
     next = null,
     detail = null;
@@ -18,7 +19,8 @@ export function createMessages({ io, accountLabel, queue, compose }) {
   $("message-detail").append(node("h3", "关联"), linksList);
   const references = createReferenceList({ io, container: linksList });
   function reset() {
-    serial++;
+    listSerial++;
+    detailSerial++;
     next = null;
     detail = null;
     references.reset();
@@ -82,6 +84,7 @@ export function createMessages({ io, accountLabel, queue, compose }) {
         new Option(a.data.label + (a.data.address ? " · " + a.data.address : ""), a.id),
       );
     select.value = old;
+    if (selectedAccount !== select.value) detailSerial++;
     selectedAccount = select.value;
     renderFolders();
   }
@@ -116,6 +119,7 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     if (!select.value) select.value = "";
   }
   async function select(accountId) {
+    if (selectedAccount !== accountId) detailSerial++;
     selectedAccount = accountId;
     $("filter-account").value = accountId;
     renderFolders();
@@ -159,7 +163,7 @@ export function createMessages({ io, accountLabel, queue, compose }) {
   async function load(more = false) {
     if (!io.session || io.pending) return;
     const own = io.session,
-      ticket = ++serial,
+      ticket = ++listSerial,
       after = more ? next : null;
     let response;
     if (own.offline) response = await offlineList(after);
@@ -176,7 +180,7 @@ export function createMessages({ io, accountLabel, queue, compose }) {
         response = await offlineList(after);
       }
     }
-    if (own !== io.session || ticket !== serial) return;
+    if (own !== io.session || ticket !== listSerial) return;
     if (!Array.isArray(response.items)) throw failure("invalid_mail_list");
     if (!more) $("messages").replaceChildren();
     for (const s of response.items) {
@@ -220,15 +224,19 @@ export function createMessages({ io, accountLabel, queue, compose }) {
   async function open(snapshot) {
     if (!io.session) return;
     const own = io.session,
-      ticket = ++serial;
+      ticket = ++detailSerial;
     let result;
     try {
       result = await content(snapshot);
     } catch (error) {
+      if (own !== io.session || ticket !== detailSerial) return;
       if (error.code !== "mail_content_not_cached") throw error;
       result = { mail: snapshot, content: { text: "此版本正文未缓存，请联网读取。", html: "" } };
     }
-    if (own !== io.session || ticket !== serial) return;
+    if (own !== io.session || ticket !== detailSerial) return;
+    const latest = current(io, snapshot.id);
+    if (latest && (latest.deleted || latest.version > result.mail.version))
+      throw failure("mail_source_changed");
     detail = result;
     renderDetail();
   }
@@ -317,6 +325,7 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     });
   }
   on("filter-account", "change", () => {
+    if (selectedAccount !== $("filter-account").value) detailSerial++;
     selectedAccount = $("filter-account").value;
     renderFolders();
     return load();

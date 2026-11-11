@@ -6,6 +6,10 @@ use crate::{
 };
 use rusqlite::Transaction;
 use serde_json::{Value, json};
+
+#[cfg(test)]
+mod tests;
+
 pub(crate) fn range(
     tx: &Transaction<'_>,
     start: &str,
@@ -63,22 +67,15 @@ pub(crate) fn plan_range(
             }
         }
     }
-    projections.sort_by(|a, b| {
-        let key = |v: &Value| {
-            (
-                v["execution_plan"]["start_at"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_owned(),
-                v["execution_plan"]["end_at"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_owned(),
-                v["id"].as_str().unwrap_or("").to_owned(),
-                v["plan_index"].as_u64().unwrap_or(0),
-            )
-        };
-        key(a).cmp(&key(b))
-    });
+    projections.sort_by(|a, b| projection_key(a).cmp(&projection_key(b)));
     Ok(projections)
+}
+
+fn projection_key(value: &Value) -> (&str, &str, &str, u64) {
+    (
+        value["execution_plan"]["start_at"].as_str().unwrap_or(""),
+        value["execution_plan"]["end_at"].as_str().unwrap_or(""),
+        value["id"].as_str().unwrap_or(""),
+        value["plan_index"].as_u64().unwrap_or(0),
+    )
 }

@@ -90,11 +90,17 @@ stdio 的 stdout 仅输出 MCP 协议，诊断写入 stderr。启动子进程后
 
 baseline_sync 从本地已持久应用的 cursor 续读，按连续 sequence 验证 record/todo/event/series/finance/project/todo_series/vault/mail/material 十类型快照，识别五种记账 kind、五种邮件 kind 和全部删除标记。密码库完整验证后仅保存非秘密元数据，其余保存完整对象快照；邮件 BLOB 仅保存引用。每页保存后才 ack 本页最后一个已应用序号；不能跳到 high_watermark。崩溃在保存与 ack 之间，下一次连接只确认磁盘中已应用的精确 cursor。服务器游标领先本地时拒绝 `dedicated_device_state_missing`，不能用空缓存假冒完整客户端。
 
+实现由 `src/mcp/baseline.rs` 组装：`baseline/validation.rs` 验证各类快照并压缩密码库缓存，`links.rs` 核对最终关联，`apply.rs` 暂存和验证单页变更，`pull.rs` 协调拉取、落盘与 ACK。单页只保存本页涉及对象的覆盖表，版本检查先看本页此前的更新，再看原缓存；整页序号、版本和分页外壳通过后才一次应用。无效页不改原缓存，无需为每页复制整个适配器状态；落盘失败仍停止后续操作，不能跳过持久化先确认游标。
+
+`page_size` 是每页条数上限，服务端同步页另以包含外壳和 JSON 转义的 1 MiB 为字节预算；首个历史项单独超预算时完整返回。短页仍可能 `has_more:true`，适配器按 `next_cursor` 继续处理，只有完整应用并确认到末页才返回 `complete:true`。预算不改变逐页持久化后 ACK 或重启补 ACK 的顺序。正式[密码库密文列表](vault.md#http-api)也按 1 MiB 预算和 `has_more`／`next_after` 分页。
+
 max_pages 缺省 100、最多 1000；page_size 缺省 100、最多 200。中途 complete=false/links_complete=false，不开放业务写入；下一次继续。交易和账期可以分处不同页，只有全部页结束并检查完整当前关联、服务端基线解除后才标记 complete=true。快照不会为了“允许写入”而直接丢弃。
 
 业务写工具都要求稳定 request_id、实体 id、base_version；JSON-RPC id 与业务键无关。创建 base_version=0；修改/删除使用读取版本。局部 patch 只在用户指定的共同版本上展开一次，省略字段保留，明确 null 才清空；时间/币种数组完整替换，不重新解释纳秒或金额。发现当前版本不同，会取精确历史共同版本构造原候选，正式 API 409 持久保留三方内容；缺失历史则保留未发送草稿并停止，不拿最新版拼 patch。同一对象不同字段也不自动合并。
 
 发送前把工具名、原参数、HTTP 方法/路径、完整字符串正文、键、版本和原世代写入私有日志。500、超时、网络失败、响应解析失败、取消或响应丢失全部保留为 unknown；同一上下文禁止其他业务写入。用 `operation_status(request_id)` 查询，用 `retry_operation(request_id)` 按原正文最多重试一次，不重新取今天、重新解析自然语言或合并网页的新状态。成功记录原响应；同键异义拒绝。客户端未收到成功响应时再次用相同工具/原参数调用也会命中同一冻结请求或原已确认结果。
+
+`state.rs` 保存模型和一致性校验，`state/integrity.rs` 以固定 64 KiB 缓冲将原 JSON 顺序流入 SHA-256，`state/journal.rs` 负责加载与保存。摘要仍使用格式 1 的空 `integrity` 字段，摘要计算和保存都在返回前恢复原内存字段；不再复制整份状态或先构造完整 JSON 字节数组。`private_fs.rs` 使用 64 KiB 写缓冲，依次完成缓冲刷新、文件同步和原子替换。磁盘上仍是完整 `state.json`，格式、摘要字节、私有权限和失败后停止操作的规则不变，不引入第二套增量日志。
 
 MCP 取消只停止等待，服务端可能已提交；用 connection_status/operation_status 核对。重启使用相同配置与目录，准备失败但尚未发送的 drafts 也保留。会话失效重新登录后仍按原身份/键/正文重试。状态丢失、损坏、世代改变或无法证明身份时，不能生成新键重执行，只能保留未知供所有者核对。
 
@@ -198,7 +204,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 
 测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。完整验收包含官方 SDK 的真实 stdio、工具发现、业务读写、四个冲突工具、首次登录互斥以及丢响应后撤销重登与原请求恢复。SDK 调用按发现的 outputSchema 校验。故障在测试代理或临时库模拟。历史验收见[工程整理报告](history/28-engineering-consolidation.md)、[单所有者接入报告](history/27-owner-access-sync-delivery.md)和[阶段 24](history/24-mcp-delivery.md)。
 
-2026-11-11 文件职责整理后的完整验收通过 70 项单元、159 项进程／HTTP 测试，包含当前五模块 MCP 集成；具体阶段与日志见[交付清单](30-web-product-progress.md)。以下保留较早版本的验收事实，不代替当前全部功能证据：2026-11-09 01:41 UTC 的完整验收通过 67 个单元测试和 135 个进程/HTTP 场景，其中 MCP 场景 19 个。HTTPS 回归使用隔离 TLS 代理与配置公开 origin 的 Linux 服务，验证登录、工具输出、基线及正式写入，且不受信证书和域名不匹配均在握手时失败。
+2026-11-11 文件职责整理后的完整验收通过 70 项单元、159 项进程／HTTP 测试，包含该阶段五模块 MCP 集成；该计数不作为随后基线缓存、日志资源和邮件分页优化的完整验收结果，具体阶段与日志见[交付清单](30-web-product-progress.md)。以下保留较早版本的验收事实，不代替当前全部功能证据：2026-11-09 01:41 UTC 的完整验收通过 67 个单元测试和 135 个进程/HTTP 场景，其中 MCP 场景 19 个。HTTPS 回归使用隔离 TLS 代理与配置公开 origin 的 Linux 服务，验证登录、工具输出、基线及正式写入，且不受信证书和域名不匹配均在握手时失败。
 
 同日用 `cargo build --release --locked --target x86_64-pc-windows-gnu` 构建 Windows 版，并对同一目标运行全目标严格 Clippy。官方 rmcp 3.8.0 客户端在 Windows 本机直接启动发布版 .exe，经临时回环实例实测 53/22 工具发现、实际输出 Schema、登录与重登、日志互斥、基线、写入及原收据重放。过宽 ACL 和额外硬链接配置均被拒绝，适配器没有创建数据库。HTTPS 回归与 Windows 本机验收均使用隔离实例。
 

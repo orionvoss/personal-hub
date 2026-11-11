@@ -25,9 +25,11 @@ src/
     http/                  # 固定错误、Reply、缓存与认证响应头
       assets.rs            # 通用静态响应、安全头和路由注册
       shared_assets.rs     # 仅登记 web/shared 与公共离线入口资源
+      size.rs              # 不分配第二份正文的 JSON 实际字节计量
     sync/                  # 协议门禁、record、统一历史/确认、手动冲突/决定
       conflicts/           # 历史、候选、存储、查询、手动决定各司其职
     search/                # 跨模块只读搜索/引用；HTTP、固定查询及展示标签
+      sql.rs               # 编译期固定 SQL：主键引用与包含搜索使用各自形状
       labels.rs            # 公共展示助手；labels/{finance,mail}.rs 处理各自搜索标签
     backup/                # 命令、清单、快照、安全文件、校验和恢复
       validation/          # 十类同步权威的有限一致性适配
@@ -103,9 +105,9 @@ mod.rs 主要声明模块、必要导出和简短组装，具体规则放在职�
 
 `main.rs` 在 Linux 服务配置之前将 MCP 命令交给 mcp/cli.rs。Windows 可构建同一 Cargo package 的本机适配器，服务器运行入口在 Linux。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 组装各领域的 87 个任务工具，只读配置发现 37 个；schema/output.rs 分派响应模型，output/{common,time,finance}.rs 与 schema/{material,mail,vault}.rs 分别维护对应合同。reads.rs 与 writes/ 只映射有限正式 API，writes.rs 协调公共读基准与领域请求准备。client.rs 固定所有者配置的 HTTPS origin 或开发回环 HTTP 地址，禁代理、重定向和自动重试。服务端以所有者会话认证访问并独立核对同步身份。
 
-session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。writes.rs 在指定版本展开一次 patch 或准备明确的冲突决定。state.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果。private_fs 提供两端的私有文件校验、启动和日志互斥及状态发布。Linux 使用 Unix 权限和目录同步，Windows 使用本机 ACL 和写穿透替换。普通重登先核对日志绑定，再更新程序会话。完整接入和故障恢复规则见 [MCP 合同](mcp.md)。
+session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。writes.rs 在指定版本展开一次 patch 或准备明确的冲突决定。state.rs 保留模型与一致性验证，state/journal.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果；state/integrity.rs 按原格式 1 的字段顺序流式计算 SHA-256，不复制整份状态或建立完整 JSON 缓冲。摘要计算和发布均恢复原内存 integrity 字段，保存失败继续由 Session 停止后续操作。private_fs 提供两端的私有文件校验、启动和日志互斥及状态发布；摘要与发布分别使用固定 64 KiB 缓冲，发布先刷新缓冲、同步文件，再原子替换完整日志。Linux 使用 Unix 权限和目录同步，Windows 使用本机 ACL 和写穿透替换。普通重登先核对日志绑定，再更新程序会话。完整接入和故障恢复规则见 [MCP 合同](mcp.md)。
 
-baseline.rs 处理全部十种同步类型、五种记账 kind、五种邮件 kind 和三种资料 kind；密码库完整网络快照验证后只保存身份、版本及头关联元数据，其他类型保存完整快照，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](history/24-mcp-delivery.md)。
+baseline.rs 组装 baseline/{validation,links,apply,pull}.rs，分别负责快照验证、最终关联、单页应用准备和拉取／落盘／确认，覆盖全部十种同步类型、五种记账 kind、五种邮件 kind 和三种资料 kind。apply 只暂存本页对象的覆盖表，同一页重复更新按前一版本连续核对；整页验证成功后一次应用，不再复制完整状态，无效页不改原缓存。密码库完整网络快照验证后只保存身份、版本及头关联元数据，其他类型保存完整快照，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](history/24-mcp-delivery.md)。
 
 ## 数据权威和依赖方向
 
@@ -137,7 +139,7 @@ app 只组装。日程 HTTP 进入公共认证事务和世代/协议门禁，再
 
 ## 认证、事务、版本与持久历史
 
-每个数据请求在 spawn_blocking 内获取连接锁并 BEGIN IMMEDIATE，顺序为认证/撤销 → 世代 → 协议 → 解析/基线 → 幂等/版本/游标。状态、版本、全局历史、成功/冲突收据与 sqlite_sequence 同事务提交或回滚。
+每个数据请求先异步等待单连接准入，再进入 spawn_blocking 获取连接锁并 BEGIN IMMEDIATE，顺序为认证/撤销 → 世代 → 协议 → 解析/基线 → 幂等/版本/游标。等待数据库的请求不占用阻塞线程；已开始的数据库工作即使调用方取消，也持有准入直到实际结束，关闭等待该工作完成。状态、版本、全局历史、成功/冲突收据与 sqlite_sequence 同事务提交或回滚。
 
 系列和单次操作共用系列 version 与 series_requests 命名空间。任意单次写都推进系列版本，因此整组删除与单次编辑不能部分提交或互相静默覆盖。其他类型的版本和幂等命名空间独立。旧 record/event 及 series 操作的持久形状不改，series 新增独立 restore_instance；todo 旧操作保留字段顺序和标签，截止阶段的 create_with_deadline/set_deadline/set_details 原样保留；计划使用 create_with_plan/set_plan/set_planned_details。旧 SetDetails 保留已有计划，新 /details 接口才显式设置或清除计划。Todo 的缺省计划与截止只以“省略字段”表达，禁止重序列化为新增 null；旧成功/冲突直接重放存储响应，验证时与对应历史版本对照。
 
@@ -226,4 +228,6 @@ Graph v1.0 和 cloud-mail 通过 reqwest 的固定 origin/path 适配，禁代�
 
 `mail_blobs` 保存 SHA-256 定址的实际字节，每项最多 32 MiB；快照引用完整原始 JSON、MIME、正文和附件。备份验证全部 BLOB 长度／摘要和引用，按 reference_sequence 合并重放用户请求与外部效果，核对连续历史、原收据及当前状态，并验证来源映射、游标、草稿链接和发送声明。凭据与授权私有状态是 AES-256-GCM 信封；独立 32 字节服务器密钥只来自受限文件，不进入数据库、同步或备份。无密钥可检验信封结构及关联，不能验证 AEAD 标签或解密凭据；恢复原连接须另行提供对应密钥。
 
-网页共用认证、版本、独立草稿和完整基线，已读正文按精确版本缓存最近 20 封、合计 8 MiB；离线不能授权、上传附件或发起远端操作。MCP 提供 14 个邮件工具，只通过正式 HTTP，基线保存快照与 BLOB 引用，不下载二进制内容或凭据。配置、能力差异、限制及状态规则以[邮件合同](mail.md)为准。
+邮件只读查询由 queries.rs 组装，queries/list.rs 按稳定 Hub ID 的 BINARY 顺序直接 seek，受条数和 1 MiB 目标响应预算约束；单项超预算时完整返回为单项页，不截断附件元数据或草稿。queries/content.rs 独立加载正文，列表不读取正文 BLOB。
+
+网页共用认证、版本、独立草稿和完整基线，列表与正文使用独立请求票据，刷新列表不作废正在加载的正文；详情切换、身份变化、重置和已知新版本仍使旧结果失效。已读正文按精确版本缓存最近 20 封、合计 8 MiB；离线不能授权、上传附件或发起远端操作。MCP 提供 14 个邮件工具，只通过正式 HTTP，基线保存快照与 BLOB 引用，不下载二进制内容或凭据。配置、能力差异、限制及状态规则以[邮件合同](mail.md)为准。

@@ -124,14 +124,14 @@ Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设�
 
 ## 正式业务与同步
 
-先登录，再 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=12、acknowledged_cursor、baseline_required。所有 /vault/*、/todo-series/*、/finance/*、/events、/event-series、/calendar/resolve-time、/todos、/projects、/sync/* 均需认证和两个唯一请求头：
+先登录，再 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=14、acknowledged_cursor、baseline_required。所有 /vault/*、/mail/* 业务接口、/materials/*、/todo-series/*、/finance/*、/events、/event-series、/calendar/resolve-time、/todos、/projects、/sync/* 及搜索／引用接口均需认证和两个唯一请求头；邮件 OAuth 回调按一次性 state 核对授权：
 
 ~~~text
 X-Personal-Hub-Generation: <已固定世代>
 X-Personal-Hub-Sync-Protocol: 14
 ~~~
 
-认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 12 及更早客户端返回 409 sync_protocol_upgrade_required，不能忽略邮件或密码库密文权威后确认完整流。全部类型共享全局序号、游标和恢复基线。
+认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 13 及更早客户端返回 409 sync_protocol_upgrade_required，不能跳过资料、邮件或密码库密文权威后确认完整流。全部类型共享全局序号、游标和恢复基线。
 
 | 方法、路径 | 请求 |
 |---|---|
@@ -177,7 +177,9 @@ categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重�
 
 网页登录提交 `access_key`，program 缺省 false，返回 HttpOnly Cookie。GET /auth/session 返回会话绑定 csrf，POST /auth/client 由已登录页面建立／恢复独立同步上下文。后续使用 Cookie、X-Personal-Hub-CSRF，以及独立上下文的 X-Personal-Hub-Client / X-Personal-Hub-Client-Proof。恢复证明必须配合有效会话。POST /auth/logout 撤销会话。
 
-每个客户端逐页按 sequence 应用所有类型/删除标记，持久保存后 POST /sync/ack {"cursor":next_cursor}，再用 next_cursor 继续；不能拿 high_watermark 跳页。limit 默认 100、1–200，终端键为（类型，ID）。远端快照不能覆盖本地未上传修改。旧 /sync/push 只服务独立 record 载体，不是全部业务通用写入口。
+每个客户端逐页按 sequence 应用所有类型/删除标记，持久保存后 POST /sync/ack {"cursor":next_cursor}，再用 next_cursor 继续；不能拿 high_watermark 跳页。终端键为（类型，ID）。远端快照不能覆盖本地未上传修改。旧 /sync/push 只服务独立 record 载体，不是全部业务通用写入口。
+
+`GET /sync/changes` 的 `limit` 默认 100、范围 1–200，只限制最多条数，不保证固定页长。每页以包含响应外壳和 JSON 转义的 1 MiB 为字节预算；首个历史项单独超过预算时仍完整返回，保证游标可前进。短页仍可能 `has_more:true`，须按返回的 `next_cursor` 继续，直到 `has_more:false`。`baseline_seen_cursor` 只覆盖实际返回项，ACK 只确认已持久应用的内容。密码库 `GET /vault/items` 也使用包含外壳的 1 MiB 预算，须按 `has_more`／`next_after` 翻页，密文不截断。
 
 同一对象的不同字段、同字段增补或删除与编辑竞争均持久保留候选，由用户手动选择。网页底部“并发修改待确认”可比较共同旧值、本地、冲突时及当前服务端值，并展开“查看原操作”。决定先保存，提交时校验查看版本。逐项选择支持待办、单次事件、账户、普通交易，关联字段成组选择。API、决定重试和另建条件见[完整合同](26-owner-access-sync-design.md)。
 

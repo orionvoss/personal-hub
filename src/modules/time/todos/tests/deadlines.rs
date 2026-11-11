@@ -247,3 +247,65 @@ fn date_only_filters_do_not_require_an_instant_for_a_skipped_local_midnight() {
         .is_empty()
     );
 }
+
+#[test]
+fn time_query_midnight_scope_ignores_instants_excluded_by_project_parent_or_plan() {
+    let mut c = table();
+    for (id, date) in [("today", "2018-11-04"), ("future", "2018-11-05")] {
+        seed(&c, id, Some(json!({"type":"date","date":date})), false);
+    }
+    seed(
+        &c,
+        "unrelated",
+        Some(json!({"type":"instant","at":"2018-11-04T12:00:00.000000000Z","time_zone":"UTC"})),
+        false,
+    );
+    c.execute(
+        "UPDATE todos SET relations=?1 WHERE id IN ('today','future')",
+        [json!({"parent_id":"parent","primary_project_id":"selected","project_ids":["selected","linked"]}).to_string()],
+    ).unwrap();
+    c.execute(
+        "UPDATE todos SET relations=?1,plan=?2 WHERE id='unrelated'",
+        (json!({"parent_id":"other-parent","primary_project_id":"other","project_ids":["other"]}).to_string(),
+         json!({"start_at":"2018-11-04T12:00:00.000000000Z","end_at":"2018-11-04T13:00:00.000000000Z","time_zone":"UTC"}).to_string()),
+    ).unwrap();
+    let at: DateTime<Utc> = "2018-11-04T12:00:00Z".parse().unwrap();
+    // Reproduce the old probe and its real midnight-gap failure before checking
+    // the scoped query. The unrelated instant was sufficient to trigger it.
+    let old_probe: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM todos WHERE deleted=0 AND (?1 IS NULL OR completed=?1) AND (?2 IS NULL OR coalesce(skipped,0)=?2) AND json_extract(deadline,'$.type')='instant')",
+        (None::<bool>, None::<bool>), |r| r.get(0),
+    ).unwrap();
+    let zone = crate::modules::time::dates::zone("America/Sao_Paulo").unwrap();
+    assert!(old_probe);
+    assert_eq!(
+        crate::modules::time::dates::midnight(at.with_timezone(&zone).date_naive(), zone),
+        Err("ambiguous_range_boundary"),
+    );
+    for (filter, due, expected) in [
+        (json!({"project_id":"selected"}), "today", "today"),
+        (json!({"parent_id":"parent"}), "today", "today"),
+        (json!({"plan":"none"}), "today", "today"),
+        (json!({"project_id":"linked"}), "future", "future"),
+    ] {
+        let mut query = filter;
+        query["status"] = json!("all");
+        query["due"] = json!(due);
+        query["time_zone"] = json!("America/Sao_Paulo");
+        let tx = c.transaction().unwrap();
+        let result = queries::list_at(&tx, serde_json::from_value(query.clone()).unwrap(), at)
+            .unwrap_or_else(|_| panic!("unrelated instant affected {query}"));
+        let todos = result.body["todos"].as_array().unwrap();
+        assert_eq!(todos.len(), 1);
+        assert_eq!(todos[0]["id"], expected);
+    }
+    let tx = c.transaction().unwrap();
+    let unfiltered = serde_json::from_value(
+        json!({"status":"all","due":"today","time_zone":"America/Sao_Paulo"}),
+    )
+    .unwrap();
+    assert!(queries::list_at(&tx, unfiltered, at).is_err());
+    eprintln!(
+        "midnight scope: old unfiltered probe -> ambiguous_range_boundary; four scoped queries retain their date-only results"
+    );
+}

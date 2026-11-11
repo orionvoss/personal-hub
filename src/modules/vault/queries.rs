@@ -1,11 +1,17 @@
 use super::{HEADER_ID, Snapshot, storage};
 use crate::core::{
-    http::{ApiError, Reply},
+    http::{ApiError, Reply, json_bytes},
     identity::valid_id,
 };
 use rusqlite::Connection;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
+
+const LIST_RESPONSE_BYTES: usize = 1024 * 1024;
+// Includes a 64-byte ASCII item cursor, i64 sequence and all envelope fields.
+const LIST_ENVELOPE_BYTES: usize = 256;
+
+pub(crate) const LIST_SQL: &str = "SELECT id,kind,version,deleted,data FROM vault_objects WHERE kind='item' AND (?1 OR deleted=0) AND id>?2 COLLATE BINARY ORDER BY id COLLATE BINARY LIMIT ?3";
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -59,15 +65,39 @@ pub(super) fn list(c: &Connection, q: List) -> Result<Reply, ApiError> {
     if !(1..=100).contains(&limit) || q.after.as_deref().is_some_and(|id| !valid_id(id)) {
         return Err(ApiError::bad_request("invalid_vault_query"));
     }
-    let mut rows=c.prepare("SELECT id,kind,version,deleted,data FROM vault_objects WHERE kind='item' AND (?1 OR deleted=0) AND (?2 IS NULL OR id>?2 COLLATE BINARY) ORDER BY id COLLATE BINARY LIMIT ?3")?.query_map((q.include_deleted,q.after,i64::from(limit)+1),Snapshot::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let more = rows.len() > usize::from(limit);
-    rows.truncate(usize::from(limit));
-    let next = if more {
-        rows.last().map(|s| s.id.clone())
+    let mut statement = c.prepare(LIST_SQL)?;
+    let mut rows = statement.query((
+        q.include_deleted,
+        q.after.as_deref().unwrap_or(""),
+        i64::from(limit) + 1,
+    ))?;
+    let mut items = Vec::new();
+    let mut response_bytes = LIST_ENVELOPE_BYTES;
+    let mut has_more = false;
+    while let Some(row) = rows.next()? {
+        if items.len() == usize::from(limit) {
+            has_more = true;
+            break;
+        }
+        let snapshot = Snapshot::from_row(row)?;
+        let item_bytes = json_bytes(&snapshot)? + usize::from(!items.is_empty());
+        if response_bytes + item_bytes > LIST_RESPONSE_BYTES {
+            // Even a maximum legal ciphertext fits in an otherwise empty page.
+            if items.is_empty() {
+                return Err(ApiError::internal());
+            }
+            has_more = true;
+            break;
+        }
+        response_bytes += item_bytes;
+        items.push(serde_json::to_value(snapshot).map_err(|_| ApiError::internal())?);
+    }
+    let next = if has_more {
+        items.last().and_then(|item| item["id"].as_str())
     } else {
         None
     };
-    Ok(Reply::ok(
-        json!({"items":rows,"has_more":more,"next_after":next,"sequence":storage::sequence(c)?}),
-    ))
+    let mut body = json!({"has_more":has_more,"next_after":next,"sequence":storage::sequence(c)?});
+    body["items"] = Value::Array(items);
+    Ok(Reply::ok(body))
 }

@@ -18,6 +18,15 @@ use rusqlite::{Connection, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod pending;
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+thread_local! {
+    static PROJECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn get(c: &Connection, id: &str) -> Result<Option<Snapshot>, ApiError> {
     SqlBook(c).get(id).map_err(|_| ApiError::internal())
 }
@@ -27,6 +36,8 @@ fn projection(
     month: &str,
     reference: &Value,
 ) -> Result<Value, ApiError> {
+    #[cfg(test)]
+    PROJECTIONS.with(|n| n.set(n.get() + 1));
     let id = period_id(&plan.id, month);
     let stored = get(c, &id)?;
     let today = reference["today"].as_str().unwrap();
@@ -212,6 +223,7 @@ pub(super) fn periods(c: &Connection, q: Periods) -> Result<Reply, ApiError> {
     }
     let mut result = Vec::new();
     let mut examined = 0usize;
+    let mut more = false;
     if start <= end && q.status == "processed" {
         let sql = format!(
             "SELECT {COLUMNS} FROM finance_entries INDEXED BY finance_period_dates WHERE kind='bill_period' AND json_extract(data,'$.due_date')>=?1 AND json_extract(data,'$.due_date')<=?2 AND (json_extract(data,'$.due_date'),id)>(?3,?4) AND (?5 IS NULL OR json_extract(data,'$.plan_id')=?5) ORDER BY json_extract(data,'$.due_date'),id LIMIT ?6"
@@ -230,66 +242,28 @@ pub(super) fn periods(c: &Connection, q: Periods) -> Result<Reply, ApiError> {
                 row,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for s in saved {
+        examined = saved.len();
+        more = saved.len() > q.limit;
+        for s in saved.into_iter().take(q.limit) {
             let Some(Data::BillPeriod { period: p }) = &s.data else {
                 return Err(ApiError::internal());
             };
             let plan = get(c, &p.plan_id)?.ok_or_else(ApiError::internal)?;
             result.push(projection(c, &plan, &p.month, &reference)?);
-            examined += 1;
         }
     } else if start <= end {
-        let plans = if let Some(id) = &q.plan_id {
-            get(c, id)?
-                .into_iter()
-                .filter(|s| s.kind == "bill_plan" && !s.deleted)
-                .collect::<Vec<_>>()
-        } else {
-            let mut stmt=c.prepare(&format!("SELECT {COLUMNS} FROM finance_entries WHERE kind='bill_plan' AND deleted=0 ORDER BY id LIMIT 1001"))?;
-            stmt.query_map([], row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        if plans.len() > 1000 {
-            return Err(ApiError::bad_request("bill_query_limit"));
+        let selected = pending::select(c, &q, &start, &end)?;
+        examined = selected.examined;
+        more = selected.candidates.len() > q.limit;
+        for candidate in selected.candidates.into_iter().take(q.limit) {
+            result.push(projection(
+                c,
+                &selected.plans[candidate.plan],
+                &candidate.month,
+                &reference,
+            )?);
         }
-        for s in plans {
-            let Some(Data::BillPlan { plan }) = &s.data else {
-                return Err(ApiError::internal());
-            };
-            let lower = start.as_str().max(q.after_date.as_str());
-            let mut n = month_number(&lower[..7]).map_err(ApiError::bad_request)?;
-            let mut found = 0;
-            while let Some((month, date, _)) = plan.next(n) {
-                if date > end {
-                    break;
-                }
-                n = month + 1;
-                examined += 1;
-                if examined > 100000 {
-                    return Err(ApiError::bad_request("bill_query_limit"));
-                }
-                let m = month_string(month).unwrap();
-                let id = period_id(&s.id, &m);
-                if date < start
-                    || (date.as_str(), id.as_str()) <= (q.after_date.as_str(), q.after_id.as_str())
-                    || get(c, &id)?.is_some()
-                {
-                    continue;
-                }
-                result.push(projection(c, &s, &m, &reference)?);
-                found += 1;
-                if found > q.limit {
-                    break;
-                }
-            }
-        }
-        result.sort_by(|a, b| {
-            (a["due_date"].as_str(), a["id"].as_str())
-                .cmp(&(b["due_date"].as_str(), b["id"].as_str()))
-        });
     }
-    let more = result.len() > q.limit;
-    result.truncate(q.limit);
     let next = result
         .last()
         .map(|p| json!({"after_date":p["due_date"],"after_id":p["id"]}));

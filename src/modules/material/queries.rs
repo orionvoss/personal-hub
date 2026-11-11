@@ -1,6 +1,6 @@
 use super::{model::*, storage};
 use crate::core::{
-    http::{ApiError, Reply},
+    http::{ApiError, Reply, json_bytes},
     identity::valid_id,
 };
 use rusqlite::Connection;
@@ -11,19 +11,7 @@ const LIST_RESPONSE_BYTES: usize = 1024 * 1024;
 // Covers the field names, punctuation, a 64-byte ASCII cursor and an i64 sequence.
 const LIST_ENVELOPE_BYTES: usize = 256;
 
-#[derive(Default)]
-struct JsonSize(usize);
-
-impl std::io::Write for JsonSize {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0 += bytes.len();
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
+pub(crate) const LIST_SQL: &str = "SELECT id,kind,version,deleted,data FROM material_entries WHERE deleted=0 AND (?1 IS NULL OR kind=?1) AND (?2 IS NULL OR json_extract(data,'$.collection')=?2) AND (?3 IS NULL OR EXISTS(SELECT 1 FROM json_each(data,'$.tags') WHERE value=?3)) AND id>?4 COLLATE BINARY AND (?5='' OR instr(lower(json_extract(data,'$.title')||' '||json_extract(data,'$.collection')||' '||json_extract(data,'$.content')||' '||coalesce(json_extract(data,'$.url'),'')||' '||coalesce(json_extract(data,'$.file.filename'),'')),?5)>0 OR EXISTS(SELECT 1 FROM json_each(data,'$.tags') WHERE instr(lower(value),?5)>0)) ORDER BY id COLLATE BINARY LIMIT ?6";
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -62,12 +50,12 @@ pub(crate) fn list(c: &Connection, q: List) -> Result<Reply, ApiError> {
         return Err(ApiError::bad_request("invalid_material_query"));
     }
     let query = q.q.unwrap_or_default().trim().to_ascii_lowercase();
-    let mut stmt=c.prepare("SELECT id,kind,version,deleted,data FROM material_entries WHERE deleted=0 AND (?1 IS NULL OR kind=?1) AND (?2 IS NULL OR json_extract(data,'$.collection')=?2) AND (?3 IS NULL OR EXISTS(SELECT 1 FROM json_each(data,'$.tags') WHERE value=?3)) AND (?4 IS NULL OR id>?4 COLLATE BINARY) AND (?5='' OR instr(lower(json_extract(data,'$.title')||' '||json_extract(data,'$.collection')||' '||json_extract(data,'$.content')||' '||coalesce(json_extract(data,'$.url'),'')||' '||coalesce(json_extract(data,'$.file.filename'),'')),?5)>0 OR EXISTS(SELECT 1 FROM json_each(data,'$.tags') WHERE instr(lower(value),?5)>0)) ORDER BY id COLLATE BINARY LIMIT ?6")?;
+    let mut stmt = c.prepare(LIST_SQL)?;
     let mut rows = stmt.query(rusqlite::params![
         q.kind.map(Kind::as_str),
         q.collection,
         q.tag,
-        q.after,
+        q.after.as_deref().unwrap_or(""),
         query,
         i64::from(limit) + 1
     ])?;
@@ -80,9 +68,7 @@ pub(crate) fn list(c: &Connection, q: List) -> Result<Reply, ApiError> {
             break;
         }
         let snapshot = Snapshot::from_row(row)?;
-        let mut size = JsonSize::default();
-        serde_json::to_writer(&mut size, &snapshot).map_err(|_| ApiError::internal())?;
-        let item_bytes = size.0 + usize::from(!items.is_empty());
+        let item_bytes = json_bytes(&snapshot)? + usize::from(!items.is_empty());
         if response_bytes + item_bytes > LIST_RESPONSE_BYTES {
             // Every valid maximum-size snapshot fits alone, including JSON escaping.
             if items.is_empty() {
