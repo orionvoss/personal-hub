@@ -75,6 +75,26 @@ SIGINT／SIGTERM 会取消测量，回收本工具启动的服务和临时目录
 
 默认构建复用已有依赖，用时 21.44 秒；首次 Thin LTO 构建包含相应依赖重编译，用时 62 秒。这两项不是相同缓存条件下的编译速度对照。另检查到符号表不属于 ELF 加载段：仅剥离符号可缩小磁盘文件，却没有相同大小的常驻内存收益，因此本轮没有以牺牲现场符号信息换取名义上的运行提速。
 
+## 用户目标：1 核、700 MB
+
+2026-11-11 10:13 +08:00，收到实际机器为 1 核／700 MB 后，针对这一新约束补一次测量。使用同一默认 release 二进制和上述 1,000 对象工作负载，在独立的 systemd transient service／cgroup v2 中运行整个 Rust 测量工具及其服务子进程：`AllowedCPUs=0`、`CPUAffinity=0`、`MemoryMax=700000000`、`MemorySwapMax=0`。这里按十进制 700 MB 设置；内核页对齐后读回 `memory.max=699998208`，`cpuset.cpus.effective=0`，交换空间上限为 0。没有修改主机的全局 CPU、内存或 systemd 配置。
+
+1,000 个对象的正式 HTTP 创建、顺序／并发读取、末页、三个独立客户端的完整落盘及 ACK 同步全部完成。服务自身 RSS 高水位为 **38,572 KiB（约 37.7 MiB）**；整个测量 cgroup 的 `memory.peak` 为 **155,238,400 字节（约 148.0 MiB）**，它还包含测量客户端、辅助进程和记入该组的文件缓存，不能当作服务器单进程 RSS。`memory.events` 中的 max、oom、oom_kill、oom_group_kill 均为 0，退出码 0。
+
+普通读取中位数 0.087 ms、p95 0.160 ms；精确引用中位数 0.136 ms；末页中位数 2.730 ms；完整落盘／ACK 同步中位数 68.719 ms。该次客户端与服务共同限制在一个 CPU，先前对照仅限制服务子进程，调度条件不同；不能把两个数值之间的差异当作新优化收益。
+
+完整结果保留在本地 `target/resource-700mb-bdbd11b.json` 和 `target/resource-700mb-limits.txt`。服务已回收、私有数据目录已删除，临时 unit 已自动卸载，状态为 not-found／inactive。复现约束可使用已有 Linux systemd 和 release 测量工具：
+
+```sh
+sudo systemd-run --quiet --pipe --wait --collect \
+  --property=AllowedCPUs=0 --property=CPUAffinity=0 \
+  --property=MemoryMax=700000000 --property=MemorySwapMax=0 \
+  /absolute/path/to/resource-baseline \
+  --binary /absolute/path/to/personal-hub --objects 1000 --samples 15 --cpu 0
+```
+
+CPU 编号须属于当前允许集合；这里的 0 来自本机实测。700 MB 主机还要容纳操作系统、反向代理及其他进程；本次约束没有包含这些，也没有测量真实邮箱、大附件并发、长期历史和备份峰值。该结果说明这一明确样本在约束内完成，不构成所有负载的容量保证。
+
 ## 解释测量结果
 
 比较前后必须使用相同数据、构建模式、筛选和连接方式。SQLite VM 步数、写系统调用、分配数量与 HTTP 延迟是不同指标。单次耗时只作现场参考；不得将微基准的倍数写成用户操作整体加速倍数。
