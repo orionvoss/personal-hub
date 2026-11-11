@@ -19,6 +19,8 @@ impl AccountData {
             && line(&self.config_id, 2048)
             && match self.provider {
                 Provider::Graph => self.config_id == "graph",
+                Provider::Gmail => self.config_id == "gmail",
+                Provider::Hosted => self.config_id == "hosted",
                 Provider::CloudMail => url(&self.config_id),
             }
             && self.remote_id.as_ref().is_none_or(|s| remote(s))
@@ -44,6 +46,7 @@ impl MessageData {
         valid_id(&self.account_id)
             && remote(&self.remote_id)
             && self.folder_ids.len() <= 200
+            && self.thread_id.as_ref().is_none_or(|s| remote(s))
             && self.folder_ids.iter().all(|s| valid_id(s))
             && self.folder_ids.iter().collect::<BTreeSet<_>>().len() == self.folder_ids.len()
             && self.remote_revision.as_ref().is_none_or(|s| line(s, 4096))
@@ -52,6 +55,7 @@ impl MessageData {
             && addresses(&self.to)
             && addresses(&self.cc)
             && addresses(&self.reply_to)
+            && addresses(&self.bcc)
             && instant(&self.received_at)
             && instant(&self.sent_at)
             && self.local.valid()
@@ -150,6 +154,12 @@ impl OperationData {
                     | "attachments"
                     | "dispatch"
                     | "accepted"
+                    | "smtp_queued"
+                    | "smtp_deferred"
+                    | "smtp_partial_failure"
+                    | "smtp_delivered"
+                    | "smtp_failed"
+                    | "smtp_unobserved"
                     | "done"
             )
             && self

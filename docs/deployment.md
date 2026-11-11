@@ -1,6 +1,6 @@
 # Linux 安装、升级与恢复
 
-本页维护云服务器＋网页形态的安装入口。产品运行是单个 Rust 程序和内置原生网页；有限安装控制脚本使用 Bash、GNU coreutils、util-linux 的 `flock` 和 `curl`。隔离安装验收复用现有 Rust 集成测试及 `script` 伪终端工具，不引入解释器或新依赖。二进制须与目标 Linux 架构、glibc/OpenSSL 运行库匹配，并安装 CA 证书。可执行安装／管理入口已通过单个 Rust 综合场景，systemd、Caddy 提供模板；这不代表已部署真实公网或配置真实邮箱。
+本页维护 Hub 云服务器＋网页的安装入口。Hub 是 Rust 主程序和内置原生网页；自行托管域名邮箱时另运行 Mox，安装、DNS/TLS、持久队列、成对备份及回滚见[自建邮箱部署](selfhost-mail.md)。Gmail/Outlook 的官方应用配置见[OAuth说明](mail-oauth.md)，它们不依赖本机 SMTP 25。有限安装脚本使用 Bash、GNU coreutils、util-linux 的 `flock` 和 `curl`，生产无 Python／Node 依赖。Hub 二进制须与目标 Linux 架构、glibc/OpenSSL 运行库匹配，并安装 CA 证书。systemd、Caddy、Mox 提供模板，实际验收见[本阶段台账](35-mail-next-stage.md)；不代表已部署真实公网或切换真实邮箱。
 
 ## 生成或取得发布包
 
@@ -53,7 +53,7 @@ prefix/
 /absolute/private/personal-hub/bin/personal-hubctl start
 ```
 
-访问密钥只显示一次，由所有者单独保管，不能重定向到普通日志。`mail-key` 使用系统随机源生成 32 个原始字节，以 0600 安全发布；已有文件时拒绝覆盖，也不显示字节。邮件密钥与访问密钥、浏览器密码库主密码相互独立；不启用邮件可暂不生成它，其他模块仍可运行。邮件授权、Graph 应用注册、准确回调及 cloud-mail 白名单见[邮件配置](mail.md)。网页入口为同一服务的 `/`，从首页进入各模块。
+访问密钥只显示一次，由所有者单独保管，不能重定向到普通日志。`mail-key` 使用系统随机源生成 32 个原始字节，以 0600 安全发布；已有文件时拒绝覆盖，也不显示字节。邮件密钥与访问密钥、浏览器密码库主密码相互独立；不启用邮件可暂不生成它，其他模块仍可运行。Graph/Gmail 应用注册、准确回调及 cloud-mail 白名单见[邮件配置](mail.md)和[OAuth说明](mail-oauth.md)。该 key 还保护自建开户恢复凭据，须单独安全备份。网页入口为同一服务的 `/`，从首页进入各模块。
 
 ## 启停、诊断与身份管理
 
@@ -77,6 +77,8 @@ prefix/
 代理保留原 Host 和 Origin，不替换成回环地址，不缓存认证响应；模板不重试请求，不配置访问日志，以免将 OAuth code/state 查询写入访问日志。避免在外层 CDN／代理另加正文或查询日志。该模板允许最多 33,554,432 字节的请求体，满足 32 MiB 原始文件上传；应用自身的 JSON、正文及邮件附件限额仍有效。[反向代理](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)、[请求体限制](https://caddyserver.com/docs/caddyfile/directives/request_body)
 
 ## 升级
+
+邮件下一阶段显式迁移 schema 22→23，并要求全量协议 15／模块合同 2。先准备五个 0.2.0-dev / versionCode 2 App，使用原开发签名覆盖安装；Room 保持 schema 1，保留原身份、缓存、草稿和未知请求。旧客户端会收到升级要求，不删除数据重新注册绕过门禁。迁移保留旧规则 1/2 请求与回执原文、OAuth 状态和加密凭据；新来源使用规则 3。备份格式仍为 1。升级前的完整备份与旧二进制须保留，不能让 schema 22 程序直接打开新库。
 
 先取得并校验新发布包，在新目录解包。**明确停止当前服务**；systemd 实例先停止 unit，防止监督程序重启。用新包安装器升级，或通过当前控制入口指定新解包目录：
 

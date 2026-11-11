@@ -107,12 +107,22 @@ export function createOutbox({ io, accountLabel, changed, openIndependentDraft }
       const d = s.data,
         row = node("article"),
         buttons = node("div", undefined, "actions");
+      const hosted = current(io, d.account_id)?.data.provider === "hosted";
       row.dataset.attention = String(["unknown", "conflict", "failed"].includes(d.state));
       row.append(
         node("strong", labels[d.action.type] + " · " + accountLabel(d.account_id)),
         node("p", states[d.state]),
         node("small", "操作 " + s.id + " · 版本 " + s.version),
       );
+      const delivery = {
+        smtp_queued: "邮件服务器已接管，等待 SMTP 投递。",
+        smtp_deferred: "临时投递失败，邮件服务器将继续重试。",
+        smtp_partial_failure: "部分收件人永久失败；其余仍在投递或等待重试。请查看退信，勿整封重复发送。",
+        smtp_delivered: "所有收件人的下一跳 SMTP 已接受；不代表已读或保证进入收件箱。",
+        smtp_failed: "投递永久失败或超时；部分收件人可能已成功，请查看退信后只对失败地址另写邮件。",
+        smtp_unobserved: "暂时无法取得完整投递证据，请核对邮件服务器队列与退信。",
+      }[d.phase];
+      if (delivery) row.append(node("p", delivery));
       if (d.frozen_draft)
         row.append(
           node(
@@ -140,8 +150,10 @@ export function createOutbox({ io, accountLabel, changed, openIndependentDraft }
       if (d.state === "unknown") {
         add("我已核对：未成功", () => resolve(s, "mark_not_sent"));
       }
-      if (["unknown", "failed"].includes(d.state) && d.action.type === "send")
+      if (["unknown", "failed"].includes(d.state) && d.action.type === "send" && !hosted)
         add("再次发送（可能重复）", () => retry(s));
+      if (hosted && ["unknown", "failed"].includes(d.state) && d.action.type === "send" && d.frozen_draft)
+        add("核对地址并另建草稿", () => openIndependentDraft(s), true);
       if (
         d.state === "conflict" &&
         ["send", "save_draft"].includes(d.action.type) &&

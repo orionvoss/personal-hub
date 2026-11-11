@@ -1,6 +1,6 @@
 # 性能与资源边界
 
-目标是让单 Rust 服务在资源受限环境中保持可用。运行仍使用一个 SQLite 连接和浏览器原生网页；不新增后台进程、Python／Node 运行时、消息队列或缓存权威。优化保留精确金额、完整对象、历史校验和先落盘后确认的顺序。
+目标是让 Rust 主服务和自建邮箱组件在资源受限环境中保持可用。Hub 使用一个 SQLite 连接和浏览器原生网页；本轮域名邮箱新增 Mox 常驻进程、邮箱索引和持久 SMTP 队列，无生产 Python／Node 运行时。下文历史测量均保留其原版本与样本边界，不能作为加入 Mox 后的整套容量证明。优化保留精确金额、完整对象、历史校验和先落盘后确认的顺序；本轮联合资源验收见[邮件阶段台账](35-mail-next-stage.md)。
 
 ## 2026-11-11 的局部测量
 
@@ -130,3 +130,43 @@ schema 22 新增两个客户端元数据列，以及统一历史上“模块映�
 比较前后必须使用相同数据、构建模式、筛选和连接方式。SQLite VM 步数、写系统调用、分配数量与 HTTP 延迟是不同指标。单次耗时只作现场参考；不得将微基准的倍数写成用户操作整体加速倍数。
 
 本机数据量、正文长度、历史与收据规模会影响内存和备份时间。静态页面正常浏览不需要额外构建服务，但浏览器的完整离线快照仍占用本机存储；当前没有历史压缩或自动删除策略。完整业务验收入口与实际结果见[开发指南](development.md)，低资源实测应单独记录 CPU 约束、内存观测及其覆盖的数据量。
+
+## 三来源邮件与自建 SMTP 的联合资源验收
+
+2026-11-11，对本轮邮件实现使用独立 Hub 库、正常 Mox `serve`、实际 Caddy TLS 入口、受控 Gmail/Graph HTTP 提供方和回环 DNS/SMTP 对端重新测量。整个测试驱动及其子进程进入同一个 systemd transient cgroup；这次包含 Hub、Mox 父子进程、邮箱索引与队列、Caddy、提供方、SMTP/DNS、客户端和记入该组的文件缓存，不是几个服务 RSS 的相加，也不沿用旧 Hub 基线。
+
+约束为 `AllowedCPUs=0`、`CPUAffinity=0`、`CPUQuota=100%`、`MemoryHigh=520000000`、`MemoryMax=600000000`、`MemorySwapMax=0`。内核实际读回 `cpuset.cpus.effective=0`、`cpu.max=100000 100000`、`memory.high=519999488`、`memory.max=599998464`、`memory.swap.max=0`。600 MB 为应用组额度，给目标 700 MB 整机预留约 100 MB；没有改动宿主系统的全局限制。Mox 使用 `GOMEMLIMIT=220MiB`、`GOGC=75`。
+
+工作负载通过正式 HTTP 创建/连接三种账户，Graph 有 43 封、Gmail 有 5 封受控邮件，Hosted 通过真实 SMTP 入站。随后上传十份内容各异的 2 MiB 附件（共 20,971,520 字节），大附件发件与另两种来源同步并行，再同时发起三来源完整同步。断言核对 SMTP 对端实际收到的 MIME、Mox Sent 副本和全部十份附件 SHA-256，并经真实 Caddy HTTPS、指定测试 CA 验证后读取超过 25 MiB 的原件；不是空响应或只测元数据。测试期间邮件索引、原件和队列真实落盘。
+
+| 阶段 | 组内当前字节 | 此时已记录峰值字节 |
+|---|---:|---:|
+| 服务启动后 | 51,744,768 | 53,690,368 |
+| 三来源已连接 | 58,114,048 | 68,075,520 |
+| 20 MiB 附件上传完毕 | 90,648,576 | 100,503,552 |
+| 大附件发送与另两源同步完成 | 173,645,824 | 175,276,032 |
+| 三来源并发完整同步完成 | 268,763,136 | 318,103,552 |
+| 实际 MIME/附件核对完成 | 297,684,992 | 357,904,384 |
+| 读取后静置 3 秒 | 297,738,240 | 357,904,384 |
+
+正式通过轮的整组 **`memory.peak=357904384` 字节，约 341.3 MiB**；`memory.events` 的 high、max、oom、oom_kill、oom_group_kill 均为 0，swap 当前值为 0，退出码 0。单进程 RSS 高水位分别为 Hub 152,668 KiB、Mox 工作进程 42,008 KiB、Caddy 48,024 KiB，这些值只辅助解释，不能取代整组内核峰值。总 CPU 时间为 4,440,255 微秒，`nr_throttled=0`。测试耗时 24.45 秒；初始化阶段与另一组短回归收尾有重叠，且这里只运行一次，因此不据此发布延迟或吞吐量对照。所有本轮启动的子进程已停止，最终组内仍计入的 86,364,160 字节包含缓存，并非残留服务的 RSS。
+
+首轮没有通过：20 MiB 附件经 URL 编码 JSON 提交超过 Mox 的表单解析限制，实际发送失败；当时组峰值 255,504,384 字节、无 OOM，不能计为容量验收。修正为 Mox 官方 multipart 文件上传，按值移交附件字节，避免 base64 与 URL 编码副本，并把完整 MIME 的现有限额统一为 32 MiB 后，重新构建和执行得到上面的正式结果。两个运行目录都保留，失败未被覆盖。
+
+本地证据目录为 `target/mail-hosted/resource-600mb-2/`：`resources.json` 是分阶段原始报告，`cgroup-final.txt` 记录最终限制/事件/CPU/退出码，`binaries.sha256` 标识实际二进制，`test.log` 记录断言结果；首失败保留于 `resource-600mb-1/`。这些目录含合成邮件，仅本地忽略，不提交 Git。正式测量 Hub SHA-256 为 `6182cea6c057a0b037a27e62e2193544ae854ec478a661e761d4505689533bdf`，Mox 为 `0dc196abf6683d6442293d3c89d68d1ff5369d18313467649a7b8cc083eb5a9a`，Caddy v2.11.9 为 `a563843e11cbce39c557bd429ebb787d56f49d51d9bbb3292cd9b36b37a60cdf`。
+
+复现前按[自建邮件指南](selfhost-mail.md)准备带标记的隔离 Mox 目录与 `mailbox-fixture.test` 域，并停止本人持有的同端口测试实例；编译在测量组外完成。`cargo test --release --locked --test device_sync --no-run` 产生的测试二进制路径以本机输出为准。Caddy 和 Python 是独立测试工具的绝对路径，输出目录必须不存在：
+
+```sh
+sudo systemd-run --quiet --pipe --wait --collect \
+  --property=AllowedCPUs=0 --property=CPUAffinity=0 --property=CPUQuota=100% \
+  --property=MemoryHigh=520000000 --property=MemoryMax=600000000 --property=MemorySwapMax=0 \
+  --property=RuntimeMaxSec=240 --property=TimeoutStopSec=45 \
+  /root/Project/scripts/mail-resource-check.sh \
+  /tmp/personal-hub-hosted.FIXTURE \
+  /root/Project/target/release/deps/device_sync-HASH \
+  /absolute/path/to/caddy /absolute/path/to/python3 \
+  /root/Project/target/mail-hosted/resource-NEW
+```
+
+该样本证明新增邮件组件后，上述明确负载在一核/600 MB 应用预算内完成，包含实际最大单封附件组合；没有测量长期大邮箱、所有账户同时发送最大附件、备份峰值或真实公网投递。Mox 测试目录复用先前合成账户/索引，部分二进制或既有数据页可能已由组外访问，cgroup 文件缓存归属与整机物理占用不同；不能把本次峰值当作完整虚拟机内存。生产应把 Hub/Mox/Caddy 实际加入[同一 slice](selfhost-mail.md#把三个服务实际加入同一-slice)，持续观察应用组和整机余量，并按邮件历史增长复测。长期磁盘容量由原件、索引、Hub 副本和备份共同决定，本次没有将合成目录大小外推为邮箱容量承诺。

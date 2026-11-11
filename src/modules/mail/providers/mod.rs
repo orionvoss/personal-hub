@@ -1,7 +1,10 @@
 //! Real remote adapters; credentials and raw remote errors never implement Debug.
 pub(crate) mod cloud;
+pub(crate) mod gmail;
 pub(crate) mod graph;
+pub(crate) mod hosted;
 mod http;
+pub(crate) mod mime;
 mod model;
 
 pub(crate) use model::*;
@@ -10,7 +13,9 @@ pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_UPLOAD_BYTES: usize = 2 * 1024 * 1024;
 pub(crate) const MAX_ATTACHMENTS: usize = 10;
 pub(crate) const MAX_JSON_BYTES: usize = 8 * 1024 * 1024;
-pub(crate) const MAX_MIME_BYTES: usize = 25 * 1024 * 1024;
+// Ten supported 2 MiB attachments expand to about 27.4 MiB in MIME. Keep the
+// received/sent-copy ceiling consistent with our 32 MiB immutable BLOB limit.
+pub(crate) const MAX_MIME_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
 pub(crate) const MAX_MESSAGE_BYTES: usize = 50 * 1024 * 1024;
 pub(crate) const MAX_BATCH_BYTES: usize = 128 * 1024 * 1024;

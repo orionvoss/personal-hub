@@ -3,6 +3,7 @@ pub(crate) mod commands;
 pub(crate) mod config;
 mod driver;
 pub(crate) mod effects;
+pub(crate) mod hosted_auth;
 pub(crate) mod http;
 mod ingestion;
 mod model;

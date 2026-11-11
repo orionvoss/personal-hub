@@ -1,5 +1,7 @@
 # 五个 App 的独立模块同步
 
+> 本文保留 schema 22／全量协议 14／模块合同 1 阶段的实现和分次验收事实。当前 Gmail／Hosted 演进使用 schema 23、全量协议 15、模块合同 2 和邮件规则 3，见[本阶段清单](35-mail-next-stage.md)、[当前客户端合同](native-clients.md)及[邮件合同](mail.md)；下文历史成绩不替代新阶段验证。
+
 日期：2026-11-11。用户在日常打磨后明确五个 Android App 本地数据各自独立；从已推送的 `8876e8b` 开始，核对干净工作区与远端并 fetch／pull 后，在 `feat/module-client-sync` 实施。只使用独立模拟库，没有启动生产部署、访问真实数据、建立 Android 工程或修改 AccountingApp／cloud-mail。
 
 ## 实现边界

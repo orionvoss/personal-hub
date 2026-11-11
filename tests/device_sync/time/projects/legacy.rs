@@ -16,7 +16,7 @@ fn schema_fourteen_tasks_upgrade_without_rewriting_history_or_receipts() {
     backup_ok(&f, "create", &f.db, Some(&artifact));
     let bytes = artifact_bytes(&artifact);
     s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 22);
+    assert_eq!(f.count("PRAGMA user_version"), 23);
     assert_eq!(
         f.rows("SELECT json_array(request_json,response_json) FROM todo_requests"),
         before
@@ -45,7 +45,7 @@ fn schema_fourteen_tasks_upgrade_without_rewriting_history_or_receipts() {
     );
     assert_eq!(organized["todo"]["deadline"], receipt["todo"]["deadline"]);
     let restore = restore_fixture(&artifact, "old-restored");
-    assert_eq!(restore.count("PRAGMA user_version"), 22);
+    assert_eq!(restore.count("PRAGMA user_version"), 23);
     assert_eq!(artifact_bytes(&artifact), bytes);
     s.stop();
 }

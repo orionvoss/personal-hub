@@ -4,7 +4,7 @@
 
 客户端形态：网页聚合五模块，五个原生 Android App 分别对应日程、记账、资料、邮件、密码库，本地数据独立。各端直接复用领域 HTTP 权威和公共认证／恢复合同，不依赖网页 DOM 或 MCP；模块同步合同与操作边界见[客户端合同](native-clients.md)。
 
-Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 22、同步协议 14、冲突 API 1、备份格式 1**。同一二进制增加 MCP 命令模式，薄适配器作为已运行服务的 HTTP 客户端；rmcp 3.8.0、reqwest 0.13.5、jsonschema 0.60.2 保持；所有者访问密钥复用 getrandom 和 SHA-256，MCP 终端隐藏输入使用 rpassword 7.5.4。邮件凭据加密使用 RustCrypto aes-gcm 0.10.3；邮件已实现，已通过必要隔离验收，未连接真实外部邮箱。
+Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 23、全量同步协议 15、模块同步合同 2、冲突 API 1、备份格式 1**。同一二进制增加 MCP 命令模式，薄适配器作为已运行服务的 HTTP 客户端；rmcp 3.8.0、reqwest 0.13.5、jsonschema 0.60.2 保持；所有者访问密钥复用 getrandom 和 SHA-256，MCP 终端隐藏输入使用 rpassword 7.5.4。邮件凭据加密使用 RustCrypto aes-gcm 0.10.3；邮件包含 Graph、Gmail、cloud-mail 与 Hosted 四种来源，使用 mail-parser/mail-builder 处理 MIME；本轮隔离验证与真实接入边界见[邮件阶段清单](35-mail-next-stage.md)，未连接真实外部邮箱。
 
 产品模块名称为 **日程、记账、资料、邮件、密码库**。已实现的日程代码在 `src/modules/time/`、页面在 `web/time/`；记账对应 `src/modules/finance/`、`web/finance/` 和 `/finance` API。目录、路由、同步类型及持久标识沿用技术名称，本次术语澄清不重命名它们。
 
@@ -65,9 +65,9 @@ src/
     driver/                # 同步、草稿、外部操作及来源身份协调
     rules/                 # 数据/快照校验、命令状态转移和上下文
     http/                  # 读取、修改、授权、操作队列、实际字节
-    providers/{graph,cloud}/ # 各提供方的授权、读取、写入、编解码
+    providers/{graph,gmail,cloud,hosted}/ # 各来源授权、读取、写入；mime.rs 复用 MIME 编解码
     config.rs, secrets.rs  # 环境白名单、独立服务器密钥与凭据封装
-migrations/                # 1–21 保留；22 追加独立客户端范围、基线目标及模块流索引
+migrations/                # 1–22 保留；23 追加邮件规则3、Gmail授权及Hosted开户恢复
 web/
   calendar.js, finance.js   # 旧脚本 URL 的两行模块启动入口
   finance-snapshot.js      # 旧资源 URL 的显式导出兼容入口
@@ -103,7 +103,7 @@ tests/support/             # 模拟设备/进程/HTTP/SQL/备份/旧库；mail_p
 examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具、HTTP、样本与统计分离
 ~~~
 
-mod.rs 主要声明模块、必要导出和简短组装，具体规则放在职责明确的子文件。没有多 package workspace、通用实体平台、trait 注册表、空业务模块、插件运行时或额外服务。
+mod.rs 主要声明模块、必要导出和简短组装，具体规则放在职责明确的子文件。没有多 package workspace、通用实体平台、trait 注册表、空业务模块或插件运行时。自建域名邮箱额外运行成熟邮件组件 Mox；它拥有 SMTP、IMAP、原件与投递队列，Hub 仍是唯一业务服务。
 
 ## 文件组织与阅读顺序
 
@@ -157,23 +157,25 @@ app 只组装。日程 HTTP 进入公共认证事务和世代/协议门禁，再
 
 系列和单次操作共用系列 version 与 series_requests 命名空间。任意单次写都推进系列版本，因此整组删除与单次编辑不能部分提交或互相静默覆盖。其他类型的版本和幂等命名空间独立。旧 record/event 及 series 操作的持久形状不改，series 新增独立 restore_instance；todo 旧操作保留字段顺序和标签，截止阶段的 create_with_deadline/set_deadline/set_details 原样保留；计划使用 create_with_plan/set_plan/set_planned_details。旧 SetDetails 保留已有计划，新 /details 接口才显式设置或清除计划。Todo 的缺省计划与截止只以“省略字段”表达，禁止重序列化为新增 null；旧成功/冲突直接重放存储响应，验证时与对应历史版本对照。
 
-全量流协议 14 要求客户端理解完整 todo 计划/截止/关系/执行时段/来源及 record/todo/event/series/finance/project/todo_series/vault/mail/material 十种快照和删除标记，全部共用全局 sequence、游标、确认和恢复基线；协议 13 及更早明确拒绝，不能忽略新增类型或关系后确认流。finance 含明确 kind=account/transaction/budget/bill_plan/bill_period，转账双端为单一完整快照。mail 含 account/folder/message/draft/operation，快照引用不可变 BLOB，流内没有凭据或二进制内容。series 快照包含完整规则与所有例外，终端无需服务器提前查询某窗口即可重建未来实例。恢复通过同一完整快照的例外数组移除表达。类别/关键词/窗口仅用于查询，绝不限制统一同步；旧版本阶段演进保留在对应历史报告。
+全量流协议 15 要求客户端理解完整 todo 计划/截止/关系/执行时段/来源及 record/todo/event/series/finance/project/todo_series/vault/mail/material 十种快照和删除标记，全部共用全局 sequence、游标、确认和恢复基线；协议 14 及更早明确拒绝，不能忽略新增类型或关系后确认流。finance 含明确 kind=account/transaction/budget/bill_plan/bill_period，转账双端为单一完整快照。mail 含 account/folder/message/draft/operation，快照引用不可变 BLOB，流内没有凭据或二进制内容。series 快照包含完整规则与所有例外，终端无需服务器提前查询某窗口即可重建未来实例。恢复通过同一完整快照的例外数组移除表达。类别/关键词/窗口仅用于查询，绝不限制统一同步；旧版本阶段演进保留在对应历史报告。
 
 ## 迁移、备份与恢复
 
 迁移 7 增加 calendar_series、series_requests，原子重建统一 sync_changes 以容纳 series_id/series_data，并逐行保留旧全局序号和数据。随后迁移 8 仅给 todos 和 sync_changes 追加可空 deadline 列及结构约束；迁移 9 再追加可空 plan 及活待办 JSON 约束。迁移 10 不改 SQL 布局，只用版本标记划定新 restore_instance 持久操作边界；迁移 1–9、旧行/原请求/原收据字节不变。全部待执行版本与 user_version 整体提交，失败整体回滚。
 
-格式 1 严格支持 schema 4–22，按对应迁移前缀建立精确预期结构。保留完整性、外键、历史、序号及旧业务检查；按版本检查系列规则/例外、待办截止与计划、每次转换和成功/冲突收据一致性。截止/计划 JSON 本身须是规范类型化编码，当前状态与末历史完全一致；旧 schema 只允许对应版本待办操作；schema 7–9 明确拒绝 restore_instance，schema 10 才允许并以实际历史前态验证。不能仅扩大枚举而让旧版本误收新请求。全局成功收据覆盖检查已按实测改为一次 UNION ALL、GROUP BY 与 EXCEPT，保留全部逐领域校验，避免按每条历史重复扫描收据。旧原件只读，只有已验证的同一私有恢复副本可升级。
+格式 1 严格支持 schema 4–23，按对应迁移前缀建立精确预期结构。保留完整性、外键、历史、序号及旧业务检查；按版本检查系列规则/例外、待办截止与计划、每次转换和成功/冲突收据一致性。截止/计划 JSON 本身须是规范类型化编码，当前状态与末历史完全一致；旧 schema 只允许对应版本待办操作；schema 7–9 明确拒绝 restore_instance，schema 10 才允许并以实际历史前态验证。不能仅扩大枚举而让旧版本误收新请求。全局成功收据覆盖检查已按实测改为一次 UNION ALL、GROUP BY 与 EXCEPT，保留全部逐领域校验，避免按每条历史重复扫描收据。旧原件只读，只有已验证的同一私有恢复副本可升级。
 
 SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准备、NOREPLACE 发布和新路径恢复保持。恢复生成新世代并撤销全部旧设备；新全量身份从零确认全类型基线，新模块身份只确认自己的范围；正常重启不换世代。
 
-迁移 22 为 `devices` 增加不可变 `sync_scope` 与固定 `baseline_target`，旧端默认 `all`；对统一历史增加按模块映射与序号的表达式索引，避免各 App 为翻页读取其他模块的正文。`identity/scope.rs` 定义有限范围，领域 HTTP／正式命令及冲突应用在服务器检查，`/references` 仅保留显式跨域摘要。`sync/module_changes.rs` 使用独立合同 1 和 `/sync/modules/{scope}/changes`、`ack`；原协议 14 全量端点、响应和连续序号合同保持。
+迁移 22 为 `devices` 增加不可变 `sync_scope` 与固定 `baseline_target`，旧端默认 `all`；对统一历史增加按模块映射与序号的表达式索引，避免各 App 为翻页读取其他模块的正文。`identity/scope.rs` 定义有限范围，领域 HTTP／正式命令及冲突应用在服务器检查，`/references` 仅保留显式跨域摘要。`sync/module_changes.rs` 使用独立 `/sync/modules/{scope}/changes`、`ack`；迁移 22 时为模块合同 1 和全量协议 14，当前显式演进为模块合同 2、全量协议 15，模块缺号与全量连续序号的边界保持。
 
 模块流允许全局序号缺号，每个安装身份一次只有一个待确认页面区间。`baseline_seen_cursor=-1` 在模块身份中表示无待确认页，非负值是冻结的投递终点（包括空页）；ACK 后清空，仅接受投递终点或旧 ACK 重试，旧全量字段语义不变。初始目标固定在注册水位，最后一页可跨过其他模块的序号；本模块基线落盘并确认后才解锁写入。正常重登保留范围、页边界、业务请求和游标，换范围需新上下文。备份严格核对范围、投递／确认／基线关系及相应历史，不改写旧请求与收据。
 
 迁移 13 原子追加 owner_account、owner_sessions、owner_login_limit、sync_conflicts、sync_decisions，保留世代、设备/游标、旧请求/收据及连续序号。按用户决定不兼容旧登录，但不删除旧状态、不改写已发送操作。格式 1/schema 13 严格验证候选与原 409 收据/历史、决定与正式命令/结果的一致性；恢复额外撤销会话，原候选保留核对但旧世代不能应用。流的完整快照未改，当时协议仍为 8；冲突 API 独立版本 1。
 
 迁移 14 将旧账号转换为待本机接入状态，移除旧验证表并撤销旧会话。随后明确执行 owner convert 写入新密钥验证值。轮换在同一事务推进密钥 epoch、撤销会话并清空登录限速窗口。转换和轮换保留世代、同步身份、游标、业务表及原请求和收据。schema 13 保留原始校验，schema 14 额外核对可用会话对应当前有效密钥与 epoch。
+
+迁移 23 增加邮件规则 3 和 Hosted 开户恢复表，重建授权表的提供方约束以接受 Gmail，保留既有授权状态、原请求与收据字节。规则 1／2 仍按原合同重放；新增来源、断开连接和新 SMTP 阶段只由规则 3 接受。`thread_id` 缺失及 `bcc` 为空时省略字段，旧快照不补 null 或空数组。Gmail 多标签保留同一消息身份，不把线程合并成消息。Hosted 的原件、IMAP 状态和 SMTP 队列归 Mox；Hub 保存副本、草稿、冻结请求和观察回执。Mox 已接管的队列按 SMTP 重试，Hub 的 unknown 不会自动另发一封。完整配置和备份切点见[自建邮件](selfhost-mail.md)。
 
 ## 页面模块与状态所有权
 
@@ -244,7 +246,7 @@ finance/{money,model,rules} 持有定点金额、明确模型及纯业务约束�
 
 迁移 12 扩展有限 kind 与账期/关联唯一索引，原子重建记账及其引用表，旧数据、全局序号、原请求和收据原文保留。bill_plan 保存规则段，bill_period 仅保存跳过/确认的事实；未处理期按稳定月份键只读推导，不使用日程模块的重复系列作记账权威。bills/{model,schedule,rules,queries,http} 分别负责模型验证、直接月份定位、命令效果和只读页面适配。
 
-手动确认返回两个有序完整快照（交易、账期），在传入的公共认证事务内提交两个连续全局序号；不在领域内另开事务。新账单成功收据增加 changes 数组，统一覆盖逐个序号核对，旧单快照与 null sequence 收据形状不改。严格重放重新求出全部效果，再逐项验证历史；处理事实含原规则信息和首次实际交易，关联交易后续修改/删除不重开账期。新协议 8、两页记账校验和共享模拟终端理解所有五种记账 kind；正常升级保留世代和设备。格式 1 严格支持 schema 4–22，恢复仍为新世代及完整十类型基线。完整业务合同只维护在[记账合同](finance.md)，实测见[周期账单报告](history/22-recurring-bills-delivery.md)。
+手动确认返回两个有序完整快照（交易、账期），在传入的公共认证事务内提交两个连续全局序号；不在领域内另开事务。新账单成功收据增加 changes 数组，统一覆盖逐个序号核对，旧单快照与 null sequence 收据形状不改。严格重放重新求出全部效果，再逐项验证历史；处理事实含原规则信息和首次实际交易，关联交易后续修改/删除不重开账期。新协议 8、两页记账校验和共享模拟终端理解所有五种记账 kind；正常升级保留世代和设备。格式 1 严格支持 schema 4–23，恢复仍为新世代及完整十类型基线。完整业务合同只维护在[记账合同](finance.md)，实测见[周期账单报告](history/22-recurring-bills-delivery.md)。
 
 ## 密码库与追加迁移 18
 
@@ -254,7 +256,7 @@ finance/{money,model,rules} 持有定点金额、明确模型及纯业务约束�
 
 `src/modules/mail/` 与 `/mail` 已实现，已通过必要隔离验收。迁移 19 追加邮件的 11 张表及 `sync_changes.mail_id/mail_data`，不改写迁移 1–18、旧历史或原收据。`mail_objects` 的五种有限 kind 分开保存账户、来源文件夹、来源邮件、本地草稿和操作队列。外部账户加远端 ID 确定来源身份；标签、归档与关联保留在本地部分，来源同步不能覆盖草稿或批量替换数据库。`mail_remote_ids`、搜索索引及游标由同一领域维护，不构成第二份权威。
 
-Graph v1.0 和 cloud-mail 通过 reqwest 的固定 origin/path 适配，禁代理、重定向及自动网络重试，限制超时、字节、分页和对象总数。Graph 使用服务端 OAuth code＋PKCE 和刷新；cloud-mail 使用正式登录与账户选择。完整列表／delta 后逐封获取 JSON、正文、可用 MIME 及实际附件字节，分别用短事务保存，完整成功后才提交稳定游标。来源缺失保留副本并标记 remote_missing。Graph 远端草稿复用和版本核对不能提供跨系统 CAS；来源竞争明确进入 conflict。
+Graph v1.0、Gmail v1 和 cloud-mail 通过 reqwest 的固定 origin/path 适配，禁代理、重定向及自动网络重试，限制超时、字节、分页和对象总数。Graph／Gmail 使用服务端 OAuth code＋PKCE 和刷新；cloud-mail 使用正式登录与账户选择。Hosted 使用受控 Mox IMAP/WebAPI 与管理入口，Mox 是原件、邮箱状态和 SMTP 队列权威。完整列表／delta 后逐封获取 JSON、正文、可用 MIME 及实际附件字节，分别用短事务保存，完整成功后才提交稳定游标。来源缺失保留副本并标记 remote_missing。Graph／Gmail 远端草稿复用和版本核对不能提供跨系统 CAS；来源竞争明确进入 conflict。
 
 `mail_requests` 记录用户操作，`mail_effect_receipts` 记录外部观察；远端网络调用不占数据库写事务。队列需要明确 queue 和 execute，send claim 先持久保存，再发请求。accepted 只表示服务接受；响应丢失或进程中断为 unknown，重启不自动发送。核对、明确解决及另建重发受领域规则约束，普通同步／冲突入口不能绕过执行入口。
 

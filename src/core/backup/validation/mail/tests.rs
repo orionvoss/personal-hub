@@ -1,4 +1,5 @@
 use super::*;
+mod schema;
 use crate::modules::mail::{Action, RuleVersion};
 
 fn command(c: &mut Connection, request: &Mutation, rules: RuleVersion, versioned: bool) -> Value {
@@ -62,7 +63,8 @@ fn mail_backup_replays_each_receipts_exact_recipient_rule_across_schema_upgrade(
     // Only the mail validator is exercised at legacy versions here. The migration
     // test separately starts with the exact embedded schema 20 and checks rollback.
     c.execute_batch(
-        "DROP INDEX sync_changes_module_sequence;
+        "DROP TABLE mail_hosted_provisions;
+        DROP INDEX sync_changes_module_sequence;
         ALTER TABLE devices DROP COLUMN baseline_target;
         ALTER TABLE devices DROP COLUMN sync_scope;
         ALTER TABLE mail_requests DROP COLUMN rule_version;
@@ -206,6 +208,7 @@ fn mail_replay_context_borrows_history_and_preserves_owned_rule_results() {
     // The owned context is the runtime comparison; Replay independently owns the
     // historical state that every later receipt must borrow, not clone or rebuild.
     let mut replay = Replay {
+        schema: 23,
         objects: owned.objects.clone(),
         blobs: owned.blobs.clone(),
         claims: BTreeMap::new(),

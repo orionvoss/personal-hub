@@ -44,7 +44,7 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
     assert_eq!(me.status, 200);
     assert_eq!(
         me.body,
-        json!({"device_id": "A", "acknowledged_cursor": 0, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": 14})
+        json!({"device_id": "A", "acknowledged_cursor": 0, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": 15})
     );
     assert!(
         fs::read(&a).unwrap() != fs::read(&b).unwrap(),

@@ -42,6 +42,10 @@ fn mail_workspace_browser_fixture() {
             "PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI",
             format!("http://127.0.0.1:{port}/mail/oauth/callback"),
         )
+        .env(
+            "PERSONAL_HUB_MAIL_GMAIL_REDIRECT_URI",
+            format!("http://127.0.0.1:{port}/mail/oauth/callback"),
+        )
         .env_remove("PERSONAL_HUB_PUBLIC_ORIGIN");
     let mut s = Server::start_command(&f, command);
     let h = browser(&f, &s, &key);
@@ -110,12 +114,32 @@ fn mail_workspace_browser_fixture() {
     );
     message["cc"] = json!([{"name":"模拟抄送","address":"review@example.test"}]);
     draft(&f, &s, &h, "preview-mail-draft", message);
+    create_account(&f, &s, &h, "preview-gmail", "gmail", "gmail");
+    gmail::connect(&f, &s, &h, &peer, "preview-gmail", false);
+    let gmail_synced = operation(
+        &f,
+        &s,
+        &h,
+        "preview-gmail-sync",
+        "preview-gmail",
+        json!({"type":"sync"}),
+    );
+    assert_eq!(gmail_synced["data"]["state"], "confirmed", "{gmail_synced}");
+    draft(
+        &f,
+        &s,
+        &h,
+        "preview-gmail-draft",
+        draft_data("preview-gmail", "Gmail 未发送草稿（模拟）"),
+    );
     crate::support::ui_browser_seed::seed(&f, &s, &h);
     println!("UI_BROWSER_URL=http://127.0.0.1:{port}");
     println!("UI_BROWSER_DIRECTORY={}", f.directory.path().display());
-    println!("UI_BROWSER_MOCK_KEY={key}");
+    let key_file = f.header("ui-owner.key", &key);
+    println!("UI_BROWSER_KEY_FILE={}", key_file.display());
+    println!("UI_BROWSER_PROVIDER_ORIGIN={}", peer.origin());
     println!(
-        "UI_BROWSER_READY=1; 30 synthetic Graph messages and 1 Hub draft; no real mail connection"
+        "UI_BROWSER_READY=1; Graph and Gmail synthetic messages and Hub drafts; no real mail connection"
     );
     let drop_send_file = stop_file.with_file_name("drop-next-send");
     while !stop_file.exists() {

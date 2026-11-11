@@ -21,6 +21,7 @@ class MaterialUiTest {
         val origin = requireNotNull(args.getString("hubOrigin")) { "Use the isolated UI fixture; hubOrigin is required" }
         require(java.net.URI(origin).host in setOf("127.0.0.1", "localhost", "::1", "10.0.2.2")) { "UI acceptance must target the isolated loopback fixture" }
         val key = requireNotNull(args.getString("hubAccessKey")) { "hubAccessKey is required" }
+        if (args.getString("hubReattach") == "true") runBlocking { repo.login(origin, key, reattach = true) }
         compose.waitUntil(60000) { repo.state.value.connected || shown("服务器地址") }
         if (!repo.state.value.connected) {
             compose.onNodeWithText("服务器地址").performTextReplacement(origin)

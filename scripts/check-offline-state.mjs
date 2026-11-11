@@ -71,7 +71,8 @@ async function localRuntime(seed = initial(), options = {}) {
     } } }, BroadcastChannel: options.BroadcastChannel };
   env.fetch = async () => { throw new Error("offline"); };
   const offline = await module("offline", ["cacheableView", "cachedView", "rememberView", "isNetworkFailure", "offlineChanged"], env);
-  const requests = await module("requests", ["requestJSON", "createSyncApi", "createPendingWrites"], { ...env, ...offline,
+  const mail = await module("../mail/snapshot", ["validateMail"]);
+  const requests = await module("requests", ["requestJSON", "createSyncApi", "createPendingWrites"], { ...env, ...offline, ...mail,
     fetch: (...args) => env.fetch(...args) });
   const accessModule = await module("access", ["createAccess"], { ...env, ...offline, ...requests, registerOfflineShell() {} });
   const access = accessModule.createAccess(area); await access.load();
@@ -156,12 +157,67 @@ export async function checkOfflineState() {
   await pio.commit("/todos/todo-p", "PUT", frozen, undefined, { draftId: "draft-p", draftRevision: 2 });
   assert.equal((await pending.access.load()).drafts.length, 0);
 
+  // A truncated successful mail response must retain the frozen request and draft.
+  // The exact same request can be acknowledged only by a complete snapshot.
+  const mailPending = await localRuntime(), mio = mailPending.io;
+  await mailPending.access.save({ drafts: [{ id: "mail-local", revision: 1 }] });
+  let mailConfirmed = 0, mailSynced = 0;
+  const mailBody = { request_id: "mail-provision", base_version: 1, address: "owner@example.test" };
+  const account = { id: "mail-account", kind: "account", version: 2, deleted: false, data: {
+    provider: "hosted", config_id: "hosted", label: "isolated", enabled: true, status: "ready", last_sync_at: null,
+    remote_id: "owner@example.test", address: "owner@example.test", error: null,
+  } };
+  mio.api = async () => ({ sequence: 7, mail: { ...account, data: {} } });
+  mio.sync = async () => { mailSynced++; };
+  Object.assign(mio, mailPending.requests.createPendingWrites(mio, mailPending.access, {
+    failure, canCommit: () => true, confirmed: async () => { mailConfirmed++; },
+    rejected() { throw new Error("An invalid success is not a definitive rejection"); }, show() {}, disconnect() {},
+  }));
+  await mio.commit("/mail/accounts/mail-account/hosted/provision", "POST", mailBody, undefined,
+    { draftId: "mail-local", draftRevision: 1 });
+  assert.deepEqual(plain((await mailPending.access.load()).pending.body), mailBody);
+  assert.equal((await mailPending.access.load()).drafts.length, 1);
+  assert.equal(mailConfirmed, 0); assert.equal(mailSynced, 0);
+  // A later recovery gate cannot retroactively reject this earlier unknown write.
+  for (const code of ["sync_protocol_upgrade_required", "module_sync_protocol_upgrade_required",
+    "sync_generation_mismatch", "client_context_unavailable", "baseline_required", "conflict_generation_mismatch"]) {
+    mio.api = async () => { throw Object.assign(failure(code, 409), { data: { error: code } }); };
+    await mio.sendPending();
+    assert.deepEqual(plain((await mailPending.access.load()).pending.body), mailBody);
+    assert.equal((await mailPending.access.load()).drafts.length, 1);
+    assert.equal(mailConfirmed, 0); assert.equal(mailSynced, 0);
+  }
+  for (const status of [400, 409, 422]) {
+    mio.api = async () => { throw failure("invalid_response", status); };
+    await mio.sendPending();
+    assert.deepEqual(plain((await mailPending.access.load()).pending.body), mailBody);
+  }
+  mio.api = async (_path, _method, sent) => {
+    assert.deepEqual(plain(sent), mailBody); return { sequence: 7, mail: account };
+  };
+  await mio.sendPending();
+  assert.equal(mailConfirmed, 1); assert.equal(mailSynced, 1);
+  assert.equal((await mailPending.access.load()).pending, null);
+  assert.equal((await mailPending.access.load()).drafts.length, 0);
+
+  // A structured definitive address conflict still releases its new request slot.
+  const rejectedMail = await localRuntime(), rio = rejectedMail.io;
+  let rejectedCount = 0;
+  rio.api = async () => { throw Object.assign(failure("mail_hosted_address_in_use", 409),
+    { data: { error: "mail_hosted_address_in_use" } }); };
+  Object.assign(rio, rejectedMail.requests.createPendingWrites(rio, rejectedMail.access, {
+    failure, canCommit: () => true, confirmed() { throw new Error("Rejected write cannot confirm"); },
+    rejected() { rejectedCount++; }, show() {}, disconnect() {},
+  }));
+  await rio.commit("/mail/accounts/mail-account/hosted/provision", "POST", mailBody);
+  assert.equal(rejectedCount, 1); assert.equal((await rejectedMail.access.load()).pending, null);
+
   // Concurrent refresh callers share one baseline pull and cannot apply the same cursor page twice.
   const syncing = await localRuntime();
   let pulls = 0;
   syncing.io.api = async (path) => {
     await tick();
-    if (path === "/devices/me") return { sync_protocol: 14, device_id: client.id, sync_generation: generation,
+    if (path === "/devices/me") return { sync_protocol: 15, device_id: client.id, sync_generation: generation,
       baseline_required: false, acknowledged_cursor: 0 };
     if (path.startsWith("/sync/changes")) { pulls++; return { changes: [], has_more: false, next_cursor: 0, high_watermark: 0 }; }
     if (path === "/sync/ack") return { acknowledged_cursor: 0 };

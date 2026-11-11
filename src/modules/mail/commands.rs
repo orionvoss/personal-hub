@@ -35,6 +35,15 @@ pub(crate) fn mutate(
                 super::providers::graph::Graph::new(&config)
                     .map_err(super::oauth::provider_error)?;
             }
+            Provider::Gmail => {
+                super::providers::gmail::Gmail::new(&config)
+                    .map_err(super::oauth::provider_error)?;
+            }
+            Provider::Hosted => {
+                if config.hosted.is_none() {
+                    return Err(ApiError::bad_request("mail_hosted_not_configured"));
+                }
+            }
             Provider::CloudMail => {
                 super::providers::cloud::Cloud::new(&config, config_id)
                     .map_err(super::oauth::provider_error)?;
@@ -46,6 +55,20 @@ pub(crate) fn mutate(
     let ctx = storage::context(tx, &request, current.as_ref(), &device.device_id)?;
     let reply = match request.apply(current.as_ref(), &ctx) {
         Ok(next) => {
+            if matches!(request.operation, Operation::DisconnectAccount {}) {
+                let busy: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM mail_objects WHERE kind='operation' AND json_extract(data,'$.account_id')=?1 AND json_extract(data,'$.state')='in_flight')", [&next.id], |r| r.get(0))?;
+                if busy {
+                    return Err(ApiError::conflict("mail_account_busy"));
+                }
+                tx.execute(
+                    "DELETE FROM mail_credentials WHERE account_id=?1",
+                    [&next.id],
+                )?;
+                tx.execute(
+                    "DELETE FROM mail_authorizations WHERE account_id=?1",
+                    [&next.id],
+                )?;
+            }
             let sequence = storage::store(tx, &device.device_id, &next)?;
             if let Some(Data::Operation(op)) = &next.data
                 && let Action::Send {

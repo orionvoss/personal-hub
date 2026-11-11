@@ -10,7 +10,7 @@ use crate::modules::mail::{
     config::Config,
     model::*,
     oauth,
-    providers::{self, ProviderError, cloud::Cloud, graph::Graph},
+    providers::{self, ProviderError, cloud::Cloud, gmail::Gmail, graph::Graph},
 };
 use std::sync::Arc;
 
@@ -43,7 +43,10 @@ async fn perform(
     let secret = oauth::credentials(db.clone(), op.account_id.clone(), account)
         .await
         .map_err(|_| ProviderError::new("mail_authorization_required"))?;
-    let token = secret[if account.provider == Provider::Graph {
+    if account.provider == Provider::Hosted {
+        return super::hosted::perform(db, id, op, account, &config, &secret).await;
+    }
+    let token = secret[if matches!(account.provider, Provider::Graph | Provider::Gmail) {
         "access_token"
     } else {
         "token"
@@ -53,6 +56,10 @@ async fn perform(
     if matches!(op.action, Action::Sync {}) {
         match account.provider {
             Provider::Graph => graph_sync(db.clone(), op, &Graph::new(&config)?, token).await?,
+            Provider::Gmail => {
+                super::gmail::sync(db.clone(), op, &Gmail::new(&config)?, token).await?
+            }
+            Provider::Hosted => return Err(ProviderError::new("mail_invalid_action")),
             Provider::CloudMail => {
                 cloud_sync(
                     db.clone(),
@@ -85,6 +92,10 @@ async fn perform(
             .ok_or_else(|| ProviderError::new("mail_invalid_draft"))?;
         let (draft, source) = draft(db.clone(), data.clone()).await.map_err(local)?;
         match account.provider {
+            Provider::Gmail => {
+                super::gmail::draft(db, id, op, account, &Gmail::new(&config)?, token).await
+            }
+            Provider::Hosted => Err(ProviderError::new("mail_invalid_action")),
             Provider::Graph => {
                 graph_draft(
                     db,

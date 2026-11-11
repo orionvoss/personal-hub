@@ -1,11 +1,13 @@
 //! One isolated HTTP peer for the pinned Graph/cloud-mail protocol paths.
 //! Compiled only into tests; all accounts, credentials and messages are synthetic.
 mod cloud;
+mod gmail;
 mod graph;
 mod http;
 mod peer;
 
 pub(crate) use cloud::CLOUD_PASSWORD;
+pub(crate) use gmail::GMAIL_ATTACHMENT;
 pub(crate) use graph::{GRAPH_ATTACHMENT, GRAPH_MIME};
 pub(crate) use peer::MailProvider;
 
@@ -27,6 +29,8 @@ fn dispatch(origin: &str, state: &mut State, request: Request) -> Option<Respons
         || path.starts_with("/v1.0/")
     {
         graph::dispatch(origin, state, request, path, query, body)
+    } else if path.starts_with("/gmail/v1/") || path == "/o/oauth2/v2/auth" || path == "/token" {
+        gmail::dispatch(state, request, path, query, body)
     } else if path.starts_with("/api/") {
         cloud::dispatch(state, request, path, query, body)
     } else {

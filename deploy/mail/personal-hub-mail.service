@@ -1,0 +1,26 @@
+# Template: Mox's root parent binds SMTP 25, then starts its unprivileged child
+# as User from mox.conf. Do not set systemd User to rootless here.
+[Unit]
+Description=Personal Hub domain mailbox (Mox)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/srv/personal-hub-mail
+ExecStart=/srv/personal-hub-mail/mox -config /srv/personal-hub-mail/config/mox.conf serve
+KillSignal=SIGTERM
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=5
+UMask=0027
+Environment=GOMEMLIMIT=220MiB
+Environment=GOGC=75
+Slice=personal-hub.slice
+NoNewPrivileges=true
+ProtectSystem=full
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

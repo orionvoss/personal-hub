@@ -71,11 +71,16 @@ pub(crate) async fn message(
         let mime=remote.mime.as_ref().map(|bytes|storage::put_blob(tx,bytes)).transpose()?;
         let mut attachments=vec![];
         for a in remote.attachments {let blob=a.bytes.as_ref().map(|b|storage::put_blob(tx,b)).transpose()?;let complete=a.complete&&blob.is_some();attachments.push(Attachment{remote_id:a.remote_id,name:a.name,content_type:a.content_type,byte_length:blob.as_ref().map_or(a.byte_length,|b|b.bytes),blob:blob.map(|b|b.hash),reference_url:a.reference_url,complete});}
-        let graph=matches!(storage::load(tx,&account_id)?.and_then(|s|s.data),Some(Data::Account(AccountData{provider:Provider::Graph,..})));
-        let content_complete=attachments.iter().all(|a|a.complete)&&(!graph||mime.is_some());
-        let folder_id=storage::source_id("folder",&account_id,&remote.folder_id);let mut updates=vec![];
-        if storage::load(tx,&folder_id)?.is_none(){updates.push(Snapshot{id:folder_id.clone(),kind:Kind::Folder,version:1,deleted:false,data:Some(Data::Folder(FolderData{account_id:account_id.clone(),remote_id:remote.folder_id.clone(),parent_remote_id:None,display_name:remote.folder_id,remote_missing:false}))});}
-        let data=Data::Message(Box::new(MessageData{account_id:account_id.clone(),remote_id:remote.id,folder_ids:vec![folder_id],remote_revision:remote.remote_revision,subject:remote.subject,from:remote.from.map(address),to:remote.to.into_iter().map(address).collect(),cc:remote.cc.into_iter().map(address).collect(),reply_to:remote.reply_to.into_iter().map(address).collect(),received_at:remote.received_at,sent_at:remote.sent_at,is_read:remote.is_read,is_draft:remote.is_draft,remote_missing:false,body:Some(body),raw:Some(raw),mime,attachments,content_complete,content_error:(!content_complete).then(||"mail_content_incomplete".into()),local:old_local}));
+        let requires_mime=matches!(storage::load(tx,&account_id)?.and_then(|s|s.data),Some(Data::Account(AccountData{provider:Provider::Graph|Provider::Gmail|Provider::Hosted,..})));
+        let content_complete=attachments.iter().all(|a|a.complete)&&(!requires_mime||mime.is_some());
+        let remote_folders = if remote.folder_ids.is_empty() { if remote.folder_id.is_empty() { vec![] } else { vec![remote.folder_id] } } else { remote.folder_ids };
+        let mut folder_ids=vec![]; let mut updates=vec![];
+        for remote_id in remote_folders.into_iter().collect::<std::collections::BTreeSet<_>>() {
+            let folder_id=storage::source_id("folder",&account_id,&remote_id);
+            if storage::load(tx,&folder_id)?.is_none(){updates.push(Snapshot{id:folder_id.clone(),kind:Kind::Folder,version:1,deleted:false,data:Some(Data::Folder(FolderData{account_id:account_id.clone(),remote_id:remote_id.clone(),parent_remote_id:None,display_name:remote_id,remote_missing:false}))});}
+            folder_ids.push(folder_id);
+        }
+        let data=Data::Message(Box::new(MessageData{account_id:account_id.clone(),remote_id:remote.id,thread_id:remote.thread_id,folder_ids,remote_revision:remote.remote_revision,subject:remote.subject,from:remote.from.map(address),to:remote.to.into_iter().map(address).collect(),cc:remote.cc.into_iter().map(address).collect(),bcc:remote.bcc.into_iter().map(address).collect(),reply_to:remote.reply_to.into_iter().map(address).collect(),received_at:remote.received_at,sent_at:remote.sent_at,is_read:remote.is_read,is_draft:remote.is_draft,remote_missing:false,body:Some(body),raw:Some(raw),mime,attachments,content_complete,content_error:(!content_complete).then(||"mail_content_incomplete".into()),local:old_local}));
         if let Some(s)=&old && s.data.as_ref()==Some(&data)&&updates.is_empty(){return Ok(s.clone());}
         let next=Snapshot{id,kind:Kind::Message,version:old.map_or(Ok(1),|s|s.version.checked_add(1).ok_or_else(ApiError::internal))?,deleted:false,data:Some(data)};
         updates.push(next.clone());effects::apply_effect(tx,&actor,Effect{id:effects::random_id()?,account_id,operation_id:None,kind:"source".into(),updates})?;Ok(next)

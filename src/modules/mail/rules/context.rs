@@ -45,7 +45,9 @@ pub(super) fn validate_draft(
     }
     let no_recipient = match rules {
         RuleVersion::ToRequired => d.to.is_empty(),
-        RuleVersion::AnyRecipient => d.to.is_empty() && d.cc.is_empty() && d.bcc.is_empty(),
+        RuleVersion::AnyRecipient | RuleVersion::MultiProvider => {
+            d.to.is_empty() && d.cc.is_empty() && d.bcc.is_empty()
+        }
     };
     if sending && no_recipient {
         return Err("mail_recipient_required");

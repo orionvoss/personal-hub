@@ -72,12 +72,13 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     });
     const online = io.online?.(),
       account = detail ? current(io, detail.mail.data.account_id) : null,
-      graph = account?.data.provider === "graph";
+      graph = ["graph", "gmail", "hosted"].includes(account?.data.provider);
     for (const id of ["reply", "forward", "edit-local"]) $(id).disabled = !available || !detail;
     $("reply-all").hidden = !graph;
     $("reply-all").disabled = !available || !detail;
     $("mark-unread").hidden = !graph;
     $("move-row").hidden = !graph;
+    $("move-message").textContent = account?.data.provider === "gmail" ? "添加标签 / 归档" : "明确移动";
     for (const id of ["mark-read", "mark-unread", "move-message", "move-folder", "delete-message"])
       $(id).disabled = !online || !detail || detail.mail.data.remote_missing;
     $("attachments")
@@ -168,6 +169,8 @@ export function createMessages({ io, accountLabel, queue, compose }) {
           d.subject,
           d.from?.address,
           ...d.to.map((a) => a.address),
+          ...d.cc.map((a) => a.address),
+          ...(d.bcc || []).map((a) => a.address),
           ...d.local.tags,
           c?.content.text,
           c?.content.html ? htmlText(c.content.html) : null,
@@ -307,6 +310,18 @@ export function createMessages({ io, accountLabel, queue, compose }) {
   function renderDetail() {
     if (!detail) return;
     const d = detail.mail.data;
+    const related = $("message-thread");
+    related.replaceChildren();
+    if (d.thread_id) {
+      related.append(node("summary", "同一会话 · 已同步邮件"));
+      for (const s of orderMessages(objects(io, "message").filter((s) => s.data.account_id === d.account_id && s.data.thread_id === d.thread_id), (id) => current(io, id)?.data)) {
+        const b = node("button", s.data.subject || "（无主题）");
+        b.disabled = s.id === detail.mail.id;
+        b.onclick = () => open(s).catch(show);
+        related.append(b);
+      }
+    }
+    related.hidden = !d.thread_id;
     $("message-detail").hidden = false;
     $("mail-reading-empty").hidden = true;
     selectMailRow(detail.mail.id);
@@ -319,12 +334,16 @@ export function createMessages({ io, accountLabel, queue, compose }) {
       d.remote_id +
       " · 版本 " +
       detail.mail.version;
+    const labels = d.folder_ids.map((id) => current(io, id)?.data?.display_name).filter(Boolean);
+    if (labels.length) $("message-source").textContent += " · " + labels.join(" / ");
+    if (current(io, d.account_id)?.data.provider === "gmail") $("message-source").textContent += "。添加标签保留其他标签；全部邮件用于移除收件箱标签，垃圾箱用于删除。";
     $("message-addresses").textContent =
       "发件人：" +
       (d.from?.address || "未知") +
       "\n收件人：" +
       d.to.map((a) => a.address).join(", ") +
       (d.cc.length ? "\n抄送：" + d.cc.map((a) => a.address).join(", ") : "") +
+      (d.bcc?.length ? "\n密送：" + d.bcc.map((a) => a.address).join(", ") : "") +
       "\n收件时间：" + mailTimestamp(d.received_at) +
       "\n已发时间：" + mailTimestamp(d.sent_at) + "（香港时间）";
     $("message-body").textContent =
@@ -371,7 +390,8 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     const select = $("move-folder");
     select.replaceChildren();
     for (const folder of objects(io, "folder").filter(
-      (f) => !f.data.remote_missing && f.data.account_id === d.account_id,
+      (f) => !f.data.remote_missing && f.data.account_id === d.account_id &&
+        (current(io, d.account_id)?.data.provider !== "gmail" || ["ALL_MAIL", "INBOX", "TRASH", "SPAM"].includes(f.data.remote_id) || f.data.remote_id.startsWith("Label_")),
     ))
       select.append(new Option(folder.data.display_name, folder.id));
     controls();

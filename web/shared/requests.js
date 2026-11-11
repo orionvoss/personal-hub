@@ -1,4 +1,5 @@
 import { cacheableView, cachedView, rememberView, isNetworkFailure, offlineChanged } from "/assets/shared/offline.js";
+import { validateMail } from "/assets/mail/snapshot.js";
 // Shared HTTP and durable request mechanics. Each page still owns its write lock and UI.
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -43,7 +44,7 @@ export function createSyncApi(io, access, failure, disconnect) {
       const headers = access.headers(own.clientId);
       if (!discovery) {
         headers["X-Personal-Hub-Generation"] = own.generation;
-        headers["X-Personal-Hub-Sync-Protocol"] = "14";
+        headers["X-Personal-Hub-Sync-Protocol"] = "15";
       }
       if (body !== undefined) headers["Content-Type"] = "application/json";
       const data = await requestJSON(path, { method, headers, body, signal: own.controller.signal }, failure);
@@ -57,7 +58,7 @@ export function createSyncApi(io, access, failure, disconnect) {
         try { return await cachedView(access, own, path, method, body, failure); }
         catch (cachedError) { error = cachedError; }
       }
-      if (["unauthorized", "sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(error.code)) {
+      if (["unauthorized", "sync_generation_mismatch", "sync_protocol_upgrade_required", "module_sync_protocol_upgrade_required", "client_context_unavailable"].includes(error.code)) {
         io.beforeLogout?.();
         try { await access.invalidateLocal(error.code); }
         finally { disconnect(error); }
@@ -78,6 +79,11 @@ async function validReceipt(item, data) {
       && data.material.id === body.material_id && data.material.version === body.base_version + 1;
   }
   if (area === "mail") {
+    // A matching envelope alone cannot acknowledge a durable write. Validate the
+    // same complete snapshot contract used by baseline and incremental sync.
+    try {
+      validateMail(data.mail);
+    } catch (_) { return false; }
     return Number.isSafeInteger(data.sequence) && data.sequence > 0 && isObject(data.mail)
       && data.mail.id === (body.mail_object_id ?? body.id ?? conflictId)
       && data.mail.version === body.base_version + 1;
@@ -117,7 +123,13 @@ async function validReceipt(item, data) {
 }
 
 function knownRejection(error) {
-  return error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status);
+  // A pre-dispatch recovery gate says nothing about an earlier lost result.
+  // Neither a proxy's non-JSON 4xx nor an upgrade/baseline gate may settle it.
+  const recoveryGate = typeof error.code === "string" &&
+    (error.code.startsWith("sync_") || error.code.startsWith("module_sync_") ||
+      ["baseline_required", "client_context_unavailable", "conflict_generation_mismatch"].includes(error.code));
+  return !recoveryGate && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status)
+    && typeof error.data?.error === "string" && error.data.error === error.code;
 }
 
 export function createPendingWrites(io, access, { failure, canCommit, confirmed, rejected, show, disconnect }) {

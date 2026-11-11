@@ -25,7 +25,7 @@ pub(crate) fn module_header(f: &Fixture, login: &Response) -> PathBuf {
     let original = program_header(f, login);
     f.header(
         &format!("module-{}.headers", process::random_hex()),
-        &(fs::read_to_string(original).unwrap() + "X-Personal-Hub-Module-Sync-Protocol: 1\n"),
+        &(fs::read_to_string(original).unwrap() + "X-Personal-Hub-Module-Sync-Protocol: 2\n"),
     )
 }
 
@@ -58,7 +58,7 @@ impl ModuleReplica {
         let me = call(f, s, &header, "GET", "/devices/me", None);
         assert_eq!(me.status, 200);
         assert_eq!(me.body["sync_scope"], scope);
-        assert_eq!(me.body["module_sync_protocol"], 1);
+        assert_eq!(me.body["module_sync_protocol"], 2);
         let path = f
             .directory
             .path()

@@ -34,7 +34,7 @@ fn scoped_client_backup_preserves_progress_and_restore_revokes_all_scopes() {
     snapshot.close().unwrap();
 
     let restored = restore_fixture(&artifact, "scoped-restored");
-    assert_eq!(restored.count("PRAGMA user_version"), 22);
+    assert_eq!(restored.count("PRAGMA user_version"), 23);
     assert_ne!(restored.generation(), fixture.generation());
     assert_eq!(historical_state(&restored.connection()), history);
     assert_eq!(restored.count("SELECT count(*) FROM devices WHERE revoked!=1 OR acknowledged_cursor!=0 OR baseline_required!=1 OR baseline_seen_cursor!=-1"), 0);
@@ -170,7 +170,7 @@ fn schema_twenty_one_backup_is_verified_before_upgrade_and_restores_as_all_scope
     assert_eq!(manifest["schema_version"], 21);
     let original = artifact_bytes(&artifact);
     let restored = restore_fixture(&artifact, "from-schema21");
-    assert_eq!(restored.count("PRAGMA user_version"), 22);
+    assert_eq!(restored.count("PRAGMA user_version"), 23);
     assert_eq!(historical_state(&restored.connection()), history);
     assert_eq!(restored.count("SELECT count(*) FROM devices WHERE sync_scope!='all' OR baseline_target!=0 OR revoked!=1 OR acknowledged_cursor!=0 OR baseline_required!=1 OR baseline_seen_cursor!=-1"), 0);
     assert_eq!(

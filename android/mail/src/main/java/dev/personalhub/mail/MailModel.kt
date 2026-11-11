@@ -104,7 +104,9 @@ internal data class MailEditor(
             tags = d.getJSONArray("tags").strings().joinToString("\n"), links = d.getJSONArray("links").objects().joinToString("\n") { "${it.getString("kind")}:${it.getString("id")}" }, attachments = d.getJSONArray("attachments").toString(), originalData = d.toString())
         fun reply(message: JSONObject, mode: String, text: String, own: String?): MailEditor {
             val d = message.getJSONObject("data")
-            val to = if (mode == "forward") JSONArray() else d.getJSONArray("reply_to").takeIf { it.length() > 0 } ?: JSONArray().apply { d.optJSONObject("from")?.let(::put) }
+            val outgoing = !own.isNullOrBlank() && asciiLower(d.optJSONObject("from")?.optString("address").orEmpty()) == asciiLower(own)
+            val replyTargets = if (outgoing) d.getJSONArray("to") else d.getJSONArray("reply_to").takeIf { it.length() > 0 } ?: JSONArray().apply { d.optJSONObject("from")?.let(::put) }
+            val to = if (mode == "forward") JSONArray() else JSONArray(replyTargets.objects().filter { asciiLower(it.getString("address")) != asciiLower(own.orEmpty()) })
             val seen = to.objects().map { asciiLower(it.getString("address")) }.toMutableSet()
             val cc = if (mode == "reply_all") JSONArray((d.getJSONArray("to").objects() + d.getJSONArray("cc").objects()).filter { val key = asciiLower(it.getString("address")); key != asciiLower(own ?: "") && seen.add(key) }) else JSONArray()
             val prefix = if (mode == "forward") "Fwd: " else "Re: "

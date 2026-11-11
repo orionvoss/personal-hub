@@ -1,7 +1,8 @@
 import { $, node } from "/assets/shared/dom.js";
 import { objects, current } from "./snapshot.js";
 import { on, show, status } from "./session.js";
-const names = { graph: "Outlook", cloud_mail: "cloud-mail" },
+import { createHosted } from "./hosted.js";
+const names = { graph: "Outlook", gmail: "Gmail", hosted: "自建域名邮箱", cloud_mail: "cloud-mail" },
   states = {
     authorization_required: "等待授权",
     ready: "可连接",
@@ -10,12 +11,14 @@ const names = { graph: "Outlook", cloud_mail: "cloud-mail" },
     disconnected: "未连接",
   };
 export function createAccounts({ io, queue, select }) {
+  const hosted = createHosted({ io });
   let config = null,
     editing = null,
     authAccount = null,
     ticket = null,
     epoch = 0;
   function reset() {
+    hosted.reset();
     epoch++;
     config = null;
     editing = null;
@@ -29,6 +32,7 @@ export function createAccounts({ io, queue, select }) {
     for (const id of ["account-dialog", "cloud-dialog"]) if ($(id).open) $(id).close();
   }
   function controls() {
+    hosted.controls();
     const online = io.online?.();
     $("new-account").disabled = !online;
     $("save-account").disabled = !online;
@@ -101,10 +105,18 @@ export function createAccounts({ io, queue, select }) {
       sync.onclick = () => queue(s.id, { type: "sync" }).catch(show);
       edit.onclick = () => open(s);
       actions.append(auth, sync, edit);
+      if (d.status !== "disconnected" && d.remote_id) {
+        const disconnect = node("button", "断开连接");
+        disconnect.onclick = async () => {
+          if (!io.online() || !confirm("断开此邮箱连接？已存邮件、草稿和待核对操作会保留。")) return;
+          try { await io.command(s.id, s.version, { type: "disconnect_account" }); } catch (e) { show(e); }
+        };
+        actions.append(disconnect);
+      }
       card.append(actions);
       list.append(card);
     }
-    if (!list.children.length) list.append(node("p", "添加 Outlook 或 cloud-mail 邮箱开始使用。"));
+    if (!list.children.length) list.append(node("p", "添加 Gmail、Outlook 或自建域名邮箱开始使用。"));
     controls();
   }
   function open(snapshot = null) {
@@ -115,6 +127,8 @@ export function createAccounts({ io, queue, select }) {
     const provider = $("account-provider");
     provider.replaceChildren(
       new Option("Outlook / Microsoft Graph", "graph"),
+      new Option("Gmail / Google", "gmail"),
+      new Option("自己服务器上的域名邮箱", "hosted"),
       new Option("cloud-mail", "cloud_mail"),
     );
     provider.value = snapshot?.data.provider || "graph";
@@ -135,9 +149,11 @@ export function createAccounts({ io, queue, select }) {
   function providerChanged() {
     $("origin-row").hidden = $("account-provider").value !== "cloud_mail";
     $("account-capabilities").textContent =
-      $("account-provider").value === "graph"
-        ? "支持远端文件夹、已读／未读、移动、Cc/Bcc 与原邮箱草稿。"
-        : "源接口无远端草稿、目录移动、标未读或 Cc/Bcc。Hub 草稿和标签只在 Personal Hub 保存。";
+      ({ graph: "支持远端文件夹、已读／未读、移动、Cc/Bcc 与原邮箱草稿。",
+        gmail: "Google 官方授权；支持多个标签、会话、原邮箱草稿、Cc/Bcc、归档和垃圾箱。",
+        hosted: "自己的服务器直接收发并保存邮件；可创建本人邮箱地址，草稿保存在 Hub。",
+        cloud_mail: "源接口无远端草稿、目录移动、标未读或 Cc/Bcc。Hub 草稿和标签只在 Personal Hub 保存。"
+      })[$("account-provider").value];
   }
   async function save(event) {
     event.preventDefault();
@@ -152,7 +168,9 @@ export function createAccounts({ io, queue, select }) {
     else {
       const provider = $("account-provider").value;
       if (provider === "graph" && !config?.graph) throw new Error("Outlook 应用尚未配置。");
-      const config_id = provider === "graph" ? "graph" : $("account-origin").value;
+      if (provider === "gmail" && !config?.gmail) throw new Error("Gmail 应用尚未配置。");
+      if (provider === "hosted" && !config?.hosted) throw new Error("自建邮箱服务尚未配置。");
+      const config_id = provider === "cloud_mail" ? $("account-origin").value : provider;
       if (!config_id) throw new Error("尚未配置允许的 cloud-mail 地址。");
       operation = { type: "create_account", provider, config_id, label };
     }
@@ -165,7 +183,8 @@ export function createAccounts({ io, queue, select }) {
   }
   async function authorize(account) {
     if (!io.online()) return;
-    if (account.data.provider === "graph") {
+    if (account.data.provider === "hosted") { hosted.open(account, config); return; }
+    if (["graph", "gmail"].includes(account.data.provider)) {
       const own = io.session;
       io.preparing = true;
       io.lock();

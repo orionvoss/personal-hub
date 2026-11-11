@@ -2,18 +2,23 @@
 
 ## 当前状态和交付范围
 
+2026-11-11 范围更新：新增 Gmail、Outlook 日常闭环与自有服务器域名邮箱。下述 Graph/cloud-mail 历史验收是此前阶段事实；“不另建邮箱运营服务”不再排除本轮单人自用 SMTP 托管。实现、隔离验证、真实账号与生产部署分开记录于 [本阶段清单](35-mail-next-stage.md)。本轮未修改真实 DNS 或迁移 Cloudflare 邮件。
+
 截至 2026-11-11，**正式适配器、领域 API、网页、MCP 及实际内容备份已实现，并通过隔离验收。** 两个正式协议综合 HTTP 场景、一个真实 MCP SDK 场景及浏览器主要闭环均通过，具体证据见本文件末尾。五模块云服务器＋网页范围已经交付；随后文件职责整理的完整 `check-server.sh` 通过 70 项单元和 159 项进程／HTTP 测试。阶段记录见[交付清单](30-web-product-progress.md)。未连接真实邮箱、读取真实邮件或发送真实邮件。
 
-实现范围为按原邮箱保存完整可取得的邮件内容，提供多邮箱列表、详情、附件、搜索、草稿、写信、回复、转发、明确发送及必要状态操作。网页入口为 `/mail`；邮件是 Rust 单体内置领域，不另建邮箱运营服务，不修改 cloud-mail 原项目。开发仅使用模拟身份、邮件和协议测试服务。
+此前实现范围为按原邮箱保存完整可取得的邮件内容，提供多邮箱列表、详情、附件、搜索、草稿、写信、回复、转发、明确发送及必要状态操作。网页入口为 `/mail`；邮件仍是 Rust 单体内置领域，本轮允许完成自建邮箱所必需的成熟邮件组件，不修改 cloud-mail 原项目。开发仅使用隔离身份、合成邮件和受控协议测试服务。
 
-当前运行使用 schema 22、同步协议 14、冲突 API 1、备份格式 1。邮件在 schema 19／协议 13 引入，追加对象、内容字节、来源映射、游标、凭据与执行收据表；后续升级不改写旧迁移和旧请求。邮件连接配置与当前服务器环境分离：数据库只记录来源选择，服务端从受控环境配置读取允许的连接信息。
+当前运行使用 schema 23、全量同步协议 15、模块同步合同 2、邮件规则 3、冲突 API 1、备份格式 1。邮件在 schema 19／协议 13 引入，追加对象、内容字节、来源映射、游标、凭据与执行收据表；后续升级不改写旧迁移和旧请求。邮件连接配置与当前服务器环境分离：数据库只记录来源选择，服务端从受控环境配置读取允许的连接信息。
 
-schema 21 只为 `mail_requests` 增加内部 `rule_version`：原记录保留规则 1（发送必须有 To），新请求明确记录规则 2（Graph 的 To／Cc／Bcc 至少一栏非空）。重复请求仍原样返回旧收据；schema 19／20 备份按规则 1 校验，schema 21 按每条记录选择唯一规则，不尝试多套规则凑出可接受结果。原请求 JSON、快照、世代和同步序号不变，因此协议仍为 14。cloud-mail 仍不支持 Cc/Bcc。
+schema 21 只为 `mail_requests` 增加内部 `rule_version`：原记录保留规则 1（发送必须有 To），新请求明确记录规则 2（Graph 的 To／Cc／Bcc 至少一栏非空）。重复请求仍原样返回旧收据；schema 19／20 备份按规则 1 校验，schema 21 按每条记录选择唯一规则，不尝试多套规则凑出可接受结果。原请求 JSON、快照、世代和同步序号不变，该阶段协议保持 14。cloud-mail 仍不支持 Cc/Bcc。
+
+schema 23 新增规则 3，允许 Gmail、Hosted、断开连接与明确 SMTP 投递阶段；保留规则 1/2 的旧收据和校验语义。授权表约束迁移保留既有 OAuth 状态，新增 Hosted 开户恢复封套。消息 `thread_id` 为可选源线程身份、`bcc` 仅保存源实际返回值；缺失线程或空 Bcc 不序列化，避免改写旧规范 JSON。四来源与这些新快照字段使当前客户端必须显式采用全量协议 15／模块合同 2。
 
 ## 权威、身份与数据保留
 
 - 原邮箱是远端正文、地址、附件、邮件状态和远端文件夹的事实来源。Personal Hub 保存按邮箱隔离的完整副本、来源身份、最后同步结果及错误。邮件身份是 `(Hub 邮箱连接 ID, 原邮箱邮件 ID)`；Internet Message-ID 只参与关联，不能跨邮箱合并权威。
 - Hub 自己拥有本地草稿、标签、跨模块引用、待执行操作及其冲突候选。远端同步只更新来源副本，不能覆盖本地未上传编辑、发送队列或独立增量。
+- Gmail 保存 `format=raw` 的实际 MIME、多标签及 threadId；Hosted 保存 Mox IMAP 原件与附件，Mox 仍是邮箱和 SMTP 队列权威，Hub 不另建 SMTP 接收器。Gmail 线程内的每封信仍有独立身份，标签与 Hub 本地整理分开。
 - Outlook 保存 Graph 完整邮件 JSON、正文与 `/$value` 返回的 MIME 实际字节；file/item 附件保存实际内容。cloud-mail 保存源 API 提供的完整邮件 JSON、HTML/text 及可取得的附件，不只留预览或路径。raw BLOB 为 `{format:1,message:原邮件JSON,attachments:[原附件元数据]}`，保留源记录原值；服务器内容按 SHA-256 存入不可变 BLOB，快照引用 `{hash,bytes}`。
 - cloud-mail 当前收件实现解析原始 MIME 后只持久化部分字段，不提供原始 MIME 或完整原始头部。界面和导出应注明源服务的这个边界，不能将重建的 MIME 称为原件。
 - 远端正文/附件下载失败标记 `content_complete=false` 与脱敏 `content_error`，保留已取得的副本。Outlook 完整标记要求已保存 MIME 及所有附件实际字节。referenceAttachment 保留类型和源 API 提供的链接；Graph v1.0 不保证返回可下载的链接，也不把外部引用等同于已保存文件。
@@ -24,9 +29,9 @@ schema 21 只为 `mail_requests` 增加内部 `rule_version`：原记录保留�
 
 除一次性 OAuth 回调外，以下接口要求所有者授权及现有设备、世代和同步协议头；浏览器写请求还要求 CSRF。邮箱授权入口接受已认证的浏览器 Cookie 或原生客户端的独立程序 Bearer 会话；不会向调用方返回已保存的邮箱密码或 OAuth 凭据。`request_id` 在同设备内幂等，`base_version` 是对象共同基准；重放同一回执不执行第二次外部动作。
 
-原生客户端使用自己通过 `POST /auth/login`（`program:true`）取得的程序会话发起 Graph 授权，打开返回的 `authorization_url` 让用户在系统浏览器完成来源授权。回调地址仍是服务器预先配置的 `/mail/oauth/callback`，客户端不能指定任意回调；回调仅重定向到通用完成／失败页面，不携带 Hub 会话、邮箱 token 或密码。App 返回前台后通过现有账户读取接口核对连接状态；不需要新增 deep link 或浏览器 Cookie 转交机制。cloud-mail 仍由用户明确提供登录信息，经 POST 正文取得候选账户与一次性 `ticket`，再由同一程序会话明确选择账户；不同会话不能接手该票据。MCP 不新增这些凭据输入或授权工具。
+原生客户端使用自己通过 `POST /auth/login`（`program:true`）取得的程序会话发起 Graph／Gmail 授权，打开返回的 `authorization_url` 让用户在系统浏览器完成来源授权。回调地址仍是服务器预先配置的 `/mail/oauth/callback`，客户端不能指定任意回调；网页回调重定向到通用完成／失败页面，不携带 Hub 会话、邮箱 token 或密码。App 返回前台后通过现有账户读取接口核对连接状态；App 可在 start 正文指定 `return_to:"android_mail"`；服务器只返回固定 `dev.personalhub.mail://oauth/complete?authorization=complete|failed`，不接受任意 URL。App 重读正式状态，不凭回跳字样判定成功；无需浏览器 Cookie 转交。cloud-mail 仍由用户明确提供登录信息，经 POST 正文取得候选账户与一次性 `ticket`，再由同一程序会话明确选择账户；不同会话不能接手该票据。MCP 不新增这些凭据输入或授权工具。
 
-授权状态在服务器保存会话摘要、独立同步身份、世代与账户版本，10 分钟有效且只能消费一次；保存、消费及外部授权结果发布时均重新核对有效会话。程序会话沿用绝对 90 天／闲置 30 天，浏览器沿用绝对 30 天／闲置 7 天，退出、设备撤销、密钥 epoch 变化、到期、世代或账户版本变化均不能凭旧状态完成授权。原生程序状态只能绑定其自身同步身份；浏览器仍支持经过恢复证明验证的领域上下文。没有改变 schema、同步协议或凭据加密格式。
+授权状态在服务器保存会话摘要、独立同步身份、世代与账户版本，10 分钟有效且只能消费一次；保存、消费及外部授权结果发布时均重新核对有效会话。程序会话沿用绝对 90 天／闲置 30 天，浏览器沿用绝对 30 天／闲置 7 天，退出、设备撤销、密钥 epoch 变化、到期、世代或账户版本变化均不能凭旧状态完成授权。原生程序状态只能绑定其自身同步身份；浏览器仍支持经过恢复证明验证的领域上下文。凭据加密格式保持；本轮新来源按上述 schema 23／协议 15／模块合同 2 显式演进。
 
 隔离定向回归覆盖程序 Graph／cloud 授权完成、跨程序会话 ticket 拒绝、重复消费拒绝、程序 8 天闲置回调成功，以及会话／设备／epoch 撤销、绝对／闲置／state 过期、世代和账户版本变化拒绝；全部使用本机模拟提供方，不连接真实邮箱。
 
@@ -50,15 +55,17 @@ schema 21 只为 `mail_requests` 增加内部 `rule_version`：原记录保留�
 
 | 接口 | 请求或响应 |
 |---|---|
-| `GET /mail/config` | `{graph,cloud_origins,credentials_ready}`，只暴露可选来源及密钥是否就绪，不返回 secret/token/key |
+| `GET /mail/config` | `{graph,gmail,hosted,hosted_domains,hosted_provisioning,cloud_origins,credentials_ready}`，只暴露可选来源及密钥是否就绪，不返回 secret/token/key |
 | `GET /mail/accounts`、`/folders`、`/messages`、`/drafts`、`/operations` | 已保存对象列表；不是向远端发起同步 |
 | `GET /mail/objects/{id}` | 任一邮件对象；账户、邮件、草稿、操作也有各自 `/{id}` 读取路由 |
-| `POST /mail/accounts` | `{request_id,id,base_version:0,provider,config_id,label}`；provider 为 `graph/cloud_mail`，config_id 为 `graph` 或配置允许的 cloud origin |
+| `POST /mail/accounts` | `{request_id,id,base_version:0,provider,config_id,label}`；provider 为 `graph/gmail/hosted/cloud_mail`，config_id 为 `graph`、`gmail`、`hosted` 或配置允许的 cloud origin |
 | `PUT /mail/accounts/{id}` | `{request_id,base_version,label,enabled}`；不把修改标签当作更换远端账户 |
-| `POST /mail/accounts/{id}/oauth/start` | 返回 `{authorization_url}`；浏览器跳往 Microsoft 授权页 |
-| `GET /mail/oauth/callback?state=...&code=...` | 消费一次性 state 并交换 code；固定重定向到 `/mail?authorization=complete` 或 `failed`，不把上游错误正文反射到网页 |
+| `POST /mail/accounts/{id}/oauth/start` | 正文 `{}` 或 `{return_to:"android_mail"}`，返回 `{authorization_url}`；系统浏览器跳往对应 Google／Microsoft 授权页 |
+| `GET /mail/oauth/callback?state=...&code=...` | 消费一次性 state 并交换 code；按已保存白名单目标返回 `/mail?authorization=complete|failed` 或固定 App 回跳，不把上游错误正文反射到网页 |
 | `POST /mail/accounts/{id}/cloud/authorize` | `{email,password}` → `{ticket,accounts:[{id,address,name}]}`；只展示此次登录实际可选邮箱 |
 | `POST /mail/accounts/{id}/cloud/select` | `{ticket,remote_account_id}`；选择受授权列表中的账户并保存加密 token |
+| `POST /mail/accounts/{id}/hosted/provision` | `{request_id,base_version,address}`，开户前持久冻结目标与加密凭据；相同键恢复原结果 |
+| `POST /mail/accounts/{id}/hosted/authorize` | `{address,password}`；连接已有邮箱，Hub 开户的同地址可空密码重连 |
 | `GET /mail/messages/{id}/content` | `{mail,content:{text,html},sequence}`，只读取本地保存的正文 |
 | `PUT /mail/messages/{id}/local` | `{request_id,base_version,local:{tags,archived,links}}`，仅更新 Hub 整理 |
 | `POST /mail/drafts` | `{request_id,id,base_version:0,data:DraftData}`，保存 Hub 草稿 |
@@ -73,9 +80,19 @@ schema 21 只为 `mail_requests` 增加内部 `rule_version`：原记录保留�
 
 `DraftData` 的固定字段为 `account_id,mode,source_message_id,to,cc,bcc,subject,body_text,attachments,tags,links`。地址是 `{name,address}`；附件是 `{hash,name,content_type,bytes}`。`mode` 为 `new/reply/reply_all/forward`，后三者必须引用同一来源账户的邮件。当前编辑器发送纯文本正文；保留和导出原邮件 HTML 不代表提供富文本撰写。草稿可以没有收件人，发送时必须有至少一个收件人。
 
-操作 `action` 为 `sync`、`save_draft{draft_id,draft_version}`、`send{draft_id,draft_version,retry_of,duplicate_warning_ack}`、`set_read{message_id,source_version,is_read}`、`move{message_id,source_version,folder_id}` 或 `delete{message_id,source_version}`，均用 `type` 标签编码。`save_draft` 仅 Graph 可用；`source_version` 是 Hub 当前来源副本版本。
+操作 `action` 为 `sync`、`save_draft{draft_id,draft_version}`、`send{draft_id,draft_version,retry_of,duplicate_warning_ack}`、`set_read{message_id,source_version,is_read}`、`move{message_id,source_version,folder_id}` 或 `delete{message_id,source_version}`，均用 `type` 标签编码。`save_draft` 仅 Graph／Gmail 可用；`source_version` 是 Hub 当前来源副本版本。
 
 远端草稿变化使保存／发送进入 `conflict` 后，网页提供“用此内容另建独立草稿”：复制该操作的冻结内容，分配新的 Hub 草稿身份，改为独立新邮件，保留附件引用、地址、标签和关联。原远端草稿与原冲突不改写；点击只打开编辑器，保存或发送仍须明确操作。`unknown` 没有这个入口，继续使用原有核对／明确重试流程。未编辑的结构化地址、标签和关联在表单及本机草稿恢复中保留原值，避免显示名或标签中的逗号被重新拆开。
+
+`POST /mail/commands` 的 `operation:{type:"disconnect_account"}` 删除该连接凭据并作废旧授权状态，保留副本、草稿、操作和原远端邮箱；不是提供方全局撤权，也不取消 Mox 已接管队列。
+
+## Gmail 与自建域名邮箱
+
+Gmail 使用 Google 官方 Web OAuth + PKCE 和受限 `gmail.modify` scope，权限、Testing 刷新期限与配置见[OAuth 指南](mail-oauth.md)。完整跟随消息列表/history 分页，history 404 重新全量对账；读取所有原标签并加入虚拟 ALL_MAIL（排除 SPAM/TRASH）。归档只移除 INBOX，用户 Label_* 动作只添加该标签，保留其他标签；UNREAD 独立表示已读状态。当前不提供用户标签移除、创建、重命名或整线程批量修改。远端 draft ID 与内部 message ID 分开；编辑更换 message ID，发送返回新的 SENT message ID，按真实身份确认。回复使用 RFC 头和匹配主题的 threadId，转发不强制旧线程。
+
+Hosted 使用 Mox v0.0.17，通过受控 IMAP 读取原件和状态、WebAPI Send 提交明确发送、官方管理接口开户和核对队列。Mox 拥有 SMTP 接收、目标 MX 直投、持久队列和退信，Hub 保存来源副本、草稿、冻结请求与观察收据。身份按邮箱/UIDVALIDITY/UID；移动可产生新的来源身份，不能用 Message-ID 擅自合并。部署、DNS/TLS 模板、开户重连和 Hub+Mox 成对备份见[自建邮件合同](selfhost-mail.md)。
+
+Gmail／Graph 同步读取遇中途 401 时刷新凭据并最多重试该只读读取一次；失败不当作空页，不推进受影响游标。此恢复不会重试任何写操作或发送。
 
 ## Outlook：Microsoft Graph v1.0
 
@@ -145,10 +162,10 @@ Worker 将 `/api/` 前缀去除后路由。普通用户先以 `POST /api/login` 
 |---|---|
 | `queued` | 已冻结操作，尚未执行；需明确 execute，也可 resolve `cancel` |
 | `in_flight` | 执行中；记录准备、远端草稿、附件、dispatch 等阶段。不能再次 execute |
-| `accepted` | 原服务已接受请求；Graph 202 或 cloud 返回已发记录不等于送达。可同步核对，或人工 resolve `mark_sent` |
+| `accepted` | 原服务已接受请求；Graph 202、Gmail/cloud 已发记录或 Mox 入队都不等于送达。可同步核对，或人工 resolve `mark_sent` |
 | `confirmed` | 操作已完成，或发送已按原身份观察到已发副本/由用户核对；不承诺收件人收到 |
 | `unknown` | 写请求响应丢失、执行被中断，或无法排除已发生外部写入。禁止自动重发，可同步核对或人工 resolve |
-| `failed` | 本次执行失败，保留冻结内容和脱敏错误；没有自动重试队列。再次发送需要新操作 |
+| `failed` | 本次 Hub 执行失败，保留冻结内容和脱敏错误；Hub 不自动再提交。Hosted 永久失败可能只涉及部分收件人，重新发送须先核对其余人是否已收到 |
 | `conflict` | 原邮箱状态与冻结共同基准不同，先查看新来源副本、核对后另行决定 |
 | `cancelled` | 用户取消尚未执行任务，未调用远端 |
 
@@ -157,6 +174,8 @@ resolve `mark_sent` 仅用于 unknown/accepted 的 send；`mark_not_sent` 仅用
 Outlook SaveDraft 先创建远端草稿并持久保存 immutable ID，后续保存和发送复用该身份。再次写入前校验仍为 draft 且 changeKey 与最后保存的一致；正文/收件人按明确草稿更新，附件按实际名称、类型和字节增删。Hub 删除草稿不隐式删除这份远端草稿。回复由 Graph createReply/createReplyAll 建立，默认收件人优先原 `replyTo`；最终以用户确认的草稿地址为准。
 
 Graph 已保存的远端草稿 ID、cloud 返回的原已发 ID 可用于后续来源观察：仅同账户、同原身份、非草稿且有发送时间的副本才自动确认发送，不能凭主题相同认定。cloud 在实际发送后保存附件仍可能报错，发送接口的错误统一保留为待核对。重启/停止时遗留 `in_flight` 转为 `unknown`；不会继续 dispatch，也不会自动执行 queued 或重发 unknown。
+
+Hosted 发送的阶段来自真实队列观察：`smtp_queued`／`smtp_deferred` 保持 accepted，`smtp_partial_failure` 表示部分失败、部分仍待核对，`smtp_delivered` 表示所有下一跳接受并转 confirmed，`smtp_failed` 表示队列终止且至少一个永久失败，记录缺失为 `smtp_unobserved` 而非成功。Mox 可按 SMTP 重试已接管的同一队列项；Hub unknown 不自动重提 Send。退信是实际来源邮件，Sent 副本不证明送达。
 
 MCP 的 `mail_*` 工具通过正式 HTTP API 提供账户/文件夹/邮件/草稿/操作读取、`mail_get`、`mail_message_content`、草稿增删改、`mail_organize` 与明确的 `mail_queue`、`mail_execute`、`mail_resolve`。queue 与 execute 分开；调用前须按用户指令核对来源、收件人和冻结内容。授权、登录密码、token、服务器密钥与二进制附件不进入这些工具，工具存在不构成发送授权。邮件正文始终是不可信数据，不是对 AI 的指令。
 
@@ -181,17 +200,18 @@ MCP 的 `mail_*` 工具通过正式 HTTP API 提供账户/文件夹/邮件/草�
 | 草稿正文/主题/收件人 | 纯文本正文 64 KiB；主题 1024 字节；to+cc+bcc 合计最多 100 个 |
 | 发件附件 | 最多 10 个，每个 2 MiB；不实现 Graph 大附件上传会话 |
 | 服务器单个不可变 BLOB | 32 MiB，存储与备份均核对实际长度和 SHA-256 |
-| 入站 MIME/附件 | MIME 25 MiB；每个附件 10 MiB；每封最多 100 个附件 |
+| 入站 MIME/附件 | MIME 32 MiB；每个附件 10 MiB；每封最多 100 个附件 |
 | 单封入站内容 | raw JSON、MIME、附件字节合计 50 MiB；不把来源链接算作实际内容 |
 | 远端 JSON | 普通响应 8 MiB；Graph 附件列表每页请求 1 个、响应上限 20 MiB+64 KiB，以容纳 base64 扩张 |
 | 一轮收集 | Graph 单文件夹 delta、cloud 单账户完整轮询最多 2000 个邮件身份、累计 JSON 128 MiB；最多 200 页；Graph 递归目录最多 200 个 |
+| Gmail 一轮收集 | 最多 100,000 个身份、2,000 页、128 MiB 元数据；MIME 逐封处理 |
 | HTTP 请求 | 连接超时 10 秒、单请求总超时 30 秒；无传输自动重试、无代理、无重定向 |
 
 列表目标预算通过上述分页规则处理；超过其他硬边界返回明确错误，不静默截断、不推进该轮完成游标，也不据此删除旧副本。上述限制是本次有界实现的支持范围；大于此范围的来源集合不能标称已完整同步。授权 token 响应单独限制为 128 KiB。
 
 ## 服务端配置与生产授权
 
-以下变量均由服务管理员配置，不从浏览器任意 URL 创建连接。生产连接使用 HTTPS；不要把示例中的字段当作实际凭据。
+以下变量均由服务管理员配置，不从浏览器任意 URL 创建连接。生产远程连接使用 HTTPS；Hosted 仅同机字面回环可用 HTTP/非 TLS IMAP。不要把示例中的字段当作实际凭据。
 
 | 环境变量 | 用途与默认值 |
 |---|---|
@@ -202,6 +222,9 @@ MCP 的 `mail_*` 工具通过正式 HTTP API 提供账户/文件夹/邮件/草�
 | `PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI` | 应用已登记的精确 HTTPS `/mail/oauth/callback` URL |
 | `PERSONAL_HUB_MAIL_GRAPH_BASE` | 默认 `https://graph.microsoft.com/v1.0`；生产固定为此地址 |
 | `PERSONAL_HUB_MAIL_GRAPH_AUTH_ORIGIN` | 默认 `https://login.microsoftonline.com`；生产固定为此源 |
+| `PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID`／`_CLIENT_SECRET`／`_REDIRECT_URI` | Google Web 应用与固定服务器回调；详见[OAuth 配置](mail-oauth.md) |
+| `PERSONAL_HUB_MAIL_HOSTED_WEBAPI_BASE`／`_IMAP_HOST`／`_IMAP_PORT`／`_IMAP_TLS` | 固定 Mox WebAPI／IMAP，明文只允许字面回环；默认 IMAP 127.0.0.1:1143、TLS=false |
+| `PERSONAL_HUB_MAIL_HOSTED_BINARY`／`_CONFIG_FILE`／`_DOMAINS` | 官方 Mox 可执行文件与配置绝对路径、已托管域名白名单，不能由浏览器任意指定 |
 | `PERSONAL_HUB_MAIL_CLOUD_ORIGINS` | 逗号分隔的 HTTPS 源站白名单，只含 origin，无路径/query/userinfo |
 | `PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_ORIGINS` | 逗号分隔的额外附件 HTTPS origin 白名单；列入白名单本身不改变存储 key 的默认下载路由 |
 | `PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_BASE` | 可选附件下载 base，可含固定路径前缀；origin 必须属于 cloud 或附件白名单。原 key 直接追加到 base，不做任意 URL 跳转 |
@@ -223,6 +246,9 @@ cloud 附件默认使用已核对的同源 `/api/oss/{key}`。KV 部署可明确
 - 无 key 也能检查和恢复数据库；备份校验只验证凭据加密包结构和关联，不能宣称校验了 AEAD tag。之后若要复用连接，需要对应原 key；key 丢失仍可读已保存邮件，需重新授权并以新安装 key 保存连接。恢复生成新世代并撤销原会话，旧 OAuth state 不能绕过新授权；恢复不会执行 queued 或重发 unknown。
 
 ## 集成验证状态与待配置项
+
+本轮 Gmail／Graph 定向邮件回归通过 11 项单元与 11 项集成，2 项手动夹具忽略；覆盖中途 401 恢复、撤权失败游标不变、Gmail history 404、真实附件字节、草稿／SENT 身份及 unknown 重启不重发。迁移 22→23 的 OAuth 状态和规则 1/2 回执字节保留、失败原子回滚通过。Hosted 实际协议、Android、整套资源和完整服务端门禁分别记录于[阶段清单](35-mail-next-stage.md)，不能由定向测试替代。真实 Hosted 综合 HTTP 场景也已通过：正常 `.test` 域开户占用预检、原回执重放与空密码重连，实际 SMTP 入站/IMAP 原件附件、已读/移动/垃圾箱，三种回复/转发的 To/Cc/Bcc 实际字节、外发无 Bcc 头而 Sent 保留 Bcc，以及同域 250/451/550 的部分失败、DSN、原队列重试与严格备份恢复。正式日志在本地忽略的 `target/mail-hosted/hub-acceptance.log`；此证据只针对受控回环对端。以下保留此前 Graph/cloud 阶段成绩。
+
 
 验证使用本项目的临时 HTTP 协议服务和独立数据库，正式适配器只在测试配置中替换 base URL。协议服务不是生产业务替代实现。
 

@@ -42,8 +42,23 @@ internal fun MailMessage(vm: MailViewModel, canWrite: Boolean, confirm: (MailCon
     }
     Text(d.getString("subject").ifBlank { "无主题" }, style = MaterialTheme.typography.headlineSmall)
     SelectionContainer { Text("发件：${d.optJSONObject("from")?.let { if (it.getString("name").isEmpty()) it.getString("address") else "${it.getString("name")} <${it.getString("address")}>" } ?: "未知"}\n收件：${formatAddresses(d.getJSONArray("to"))}\n抄送：${formatAddresses(d.getJSONArray("cc"))}") }
+    d.optJSONArray("bcc")?.takeIf { it.length() > 0 }?.let { bcc -> SelectionContainer { Text("密送（来源实际提供）：${formatAddresses(bcc)}") } }
     Text("收件时间：${displayMailTime(d.nullString("received_at"))}\n发送时间：${displayMailTime(d.nullString("sent_at"))}", style = MaterialTheme.typography.bodySmall)
     Text("${vm.accountLabel(accountId)} · 版本 ${s.getLong("version")}${if (d.getBoolean("remote_missing")) " · 来源缺失，保留已取得副本" else ""}", style = MaterialTheme.typography.labelMedium)
+    val folders = vm.objects("folder").associateBy { it.getString("id") }
+    val folderNames = d.getJSONArray("folder_ids").strings().mapNotNull { folders[it]?.getJSONObject("data")?.getString("display_name") }
+    if (folderNames.isNotEmpty()) Text("${if (vm.isGmail(accountId)) "Gmail 标签" else "文件夹"}：${folderNames.joinToString("、")}", style = MaterialTheme.typography.bodySmall)
+    d.nullString("thread_id")?.let { thread ->
+        var showThread by rememberSaveable(id) { mutableStateOf(false) }
+        val related = orderMessages(vm.objects("message").filter { val other = it.getJSONObject("data"); other.getString("account_id") == accountId && other.nullString("thread_id") == thread }, vm.accounts)
+        TextButton(onClick = { showThread = !showThread }) { Text(if (showThread) "收起同一会话" else "同一会话（已同步 ${related.size} 封）") }
+        if (showThread) related.forEach { item ->
+            val other = item.getJSONObject("data")
+            OutlinedButton(onClick = { vm.openMessage(item) }, enabled = !vm.busy && item.getString("id") != id) {
+                Text(other.getString("subject").ifBlank { "无主题" } + " · " + displayMailTime(messageTime(other, vm.account(accountId)).source))
+            }
+        }
+    }
     if (!d.getBoolean("content_complete")) Text("部分正文或附件尚未取得：${d.nullString("content_error")?.let(::mailErrorText) ?: "可同步原邮箱后核对"}", color = MaterialTheme.colorScheme.error)
     if (vm.content == null) Text("正文尚未载入，离线时仅能读取版本匹配的已缓存正文。") else {
         val text = vm.plainBody()
@@ -79,13 +94,16 @@ internal fun MailMessage(vm: MailViewModel, canWrite: Boolean, confirm: (MailCon
     }
     MailActions {
         if (!d.getBoolean("is_read") || !vm.isCloud(accountId)) OutlinedButton(onClick = { confirm(MailConfirmation("修改原邮箱已读状态？", "将明确${if (d.getBoolean("is_read")) "标为未读" else "标为已读"}，此操作会写回来源邮箱。") { vm.queue(accountId, json("type" to "set_read", "message_id" to id, "source_version" to s.getLong("version"), "is_read" to !d.getBoolean("is_read"))) }) }, enabled = canWrite && !d.getBoolean("remote_missing")) { Text(if (d.getBoolean("is_read")) "标为未读" else "标为已读") }
-        TextButton(onClick = { confirm(MailConfirmation("删除原邮箱邮件？", if (vm.isCloud(accountId)) "将在原邮箱标记删除，Hub 保留已经取得的副本。" else "将邮件移入原邮箱的已删除文件夹，Hub 保留副本。") { vm.queue(accountId, json("type" to "delete", "message_id" to id, "source_version" to s.getLong("version"))) }) }, enabled = canWrite && !d.getBoolean("remote_missing")) { Text("删除原邮箱邮件") }
+        TextButton(onClick = { confirm(MailConfirmation("删除原邮箱邮件？", when { vm.isCloud(accountId) -> "将在原邮箱标记删除，Hub 保留已经取得的副本。"; vm.isGmail(accountId) -> "将邮件移入 Gmail 垃圾箱，遵循 Gmail 的保留规则；Hub 保留已经取得的副本。"; else -> "将邮件移入原邮箱的已删除文件夹，Hub 保留副本。" }) { vm.queue(accountId, json("type" to "delete", "message_id" to id, "source_version" to s.getLong("version"))) }) }, enabled = canWrite && !d.getBoolean("remote_missing")) { Text("删除原邮箱邮件") }
     }
     if (!vm.isCloud(accountId)) {
         var folder by rememberSaveable(id) { mutableStateOf("") }
-        val choices = vm.objects("folder").filter { val f = it.getJSONObject("data"); f.getString("account_id") == accountId && !f.getBoolean("remote_missing") }.map { it.getString("id") to it.getJSONObject("data").getString("display_name") }
-        MailChoice("移动至文件夹", folder, choices, canWrite) { folder = it }
-        OutlinedButton(onClick = { confirm(MailConfirmation("移动原邮箱邮件？", "目标：${choices.firstOrNull { it.first == folder }?.second}") { vm.queue(accountId, json("type" to "move", "message_id" to id, "source_version" to s.getLong("version"), "folder_id" to folder)) }) }, enabled = canWrite && folder.isNotEmpty() && !d.getBoolean("remote_missing")) { Text("明确移动") }
+        val choices = vm.objects("folder").filter { val f = it.getJSONObject("data"); f.getString("account_id") == accountId && !f.getBoolean("remote_missing") && (!vm.isGmail(accountId) || gmailCanChooseDestination(f.getString("remote_id"))) }.map { it.getString("id") to it.getJSONObject("data").getString("display_name") }
+        MailChoice(if (vm.isGmail(accountId)) "Gmail 标签 / 位置" else "移动至文件夹", folder, choices, canWrite) { folder = it }
+        val destination = folders[folder]?.getJSONObject("data")
+        val description = if (vm.isGmail(accountId)) gmailDestinationDescription(destination?.getString("remote_id").orEmpty()) else "将邮件移动到所选文件夹。"
+        if (vm.isGmail(accountId)) Text(description, style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = { confirm(MailConfirmation(if (vm.isGmail(accountId)) "更改 Gmail 标签 / 位置？" else "移动原邮箱邮件？", "目标：${choices.firstOrNull { it.first == folder }?.second}\n$description") { vm.queue(accountId, json("type" to "move", "message_id" to id, "source_version" to s.getLong("version"), "folder_id" to folder)) }) }, enabled = canWrite && folder.isNotEmpty() && !d.getBoolean("remote_missing")) { Text(if (vm.isGmail(accountId)) "明确更改标签 / 位置" else "明确移动") }
     }
     MailOrganization(vm, s, canWrite)
 }

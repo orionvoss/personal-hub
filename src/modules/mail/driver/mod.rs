@@ -1,6 +1,9 @@
 //! Explicit, bounded mail jobs. A stored receipt is never a trigger to resend.
+mod auth;
 mod dispatch;
 mod drafts;
+mod gmail;
+mod hosted;
 mod jobs;
 mod source;
 mod state;

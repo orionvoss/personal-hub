@@ -2,7 +2,7 @@
 
 当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)。回归和真实客户端实测见[访问密钥与本机试用](history/29-access-key-preview.md)，历史验收见[路线索引](06-phase-one.md)。
 
-当前 schema 22、同步协议 14、备份格式 1；MCP 共 87 个工具，只读配置发现 37 个。五模块的云服务器＋网页范围已交付，后续职责整理和缺陷修复分别记录验收范围。开发只使用隔离协议对端、临时库、模拟身份和自建内容，不连接真实邮箱；较早版本的历史成绩不代替当前功能证据。
+当前 schema 23、全量同步协议 15、模块同步合同 2、邮件规则 3、备份格式 1；MCP 共 87 个工具，只读配置发现 37 个。五模块的云服务器＋网页范围已交付，后续职责整理和缺陷修复分别记录验收范围。开发只使用隔离协议对端、临时库、模拟身份和自建内容，不连接真实邮箱；较早版本的历史成绩不代替当前功能证据。
 
 各阶段的必要检查与浏览器证据统一见[交付清单](30-web-product-progress.md)，邮件、资料和搜索的细节分别见对应当前合同。整体验收不重复各阶段浏览器场景；只修复实际失败并按影响范围复验。源码运行保持 Rust，浏览器使用原生 JavaScript，无前端构建进程。
 
@@ -11,6 +11,16 @@
 正式模块名称为**日程、记账、资料、邮件、密码库**，技术目录及测试前缀继续使用 `time`、`finance`。项目／时期与子任务已交付，属于日程的既定内置范围；现有基础能力或 MCP 测试通过只验证对应子范围，不能用作整个日程模块完成的证明。当前需求与状态见[产品范围](01-product-scope.md)，本次澄清见[记录](25-product-scope-clarification.md)。
 
 ## 正式验收
+构建注意：当前锁定的 `imap-proto 0.10.2` 在 Rust 1.99.1 下编译与测试通过，但 Cargo 会提示其代码将在未来 Rust 版本不兼容。该预警不是本次失败；后续升级工具链时须复核上游修复或替代版本。
+
+2026-11-11T12:57:30Z 开始的最终 `scripts/check-server.sh` 已完整通过：Shell 语法、fmt、全目标严格 Clippy、103 项单元（27.08 秒）、177 项集成／进程（31.50 秒）及正常构建；独立 Android 恢复夹具 1 项、device_sync 手动／Mox／资源夹具 5 项按设计忽略。正式日志为本地 `target/mail-providers/check-server-final.log`。本次包括新增 multipart 依赖与发送路径、schema 23 的历史观察／旧规则回执边界及 Hosted 开户绑定校验。新增 3 项备份回归先复现缺陷，再验证修复；现有 scope 回归也加入开户 actor 检查。
+
+最新 multipart Hosted 综合另行实际运行并通过（19.48 秒），日志为 `target/mail-hosted/hub-acceptance-final.log`：实际 SMTP 入站与附件、回复／回复全部／转发及 To/Cc/Bcc、同队列 ID 的临时失败续投与永久失败、严格备份／恢复均已覆盖。`--resume` 的嵌套路径、配置符号链接、proc 符号链接和错误标记 4 项负向检查均在执行前拒绝；原隔离 runtime 正常续启并通过上述综合。自有 Mox 与回环 SMTP 对端随后正常退出，测试监听关闭。
+
+此前 2026-11-11T12:41:52Z 开始的首轮 `scripts/check-server.sh` 已从头完整通过：Shell 语法、fmt、全目标严格 Clippy、100 项单元、177 项集成／进程及正常构建；另有独立 Android 恢复夹具 1 项、device_sync 手动／Mox／资源夹具 5 项按设计忽略。正式日志为本地 `target/mail-providers/check-server.log`。前次资源测试的编译／格式问题，以及旧 scope SQL 夹具漏写 rule_version、密码库助手仍用协议 14 的问题均已修正；失败日志保留且不计作通过。真实 Hosted 综合回归另行通过 `target/mail-hosted/hub-acceptance.log`，不以默认忽略代替实际运行。资源测量与真实账号／生产接入仍以阶段清单各自证据为准。
+
+
+当前 Gmail／Graph／Hosted 阶段的完整验收单独记录在[邮件阶段清单](35-mail-next-stage.md)。定向 `cargo test --locked mail_ -- --nocapture` 已通过 11 项单元和 11 项集成场景，2 项手动夹具忽略；覆盖 Gmail 全量/history 分页、多标签、实际 MIME/附件、草稿身份、未知发送，Graph delta 失效、回复/转发和授权恢复，以及迁移 22→23 的原授权/旧规则回执字节保留与失败回滚。同步读取中途 401 重新刷新后仅重读一次；刷新失败不推进游标。严格全目标 Clippy 已通过。这些定向结果不代表真实 OAuth、生产 SMTP 或整套资源验收完成。
 
 后续模块客户端同步升级至 schema 22，保留全量协议14并新增模块合同1。完整运行及失败场景精确复验最终覆盖 96 项单元、174 项集成／进程全部通过；22 个旧测试仅修正当前升级目标21→22，未重跑其余已通过场景。Shell、fmt、严格 Clippy、正常构建通过；具体过程与分次计数见[模块同步交付](33-module-client-sync.md)。新增 `core/module_sync/` 和持久 `support/module_replica.rs` 验证各 App 独立落盘、模块分页、范围及恢复，`core/backup/client_scopes.rs` 与 `backup/validation/clients/` 验证严格迁移／备份。
 
@@ -144,11 +154,24 @@ UI 工作区改动可使用下列入口同时启动正常服务和本机模拟�
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PHUB_UI_PORT=3391 /root/Project/scripts/ui-browser-fixture.sh
 ~~~
 
-脚本调用显式忽略的 `mail_workspace_browser_fixture`，输出隔离页面地址与模拟访问密钥。夹具只连接本机协议对端，预置 30 封含不同时刻、同时间和缺时间的模拟来源邮件及 Hub 草稿；`tests/support/ui_browser_seed.rs` 通过正式 API 创建日程、记账、资料及旧版本冲突样例，密码库由验收者以合成主密码初始化。不要使用真实邮箱、真实密码、真实数据库或已有用户浏览器状态。端口占用时换空闲端口，不停止不属于本次夹具的进程。按 Ctrl+C 或终止该入口后，脚本通过自有停止文件通知 Rust 夹具回收自己的服务、对端和临时目录；重新启动生成新的数据世代。先停止夹具再重编译正常二进制，避免运行中的可执行文件被替换而触发退出身份保护。实际结果见 [UI 交付记录](31-ui-redesign.md)和[日常打磨记录](32-solo-daily-polish.md)。
+脚本调用显式忽略的 `mail_workspace_browser_fixture`，输出隔离页面地址、模拟提供方 origin 及私有访问密钥文件路径；不在日志输出密钥值。夹具只连接本机协议对端，预置 Graph 的 30 封含不同时刻、同时间和缺时间的模拟来源邮件、Gmail 多标签/实际 MIME 邮件及 Hub 草稿；`tests/support/ui_browser_seed.rs` 通过正式 API 创建日程、记账、资料及旧版本冲突样例，密码库由验收者以合成主密码初始化。不要使用真实邮箱、真实密码、真实数据库或已有用户浏览器状态。端口占用时换空闲端口，不停止不属于本次夹具的进程。按 Ctrl+C 或终止该入口后，脚本通过自有停止文件通知 Rust 夹具回收自己的服务、对端和临时目录；重新启动生成新的数据世代。先停止夹具再重编译正常二进制，避免运行中的可执行文件被替换而触发退出身份保护。实际结果见 [UI 交付记录](31-ui-redesign.md)和[日常打磨记录](32-solo-daily-polish.md)。
 
 按改动范围在代表性桌面尺寸与约 390px 手机尺寸验证真实页面，记录截图和具体操作结果。共享交互改动应核对模块导航、标签页键盘操作、深链到原对象、编辑／关闭、离线草稿恢复、手动冲突、退出，以及密码库解锁后锁定时的明文清除；邮件还应核对手机返回、独立写信、显式发送与未知结果入口。样式调整查看溢出、焦点和明暗主题，资源调整查看新增 CSS／JS 字节数、请求数和离线完整加载。已通过且不受后续修改影响的检查不重复执行，只有发现性能风险才追加针对性测量。这些是当前验收方法，不代表本轮已取得相应结果。
 
-邮件复用 `tests/support/mail_provider/` 的独立 TCP 协议对端，模拟已核对的 Graph v1.0 和 cloud-mail 正式路径与响应，生产代码不含测试入口。`mail/http.rs` 两项综合场景覆盖 Graph code＋PKCE／刷新、子目录／分页 delta、完整 JSON／MIME／附件、远端草稿复用、发送接受及响应丢失后重启不重发；cloud-mail 覆盖两账户同远端 ID、51 条分页／空已发、UTC 来源时间、本地草稿竞争、明确发送、schema 18 升级保留旧收据，以及实际 BLOB 备份恢复和篡改拒绝。`mcp/mail.rs` 复用同一对端并校验正式 SDK 的实际输出 Schema。当前这些场景已通过必要隔离验收，不另建逐接口矩阵或重复全量测试。
+真实 Hosted 的功能回归需要已启动的私有 Mox、回环 DNS/SMTP 接收端；默认 `cargo test` 明确忽略这些测试，不触达任何邮件服务。只使用 `/tmp/personal-hub-hosted.*` 配置和 `mailbox-fixture.test` 域，收件人由本机 `mx-fixture.test` 对端接收。入口：
+
+~~~sh
+PHUB_TEST_MOX=1 \
+PHUB_TEST_MOX_CONFIG=/tmp/personal-hub-hosted.XXXXXX/mox.conf \
+PHUB_TEST_SMTP_STATE=/root/Project/target/mail-hosted/smtp-proof \
+cargo test --locked mail_hosted_actual_provision_imap_send_delivery_and_backup -- --ignored --nocapture
+
+scripts/mail-hosted-hub-fixture.sh /tmp/personal-hub-hosted.XXXXXX/mox.conf
+~~~
+
+第二个入口先核对默认 3393 未占用，只创建/回收自己的 Hub 临时库及协议对端；Mox 及 SMTP 对端由各自夹具管理。它输出私有 owner key 文件路径、Hosted 地址、Graph/Gmail 模拟端口与停止文件，不打印密钥值。预置源邮件是实际 SMTP 入站的合成正文和二进制附件。收件的原件副本与对端收到的实际 MIME分别核对，不能把 Sent 副本当作投递证据；具体测试结果见阶段清单。
+
+邮件复用 `tests/support/mail_provider/` 的独立 TCP 协议对端，模拟已核对的 Graph v1.0、Gmail v1 和 cloud-mail 正式路径与响应，生产代码不含测试入口。`mail/http.rs` 两项综合场景覆盖 Graph code＋PKCE／刷新、子目录／分页 delta、完整 JSON／MIME／附件、远端草稿复用、发送接受及响应丢失后重启不重发；cloud-mail 覆盖两账户同远端 ID、51 条分页／空已发、UTC 来源时间、本地草稿竞争、明确发送、schema 18 升级保留旧收据，以及实际 BLOB 备份恢复和篡改拒绝。新增 `mail/http/gmail.rs` 与 `graph_recovery.rs` 验证 Gmail OAuth/PKCE、完整分页/history、稳定草稿 ID、新 SENT 消息 ID、Cc/Bcc、原生固定回跳、撤权重连和中途刷新。真实 Hosted 集成通过显式开启的隔离 Mox 场景验证，普通 Cargo 回归不启动真实邮件服务；方法见[自建邮箱](selfhost-mail.md)。`mcp/mail.rs` 复用同一对端并校验正式 SDK 的实际输出 Schema。当前这些场景已通过必要隔离验收，不另建逐接口矩阵或重复全量测试。
 
 浏览器可单独启动忽略的 `mail_provider_browser_fixture` 测试，使用其输出的隔离 origin 和模拟密钥路径，为正常服务配置邮件环境及实际浏览器回调端口。此入口只在测试中存在，须手动停止，不能当作生产服务；不复用真实凭据或账户。邮件 `/mail` 核心操作、窄屏和键盘闭环只按本次新增范围验收。完整配置见[邮件合同](mail.md)。
 

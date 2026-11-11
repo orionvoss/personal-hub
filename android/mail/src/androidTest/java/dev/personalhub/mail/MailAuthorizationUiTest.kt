@@ -63,14 +63,17 @@ class MailAuthorizationUiTest {
         screenshot(name)
         throw AssertionError("Account creation did not return the exact expected label; see diagnostics/$name.txt and screenshots/$name.png\n$evidence", cause)
     }
-    private fun createAccount(label: String, cloudOrigin: String? = null): JSONObject {
+    private fun createAccount(label: String, cloudOrigin: String? = null, provider: String = "graph"): JSONObject {
         compose.waitUntil(20000) { compose.onAllNodes(hasText("添加邮箱") and isEnabled()).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
         click("添加邮箱")
         compose.waitUntil(20000) { compose.onAllNodes(hasText("邮箱显示名称") and isEnabled()).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
         val emptyLabel = compose.onNodeWithText("邮箱显示名称").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
         assertEquals("Every new account must start with an empty form", "", emptyLabel)
         compose.onNodeWithText("邮箱显示名称").performTextInput(label)
-        if (cloudOrigin != null) {
+        if (provider == "gmail") {
+            click("来源：Outlook / Microsoft Graph")
+            compose.onNodeWithText("Gmail").performClick()
+        } else if (cloudOrigin != null) {
             click("来源：Outlook / Microsoft Graph")
             compose.onNodeWithText("cloud-mail").performClick()
             click("服务器允许的来源：请选择")
@@ -89,17 +92,13 @@ class MailAuthorizationUiTest {
         return accounts().single { it.getJSONObject("data").getString("label") == label }
     }
     private fun authorize(account: JSONObject) {
-        val candidates = accounts().filter { it.getJSONObject("data").isNull("remote_id") }
-        val index = candidates.indexOfFirst { it.getString("id") == account.getString("id") }
-        require(index >= 0)
-        compose.onAllNodesWithText("授权连接")[index].performScrollTo().performClick()
+        compose.onNode(hasText("授权连接") and hasAnyAncestor(hasTestTag("mail-account-${account.getString("id")}"))).performScrollTo().performClick()
     }
     @Test fun graphSystemBrowserCallbackAndCloudSameSessionChoice() {
         val peer = login()
         val suffix = System.nanoTime().toString()
         val graph = createAccount("Android Graph 授权验收 $suffix")
         authorize(graph)
-        check(system.waitPackage("org.chromium.webview_shell", "com.android.chrome", "com.android.browser", timeout = 15000)) { "External system browser did not open" }
         val deadline = SystemClock.uptimeMillis() + 30000
         var graphReady = false
         while (!graphReady && SystemClock.uptimeMillis() < deadline) {
@@ -108,8 +107,11 @@ class MailAuthorizationUiTest {
         }
         assertTrue("System browser callback did not finish; reverse the mock peer port ${URI(peer).port}", graphReady)
         screenshot("mail-graph-system-browser-callback")
-        system.back()
+        if (system.packageName != "dev.personalhub.mail") {
+            system.waitText(Regex("返回.*App|.*返回.*邮件.*"), 3000)?.let(system::click)
+        }
         check(system.waitPackage("dev.personalhub.mail", timeout = 10000)) { "Return from system browser to native App failed" }
+        assertTrue("OAuth must return through the fixed native link", compose.activity.authorizationReturn > 0)
         compose.waitUntil(10000) { compose.onAllNodes(hasText("核对账户状态") and isEnabled()).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
         click("核对账户状态")
         compose.waitUntil(20000) { accounts().single { it.getString("id") == graph.getString("id") }.getJSONObject("data").getString("status") == "ready" }
@@ -133,5 +135,34 @@ class MailAuthorizationUiTest {
         assertFalse(runBlocking { repo.requestHistory() }.any { it.body.contains("isolated-cloud-login-password") })
         compose.onNodeWithText(cloud.getJSONObject("data").getString("label")).performScrollTo()
         screenshot("mail-cloud-account-ready")
+    }
+
+    @Test fun gmailReturnsToAppAndDisconnectPreservesMailBeforeReauthorization() {
+        login()
+        assertTrue(runBlocking { repo.get("/mail/config") }.getBoolean("gmail"))
+        val gmail = createAccount("Android Gmail 授权验收 ${System.nanoTime()}", provider = "gmail")
+        authorize(gmail)
+        fun waitReady() {
+            compose.waitUntil(30000) {
+                runBlocking { repo.get("/mail/accounts/${gmail.getString("id")}") }.getJSONObject("mail").getJSONObject("data").getString("status") == "ready"
+            }
+            if (system.packageName != "dev.personalhub.mail") system.waitText(Regex("返回.*App|.*返回.*邮件.*"), 3000)?.let(system::click)
+            check(system.waitPackage("dev.personalhub.mail", timeout = 10000))
+            assertTrue(compose.activity.authorizationReturn > 0)
+            compose.waitUntil(10000) { compose.onAllNodes(hasText("核对账户状态") and isEnabled()).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
+            click("核对账户状态")
+            compose.waitUntil(20000) { accounts().single { it.getString("id") == gmail.getString("id") }.getJSONObject("data").getString("status") == "ready" }
+        }
+        waitReady()
+        val retained = runBlocking { repo.snapshots("mail") }.filter { it.getString("kind") in setOf("message", "draft", "operation") }.map { it.getString("id") }.toSet()
+        compose.onNode(hasText("断开授权") and hasAnyAncestor(hasTestTag("mail-account-${gmail.getString("id")}"))).performScrollTo().performClick()
+        compose.onNodeWithText("确认").performClick()
+        compose.waitUntil(20000) { accounts().single { it.getString("id") == gmail.getString("id") }.getJSONObject("data").getString("status") != "ready" }
+        val after = runBlocking { repo.snapshots("mail") }.filter { it.getString("kind") in setOf("message", "draft", "operation") }.map { it.getString("id") }.toSet()
+        assertEquals(retained, after)
+        screenshot("mail-gmail-disconnected-retained")
+        compose.onNode(hasText("重新授权") and hasAnyAncestor(hasTestTag("mail-account-${gmail.getString("id")}"))).performScrollTo().performClick()
+        waitReady()
+        screenshot("mail-gmail-reauthorized-native")
     }
 }

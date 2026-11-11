@@ -54,7 +54,7 @@ pub(super) fn legacy_rejection_remains_cached(f: &Fixture, s: &Server, h: &Path)
     );
     assert_eq!(
         f.count("SELECT rule_version FROM mail_requests WHERE request_id='create-graph-draft'"),
-        2
+        3
     );
 }
 
@@ -91,6 +91,6 @@ pub(super) fn cloud_still_rejects_bcc(f: &Fixture, s: &Server, h: &Path) {
     assert_eq!(response.body["error"], "mail_capability_unavailable");
     assert_eq!(
         f.count("SELECT rule_version FROM mail_requests WHERE request_id='cloud-bcc'"),
-        2
+        3
     );
 }

@@ -14,12 +14,16 @@ pub(crate) enum Kind {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Provider {
     Graph,
+    Gmail,
+    Hosted,
     CloudMail,
 }
 impl Provider {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Graph => "graph",
+            Self::Gmail => "gmail",
+            Self::Hosted => "hosted",
             Self::CloudMail => "cloud_mail",
         }
     }
@@ -95,6 +99,8 @@ pub(crate) struct FolderData {
 pub(crate) struct MessageData {
     pub(crate) account_id: String,
     pub(crate) remote_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) thread_id: Option<String>,
     pub(crate) folder_ids: Vec<String>,
     pub(crate) remote_revision: Option<String>,
     pub(crate) subject: String,
@@ -102,6 +108,8 @@ pub(crate) struct MessageData {
     pub(crate) to: Vec<Address>,
     pub(crate) cc: Vec<Address>,
     pub(crate) reply_to: Vec<Address>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) bcc: Vec<Address>,
     pub(crate) received_at: Option<String>,
     pub(crate) sent_at: Option<String>,
     pub(crate) is_read: bool,
@@ -224,6 +232,7 @@ pub(crate) enum Operation {
         label: String,
         enabled: bool,
     },
+    DisconnectAccount {},
     CreateDraft {
         data: DraftData,
     },

@@ -47,12 +47,13 @@ fn scope_validation_includes_failed_requests_without_any_committed_change() {
         ("finance_requests", "finance", ",reference_sequence,as_of"),
         ("material_requests", "material", ",reference_sequence"),
         ("vault_requests", "vault", ",reference_sequence"),
-        ("mail_requests", "mail", ",reference_sequence"),
+        ("mail_requests", "mail", ",reference_sequence,rule_version"),
     ] {
         c.execute_batch("SAVEPOINT activity").unwrap();
         let values = match extra {
             "" => "",
             ",reference_sequence,as_of" => ",0,'2026-11-11'",
+            ",reference_sequence,rule_version" => ",0,3",
             _ => ",0",
         };
         c.execute_batch(&format!(
@@ -87,6 +88,7 @@ fn scope_validation_checks_mail_authorization_and_internal_effect_actor() {
     let c = fixture();
     c.execute_batch("INSERT INTO mail_objects(id,kind,version,deleted,data) VALUES('account','account',1,0,'{}')").unwrap();
     for sql in [
+        "INSERT INTO mail_hosted_provisions VALUES('account','provision','actor',lower(hex(zeroblob(32))),1,'owner@example.test','{}','pending',NULL)",
         "INSERT INTO mail_effect_receipts(id,account_id,actor_device_id,reference_sequence,observation_json,response_json) VALUES('effect','account','actor',0,'{}','{}')",
         "INSERT INTO mail_authorizations(state_hash,account_id,account_version,provider,owner_session_hash,client_id,generation,private_json,expires_at) VALUES(lower(hex(zeroblob(32))),'account',1,'graph',zeroblob(32),'actor',lower(hex(zeroblob(32))),'{}',1)",
     ] {

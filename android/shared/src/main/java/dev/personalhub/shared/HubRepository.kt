@@ -38,14 +38,22 @@ class HubRepository(context: Context, val scope: String) {
             initializeUnsafe()
             try { block() } catch (error: Exception) {
                 val code = (error as? HubException)?.code ?: "local_operation_failed"
+                invalidateBaseline(error)
                 val hasPending = dao.pending() != null
                 publish { it.copy(status = errorText(code),
                     offline = it.offline || code == "network",
                     connected = it.connected && code !in setOf("unauthorized", "client_context_unavailable", "sync_generation_mismatch"),
-                    baselineReady = it.baselineReady && code !in setOf("baseline_required", "sync_generation_mismatch", "cursor_ahead"),
                     pending = hasPending) }
                 throw error
             }
+        }
+    }
+    internal suspend fun invalidateBaseline(error: Exception) {
+        if ((error as? HubException)?.code in setOf("baseline_required", "sync_generation_mismatch", "cursor_ahead",
+                "sync_protocol_upgrade_required", "module_sync_protocol_upgrade_required")) {
+            // Close the live gate before disk access, then keep it closed across process restart.
+            publish { it.copy(baselineReady = false) }
+            dao.putMeta(LocalMeta("baselineReady", "false"))
         }
     }
     private suspend fun initializeUnsafe() {
@@ -90,7 +98,8 @@ class HubRepository(context: Context, val scope: String) {
                 "client" to json("id" to own.clientId, "secret" to own.clientSecret)).toString(), login = true)
         val returned = result.getJSONObject("client")
         check(returned.getString("id") == own.clientId && returned.getString("secret") == own.clientSecret)
-        check(result.getString("sync_scope") == scope && result.exactLong("module_sync_protocol") == 1L)
+        check(result.getString("sync_scope") == scope)
+        HubProtocol.requireModule(result)
         val authenticated = own.copy(token = result.getString("session_token"))
         if (switching) {
             val sealed = secure.seal(authenticated.toJson().toString())
@@ -147,7 +156,7 @@ class HubRepository(context: Context, val scope: String) {
 
     /** Non-business, non-idempotent operations only. Never route a domain mutation here. */
     suspend fun post(path: String, body: JSONObject): JSONObject = locked {
-        check(path == "/calendar/resolve-time" || Regex("/mail/accounts/[A-Za-z0-9_-]+/(oauth/start|cloud/authorize|cloud/select)").matches(path))
+        check(path == "/calendar/resolve-time" || Regex("/mail/accounts/[A-Za-z0-9_-]+/(oauth/start|cloud/authorize|cloud/select|hosted/authorize)").matches(path))
         if (path != "/calendar/resolve-time") checkWritable()
         http.jsonRequest(requireConnection(), path, "POST", body.toString())
     }

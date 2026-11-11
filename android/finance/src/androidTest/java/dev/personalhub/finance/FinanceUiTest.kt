@@ -54,6 +54,12 @@ class FinanceUiTest {
     }
     private fun hideKeyboard() { ui.runOnUiThread { (ui.activity.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(ui.activity.window.decorView.windowToken, 0) }; ui.waitForIdle() }
     private fun login() {
+        val args = InstrumentationRegistry.getArguments()
+        if (args.getString("hubReattach") == "true") runBlocking {
+            val origin = requireNotNull(args.getString("hubOrigin"))
+            require(java.net.URI(origin).host == "127.0.0.1")
+            repo.login(origin, requireNotNull(args.getString("hubAccessKey")), reattach = true)
+        }
         ui.waitUntil(30_000) { exists("登录并同步") || exists("记一笔") }
         if (exists("登录并同步")) {
             val args = InstrumentationRegistry.getArguments()

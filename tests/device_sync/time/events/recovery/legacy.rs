@@ -17,7 +17,7 @@ fn calendar_schema_five_legacy_backup_is_strictly_checked_read_only_and_privatel
     let r = restore_fixture(&artifact, "restored");
     let r2 = restore_fixture(&artifact, "restored");
     for restored in [&r, &r2] {
-        assert_eq!(restored.count("PRAGMA user_version"), 22);
+        assert_eq!(restored.count("PRAGMA user_version"), 23);
         assert_eq!(restored.count("SELECT count(*) FROM events"), 0);
         assert!(todo_history(&restored.connection()) == retained);
     }
@@ -131,7 +131,7 @@ fn calendar_migration_six_failure_after_log_copy_rolls_back_all_pending_schema_c
         .execute_batch("DROP TABLE event_requests")
         .unwrap();
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 22);
+    assert_eq!(f.count("PRAGMA user_version"), 23);
     assert!(todo_history(&f.connection()) == state);
     s.stop();
 }
@@ -163,6 +163,6 @@ fn calendar_pending_five_and_six_fail_as_one_transaction_from_version_four() {
         .execute_batch("DROP TABLE event_requests")
         .unwrap();
     let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 22);
+    assert_eq!(f.count("PRAGMA user_version"), 23);
     s.stop();
 }

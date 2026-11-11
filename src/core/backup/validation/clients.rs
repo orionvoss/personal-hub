@@ -42,5 +42,15 @@ pub(super) fn validate(connection: &Connection) -> Result<(), String> {
          WHERE NOT (d.sync_scope='all'
              OR (d.sync_scope='time' AND a.entity_type IN ('todo','event','series','project','todo_series'))
              OR (d.sync_scope IN ('finance','material','mail','vault') AND d.sync_scope=a.entity_type))",
-    )
+    )?;
+    let version: i32 = connection
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .map_err(|_| "cannot read client schema version")?;
+    if version >= 23 {
+        no_violations(
+            connection,
+            "SELECT count(*) FROM mail_hosted_provisions p LEFT JOIN devices d ON d.id=p.actor_id WHERE d.id IS NULL OR d.sync_scope NOT IN ('all','mail')",
+        )?;
+    }
+    Ok(())
 }

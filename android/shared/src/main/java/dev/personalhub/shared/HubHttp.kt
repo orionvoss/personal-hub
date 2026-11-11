@@ -51,9 +51,9 @@ internal class HubHttp {
             connection.setRequestProperty("Authorization", "Bearer ${context.token}")
         }
         if (!discovery && !login) {
-            connection.setRequestProperty("X-Personal-Hub-Sync-Protocol", "14")
+            connection.setRequestProperty("X-Personal-Hub-Sync-Protocol", HubProtocol.sync.toString())
             connection.setRequestProperty("X-Personal-Hub-Generation", context.generation)
-            if (path.startsWith("/sync/modules/")) connection.setRequestProperty("X-Personal-Hub-Module-Sync-Protocol", "1")
+            if (path.startsWith("/sync/modules/")) connection.setRequestProperty("X-Personal-Hub-Module-Sync-Protocol", HubProtocol.module.toString())
         }
         try {
             if (body != null) {

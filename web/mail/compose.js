@@ -38,13 +38,15 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
       $(id).disabled = !online || !editing;
     $("save-local-draft").disabled = !enabled || !editing;
     $("delete-hub-draft").hidden = !editing?.snapshot;
-    $("remote-draft").hidden = cloud;
+    $("remote-draft").hidden = !["graph", "gmail"].includes(account?.data.provider);
     $("cc-row").hidden = cloud && !$("compose-cc").value;
     $("bcc-row").hidden = cloud && !$("compose-bcc").value;
     $("compose-recipients-more").hidden = cloud && !$("compose-cc").value && !$("compose-bcc").value;
     $("compose-capabilities").textContent = cloud
       ? "cloud-mail：草稿仅保存在 Hub，不支持 Cc/Bcc、回复全部或远端草稿。附件最多 10 个，每个 2 MiB；离线不能新增附件。"
-      : "Outlook：可明确保存到原邮箱草稿。附件最多 10 个，每个 2 MiB；离线不能新增附件。";
+      : account?.data.provider === "hosted"
+        ? "自建邮箱：草稿保存在 Hub；明确发送后由服务器投递队列接管。附件最多 10 个，每个 2 MiB。"
+        : "可明确保存到原邮箱草稿。附件最多 10 个，每个 2 MiB；离线不能新增附件。";
     $("compose-attachments")
       .querySelectorAll("button")
       .forEach((b) => (b.disabled = !enabled));
@@ -181,12 +183,14 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
     if (own !== io.session || ticket !== serial || !io.available()) return;
     if (conflict) {
       const operation = current(io, conflict.id),
-        d = operation?.data;
+        d = operation?.data,
+        hostedRecovery = current(io, d?.account_id)?.data.provider === "hosted"
+          && ["unknown", "failed"].includes(d?.state) && d?.action.type === "send";
       if (
         operation?.kind !== "operation" ||
         operation.deleted ||
         operation.version !== conflict.version ||
-        d.state !== "conflict" ||
+        (d.state !== "conflict" && !hostedRecovery) ||
         !["send", "save_draft"].includes(d.action.type) ||
         !d.frozen_draft
       )
@@ -194,9 +198,19 @@ export function createCompose({ io, queue, accountLabel, getAccount }) {
       const draft = structuredClone(d.frozen_draft);
       draft.mode = "new";
       draft.source_message_id = null;
+      if (hostedRecovery) {
+        // Some recipients may already have received the original. A new draft
+        // requires explicit selection after the user checks the queue and DSN.
+        draft.to = [];
+        draft.cc = [];
+        draft.bcc = [];
+      }
       install(null, draft);
       $("compose-meta").textContent +=
-        " · 从冲突内容另建的独立新邮件；原远端草稿和原冲突保留，尚未保存或发送。";
+        hostedRecovery
+          ? " · 已清空全部收件地址。请先核对原投递与退信，再只填写需要重发的地址；原任务保留，新草稿尚未发送。"
+          : " · 从冲突内容另建的独立新邮件；原远端草稿和原冲突保留，尚未保存或发送。";
+      if (hostedRecovery) status("原邮件可能已被部分收件人接收。新草稿已清空收件、抄送和密送，请核对投递结果后填写。");
       return;
     }
     if (snapshot) {

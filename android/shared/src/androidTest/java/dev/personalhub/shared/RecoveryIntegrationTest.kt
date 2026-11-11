@@ -189,6 +189,41 @@ class RecoveryIntegrationTest {
         assertTrue(repo.dao.allSnapshots().all { SyncRules.allowed("time", it.entityType) })
     }
 
+    @Test fun protocolMismatchClosesDurableGateWithoutLosingUnknownOrDraft() = runBlocking {
+        val scenarios = listOf(
+            Triple("/devices/me", RecoveryProxy.Fault.LEGACY_SYNC, "sync_protocol_upgrade_required"),
+            Triple("/devices/me", RecoveryProxy.Fault.LEGACY_MODULE, "module_sync_protocol_upgrade_required"),
+            Triple("/sync/modules/time/changes", RecoveryProxy.Fault.LEGACY_MODULE, "module_sync_protocol_upgrade_required"))
+        for ((path, fault, expected) in scenarios) {
+            val wire = proxy(); val ownContext = context(); val first = enrolled(wire.origin, ownContext)
+            val identity = first.connection!!.clientId
+            first.saveDraft("retained-protocol-draft", json("note" to "Synthetic protocol recovery"))
+            wire.arm("/todos", RecoveryProxy.Fault.EMPTY_SUCCESS)
+            failure { first.command("/todos", "POST", todo()) }
+            val frozen = first.dao.pending()!!
+            val count = wire.count("/todos")
+            wire.arm(path, fault)
+            assertEquals(expected, (failure { first.synchronize() } as HubException).code)
+            assertFalse(first.state.value.baselineReady)
+            assertEquals("false", first.dao.meta("baselineReady"))
+            first.db.close()
+            val restored = repository(ownContext)
+            assertEquals(1, restored.retainedDrafts().count { it.key == "retained-protocol-draft" })
+            assertEquals(identity, restored.connection!!.clientId)
+            assertFalse("Restart must not resurrect the cached write gate", restored.state.value.baselineReady)
+            assertEquals(frozen.id, restored.dao.pending()!!.id)
+            assertEquals(frozen.body, restored.dao.pending()!!.body)
+            assertEquals("baseline_required", (failure { restored.retryPending() } as HubException).code)
+            assertEquals("A closed gate must not send the frozen request", count, wire.count("/todos"))
+            restored.synchronize()
+            assertTrue(restored.state.value.baselineReady)
+            restored.retryPending()
+            assertNull(restored.dao.pending())
+            assertEquals(count + 1, wire.count("/todos"))
+            assertTrue(wire.traces.filter { it.path == "/todos" }.all { it.body == frozen.body })
+        }
+    }
+
     @Test fun logoutAndCacheCleanupPreserveUnknownRequestAndDraft() = runBlocking {
         val wire = proxy(); val repo = enrolled(wire.origin)
         val identity = repo.connection!!.clientId

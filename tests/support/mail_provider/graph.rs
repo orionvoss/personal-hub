@@ -57,6 +57,7 @@ pub(super) fn dispatch(
         }
         match fields.get("grant_type").map(String::as_str) {
             Some("authorization_code") => {
+                state.graph_revoked = false;
                 let verifier = fields.get("code_verifier")?;
                 if state.challenge.as_ref()
                     != Some(&URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())))
@@ -65,6 +66,9 @@ pub(super) fn dispatch(
                 }
             }
             Some("refresh_token") => {
+                if state.graph_revoked {
+                    return Some(json_response(400, json!({"error":"invalid_grant"})));
+                }
                 if fields.get("refresh_token").map(String::as_str) != Some("isolated-refresh") {
                     return fail(state, "refresh mismatch");
                 }
@@ -78,6 +82,9 @@ pub(super) fn dispatch(
         ));
     }
     if path.starts_with("/v1.0/") {
+        if state.graph_revoked {
+            return Some(json_response(401, json!({"error":"revoked"})));
+        }
         if request.headers.get("authorization").map(String::as_str)
             != Some("Bearer isolated-graph-access")
             || !request
@@ -106,6 +113,13 @@ pub(super) fn dispatch(
             ));
         }
         if path.ends_with("/messages/delta") {
+            if query.contains_key("$deltatoken") && state.graph_expire_delta {
+                state.graph_expire_delta = false;
+                return Some(json_response(
+                    410,
+                    json!({"error":{"code":"SyncStateNotFound"}}),
+                ));
+            }
             let folder = path
                 .strip_prefix("/v1.0/me/mailFolders/")
                 .or_else(|| path.strip_prefix("/v1.0/me/mailfolders/"))?
@@ -170,7 +184,13 @@ pub(super) fn dispatch(
                 ));
             }
             match (request.method.as_str(), action) {
-                ("GET", None) => return Some(json_response(200, state.graph[id].clone())),
+                ("GET", None) => {
+                    if state.graph_expire_message {
+                        state.graph_expire_message = false;
+                        return Some(json_response(401, json!({"error":"expired mid-read"})));
+                    }
+                    return Some(json_response(200, state.graph[id].clone()));
+                }
                 ("GET", Some("$value")) => {
                     return Some(bytes_response("message/rfc822", GRAPH_MIME.to_vec()));
                 }

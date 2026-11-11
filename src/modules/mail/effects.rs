@@ -12,7 +12,7 @@ pub(crate) fn validate_effect(
         || !crate::core::identity::valid_id(&effect.account_id)
         || !matches!(
             effect.kind.as_str(),
-            "source" | "authorization" | "execution" | "recovery"
+            "source" | "authorization" | "execution" | "recovery" | "delivery"
         )
         || effect.updates.is_empty()
         || effect.updates.len() > 250
@@ -86,7 +86,10 @@ pub(crate) fn validate_effect(
             (Some(Data::Message(n)), None)
                 if effect.kind == "source" && n.local == Local::default() => {}
             (Some(Data::Operation(n)), Some(Data::Operation(o)))
-                if matches!(effect.kind.as_str(), "execution" | "recovery" | "source") =>
+                if matches!(
+                    effect.kind.as_str(),
+                    "execution" | "recovery" | "source" | "delivery"
+                ) =>
             {
                 if effect.operation_id.as_deref() != Some(next.id.as_str())
                     || n.account_id != o.account_id
@@ -101,7 +104,29 @@ pub(crate) fn validate_effect(
                     return Err("mail_effect_identity_mismatch");
                 }
                 let observed=matches!(o.state,OperationState::Unknown|OperationState::Accepted)&&n.state==OperationState::Confirmed&&effect.kind=="source"&&matches!(o.action,Action::Send{..})&&o.remote_ids.iter().chain(o.remote_draft_id.iter()).any(|id|matches!(current.get(&storage::source_id("message",&o.account_id,id)).and_then(|s|s.data.as_ref()),Some(Data::Message(m)) if m.account_id==o.account_id&&!m.is_draft&&!m.remote_missing&&m.sent_at.is_some()));
-                let allowed = if effect.kind == "recovery" {
+                let allowed = if effect.kind == "delivery" {
+                    matches!(current.get(&effect.account_id).and_then(|s| s.data.as_ref()), Some(Data::Account(a)) if a.provider == Provider::Hosted)
+                        && matches!(o.action, Action::Send { .. })
+                        && matches!(o.state, OperationState::Accepted | OperationState::Unknown)
+                        && !o.remote_ids.is_empty()
+                        && o.remote_ids == n.remote_ids
+                        && o.remote_ids.iter().all(|id| {
+                            id.strip_prefix("queue:")
+                                .and_then(|v| v.parse::<u64>().ok())
+                                .is_some_and(|v| v > 0)
+                        })
+                        && matches!(
+                            (n.state, n.phase.as_str()),
+                            (
+                                OperationState::Accepted,
+                                "smtp_queued"
+                                    | "smtp_deferred"
+                                    | "smtp_partial_failure"
+                                    | "smtp_unobserved"
+                            ) | (OperationState::Confirmed, "smtp_delivered")
+                                | (OperationState::Failed, "smtp_failed")
+                        )
+                } else if effect.kind == "recovery" {
                     o.state == OperationState::InFlight && n.state == OperationState::Unknown
                 } else {
                     observed

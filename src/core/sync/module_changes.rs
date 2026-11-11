@@ -8,7 +8,7 @@ use axum::http::HeaderMap;
 use rusqlite::{Transaction, params};
 use serde_json::{Value, json};
 
-pub(crate) const MODULE_PROTOCOL: u8 = 1;
+pub(crate) const MODULE_PROTOCOL: u8 = 2;
 const PAGE_BYTES: usize = 1024 * 1024;
 const ENVELOPE_BYTES: usize = 384;
 const SELECT: &str =
@@ -29,7 +29,10 @@ pub(super) fn check_request(
     let mut values = headers
         .get_all("x-personal-hub-module-sync-protocol")
         .iter();
-    if values.next().and_then(|value| value.to_str().ok()) != Some("1") || values.next().is_some() {
+    if values.next().and_then(|value| value.to_str().ok())
+        != Some(MODULE_PROTOCOL.to_string().as_str())
+        || values.next().is_some()
+    {
         return Err(ApiError::conflict("module_sync_protocol_upgrade_required"));
     }
     Ok(())

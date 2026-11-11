@@ -54,8 +54,8 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
         "module_sync_protocol_upgrade_required",
     );
     for suffix in [
-        "X-Personal-Hub-Module-Sync-Protocol: 2\n",
-        "X-Personal-Hub-Module-Sync-Protocol: 1\nX-Personal-Hub-Module-Sync-Protocol: 1\n",
+        "X-Personal-Hub-Module-Sync-Protocol: 1\n",
+        "X-Personal-Hub-Module-Sync-Protocol: 2\nX-Personal-Hub-Module-Sync-Protocol: 2\n",
     ] {
         let bad = f.header(
             &format!(
@@ -102,7 +102,7 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
     let all = program_header(&f, &key_login(&f, &s, &key, None, true));
     let all_module = f.header(
         "all-module.headers",
-        &(fs::read_to_string(&all).unwrap() + "X-Personal-Hub-Module-Sync-Protocol: 1\n"),
+        &(fs::read_to_string(&all).unwrap() + "X-Personal-Hub-Module-Sync-Protocol: 2\n"),
     );
     rejected(
         call(

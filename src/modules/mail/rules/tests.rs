@@ -84,7 +84,8 @@ fn mail_recipient_rules_preserve_legacy_to_requirement_and_cloud_capabilities() 
             );
         }
     }
-    assert_eq!(RuleVersion::try_from(3), Err("invalid_mail_rule_version"));
+    assert_eq!(RuleVersion::try_from(3), Ok(RuleVersion::MultiProvider));
+    assert_eq!(RuleVersion::try_from(4), Err("invalid_mail_rule_version"));
 }
 
 #[test]

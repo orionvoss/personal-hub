@@ -1,16 +1,16 @@
 # Personal Hub
 
-Rust 模块化单体的个人自托管管理系统。一个服务、SQLite 数据库和内置原生网页，提供 **日程、记账、资料、邮件、密码库** 五个模块。运行无需 Python、Node、前端构建服务或独立队列进程。
+Rust 模块化单体的个人自托管管理系统。一个主要服务、SQLite 数据库和内置原生网页，提供 **日程、记账、资料、邮件、密码库** 五个模块。Hub 运行无需 Python、Node 或前端构建服务；自行托管域名邮箱时另运行 Mox，负责 SMTP、邮箱原件和持久投递队列。
 
 五个模块分别对应五个原生 Android App，本地数据各自独立，网页才聚合。Android 源码在 [android/](android/README.md)，各 App 直接复用领域 HTTP、独立程序身份与模块同步。构建、安装及实际验收状态见[Android 实施与交付](docs/34-android-implementation.md)，权威接入合同见[客户端合同](docs/native-clients.md)。
 
-日程包含项目／子任务、多执行时段、重复待办和网页提醒；记账保留精确多币种账本及明确确认的周期账单。[资料](docs/material.md)管理笔记、文件和书签；[邮件](docs/mail.md)使用正式 Graph／cloud-mail 适配器；[密码库](docs/vault.md)在客户端本机加解密。首页提供统一搜索和有限跨模块引用，完整边界见[产品范围](docs/01-product-scope.md)。
+日程包含项目／子任务、多执行时段、重复待办和网页提醒，模块整体仍未完成；记账保留精确多币种账本及明确确认的周期账单。[资料](docs/material.md)管理笔记、文件和书签；[邮件](docs/mail.md)接入 Gmail 官方 API、Outlook Graph 和自有服务器的 Mox，保留旧 cloud-mail 适配器；[密码库](docs/vault.md)在客户端本机加解密。首页提供统一搜索和有限跨模块引用，完整边界见[产品范围](docs/01-product-scope.md)。
 
-当前为 schema **22**、同步协议 **14**、冲突 API **1**、备份格式 **1**。邮件凭据用独立服务器密钥加密；备份包含实际邮件 BLOB，但不包含该密钥。
+当前为 schema **23**、全量同步协议 **15**、模块同步合同 **2**、冲突 API **1**、备份格式 **1**。邮件凭据用独立服务器密钥加密；Hub 备份包含已同步的实际邮件 BLOB，但不包含该密钥。Mox 原件、账户和队列另按[自建邮箱备份流程](docs/selfhost-mail.md)保存。
 
-独立 App 另使用模块同步合同 **1**；后续服务端验收最终覆盖 96 项单元、174 项集成／进程全部通过，分次验证过程与兼容边界见[模块同步交付](docs/33-module-client-sync.md)。
+五个独立 App 协同升级至 0.2.0-dev / versionCode 2，保留原开发签名和 Room schema 1。新邮件阶段实现、隔离验证、真实账号及生产状态分别记录在[本阶段台账](docs/35-mail-next-stage.md)；旧 schema 22 的 96 项单元、174 项集成／进程成绩见[模块同步历史交付](docs/33-module-client-sync.md)，不作为新增能力的证据。
 
-资源目标为 **1 核、700 MB 内存**。已用单逻辑 CPU、700 MB 硬上限和禁用交换空间完成隔离样本；方法、内存观测及覆盖边界见[性能与资源](docs/performance.md)。
+资源目标为 **1 核、700 MB 内存**。旧 Hub 的单 CPU、700 MB 隔离样本不能证明新增 Mox 后达标；整套组件的新测量与覆盖边界见[性能与资源](docs/performance.md)及本阶段台账。
 
 五模块云服务器＋网页既定阶段范围已交付，并通过隔离定向和浏览器验证。随后完成[单人日常使用打磨](docs/32-solo-daily-polish.md)：待办快捷完成、简化新增与有效偏好恢复、记账明确复用、邮件完整时间分页及恢复状态说明；完整验收通过 91 项单元和 161 项进程／HTTP 测试。具体证据与历史见[交付清单](docs/30-web-product-progress.md)和[UI 交付记录](docs/31-ui-redesign.md)。未接入真实邮箱、真实密码或真实用户数据，未执行生产部署。
 

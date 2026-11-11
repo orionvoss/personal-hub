@@ -10,7 +10,9 @@ internal suspend fun HubRepository.synchronizeUnsafe() {
         suspend fun device(): JSONObject {
             val me = http.jsonRequest(own, "/devices/me", discovery = true)
             check(me.getString("device_id") == own.clientId)
-            check(me.getString("sync_scope") == scope && me.exactLong("sync_protocol") == 14L && me.exactLong("module_sync_protocol") == 1L)
+            check(me.getString("sync_scope") == scope)
+            HubProtocol.requireSync(me)
+            HubProtocol.requireModule(me)
             val generation = me.getString("sync_generation")
             check(generation.matches(Regex("[0-9a-f]{64}")))
             if (own.generation.isNotEmpty() && own.generation != generation) throw HubException("sync_generation_mismatch")
@@ -34,6 +36,7 @@ internal suspend fun HubRepository.synchronizeUnsafe() {
         } else if (me.exactLong("acknowledged_cursor") < cursor) throw HubException("cursor_ahead")
         while (true) {
             val page = http.jsonRequest(own, "/sync/modules/$scope/changes?after=$cursor&limit=100")
+            HubProtocol.requireModule(page)
             val prior = dao.allSnapshots().associate { "${it.entityType}:${it.id}" to JSONObject(it.payload) }
             val staged = try { SyncRules.page(scope, page, cursor, prior) }
                 catch (_: Exception) { throw HubException("invalid_baseline") }
@@ -62,5 +65,9 @@ internal suspend fun HubRepository.synchronizeUnsafe() {
         val hasPending = dao.pending() != null
         publish { it.copy(connected = true, baselineReady = true, offline = false, revision = it.revision + 1,
             pending = hasPending, status = if (hasPending) "尚待核对；原请求已保留" else "已同步到服务器") }
+    } catch (error: Exception) {
+        // A successful write may catch its follow-up sync error; persist the gate here as well.
+        invalidateBaseline(error)
+        throw error
     } finally { publish { it.copy(syncing = false) } }
 }

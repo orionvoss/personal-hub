@@ -19,6 +19,8 @@ internal fun mailErrorText(code: String): String = when (code) {
     "mail_remote_batch_limit", "mail_remote_page_limit", "mail_remote_account_limit" -> "本次来源数据超过支持范围，未标记为完整同步。"
     "mail_invalid_remote_response", "mail_invalid_remote_timestamp", "mail_remote_pagination_stalled" -> "原邮箱返回的内容无法完整核验，已保留现有副本。"
     "mail_send_already_queued" -> "这份草稿版本已经有发送任务，请先到操作页核对。"
+    "mail_hosted_address_in_use" -> "该地址已由已有邮箱占用。请换一个地址，或使用已有邮箱身份连接。"
+    "mail_smtp_delivery_failed" -> "SMTP 投递失败；可能已有部分收件人接收，请查看退信和投递状态后处理失败地址。"
     else -> "本次操作未完成，请保留现有内容并核对来源邮箱状态。"
 }
 
@@ -30,5 +32,11 @@ internal fun mailPhaseText(phase: String): String = when (phase) {
     "dispatch" -> "正在向原邮箱提交"
     "accepted" -> "原邮箱已接受请求"
     "done" -> "本次执行阶段结束"
+    "smtp_queued" -> "已进入自建邮件服务的持久投递队列"
+    "smtp_deferred" -> "SMTP 临时失败，邮件服务将继续重试同一队列邮件"
+    "smtp_delivered" -> "全部收件人的下一跳 SMTP 已接受，不代表收件人已阅读"
+    "smtp_failed" -> "SMTP 永久失败，可能部分收件人已接收；请核对退信与失败地址"
+    "smtp_partial_failure" -> "部分收件人永久失败，其余仍在投递或重试；请保留原队列并核对退信，不要整封重复发送"
+    "smtp_unobserved" -> "尚未取得完整队列证据，请同步核对；不要据此再次发送"
     else -> "正在处理"
 }

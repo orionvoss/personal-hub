@@ -22,6 +22,11 @@ pub(super) async fn source_action(
         .as_ref()
         .ok_or_else(|| ProviderError::new("mail_source_unavailable"))?;
     match a.provider {
+        Provider::Gmail => {
+            return super::gmail::source(db, id, op, &providers::gmail::Gmail::new(config)?, token)
+                .await;
+        }
+        Provider::Hosted => return Err(ProviderError::new("mail_invalid_action")),
         Provider::Graph => {
             let graph = Graph::new(config)?;
             let current = graph.message(token, &base.remote_id).await?;

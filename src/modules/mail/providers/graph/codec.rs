@@ -33,10 +33,13 @@ pub(super) fn parse_message(raw: Value, folder: Option<&str>) -> Result<RemoteMe
     Ok(RemoteMessage {
         id,
         folder_id,
+        folder_ids: Vec::new(),
+        thread_id: raw["conversationId"].as_str().map(str::to_owned),
         subject: text(&raw, "subject"),
         from: address(&raw["from"]),
         to: addresses(&raw["toRecipients"]),
         cc: addresses(&raw["ccRecipients"]),
+        bcc: addresses(&raw["bccRecipients"]),
         reply_to: addresses(&raw["replyTo"]),
         received_at: raw["receivedDateTime"].as_str().map(str::to_owned),
         sent_at: raw["sentDateTime"].as_str().map(str::to_owned),

@@ -70,7 +70,7 @@ fn action() -> Value {
 }
 fn account() -> Value {
     object(
-        json!({"provider":choices(&["graph","cloud_mail"]),"config_id":string(),"label":string(),"enabled":boolean(),"remote_id":nullable(string()),"address":nullable(string()),"status":choices(&["authorization_required","ready","expired","error","disconnected"]),"error":nullable(string()),"last_sync_at":nullable(string())}),
+        json!({"provider":choices(&["graph","gmail","hosted","cloud_mail"]),"config_id":string(),"label":string(),"enabled":boolean(),"remote_id":nullable(string()),"address":nullable(string()),"status":choices(&["authorization_required","ready","expired","error","disconnected"]),"error":nullable(string()),"last_sync_at":nullable(string())}),
         &[
             "provider",
             "config_id",
@@ -99,8 +99,8 @@ fn folder() -> Value {
 fn message() -> Value {
     object(
         json!({
-            "account_id":id(),"remote_id":string(),"folder_ids":array(id()),"remote_revision":nullable(string()),
-            "subject":string(),"from":nullable(address()),"to":array(address()),"cc":array(address()),"reply_to":array(address()),
+            "account_id":id(),"remote_id":string(),"thread_id":string(),"folder_ids":array(id()),"remote_revision":nullable(string()),
+            "subject":string(),"from":nullable(address()),"to":array(address()),"cc":array(address()),"bcc":array(address()),"reply_to":array(address()),
             "received_at":nullable(string()),"sent_at":nullable(string()),"is_read":boolean(),"is_draft":boolean(),"remote_missing":boolean(),
             "body":nullable(blob()),"raw":nullable(blob()),"mime":nullable(blob()),
             "attachments":array(object(json!({"remote_id":string(),"name":string(),"content_type":string(),"byte_length":integer(0,i64::MAX),"blob":nullable(string()),"reference_url":nullable(string()),"complete":boolean()}), &["remote_id","name","content_type","byte_length","blob","reference_url","complete"])),
@@ -133,7 +133,7 @@ fn message() -> Value {
 }
 fn operation() -> Value {
     object(
-        json!({"account_id":id(),"action":action(),"state":choices(&["queued","in_flight","accepted","confirmed","failed","unknown","conflict","cancelled"]),"phase":choices(&["initial","preparing","remote_draft","attachments","dispatch","accepted","done"]),"actor_id":id(),"frozen_draft":nullable(draft()),"base_message":nullable(message()),"remote_draft_id":nullable(string()),"remote_ids":array(string()),"error":nullable(string())}),
+        json!({"account_id":id(),"action":action(),"state":choices(&["queued","in_flight","accepted","confirmed","failed","unknown","conflict","cancelled"]),"phase":choices(&["initial","preparing","remote_draft","attachments","dispatch","accepted","done","smtp_queued","smtp_deferred","smtp_partial_failure","smtp_delivered","smtp_failed","smtp_unobserved"]),"actor_id":id(),"frozen_draft":nullable(draft()),"base_message":nullable(message()),"remote_draft_id":nullable(string()),"remote_ids":array(string()),"error":nullable(string())}),
         &[
             "account_id",
             "action",

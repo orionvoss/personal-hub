@@ -42,7 +42,7 @@ internal data class WireTrace(val method: String, val path: String, val body: St
 
 /** A bounded, test-only HTTP proxy forwards to the real Rust fixture and cuts selected replies. */
 internal class RecoveryProxy(private val upstream: String, listenPort: Int = 0) : AutoCloseable {
-    enum class Fault { BEFORE_FORWARD, TRUNCATE_SUCCESS, EMPTY_SUCCESS, RECOVERY_GATE }
+    enum class Fault { BEFORE_FORWARD, TRUNCATE_SUCCESS, EMPTY_SUCCESS, RECOVERY_GATE, LEGACY_SYNC, LEGACY_MODULE }
     private data class Armed(val path: String, val fault: Fault, val error: String? = null)
     private val server = ServerSocket().apply {
         reuseAddress = true
@@ -121,7 +121,13 @@ internal class RecoveryProxy(private val upstream: String, listenPort: Int = 0) 
                     if (json != null && json.has("sequence")) json.optLong("sequence") else null,
                     if (json != null && json.has("next_cursor")) json.optLong("next_cursor") else null,
                     if (json != null && json.has("has_more")) json.optBoolean("has_more") else null)
-                val outgoing = if (fault == Fault.EMPTY_SUCCESS && status in 200..299) "{}".toByteArray() else response
+                val outgoing = when {
+                    status !in 200..299 -> response
+                    fault == Fault.EMPTY_SUCCESS -> "{}".toByteArray()
+                    fault == Fault.LEGACY_SYNC -> checkNotNull(json).put("sync_protocol", 14).toString().toByteArray()
+                    fault == Fault.LEGACY_MODULE -> checkNotNull(json).put("module_sync_protocol", 1).toString().toByteArray()
+                    else -> response
+                }
                 val header = "HTTP/1.1 $status Result\r\nContent-Type: application/json\r\nContent-Length: ${outgoing.size}\r\nConnection: close\r\n\r\n"
                 client.getOutputStream().apply {
                     write(header.toByteArray(Charsets.ISO_8859_1))

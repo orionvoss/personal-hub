@@ -4,10 +4,11 @@
 pub(crate) enum RuleVersion {
     ToRequired = 1,
     AnyRecipient = 2,
+    MultiProvider = 3,
 }
 
 impl RuleVersion {
-    pub(crate) const CURRENT: Self = Self::AnyRecipient;
+    pub(crate) const CURRENT: Self = Self::MultiProvider;
 }
 
 impl TryFrom<i64> for RuleVersion {
@@ -17,6 +18,7 @@ impl TryFrom<i64> for RuleVersion {
         match value {
             1 => Ok(Self::ToRequired),
             2 => Ok(Self::AnyRecipient),
+            3 => Ok(Self::MultiProvider),
             _ => Err("invalid_mail_rule_version"),
         }
     }

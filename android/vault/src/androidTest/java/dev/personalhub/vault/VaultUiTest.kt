@@ -10,6 +10,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -80,6 +81,9 @@ class VaultUiTest {
         val origin = arguments.getString("hubOrigin") ?: error("Supply isolated hubOrigin")
         val accessKey = arguments.getString("hubAccessKey") ?: error("Supply synthetic hubAccessKey")
         require(origin.startsWith("http://127.0.0.1:")) { "UI test requires the isolated ADB-reversed loopback server" }
+        if (arguments.getString("hubReattach") == "true") runBlocking {
+            (rule.activity.application as Application).repository.login(origin, accessKey, reattach = true)
+        }
         rule.waitUntil(45000) { listOf("登录并同步", "初始化密码库", "在本机解锁", "新建条目").any(::exists) }
         if (exists("登录并同步")) {
             enter("服务器地址", origin); enter("站点访问密钥", accessKey); click("登录并同步")
@@ -211,9 +215,9 @@ private class VaultFixturePeer(private val origin: String, accessKey: String) : 
             connection.setRequestProperty("Origin", origin)
             if (login) connection.setRequestProperty("X-Personal-Hub-Login", "1") else connection.setRequestProperty("Authorization", "Bearer $token")
             if (!login && !discovery) {
-                connection.setRequestProperty("X-Personal-Hub-Sync-Protocol", "14")
+                connection.setRequestProperty("X-Personal-Hub-Sync-Protocol", "15")
                 connection.setRequestProperty("X-Personal-Hub-Generation", generation)
-                if (path.startsWith("/sync/modules/")) connection.setRequestProperty("X-Personal-Hub-Module-Sync-Protocol", "1")
+                if (path.startsWith("/sync/modules/")) connection.setRequestProperty("X-Personal-Hub-Module-Sync-Protocol", "2")
             }
             if (body != null) {
                 val bytes = body.toString().toByteArray(Charsets.UTF_8)

@@ -65,9 +65,10 @@ internal fun MailCompose(vm: MailViewModel, canWrite: Boolean, confirm: (MailCon
     MailActions {
         Button(onClick = { vm.saveServer() }, enabled = canWrite) { Text("保存 Hub 草稿") }
         OutlinedButton(onClick = { vm.saveLocal() }, enabled = !vm.busy) { Text("保存到本机") }
-        if (!vm.isCloud(e.account)) OutlinedButton(onClick = { confirm(MailConfirmation("保存到原邮箱草稿？", "将按当前内容明确更新原邮箱草稿，不会发送。") { vm.send(true) }) }, enabled = canWrite) { Text("保存原邮箱草稿") }
+        if (!vm.isCloud(e.account) && !vm.isHosted(e.account)) OutlinedButton(onClick = { confirm(MailConfirmation("保存到原邮箱草稿？", "将按当前内容明确更新原邮箱草稿，不会发送。") { vm.send(true) }) }, enabled = canWrite) { Text("保存原邮箱草稿") }
     }
     Button(onClick = { confirm(MailConfirmation("明确发送这封邮件？", "来源：${vm.accountLabel(e.account)}\n收件：${e.to}\n抄送：${e.cc.ifBlank { "无" }}\n密送：${e.bcc.ifBlank { "无" }}\n主题：${e.subject}\n附件：${files.size} 个\n将保存当前草稿、冻结发送内容并明确执行。") { vm.send() }) }, enabled = canWrite, modifier = Modifier.fillMaxWidth()) { Text("发送邮件") }
     TextButton(onClick = { confirm(MailConfirmation("丢弃本机写信草稿？", "这会删除当前尚未提交的本机编辑，不会删除已保存的服务器草稿或操作记录。") { vm.discardLocal() }) }, enabled = !vm.busy) { Text("丢弃本机草稿") }
     Text("普通保存、恢复草稿和同步均不会发送。发送后若外部结果未知，请在操作页核对，不能直接重复点击发送。", style = MaterialTheme.typography.bodySmall)
+    if (vm.isHosted(e.account)) Text("自建邮箱的草稿由 Hub 保存。明确发送并被邮件服务接管后，SMTP 临时失败会由同一投递队列继续重试；接受不代表已经送达。", style = MaterialTheme.typography.bodySmall)
 }

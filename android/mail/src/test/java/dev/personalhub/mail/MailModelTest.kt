@@ -60,4 +60,14 @@ class MailModelTest {
         assertEquals("one@example.test", result.getJSONArray("cc").getJSONObject(0).getString("address"))
         assertEquals("message-a", result.getString("source_message_id"))
     }
+    @Test fun replyingToAnOwnSentMessageKeepsOriginalRecipientsInsteadOfMailingSelf() {
+        val d = json("account_id" to "account-a", "subject" to "已发", "reply_to" to JSONArray(),
+            "from" to json("name" to "Me", "address" to "SELF@example.test"),
+            "to" to JSONArray(listOf(json("name" to "Recipient", "address" to "recipient@example.test"))),
+            "cc" to JSONArray(listOf(json("name" to "Copy", "address" to "copy@example.test"), json("name" to "Me", "address" to "self@example.test"))), "attachments" to JSONArray())
+        val result = MailEditor.reply(json("id" to "sent", "data" to d), "reply_all", "原正文", "self@example.test").data()
+        assertEquals("recipient@example.test", result.getJSONArray("to").getJSONObject(0).getString("address"))
+        assertEquals(1, result.getJSONArray("cc").length())
+        assertEquals("copy@example.test", result.getJSONArray("cc").getJSONObject(0).getString("address"))
+    }
 }

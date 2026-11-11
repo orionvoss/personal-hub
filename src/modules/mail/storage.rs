@@ -102,7 +102,14 @@ pub(crate) fn store(tx: &Transaction<'_>, actor: &str, s: &Snapshot) -> Result<i
 }
 pub(crate) fn search_text(d: &MessageData, body: &serde_json::Value) -> String {
     let mut fields = vec![d.subject.as_str(), body["text"].as_str().unwrap_or("")];
-    for a in d.from.iter().chain(&d.to).chain(&d.cc).chain(&d.reply_to) {
+    for a in d
+        .from
+        .iter()
+        .chain(&d.to)
+        .chain(&d.cc)
+        .chain(&d.bcc)
+        .chain(&d.reply_to)
+    {
         fields.extend([a.name.as_str(), a.address.as_str()]);
     }
     fields.extend(d.local.tags.iter().map(String::as_str));

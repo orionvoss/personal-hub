@@ -1,6 +1,6 @@
 # 运行、页面与备份
 
-当前合同：schema 22、同步协议 14、冲突 API 1、备份格式 1。Linux 的安装、启动、升级、备份恢复、诊断及 systemd／Caddy HTTPS 模板统一见[安装与部署](deployment.md)。首页 `/` 提供五模块入口与[统一搜索](search.md)，实际隔离验证记录见[固定清单](30-web-product-progress.md)。真实域名、TLS 和邮箱授权需部署时配置。
+当前合同：schema 23、全量同步协议 15、模块同步合同 2、邮件规则 3、冲突 API 1、备份格式 1。Linux 的安装、启动、升级、备份恢复、诊断及 systemd／Caddy HTTPS 模板统一见[安装与部署](deployment.md)。首页 `/` 提供五模块入口与[统一搜索](search.md)，实际隔离验证记录见[固定清单](30-web-product-progress.md)。真实域名、TLS 和邮箱授权需部署时配置。
 
 本文件维护当前操作与 API 入口。产品取舍见[产品范围](01-product-scope.md)，数据权威和持久合同见[架构](02-architecture.md)，开发与隔离验证见[开发指南](development.md)。历史报告中的命令与版本代表当时状态。
 
@@ -73,7 +73,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 
 ## 配置与健康
 
-邮件的 `/mail` 网页、正式 API 与适配器已实现，已通过必要隔离验收，尚未连接真实邮箱。配置为可选项；未设置邮件密钥不妨碍其他模块启动，`GET /mail/config` 返回 `graph`、`cloud_origins`、`credentials_ready`，未就绪时拒绝新授权和需要凭据的远端调用。
+邮件的 `/mail` 网页、正式 API 与适配器已实现，已通过必要隔离验收，尚未连接真实邮箱。配置为可选项；未设置邮件密钥不妨碍其他模块启动，`GET /mail/config` 返回 `graph`、`gmail`、`hosted`、`hosted_domains`、`hosted_provisioning`、`cloud_origins`、`credentials_ready`，未就绪时拒绝新授权和需要凭据的远端调用。
 
 | 配置/行为 | 当前语义 |
 |---|---|
@@ -103,7 +103,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 
 先配置密钥和提供方，再从 `/mail` 创建账户。Graph 点击授权后走 code＋PKCE，浏览器回调到固定路径并返回 `/mail?authorization=complete` 或 `failed`；cloud-mail 登录后选择远端账户，密码不持久保存。页面不接触客户端密钥、刷新令牌或服务器加密密钥。完整权限、API 形状和限制见[邮件合同](mail.md)。
 
-同步、保存远端草稿、已读／移动／删除和发送都经明确的操作队列；保存 Hub 草稿不发送邮件。发送正文最多 64 KiB，最多 10 个、每个 2 MiB 附件。Graph 支持远端草稿复用、移动及未读；cloud-mail 不提供这些能力及原始 MIME、抄送／密送。接受仅表示服务接受；unknown 必须核对，重启不自动重发。离线仅编辑本地草稿／整理、阅读已缓存的精确版本正文；附件下载、上传和授权需要联网。最近 20 封正文缓存合计 8 MiB，不是完整备份。
+同步、保存远端草稿、已读／移动／删除和发送都经明确的操作队列；保存 Hub 草稿不发送邮件。发送正文最多 64 KiB，最多 10 个、每个 2 MiB 附件。Graph/Gmail 支持远端草稿复用；Gmail 保留多标签，归档只移除 INBOX，添加用户标签不清空其他标签。Hosted 草稿保存在 Hub，原件/附件与已读/移动操作由 Mox 支持；cloud-mail 不提供远端草稿、移动、未读及原始 MIME、抄送／密送。接受仅表示服务接受；unknown 必须核对，重启不自动重发。离线仅编辑本地草稿／整理、阅读已缓存的精确版本正文；附件下载、上传和授权需要联网。最近 20 封正文缓存合计 8 MiB，不是完整备份。
 
 自定义实例：
 
@@ -122,16 +122,20 @@ GET /health 保持 200、application/json、精确 15 字节 {"status":"ok"}，�
 
 Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设置 PERSONAL_HUB_PUBLIC_ORIGIN=https://hub.example.invalid（用实际域名替换）。DNS 指向服务器 IP，TLS 反向代理使用该域名的可信证书并保留原 Host 和 Origin。代理限制请求大小并对会话接口禁用缓存，明文后端仅在服务器回环监听。网页登录与 MCP 登录的 Host 和 Origin 必须与配置的 HTTPS 入口匹配。生产域名和代理由部署时配置。
 
+Gmail 使用 `PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID`、`_CLIENT_SECRET`、`_REDIRECT_URI`，服务器完成 Google Web OAuth；Outlook/Gmail 的 scope、Testing 限制和最少配置步骤见[OAuth 配置](mail-oauth.md)。App 只接受固定 `return_to:"android_mail"`，回跳不包含 token/state/code，并从正式接口重新核对账户状态。断开仅删除 Hub 连接凭据和授权状态，不撤销提供方账户里整个应用的授权。
+
+Hosted 连接使用固定 `PERSONAL_HUB_MAIL_HOSTED_*` 管理员配置，部署、回环 IMAP/WebAPI、DNS/TLS 模板、开户重连及两份权威备份见[自建邮箱运行](selfhost-mail.md)。Mox 拥有 SMTP 原件与持久投递队列；Hub 的 `accepted/smtp_queued` 表示邮件已交给队列，`smtp_deferred` 是暂时失败，`confirmed/smtp_delivered` 仅表示下一跳接受，`smtp_failed` 可包含部分收件人已收到的情况。Sent 副本不能证明投递；Hub unknown 不自动重新提交 Send，已在 Mox 的同一队列项仍按 SMTP 重试。
+
 ## 正式业务与同步
 
-先登录，再 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=14、acknowledged_cursor、baseline_required。所有 /vault/*、/mail/* 业务接口、/materials/*、/todo-series/*、/finance/*、/events、/event-series、/calendar/resolve-time、/todos、/projects、/sync/* 及搜索／引用接口均需认证和两个唯一请求头；邮件 OAuth 回调按一次性 state 核对授权：
+先登录，再 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=15、acknowledged_cursor、baseline_required。所有 /vault/*、/mail/* 业务接口、/materials/*、/todo-series/*、/finance/*、/events、/event-series、/calendar/resolve-time、/todos、/projects、/sync/* 及搜索／引用接口均需认证和两个唯一请求头；邮件 OAuth 回调按一次性 state 核对授权：
 
 ~~~text
 X-Personal-Hub-Generation: <已固定世代>
-X-Personal-Hub-Sync-Protocol: 14
+X-Personal-Hub-Sync-Protocol: 15
 ~~~
 
-认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 13 及更早客户端返回 409 sync_protocol_upgrade_required，不能跳过资料、邮件或密码库密文权威后确认完整流。全部类型共享全局序号、游标和恢复基线。
+认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 14 及更早客户端返回 409 sync_protocol_upgrade_required，不能跳过资料、邮件或密码库密文权威后确认完整流。全部类型共享全局序号、游标和恢复基线。
 
 | 方法、路径 | 请求 |
 |---|---|
@@ -181,7 +185,7 @@ categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重�
 
 `GET /sync/changes` 的 `limit` 默认 100、范围 1–200，只限制最多条数，不保证固定页长。每页以包含响应外壳和 JSON 转义的 1 MiB 为字节预算；首个历史项单独超过预算时仍完整返回，保证游标可前进。短页仍可能 `has_more:true`，须按返回的 `next_cursor` 继续，直到 `has_more:false`。`baseline_seen_cursor` 只覆盖实际返回项，ACK 只确认已持久应用的内容。密码库 `GET /vault/items` 也使用包含外壳的 1 MiB 预算，须按 `has_more`／`next_after` 翻页，密文不截断。
 
-上述全量端点继续服务网页和 MCP。五个独立 Android App 使用 `sync_scope` 程序身份及 `/sync/modules/{scope}/changes`、`ack`；模块合同 1 允许全局序号缺号，并冻结尚未确认的页面区间，不能用旧全量解析器接入。完整请求头、初始基线、空页与丢 ACK 恢复见[客户端合同](native-clients.md)。备份恢复后每个 App 使用新身份，保留旧草稿／未知请求供核对，只重建本模块基线。
+上述全量端点继续服务网页和 MCP。五个独立 Android App 使用 `sync_scope` 程序身份及 `/sync/modules/{scope}/changes`、`ack`；模块合同 2 允许全局序号缺号，并冻结尚未确认的页面区间，不能用旧全量解析器接入。完整请求头、初始基线、空页与丢 ACK 恢复见[客户端合同](native-clients.md)。备份恢复后每个 App 使用新身份，保留旧草稿／未知请求供核对，只重建本模块基线。
 
 同一对象的不同字段、同字段增补或删除与编辑竞争均持久保留候选，由用户手动选择。网页底部“并发修改待确认”可比较共同旧值、本地、冲突时及当前服务端值，并展开“查看原操作”。决定先保存，提交时校验查看版本。逐项选择支持待办、单次事件、账户、普通交易，关联字段成组选择。API、决定重试和另建条件见[完整合同](26-owner-access-sync-design.md)。
 
@@ -198,25 +202,26 @@ personal-hub backup restore <backup-directory> <new-restore-directory>
 
 | 格式 1 来源 | create / check | restore |
 |---|---|---|
-| schema 4 | 精确旧结构、记录/设备/日志/收据/序号严格检查 | 同一已验证私有副本升级至 22，待办、事件、系列为空 |
-| schema 5 | 再检查待办规则、历史和幂等一致性 | 私有升级至 22，待办保留，事件和系列为空 |
-| schema 6 | 再检查全部单次事件时间/历史/幂等 | 私有升级至 22，旧业务保留，系列为空 |
-| schema 7 | 再检查系列、规则、单次状态和所有转换/收据 | 私有升级至 22，保留无截止的旧待办及其历史 |
-| schema 8 | 再检查截止规范、每次转换、清除/删除和旧详情收据 | 私有升级至 22，保留无计划字段的旧状态与历史 |
-| schema 9 | 再检查计划规范、独立清除、完整转换、当前/历史及新旧收据；禁止新增恢复操作 | 私有升级至 22，旧操作与收据原文保留 |
-| schema 10 | 同布局，允许并严格核对 restore_instance 前态/成功/冲突 | 私有升级至 22，日程权威与历史完整保留，记账为空 |
-| schema 11 | 新增记账整数金额、永久端点、全局时序重放、日末余额、投影、成功/冲突/零差额收据严格校验 | 私有升级至 22，记账保留，周期账单为空 |
+| schema 4 | 精确旧结构、记录/设备/日志/收据/序号严格检查 | 同一已验证私有副本升级至 23，待办、事件、系列为空 |
+| schema 5 | 再检查待办规则、历史和幂等一致性 | 私有升级至 23，待办保留，事件和系列为空 |
+| schema 6 | 再检查全部单次事件时间/历史/幂等 | 私有升级至 23，旧业务保留，系列为空 |
+| schema 7 | 再检查系列、规则、单次状态和所有转换/收据 | 私有升级至 23，保留无截止的旧待办及其历史 |
+| schema 8 | 再检查截止规范、每次转换、清除/删除和旧详情收据 | 私有升级至 23，保留无计划字段的旧状态与历史 |
+| schema 9 | 再检查计划规范、独立清除、完整转换、当前/历史及新旧收据；禁止新增恢复操作 | 私有升级至 23，旧操作与收据原文保留 |
+| schema 10 | 同布局，允许并严格核对 restore_instance 前态/成功/冲突 | 私有升级至 23，日程权威与历史完整保留，记账为空 |
+| schema 11 | 新增记账整数金额、永久端点、全局时序重放、日末余额、投影、成功/冲突/零差额收据严格校验 | 私有升级至 23，记账保留，周期账单为空 |
 | schema 12 | 再核对月规则、稳定账期、跳过/确认事实、首次与当前交易关联，以及全部多快照和无变更收据 | 恢复日程与五种记账权威，建立新世代 |
-| schema 13 | 再核对旧账号、会话/登录限制、冲突候选、决定及结果与原收据/历史的一致性 | 升级至 22，旧账号须在恢复副本上执行 `owner convert` |
+| schema 13 | 再核对旧账号、会话/登录限制、冲突候选、决定及结果与原收据/历史的一致性 | 升级至 23，旧账号须在恢复副本上执行 `owner convert` |
 | schema 14 | 核对密钥验证值、会话 epoch、限速及原业务和冲突状态 | 保留密钥状态，撤销全部会话和客户端，重建完整基线 |
 | schema 15 | 再核对项目、任务关系与全局历史引用水位，重放成功／冲突收据并校验无循环、无悬空和删除约束 | 保留关系，撤销旧会话和客户端，重建当前全部类型完整基线 |
 | schema 16 | 再核对多执行时段与独立完成时间、旧操作及完整候选 | 保留各时段和原精度，旧历史不改写 |
 | schema 17 | 再核对重复待办模板、不可变发生来源、跳过与物化收据 | 旧模板、实例及历史保留，追加空密码库和邮件表 |
-| schema 18 | 再核对密文头／条目外壳、头关联、全局历史、请求收据及专用冲突决定 | 保留实际密文和所有包装历史，使用备份对应主密码解锁；服务端不验证 AEAD 标签；升级至 22 后邮件与资料表为空 |
+| schema 18 | 再核对密文头／条目外壳、头关联、全局历史、请求收据及专用冲突决定 | 保留实际密文和所有包装历史，使用备份对应主密码解锁；服务端不验证 AEAD 标签；升级至 23 后邮件与资料表为空 |
 | schema 19 | 再核对邮件五种快照、实际 BLOB 的 SHA-256／长度／引用、用户与外部效果收据的历史重放、来源映射／游标／草稿链接／发送声明及凭据信封结构 | 保留实际邮件、MIME、附件及操作历史；凭据保持加密，对应密钥须单独提供；未知发送不会因恢复而重发 |
 | schema 20 | 再核对三种资料对象、不可变文件BLOB摘要／长度、历史引用及原收据重放 | 备份包含实际文件字节，删除墓碑不清除历史文件 |
-| schema 21 | 邮件请求记录保存规则版本；旧收据按原 To 校验，新的 Graph 发送允许 To／Cc／Bcc 任一非空 | 原请求、收据和同步序号保留；恢复生成新世代，撤销旧会话和客户端；按每条记录的规则版本重放，协议仍为 14 |
-| schema 22 | 客户端范围、固定基线目标及模块历史索引；严格核对模块身份的已投递页、ACK与跨域历史 | 全量协议14保持，模块合同1独立；恢复撤销旧端，新的各模块身份只建立自己的基线，原业务／请求／收据不改写 |
+| schema 21 | 邮件请求记录保存规则版本；旧收据按原 To 校验，新的 Graph 发送允许 To／Cc／Bcc 任一非空 | 原请求、收据和同步序号保留；恢复生成新世代，撤销旧会话和客户端；按每条记录的规则版本重放；来源阶段为协议 14，当前恢复目标采用全量 15／模块 2 |
+| schema 22 | 客户端范围、固定基线目标及模块历史索引；严格核对模块身份的已投递页、ACK与跨域历史 | 来源阶段使用全量协议 14／模块合同 1；当前恢复目标采用 15／2 并撤销旧端，新的各模块身份只建立自己的基线，原业务／请求／收据不改写 |
+| schema 23 | 规则 3、新提供方、可选线程/Bcc、Hosted 开户恢复封套与来源游标严格核对；旧规则 1/2 按原版重放 | 全量协议 15、模块合同 2；保留原回执和实际内容；Hosted 还须单独恢复 Mox 原件/队列及原 mail key |
 | 其他/未知 | 拒绝 | 拒绝 |
 
 SQLite Backup API 包含已提交 WAL 状态；快照时点是首笔成功读取。固定快照之后的写入不在备份内。目录 0700、快照/清单 0600；私有准备、拒绝覆盖的安全发布。check 不迁移或修改原件，restore 使用实际校验的同一份私有内容。

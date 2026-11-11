@@ -9,7 +9,8 @@ internal object SyncRules {
     val timeTypes = setOf("todo", "event", "series", "project", "todo_series")
     fun allowed(scope: String, type: String) = if (scope == "time") type in timeTypes else scope == type
     fun page(scope: String, page: JSONObject, cursor: Long, prior: Map<String, JSONObject>): Map<String, JSONObject> {
-        check(page.getString("sync_scope") == scope && page.exactLong("module_sync_protocol") == 1L)
+        check(page.getString("sync_scope") == scope)
+        HubProtocol.requireModule(page)
         val next = page.exactLong("next_cursor")
         val high = page.exactLong("high_watermark")
         check(cursor >= 0 && next >= cursor && high >= next)
@@ -59,8 +60,7 @@ internal object SyncRules {
                 data.getString("title"); data.getString("content"); data.getJSONArray("tags"); data.getJSONArray("links")
             }
             "mail" -> {
-                check(s.getString("kind") in setOf("account","folder","message","draft","operation"))
-                if (s.getString("kind") != "account") data.getString("account_id")
+                MailSnapshotRules.validate(s.getString("kind"), data)
             }
             "vault" -> {
                 check(s.getString("kind") in setOf("header", "item"))

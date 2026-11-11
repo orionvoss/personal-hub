@@ -3,6 +3,10 @@ use crate::core::http::StaticAsset;
 
 pub(crate) const ASSETS: &[StaticAsset] = &[
     (
+        "/assets/mail/hosted.js",
+        include_str!("../../../web/mail/hosted.js"),
+    ),
+    (
         "/assets/mail/message-order.js",
         include_str!("../../../web/mail/message-order.js"),
     ),

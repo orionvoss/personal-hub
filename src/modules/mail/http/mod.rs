@@ -5,7 +5,10 @@ mod mutations;
 mod operations;
 mod read;
 
-use auth::{cloud_authorize, cloud_select, config, oauth_callback, oauth_start};
+use auth::{
+    cloud_authorize, cloud_select, config, hosted_authorize, hosted_provision, oauth_callback,
+    oauth_start,
+};
 use blobs::{download, upload};
 use mutations::{
     annotate, command, create_account, create_draft, delete_draft, replace_draft, update_account,
@@ -53,6 +56,14 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         .route("/mail/oauth/callback", get(oauth_callback))
         .route("/mail/accounts/{id}/cloud/authorize", post(cloud_authorize))
         .route("/mail/accounts/{id}/cloud/select", post(cloud_select))
+        .route(
+            "/mail/accounts/{id}/hosted/provision",
+            post(hosted_provision),
+        )
+        .route(
+            "/mail/accounts/{id}/hosted/authorize",
+            post(hosted_authorize),
+        )
         .route("/mail/blobs/{hash}", get(download))
         .layer(DefaultBodyLimit::max(128 * 1024))
         .merge(

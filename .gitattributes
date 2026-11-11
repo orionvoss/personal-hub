@@ -1,2 +1,4 @@
 # Keep normal source text consistent in Windows/WSL checkouts.
 * text=auto eol=lf
+# Unified-diff context adds one space before the upstream Go tabs.
+deploy/mail/mox-v0.0.17-recipient-response.patch whitespace=-space-before-tab

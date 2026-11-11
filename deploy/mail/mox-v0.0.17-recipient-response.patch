@@ -1,0 +1,10 @@
+--- a/queue/direct.go
++++ b/queue/direct.go
+@@ -757,6 +757,7 @@
+ 				mr.resp = resps[i]
+ 				delivered = append(delivered, mr)
+ 			} else {
++				mr.resp = resps[i]
+ 				failed = append(failed, mr)
+ 			}
+ 		}

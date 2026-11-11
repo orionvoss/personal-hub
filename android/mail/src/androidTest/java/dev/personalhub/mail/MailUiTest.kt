@@ -39,10 +39,18 @@ class MailUiTest {
     }
     @Test fun fullPaginationDraftAndExplicitMockSendThroughNativeUi() {
         login()
+        compose.onNodeWithText("邮箱：", substring = true).performScrollTo().performClick()
+        compose.onNode(hasText("全部邮箱") and hasAnyAncestor(isPopup())).performClick()
+        click("查找 / 刷新")
         compose.waitUntil(30000) { shown("更多邮件") }
         screenshot("mail-latest-list")
-        click("更多邮件")
-        compose.waitUntil(30000) { !shown("更多邮件") }
+        repeat(20) {
+            if (shown("更多邮件")) {
+                click("更多邮件")
+                compose.waitUntil(30000) { compose.onAllNodes(hasText("查找 / 刷新") and isEnabled()).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
+            }
+        }
+        assertFalse("The entire fixture list must be exhausted", shown("更多邮件"))
         compose.onNodeWithText("日常邮件排序样本 24（模拟）", substring = true).assertExists()
         click("写邮件")
         val fixtureAccount = runBlocking { repo.snapshots("mail") }.single { it.getString("id") == "preview-outlook" }
@@ -82,6 +90,8 @@ class MailUiTest {
         assertEquals("Test, Recipient", operation.getJSONObject("data").getJSONObject("frozen_draft").getJSONArray("to").getJSONObject(0).getString("name"))
         screenshot(if (expectedUnknown) "mail-external-unknown" else "mail-explicit-send-operation")
         if (expectedUnknown) {
+            runBlocking { repo.setPreference("test.mailUnknown.id", operation.getString("id")); repo.setPreference("test.mailUnknown.draft", id)
+                repo.setPreference("test.mailUnknown.frozen", operation.getJSONObject("data").getJSONObject("frozen_draft").toString()) }
             compose.activityRule.scenario.recreate()
             compose.waitUntil(20000) { shown("操作") }
             click("操作")

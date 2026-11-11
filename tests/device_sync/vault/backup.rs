@@ -23,7 +23,7 @@ fn vault_call(
         method,
         path,
         Some(&body.to_string()),
-        (Some(&f.generation()), Some("14")),
+        (Some(&f.generation()), Some("15")),
     )
 }
 
@@ -214,7 +214,7 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
     backup_ok(&fixture, "create", &fixture.db, Some(&artifact));
     backup_ok(&fixture, "check", &artifact, None);
     let restored = restore_fixture(&artifact, "restored-ciphertext");
-    assert_eq!(restored.count("PRAGMA user_version"), 22);
+    assert_eq!(restored.count("PRAGMA user_version"), 23);
     assert_eq!(vault_bytes(&restored.connection()), before);
     let restored_header = object_data(&restored.connection(), "vault-header");
     let restored_item = object_data(&restored.connection(), ITEM_ID);

@@ -1,0 +1,10 @@
+# A shared application budget, not proof of capacity. Assign Hub, Mox and Caddy
+# to this slice when measuring the whole deployment. Leave memory for the OS.
+[Unit]
+Description=Personal Hub shared application resource budget
+
+[Slice]
+CPUQuota=100%
+MemoryHigh=520000000
+MemoryMax=600000000
+MemorySwapMax=0

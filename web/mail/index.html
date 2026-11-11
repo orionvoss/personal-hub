@@ -72,6 +72,7 @@
           <div id="move-row" class="actions"><label>原邮箱目标文件夹<select id="move-folder"></select></label><button id="move-message">明确移动</button></div>
         </details>
         <pre id="message-body" class="body-text"></pre>
+        <details id="message-thread" class="actions" hidden></details>
         <details class="mail-originals"><summary>附件与原件</summary><ul id="attachments"></ul>
           <div class="actions"><button id="download-mime">下载原始 MIME</button><button id="download-html">下载原 HTML 文件</button></div>
           <p class="meta">正文以纯文本展示，不加载远程图片或追踪资源。外部附件引用不代表已保存文件。</p>
@@ -81,12 +82,12 @@
   </section>
   <section id="mail-drafts" data-workspace-panel hidden>
     <div class="section-title"><h2>Hub 草稿</h2><p class="meta">保存与发送相互独立</p></div>
-    <p class="meta">本机草稿可在状态详情恢复。Outlook 可另行保存到原邮箱草稿；cloud-mail 不提供远端草稿接口。</p>
+    <p class="meta">本机草稿可在状态详情恢复。Gmail、Outlook 可另行保存到原邮箱草稿；自建邮箱草稿在 Hub 保存。</p>
     <ul id="hub-drafts" class="messages"></ul>
   </section>
   <section id="mail-operations" data-workspace-panel hidden>
     <div class="section-title"><h2>操作与发送记录</h2><button id="refresh-operations">刷新结果</button></div>
-    <p class="meta">“已接受”不等于送达。结果未知时先同步原邮箱并核对记录，不会自动重发；标记核对结果不会调用发送接口。</p>
+    <p class="meta">“已接受”不等于送达。结果未知时先同步原邮箱并核对记录，不会自动重发。自建邮箱已接管的 SMTP 队列会继续重试临时失败；这不会另建 Hub 发送请求。</p>
     <div id="operations"></div>
   </section>
   <section id="mail-settings" data-workspace-panel hidden>
@@ -108,6 +109,16 @@
   <div class="section-title"><h2 id="cloud-heading">cloud-mail 授权</h2><button id="cloud-close" type="button">关闭</button></div><p id="cloud-source"></p>
   <form id="cloud-form" autocomplete="off"><label>原服务登录邮箱<input id="cloud-email" type="email" autocomplete="off" required></label><label>原服务登录密码<input id="cloud-password" type="password" autocomplete="off" required></label><button id="cloud-authorize" class="primary">登录并选择来源邮箱</button></form>
   <p class="meta">登录密码只用于这次授权，不保存到浏览器草稿；服务器仅加密保存原服务会话。</p><div id="cloud-choices" class="actions"></div>
+</dialog>
+<dialog id="hosted-dialog" aria-labelledby="hosted-heading">
+  <div class="section-title"><h2 id="hosted-heading">自建域名邮箱</h2><button id="hosted-close" type="button">关闭</button></div>
+  <p id="hosted-domains" class="meta"></p>
+  <form id="hosted-form" autocomplete="off">
+    <label>邮箱地址<input id="hosted-address" type="email" autocomplete="off" required></label>
+    <button id="hosted-provision" type="button" class="primary">在自己的服务器创建邮箱</button>
+    <details><summary>连接或重新连接邮箱</summary><p class="muted">由本系统创建的邮箱重新连接时可留空；其他已有邮箱需要当前凭据。</p><label>邮箱凭据<input id="hosted-password" type="password" autocomplete="off"></label><button id="hosted-authorize">连接邮箱</button></details>
+  </form>
+  <p class="meta">新邮箱的访问凭据由服务器安全生成；不会写入本机草稿。创建地址不会修改真实域名的 DNS。</p>
 </dialog>
 <dialog id="compose-dialog" aria-labelledby="compose-heading"><form id="compose-form" autocomplete="off">
   <div class="section-title compose-heading"><h2 id="compose-heading">写邮件</h2><button id="compose-close" type="button">保存到本机并关闭</button></div>

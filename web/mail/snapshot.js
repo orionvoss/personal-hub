@@ -93,9 +93,9 @@ export function validDraft(s) {
 function validAccount(s) {
   return (
     exact(s, "provider config_id label enabled remote_id address status error last_sync_at") &&
-    ["graph", "cloud_mail"].includes(s.provider) &&
+    ["graph", "gmail", "hosted", "cloud_mail"].includes(s.provider) &&
     line(s.config_id, 2048) &&
-    (s.provider === "graph" ? s.config_id === "graph" : url(s.config_id)) &&
+    (s.provider === "cloud_mail" ? url(s.config_id) : s.config_id === s.provider) &&
     !!s.label &&
     line(s.label, 256) &&
     typeof s.enabled === "boolean" &&
@@ -120,10 +120,11 @@ function validMessage(s) {
   return (
     exact(
       s,
-      "account_id remote_id folder_ids remote_revision subject from to cc reply_to received_at sent_at is_read is_draft remote_missing body raw mime attachments content_complete content_error local",
+      "account_id remote_id folder_ids remote_revision subject from to cc reply_to received_at sent_at is_read is_draft remote_missing body raw mime attachments content_complete content_error local" + (Object.hasOwn(s, "thread_id") ? " thread_id" : "") + (Object.hasOwn(s, "bcc") ? " bcc" : ""),
     ) &&
     validId(s.account_id) &&
     remote(s.remote_id) &&
+    (!Object.hasOwn(s, "thread_id") || remote(s.thread_id)) &&
     list(s.folder_ids, 200, validId) &&
     unique(s.folder_ids) &&
     optional(s.remote_revision, (v) => line(v, 4096)) &&
@@ -132,6 +133,7 @@ function validMessage(s) {
     addresses(s.to) &&
     addresses(s.cc) &&
     addresses(s.reply_to) &&
+    (!Object.hasOwn(s, "bcc") || addresses(s.bcc)) &&
     instant(s.received_at) &&
     instant(s.sent_at) &&
     [s.is_read, s.is_draft, s.remote_missing, s.content_complete].every(
@@ -220,6 +222,7 @@ function validOperation(s) {
       "dispatch",
       "accepted",
       "done",
+      "smtp_queued", "smtp_deferred", "smtp_partial_failure", "smtp_delivered", "smtp_failed", "smtp_unobserved",
     ].includes(s.phase) &&
     optional(s.frozen_draft, (v) => validDraft(v) && v.account_id === s.account_id) &&
     optional(s.base_message, (v) => validMessage(v) && v.account_id === s.account_id) &&

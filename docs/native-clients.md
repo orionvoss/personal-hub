@@ -1,6 +1,6 @@
 # 五个 Android App 的服务端接入边界
 
-2026-11-11 用户明确：**日程、记账、资料、邮件、密码库将分别对应五个 Android App，本地数据各自独立，只有网页聚合展示。** 服务端继续一个 Rust 服务及 SQLite，各模块只有一份权威；不复制五套后端。当前 schema 22，原全量同步协议 14 保持，新增显式模块同步合同 1。实施与验收见[模块客户端同步交付](33-module-client-sync.md)。
+2026-11-11 用户明确：**日程、记账、资料、邮件、密码库分别对应五个 Android App，本地数据各自独立，只有网页聚合展示。** 服务端继续一个 Rust 主服务及 SQLite；自行托管邮箱另由 Mox 保存原件和投递队列，Hub 保存同步副本与明确操作，不复制五套业务后端。当前 schema 23、全量同步协议 15、模块同步合同 2。旧模块合同的交付事实见[模块客户端同步交付](33-module-client-sync.md)，本轮演进见[邮件下一阶段](35-mail-next-stage.md)。
 
 ## 已有业务入口
 
@@ -28,20 +28,20 @@
 
 1. `POST /auth/login` 使用 `program:true`、`access_key`、本 App 固定的 `sync_scope` 和 `X-Personal-Hub-Login: 1`。范围只取 `time/finance/material/mail/vault`；省略范围的旧端仍是 `all`，网页与 MCP 保持全量上下文。生产 HTTPS 登录的 Host／Origin 必须与配置的服务入口一致；不为原生 App 放宽 CORS 或网页 CSRF。
 2. 服务返回 `session_token` 与 `client:{id,secret}`。后续用 `Authorization: Bearer …`，不混用网页 Cookie、CSRF 或网页 client-proof 请求头。程序会话绝对 90 天、闲置 30 天；客户端使用平台安全存储保存会话和恢复证明，避免写入日志、URL和普通备份。
-3. 普通重登带回原 `client` 和同一 `sync_scope`，保留本地游标和原请求；令牌到期不等于新设备。同身份更换范围会被拒绝。读取 `/devices/me` 获取世代、游标、基线门禁及同步协议；模块身份另返回 `sync_scope` 和 `module_sync_protocol:1`。业务请求携带 `X-Personal-Hub-Sync-Protocol: 14` 与 `X-Personal-Hub-Generation: <返回的世代>`，不自行生成或猜测世代。
+3. 普通重登带回原 `client` 和同一 `sync_scope`，保留本地游标和原请求；令牌到期不等于新设备。同身份更换范围会被拒绝。读取 `/devices/me` 获取世代、游标、基线门禁及同步协议；模块身份另返回 `sync_scope` 和 `module_sync_protocol:2`。业务请求携带 `X-Personal-Hub-Sync-Protocol: 15` 与 `X-Personal-Hub-Generation: <返回的世代>`，不自行生成或猜测世代。
 4. 写入前持久保存实体 ID、`request_id`、原版本、世代、路径和完整请求正文。成功以完整有效回执为准；断网、超时、取消、500 或缺失回执都是尚待核对，原身份、原键和原正文重试，不能新建请求碰碰运气。
 5. 同一对象竞争保存候选，由用户明确决定；不自动合并同对象不同字段。密码库使用 `/vault/conflicts/...` 专用密文接口；普通详情中的历史字段名 `browser_required` 表示须有本地解密与专用通道能力，并非原生程序被禁止使用该专用 API。
 6. 整库恢复是运维行为，会更换世代并撤销所有旧端；各 App 保留原草稿及未知请求供核对，不能在新世代自动重放旧请求。密码库主密码与站点访问密钥独立。
 
 模块身份首次接入及备份恢复后的新接入均须完成本模块基线，期间允许读取，正式命令、上传及邮件授权保持锁定；不能仅凭读取了一个列表绕过门禁。旧 `all` 身份的规则不变：普通未恢复库不额外强制初始基线，恢复库仍要求全量基线。
 
-邮件授权现已同时接受 Cookie 与程序 Bearer 会话。Graph 的 `oauth/start` 返回既有 `authorization_url`，原生 App 用系统浏览器打开；固定服务器回调消费一次性 state 并再次验证原会话／客户端／世代／账户版本，结果仍跳转通用 `/mail?authorization=...`，App 自行回到前台后读取账户状态。无须让系统浏览器持有 App 的 Bearer，也不新增任意回调 URL。cloud-mail 的授权及账户选择使用同一程序会话，选择票据不可换会话使用。没有通过此次适配开放 MCP 读取邮箱凭据。
+邮件授权接受 Cookie 与程序 Bearer 会话。Graph/Gmail 的 `oauth/start` 返回 `authorization_url`；原生 App 传 `{"return_to":"android_mail"}` 并用系统浏览器打开。服务器回调消费一次性 state，重新检查会话／客户端／世代／账户版本后，只能跳转固定的 `dev.personalhub.mail://oauth/complete?authorization=complete|failed`；网页默认仍回到 `/mail?authorization=...`。App 收到回跳后通过原 Bearer 会话读取账户状态，不信任 URI 自报成功。URI 不含令牌、密码、state 或用户邮箱，客户端不能指定任意回调 URL。Hosted 开户使用持久冻结的 `request_id/base_version/address`；已有账户授权凭据仅作临时输入。cloud-mail 的选择票据保持原会话绑定，MCP 不读取邮箱凭据。配置与失效恢复见[OAuth说明](mail-oauth.md)和[自建邮箱](selfhost-mail.md)。
 
 上述范围是已认证所有者为单个安装实例选择的复制与操作边界：领域读写、历史及冲突受范围限制，越界返回 `409 sync_scope_mismatch`；`/search` 也只返回本域。只有显式 `/references` 保留跨模块有限摘要读取。持有所有者访问密钥的人仍可另外建立其他范围或全量身份，因此这不是多用户权限或第三方委托系统。
 
-## 模块同步合同 1
+## 模块同步合同 2
 
-模块身份使用以下接口，另加 `X-Personal-Hub-Module-Sync-Protocol: 1`。路径范围须与身份一致，`all` 不使用这些接口；模块身份不能调用旧 `/sync/changes`、`/sync/ack` 或历史通用 `/sync/push`。这样旧网页和 MCP 不会误把有缺号的模块流当成连续全量流。
+模块身份使用以下接口，另加 `X-Personal-Hub-Module-Sync-Protocol: 2`。合同 2 要求理解 Gmail/Hosted、可选线程和实际来源 Bcc、SMTP 投递阶段；合同 1 和全量协议 14 端明确要求升级，不忽略新对象后 ACK。路径范围须与身份一致，`all` 不使用这些接口；模块身份不能调用 `/sync/changes`、`/sync/ack` 或历史通用 `/sync/push`。
 
 | 接口 | 请求与结果 |
 |---|---|
@@ -66,7 +66,7 @@
 
 冲突列表先按身份范围过滤再分页，详情、历史、保存决定及应用也检查同一范围；密码库继续走专用密文通道。未知写入的冻结请求、精确金额、邮件外部 unknown、明确动账和显式发送合同保持。
 
-迁移 22 为客户端登记增加范围及固定基线水位，并为历史增加模块范围索引，旧身份默认为 `all`；原业务表、请求和收据不重编码。备份格式 1 支持 schema 4–22，旧备份先按其原版本严格校验，再升级私有副本。整库恢复继续撤销所有旧端并换世代，各 App 明确重新接入后只重建自己的模块基线。未来新增业务或升级密码学仍需显式合同演进，不能承诺服务端永不变化。
+迁移 22 的固定范围、基线目标和模块索引保持，迁移 23 显式扩展邮件规则 3、Gmail OAuth 状态和加密开户声明；旧身份、请求、回执和对象字节不重编码。备份格式 1 支持 schema 4–23，旧备份按原版本严格校验，再升级私有副本。整库恢复继续撤销所有旧端并换世代，各 App 保留原草稿／未知请求，明确重新接入后只重建自己的模块基线。历史消息缺少 `thread_id/bcc` 时仍以原 JSON 验证，不能补空字段破坏历史回执。
 
 ## 客户端交付时的合同验证
 

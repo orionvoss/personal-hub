@@ -21,6 +21,10 @@ use std::{
     time::Duration,
 };
 pub(super) struct State {
+    pub(super) gmail: super::gmail::GmailState,
+    pub(super) graph_revoked: bool,
+    pub(super) graph_expire_delta: bool,
+    pub(super) graph_expire_message: bool,
     pub(super) graph: BTreeMap<String, Value>,
     pub(super) attachments: BTreeMap<String, Vec<(Value, Vec<u8>)>>,
     pub(super) cloud: BTreeMap<(i64, i64), Vec<Value>>,
@@ -67,6 +71,10 @@ impl MailProvider {
         );
         cloud.insert((22, 0), vec![cloud_message(22, 1, 0)]);
         let state = Arc::new(Mutex::new(State {
+            gmail: super::gmail::GmailState::new(),
+            graph_revoked: false,
+            graph_expire_delta: false,
+            graph_expire_message: false,
             graph,
             attachments,
             cloud,
@@ -139,6 +147,22 @@ impl MailProvider {
                 "PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI",
                 "http://127.0.0.1:5555/mail/oauth/callback",
             )
+            .env("PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID", "isolated-gmail-client")
+            .env(
+                "PERSONAL_HUB_MAIL_GMAIL_CLIENT_SECRET",
+                "isolated-gmail-secret",
+            )
+            .env(
+                "PERSONAL_HUB_MAIL_GMAIL_BASE",
+                format!("{}/gmail/v1", self.origin),
+            )
+            .env("PERSONAL_HUB_MAIL_GMAIL_AUTH_ORIGIN", &self.origin)
+            .env("PERSONAL_HUB_MAIL_GMAIL_TOKEN_ORIGIN", &self.origin)
+            .env(
+                "PERSONAL_HUB_MAIL_GMAIL_REDIRECT_URI",
+                "http://127.0.0.1:5555/mail/oauth/callback",
+            )
+            .env_remove("PERSONAL_HUB_MAIL_HOSTED_WEBAPI_BASE")
             .env("PERSONAL_HUB_MAIL_CLOUD_ORIGINS", &self.origin)
             .env_remove("PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_BASE")
             .env_remove("PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_ORIGINS");
@@ -174,6 +198,42 @@ impl MailProvider {
             message["from"]["emailAddress"]["address"] = serde_json::json!("OUTLOOK@example.test");
         }
         state.epoch += 1;
+    }
+    pub(crate) fn gmail_expire_page(&self) {
+        self.state.lock().unwrap().gmail.expire_page_once = true;
+    }
+    pub(crate) fn gmail_revoke_on_message(&self) {
+        self.state.lock().unwrap().gmail.revoke_on_message = true;
+    }
+    pub(crate) fn graph_expire_message(&self) {
+        self.state.lock().unwrap().graph_expire_message = true;
+    }
+    pub(crate) fn graph_revoke(&self) {
+        self.state.lock().unwrap().graph_revoked = true;
+    }
+    pub(crate) fn graph_expire_delta(&self) {
+        self.state.lock().unwrap().graph_expire_delta = true;
+    }
+    pub(crate) fn graph_delete(&self, id: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.graph.remove(id);
+        state.epoch += 1;
+    }
+    pub(crate) fn gmail_expire_history(&self) {
+        self.state.lock().unwrap().gmail.expire_history = true;
+    }
+    pub(crate) fn gmail_delete(&self, id: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.gmail.messages.remove(id);
+        state.gmail.change(id);
+    }
+    pub(crate) fn gmail_labels(&self, id: &str, labels: Vec<&str>) {
+        let mut state = self.state.lock().unwrap();
+        state.gmail.messages.get_mut(id).unwrap()["labelIds"] = json!(labels);
+        state.gmail.change(id);
+    }
+    pub(crate) fn gmail_last_sent(&self) -> Vec<u8> {
+        self.state.lock().unwrap().gmail.last_sent.clone().unwrap()
     }
     pub(crate) fn assert_clean(&self) {
         assert!(

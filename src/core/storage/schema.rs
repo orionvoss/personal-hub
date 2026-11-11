@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
 pub(crate) const APPLICATION_ID: i32 = 0x5048_5542;
-pub(crate) const SCHEMA_VERSION: i32 = 22;
+pub(crate) const SCHEMA_VERSION: i32 = 23;
 
 pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
     if version > 0 {
@@ -161,6 +161,10 @@ pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(
                 .prepare(sql)
                 .map_err(|e| format!("invalid recurring todo schema: {e}"))?;
         }
+    }
+    if version >= 23 {
+        connection.prepare("SELECT account_id,request_id,actor_id,generation,base_version,address,encrypted_json,status,receipt_json FROM mail_hosted_provisions LIMIT 0")
+            .map_err(|e| format!("invalid hosted mail schema: {e}"))?;
     }
     if version >= 22 {
         connection

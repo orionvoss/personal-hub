@@ -89,3 +89,7 @@ manifest.json
 /android/verification/
 *.apk
 *.aab
+
+# Python bytecode from isolated SMTP verification tools.
+__pycache__/
+*.py[cod]

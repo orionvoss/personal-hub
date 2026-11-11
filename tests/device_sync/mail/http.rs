@@ -1,6 +1,9 @@
 use super::*;
 use crate::support::mail_provider::{CLOUD_PASSWORD, GRAPH_ATTACHMENT, GRAPH_MIME, MailProvider};
 mod browser_fixture;
+mod gmail;
+mod graph_recovery;
+mod hosted;
 mod ordering;
 mod program_authorization;
 mod recipients;
@@ -273,7 +276,7 @@ fn mail_graph_formal_oauth_delta_content_draft_and_uncertain_send_restart() {
     assert_eq!(peer.send_count(), 1);
     assert_eq!(
         f.count("SELECT rule_version FROM mail_requests WHERE request_id='queue-graph-send'"),
-        2
+        3
     );
     draft(
         &f,
@@ -355,7 +358,7 @@ fn mail_cloud_paging_account_identity_draft_conflict_and_blob_backup_upgrade() {
     f.db = old;
     let peer = MailProvider::start();
     let mut s = start(&f, &peer);
-    assert_eq!(f.count("PRAGMA user_version"), 22);
+    assert_eq!(f.count("PRAGMA user_version"), 23);
     assert_eq!(f.rows("SELECT json_array(sequence,record_id,version,deleted,content,device_id) FROM sync_changes WHERE entity_type='record' ORDER BY sequence"),legacy_rows);
     assert_eq!(f.rows("SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM sync_requests ORDER BY device_id,request_id"),legacy_receipts);
     let h = browser(&f, &s, &key);

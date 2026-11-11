@@ -8,7 +8,7 @@ import org.junit.Test
 class ModuleContractTest {
     private fun todo(id: String, version: Long = 1) = json("id" to id, "version" to version, "deleted" to false, "title" to "任务", "completed" to false)
     private fun page(next: Long, high: Long = next, vararg changes: JSONObject) = json(
-        "sync_scope" to "time", "module_sync_protocol" to 1, "next_cursor" to next,
+        "sync_scope" to "time", "module_sync_protocol" to HubProtocol.module, "next_cursor" to next,
         "high_watermark" to high, "has_more" to (next < high), "changes" to JSONArray(changes.toList()))
     private fun change(sequence: Long, snapshot: JSONObject) = json("sequence" to sequence, "entity_type" to "todo", "todo" to snapshot)
     @Test fun moduleGapsAndOtherModuleTailUseReturnedCursor() {
@@ -46,6 +46,10 @@ class ModuleContractTest {
     @Test fun malformedFloatCursorNeverRoundsIntoAnAck() {
         val p = page(2).put("next_cursor", 2.0)
         assertThrows(Exception::class.java) { SyncRules.page("time", p, 0, emptyMap()) }
+    }
+    @Test fun olderModuleContractIsRejectedBeforeAnyPageIsStaged() {
+        val old = page(1, 1, change(1, todo("a"))).put("module_sync_protocol", 1)
+        assertThrows(Exception::class.java) { SyncRules.page("time", old, 0, emptyMap()) }
     }
     @Test fun badFinancialMoneyNeverBecomesACompleteReplica() {
         val row = json("id" to "t","version" to 1,"deleted" to false,"kind" to "transaction",

@@ -10,7 +10,7 @@
 | mail | Hub 邮件 | dev.personalhub.mail |
 | vault | Hub 密码库 | dev.personalhub.vault |
 
-当前为 0.1.0-dev / versionCode 1 开发版，minSdk 29、targetSdk 36。开发 APK 可直接安装；开发密钥不用于商店发布。服务继续是现有 Rust 单服务，不增加后台中间服务。
+当前为 0.2.0-dev / versionCode 2 开发版，minSdk 29、targetSdk 36。五包随全量同步协议 15、模块合同 2 一并兼容升级，使用原开发签名覆盖安装；Room 仍为 schema 1，不重建数据库。开发 APK 可直接安装；开发密钥不用于商店发布。邮件接入 Gmail、Outlook 和自建域名邮箱的客户端合同见[本阶段说明](../docs/android-mail-providers.md)。
 
 ## 构建与设备
 
@@ -59,6 +59,6 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PH
 
 功能矩阵、真实测试结果、最终 APK/hash、限制及本轮资源记录见[本阶段交付文档](../docs/34-android-implementation.md)、[日程与记账](../docs/android-time-finance.md)、[资料与邮件](../docs/android-mail-material.md)、[密码库](../docs/android-vault.md)。
 
-最终交付前运行 package.ps1，它检查五包的 applicationId、版本和签名后复制到 android/artifacts/0.1.0-dev，并生成 manifest.json 与 SHA256SUMS.txt。发布商店或正式签名不在本阶段范围。
+最终交付前运行 package.ps1，它检查五包的 applicationId、实际版本和签名后复制到 android/artifacts/0.2.0-dev，并生成 manifest.json 与 SHA256SUMS.txt。发布商店或正式签名不在本阶段范围。
 
 离线生命周期专项可运行 verify-lifecycle.ps1 -FixtureKeyFile <模拟密钥文件>，要求此前已登录的资料测试安装且无当前草稿；脚本只暂时撤销3391转发、恢复转发并强停本轮资料App，验证后台/界面重建/进程重启。真实空基线及 CLI 整库换世代专项见[恢复验证](../docs/android-recovery-validation.md)，与3391模拟邮箱使用不同临时库和端口。

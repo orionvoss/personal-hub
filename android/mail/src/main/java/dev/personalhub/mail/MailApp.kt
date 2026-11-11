@@ -22,7 +22,7 @@ internal data class MailConfirmation(val title: String, val text: String, val ru
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MailApp(repo: HubRepository) {
+fun MailApp(repo: HubRepository, authorizationReturn: Int = 0) {
     val context = LocalContext.current
     val vm: MailViewModel = viewModel(factory = MailViewModel.factory(repo, context))
     val sync by repo.state.collectAsState()
@@ -30,17 +30,25 @@ fun MailApp(repo: HubRepository) {
     // A fresh opening is a new editing session; recreation retains its original version and fields.
     var editingAccountJson by rememberSaveable { mutableStateOf<String?>(null) }
     var accountEditorSession by rememberSaveable { mutableStateOf(newId()) }
+    var handledAuthorizationReturn by rememberSaveable { mutableStateOf(0) }
     val editingAccount = editingAccountJson?.let(::JSONObject)
     val canWrite = sync.connected && sync.baselineReady && !sync.pending && !sync.offline && !vm.busy
     LaunchedEffect(sync.contextId, sync.revision) { vm.contextChanged(sync.contextId); vm.load() }
     LaunchedEffect(sync.baselineReady) { if (sync.baselineReady) vm.messages() }
-    BackHandler(vm.page != "home") { if (vm.page == "cloud") vm.closeCloud() else vm.page = "home" }
+    LaunchedEffect(authorizationReturn, sync.connected, vm.busy) {
+        if (authorizationReturn > handledAuthorizationReturn && sync.connected && !vm.busy) {
+            handledAuthorizationReturn = authorizationReturn
+            vm.authorizationReturned()
+        }
+    }
+    fun back() { when (vm.page) { "cloud" -> vm.closeCloud(); "hosted" -> vm.closeHosted(); else -> vm.page = "home" } }
+    BackHandler(vm.page != "home", onBack = ::back)
     val pageState = rememberSaveableStateHolder()
-    val pageKey = vm.page + when (vm.page) { "compose" -> vm.editor?.id.orEmpty(); "message" -> vm.selected?.optString("id").orEmpty(); "home" -> vm.tab; "account" -> accountEditorSession; else -> "" }
+    val pageKey = vm.page + when (vm.page) { "compose" -> vm.editor?.id.orEmpty(); "message" -> vm.selected?.optString("id").orEmpty(); "home" -> vm.tab; "account" -> accountEditorSession; "hosted" -> vm.hostedAccount?.getString("id").orEmpty(); else -> "" }
     pageState.SaveableStateProvider(pageKey) {
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (vm.page != "home") TextButton(onClick = { if (vm.page == "cloud") vm.closeCloud() else vm.page = "home" }) { Text("返回邮件") }
-        Text(when (vm.page) { "compose" -> "写邮件"; "message" -> "邮件详情"; "account" -> "邮箱设置"; "cloud" -> "连接 cloud-mail"; else -> "邮件" }, style = MaterialTheme.typography.headlineMedium)
+        if (vm.page != "home") TextButton(onClick = ::back) { Text("返回邮件") }
+        Text(when (vm.page) { "compose" -> "写邮件"; "message" -> "邮件详情"; "account" -> "邮箱设置"; "cloud" -> "连接 cloud-mail"; "hosted" -> "自建邮箱地址"; else -> "邮件" }, style = MaterialTheme.typography.headlineMedium)
         if (vm.notice.isNotBlank()) Text(vm.notice, color = MaterialTheme.colorScheme.primary)
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         when (vm.page) {
@@ -48,6 +56,7 @@ fun MailApp(repo: HubRepository) {
             "message" -> MailMessage(vm, canWrite) { confirm = it }
             "account" -> MailAccountEditor(vm, editingAccount, canWrite)
             "cloud" -> MailCloudAuthorization(vm, canWrite)
+            "hosted" -> MailHostedAuthorization(vm, canWrite) { confirm = it }
             else -> {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("messages" to "收件", "drafts" to "草稿", "operations" to "操作", "accounts" to "邮箱").forEach { (id, title) ->

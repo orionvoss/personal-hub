@@ -83,10 +83,13 @@ pub(super) fn parse_message(raw: Value) -> Result<RemoteMessage> {
     Ok(RemoteMessage {
         id,
         folder_id: if kind == 0 { "inbox" } else { "sent" }.into(),
+        folder_ids: vec![],
+        thread_id: None,
         subject: text(&raw, "subject"),
         from,
         to,
         cc: addresses(&raw["cc"]),
+        bcc: vec![],
         reply_to: Vec::new(),
         received_at: if kind == 0 { time.clone() } else { None },
         sent_at: if kind == 1 { time } else { None },

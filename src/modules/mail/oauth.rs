@@ -2,7 +2,7 @@ use super::{
     config::Config,
     effects,
     model::*,
-    providers::{self, cloud::Cloud, graph::Graph},
+    providers::{self, cloud::Cloud, gmail::Gmail, graph::Graph},
     secrets::Secrets,
     storage,
 };
@@ -86,29 +86,54 @@ async fn save_state(
     }).await?;
     Ok(raw)
 }
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Start {
+    pub(crate) return_to: Option<String>,
+}
 pub(crate) async fn start(
     db: Arc<Database>,
     headers: HeaderMap,
     id: String,
+    body: Start,
 ) -> Result<Reply, ApiError> {
     let (s, device, binding) = account(db.clone(), headers, id).await?;
     let Some(Data::Account(a)) = &s.data else {
         return Err(ApiError::internal());
     };
-    if a.provider != Provider::Graph {
+    if !matches!(a.provider, Provider::Graph | Provider::Gmail) {
         return Err(ApiError::bad_request("mail_provider_mismatch"));
     }
     let config = Config::load().map_err(provider_error)?;
-    let graph = Graph::new(&config).map_err(provider_error)?;
+    let provider = a.provider;
+    if body
+        .return_to
+        .as_deref()
+        .is_some_and(|value| value != "android_mail")
+    {
+        return Err(ApiError::bad_request("mail_invalid_return_target"));
+    }
     let secrets = Secrets::load(&config).map_err(provider_error)?;
     let (verifier, challenge) = providers::graph::pkce().map_err(provider_error)?;
     let private = secrets
-        .seal(&s.id, "graph", &json!({"verifier":verifier}))
+        .seal(
+            &s.id,
+            provider.as_str(),
+            &json!({"verifier":verifier,"return_to":body.return_to}),
+        )
         .map_err(provider_error)?;
-    let state = save_state(db, s, device, binding, Provider::Graph, private).await?;
-    Ok(Reply::ok(
-        json!({"authorization_url":graph.authorization_url(&state,&challenge).map_err(provider_error)?}),
-    ))
+    let state = save_state(db, s, device, binding, provider, private).await?;
+    let url = match provider {
+        Provider::Graph => Graph::new(&config)
+            .map_err(provider_error)?
+            .authorization_url(&state, &challenge),
+        Provider::Gmail => Gmail::new(&config)
+            .map_err(provider_error)?
+            .authorization_url(&state, &challenge),
+        _ => return Err(ApiError::bad_request("mail_provider_mismatch")),
+    }
+    .map_err(provider_error)?;
+    Ok(Reply::ok(json!({"authorization_url":url})))
 }
 fn consume(
     tx: &rusqlite::Transaction<'_>,
@@ -171,41 +196,89 @@ pub(crate) struct Callback {
     pub(crate) code: Option<String>,
     pub(crate) error: Option<String>,
 }
-pub(crate) async fn callback(db: Arc<Database>, q: Callback) -> Result<(), ApiError> {
+pub(crate) async fn callback(db: Arc<Database>, q: Callback) -> Result<&'static str, ApiError> {
     let auth = storage::internal(db.clone(), move |tx| {
-        consume(tx, &q.state, Provider::Graph, None)
+        let hash = state_hash(&q.state)?;
+        let provider: String = tx
+            .query_row(
+                "SELECT provider FROM mail_authorizations WHERE state_hash=?1",
+                [hash],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| ApiError::bad_request("mail_invalid_authorization_state"))?;
+        let provider = match provider.as_str() {
+            "graph" => Provider::Graph,
+            "gmail" => Provider::Gmail,
+            _ => return Err(ApiError::bad_request("mail_provider_mismatch")),
+        };
+        consume(tx, &q.state, provider, None)
     })
     .await?;
-    if q.error.is_some() {
-        return Err(ApiError::bad_request("mail_authorization_denied"));
-    }
-    let code = q
-        .code
-        .ok_or_else(|| ApiError::bad_request("mail_authorization_code_missing"))?;
-    if code.len() > 16 * 1024 {
-        return Err(ApiError::bad_request("mail_authorization_code_invalid"));
-    }
     let config = Config::load().map_err(provider_error)?;
     let secrets = Secrets::load(&config).map_err(provider_error)?;
     let private = secrets
-        .open(&auth.account_id, "graph", &auth.private)
+        .open(&auth.account_id, auth.provider.as_str(), &auth.private)
         .map_err(provider_error)?;
+    let android = private["return_to"].as_str() == Some("android_mail");
+    let result = complete_callback(db, auth, q.code, q.error, config, secrets, private).await;
+    Ok(match (android, result.is_ok()) {
+        (true, true) => "dev.personalhub.mail://oauth/complete?authorization=complete",
+        (true, false) => "dev.personalhub.mail://oauth/complete?authorization=failed",
+        (false, true) => "/mail?authorization=complete",
+        (false, false) => "/mail?authorization=failed",
+    })
+}
+async fn complete_callback(
+    db: Arc<Database>,
+    auth: Authorization,
+    code: Option<String>,
+    error: Option<String>,
+    config: Config,
+    secrets: Secrets,
+    private: Value,
+) -> Result<(), ApiError> {
+    if error.is_some() {
+        return Err(ApiError::bad_request("mail_authorization_denied"));
+    }
+    let code = code.ok_or_else(|| ApiError::bad_request("mail_authorization_code_missing"))?;
+    if code.len() > 16 * 1024 {
+        return Err(ApiError::bad_request("mail_authorization_code_invalid"));
+    }
     let verifier = private["verifier"]
         .as_str()
         .ok_or_else(ApiError::internal)?;
-    let graph = Graph::new(&config).map_err(provider_error)?;
-    let tokens = graph
-        .exchange_code(&code, verifier)
-        .await
-        .map_err(provider_error)?;
-    let identity = graph
-        .identity(&tokens.access_token)
-        .await
-        .map_err(provider_error)?;
+    let (tokens, identity) = match auth.provider {
+        Provider::Graph => {
+            let graph = Graph::new(&config).map_err(provider_error)?;
+            let tokens = graph
+                .exchange_code(&code, verifier)
+                .await
+                .map_err(provider_error)?;
+            let identity = graph
+                .identity(&tokens.access_token)
+                .await
+                .map_err(provider_error)?;
+            (tokens, identity)
+        }
+        Provider::Gmail => {
+            let gmail = Gmail::new(&config).map_err(provider_error)?;
+            let tokens = gmail
+                .exchange_code(&code, verifier)
+                .await
+                .map_err(provider_error)?;
+            let identity = gmail
+                .identity(&tokens.access_token)
+                .await
+                .map_err(provider_error)?;
+            (tokens, identity)
+        }
+        _ => return Err(ApiError::bad_request("mail_provider_mismatch")),
+    };
     let encrypted = secrets
         .seal(
             &auth.account_id,
-            "graph",
+            auth.provider.as_str(),
             &serde_json::to_value(tokens).map_err(|_| ApiError::internal())?,
         )
         .map_err(provider_error)?;
@@ -307,6 +380,14 @@ pub(crate) async fn credentials(
     account_id: String,
     a: &AccountData,
 ) -> Result<Value, ApiError> {
+    credentials_with_refresh(db, account_id, a, false).await
+}
+pub(crate) async fn credentials_with_refresh(
+    db: Arc<Database>,
+    account_id: String,
+    a: &AccountData,
+    force_refresh: bool,
+) -> Result<Value, ApiError> {
     let id = account_id.clone();
     let (revision, encoded) = storage::internal(db.clone(), move |tx| {
         tx.query_row(
@@ -323,22 +404,33 @@ pub(crate) async fn credentials(
     let data = secrets
         .open(&account_id, a.provider.as_str(), &encoded)
         .map_err(provider_error)?;
-    if a.provider == Provider::CloudMail {
+    if !matches!(a.provider, Provider::Graph | Provider::Gmail) {
         return Ok(data);
     }
     let tokens: providers::Tokens =
         serde_json::from_value(data).map_err(|_| ApiError::internal())?;
-    if tokens.expires_at > now() + 60 {
+    if !force_refresh && tokens.expires_at > now() + 60 {
         return serde_json::to_value(tokens).map_err(|_| ApiError::internal());
     }
-    let refreshed = Graph::new(&config)
-        .map_err(provider_error)?
-        .refresh(&tokens)
-        .await
-        .map_err(provider_error)?;
+    let refreshed = match a.provider {
+        Provider::Graph => {
+            Graph::new(&config)
+                .map_err(provider_error)?
+                .refresh(&tokens)
+                .await
+        }
+        Provider::Gmail => {
+            Gmail::new(&config)
+                .map_err(provider_error)?
+                .refresh(&tokens)
+                .await
+        }
+        _ => return Err(ApiError::bad_request("mail_provider_mismatch")),
+    }
+    .map_err(provider_error)?;
     let data = serde_json::to_value(refreshed).map_err(|_| ApiError::internal())?;
     let encrypted = secrets
-        .seal(&account_id, "graph", &data)
+        .seal(&account_id, a.provider.as_str(), &data)
         .map_err(provider_error)?;
     storage::internal(db,move|tx|{let changed=tx.execute("UPDATE mail_credentials SET revision=revision+1,encrypted_json=?1 WHERE account_id=?2 AND revision=?3",(encrypted,account_id,revision))?;if changed!=1{return Err(ApiError::conflict("mail_authorization_changed"));}Ok(())}).await?;
     Ok(data)

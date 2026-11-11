@@ -48,6 +48,7 @@ internal class MailViewModel(val repo: HubRepository, context: Context) : ViewMo
     var config by mutableStateOf<JSONObject?>(null); private set
     var cloudAccount by mutableStateOf<JSONObject?>(null); private set
     var cloudChoices by mutableStateOf<List<JSONObject>>(emptyList()); private set
+    var hostedAccount by mutableStateOf<JSONObject?>(null); private set
     private var cloudTicket: String? = null
     private var listTicket = 0L
     private var detailTicket = 0L
@@ -57,6 +58,8 @@ internal class MailViewModel(val repo: HubRepository, context: Context) : ViewMo
     fun account(id: String) = accounts.firstOrNull { it.getString("id") == id }
     fun accountLabel(id: String) = account(id)?.getJSONObject("data")?.getString("label") ?: "未知邮箱"
     fun isCloud(id: String) = account(id)?.getJSONObject("data")?.getString("provider") == "cloud_mail"
+    fun isGmail(id: String) = account(id)?.getJSONObject("data")?.getString("provider") == "gmail"
+    fun isHosted(id: String) = account(id)?.getJSONObject("data")?.getString("provider") == "hosted"
     fun showMessage(value: String) { notice = value }
     fun work(block: suspend () -> Unit) = viewModelScope.launch {
         if (busy) return@launch
@@ -72,7 +75,7 @@ internal class MailViewModel(val repo: HubRepository, context: Context) : ViewMo
         if (activeContext == value) return
         activeContext = value; revision++; listTicket++; detailTicket++; editor = null; selected = null; content = null; conflict = null
         rows = emptyList(); messageRows = emptyList(); accountId = ""; page = "home"; hasDraft = false; next = null; localMore = false
-        cloudTicket = null; cloudChoices = emptyList(); cloudAccount = null
+        cloudTicket = null; cloudChoices = emptyList(); cloudAccount = null; hostedAccount = null
     }
     fun load() = viewModelScope.launch {
         try {
@@ -92,7 +95,7 @@ internal class MailViewModel(val repo: HubRepository, context: Context) : ViewMo
         val d = s.getJSONObject("data")
         return (accountId.isEmpty() || d.getString("account_id") == accountId) && (folderId.isEmpty() || folderId in d.getJSONArray("folder_ids").strings()) &&
             (!onlyUnread || !d.getBoolean("is_read")) && d.getJSONObject("local").getBoolean("archived") == archived &&
-            (query.isBlank() || asciiLower(listOf(bodyText, d.getString("subject"), d.optJSONObject("from")?.toString() ?: "", d.getJSONArray("to").toString(), d.getJSONArray("cc").toString(), d.getJSONArray("reply_to").toString(), d.getJSONObject("local").getJSONArray("tags").strings().joinToString(" ")).joinToString(" ")).contains(asciiLower(query.trim())))
+            (query.isBlank() || asciiLower(listOf(bodyText, d.getString("subject"), d.optJSONObject("from")?.toString() ?: "", d.getJSONArray("to").toString(), d.getJSONArray("cc").toString(), d.optJSONArray("bcc")?.toString().orEmpty(), d.getJSONArray("reply_to").toString(), d.getJSONObject("local").getJSONArray("tags").strings().joinToString(" ")).joinToString(" ")).contains(asciiLower(query.trim())))
     }
     private suspend fun localMessages(): List<JSONObject> {
         val selectedRows = mutableListOf<JSONObject>()
@@ -170,6 +173,12 @@ internal class MailViewModel(val repo: HubRepository, context: Context) : ViewMo
         begin(MailEditor.fromData(d.getJSONObject("frozen_draft")).copy(mode = "new", source = null))
         notice = "已打开独立新邮件编辑器；原远端草稿和冲突仍保留，尚未保存或发送。"
     }
+    fun redraftHostedFailure(op: JSONObject) = work {
+        val d = op.getJSONObject("data")
+        require(isHosted(d.getString("account_id")) && d.getString("state") in setOf("failed", "unknown"))
+        begin(MailEditor.fromData(d.getJSONObject("frozen_draft")).copy(mode = "new", source = null, to = "", cc = "", bcc = ""))
+        notice = "已另建本机草稿并清空收件人。请根据原操作和退信，只填写需要重新投递的地址；部分收件人可能已经收到。"
+    }
     fun restoreDraft() = work { editor = repo.draft(MAIL_DRAFT)?.let(MailEditor::restore); if (editor != null) page = "compose" }
     private suspend fun persist(value: MailEditor) = draftLock.withLock { repo.saveDraft(MAIL_DRAFT, value.stored(), value.contextId); hasDraft = true }
     fun change(value: MailEditor) {
@@ -238,11 +247,40 @@ internal class MailViewModel(val repo: HubRepository, context: Context) : ViewMo
     fun saveAccount(id: String?, version: Long, provider: String, origin: String, label: String, enabled: Boolean) = work {
         require(label.isNotBlank() && validLine(label.trim(), 256)) { "请填写邮箱名称（最多 256 字节）。" }
         val body = json("request_id" to newId(), "base_version" to version, "label" to label.trim())
-        if (id == null) { body.put("id", newId()); body.put("provider", provider); body.put("config_id", if (provider == "graph") "graph" else origin) } else body.put("enabled", enabled)
+        if (id == null) { body.put("id", newId()); body.put("provider", provider); body.put("config_id", if (provider in setOf("graph", "gmail", "hosted")) provider else origin) } else body.put("enabled", enabled)
         repo.command(if (id == null) "/mail/accounts" else "/mail/accounts/$id", if (id == null) "POST" else "PUT", body)
         rows = repo.snapshots("mail"); page = "home"; tab = "accounts"; notice = "账户设置已保存，请授权后同步原邮箱。"
     }
-    suspend fun graphUrl(s: JSONObject): String = repo.post("/mail/accounts/${s.getString("id")}/oauth/start", json()).getString("authorization_url")
+    suspend fun authorizationUrl(s: JSONObject): String = repo.post("/mail/accounts/${s.getString("id")}/oauth/start", json("return_to" to "android_mail")).getString("authorization_url")
+    fun authorizationReturned() = work {
+        repo.synchronize(); rows = repo.snapshots("mail"); tab = "accounts"; page = "home"
+        notice = "已返回邮件，账户状态已从服务器更新，请查看邮箱的连接结果。"
+    }
+    fun disconnect(s: JSONObject) = work {
+        repo.command("/mail/commands", "POST", json("request_id" to newId(), "mail_object_id" to s.getString("id"),
+            "base_version" to s.getLong("version"), "operation" to json("type" to "disconnect_account")))
+        rows = repo.snapshots("mail")
+        notice = "已移除此连接的服务器授权。已有邮件、草稿及未知发送记录保留。"
+    }
+    fun openHosted(s: JSONObject) = work {
+        config = repo.get("/mail/config"); hostedAccount = s; page = "hosted"
+    }
+    fun closeHosted() { hostedAccount = null; page = "home" }
+    fun provisionHosted(address: String) = work {
+        val opened = hostedAccount ?: return@work
+        val s = account(opened.getString("id")) ?: opened
+        require(s.getJSONObject("data").isNull("remote_id")) { "此连接已拥有邮箱地址，请核对现有连接。" }
+        repo.command("/mail/accounts/${s.getString("id")}/hosted/provision", "POST", json(
+            "request_id" to newId(), "base_version" to s.getLong("version"), "address" to address))
+        closeHosted(); repo.synchronize(); rows = repo.snapshots("mail")
+        notice = "自建邮箱地址已创建，访问身份保存在服务器。请明确同步并核对邮箱状态。"
+    }
+    fun authorizeHosted(address: String, password: String) = work {
+        val id = hostedAccount?.getString("id") ?: return@work
+        repo.post("/mail/accounts/$id/hosted/authorize", json("address" to address, "password" to password))
+        closeHosted(); repo.synchronize(); rows = repo.snapshots("mail")
+        notice = "自建邮箱已连接；请明确同步邮箱内容。"
+    }
     fun openCloud(s: JSONObject) { cloudAccount = s; cloudTicket = null; cloudChoices = emptyList(); page = "cloud" }
     fun closeCloud() { cloudTicket = null; cloudChoices = emptyList(); cloudAccount = null; page = "home" }
     fun cloudLogin(email: String, password: String) = work {

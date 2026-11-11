@@ -37,6 +37,7 @@ fn bounded(s: &str, max: usize) -> bool {
 }
 
 struct Replay {
+    schema: i32,
     objects: BTreeMap<String, Snapshot>,
     blobs: BTreeMap<String, u64>,
     claims: BTreeMap<Claim, String>,
@@ -54,6 +55,23 @@ fn account<'a>(
     }
 }
 
+fn supported_snapshot(snapshot: &Snapshot, schema: i32) -> bool {
+    schema >= 23
+        || match &snapshot.data {
+            Some(Data::Account(a)) => {
+                !matches!(a.provider, mail::Provider::Gmail | mail::Provider::Hosted)
+            }
+            Some(Data::Message(m)) => m.thread_id.is_none() && m.bcc.is_empty(),
+            Some(Data::Operation(o)) => {
+                !o.phase.starts_with("smtp_")
+                    && o.base_message
+                        .as_ref()
+                        .is_none_or(|m| m.thread_id.is_none() && m.bcc.is_empty())
+            }
+            _ => true,
+        }
+}
+
 pub(super) fn validate(c: &Connection) -> Result<(), String> {
     let schema: i32 = c
         .pragma_query_value(None, "user_version", |r| r.get(0))
@@ -67,6 +85,7 @@ pub(super) fn validate(c: &Connection) -> Result<(), String> {
         )
         .context("cannot read mail high watermark")?;
     let mut replay = Replay {
+        schema,
         objects: BTreeMap::new(),
         blobs,
         claims: BTreeMap::new(),
@@ -75,7 +94,7 @@ pub(super) fn validate(c: &Connection) -> Result<(), String> {
     };
     let mut history=c.prepare("SELECT sequence,device_id,mail_id,version,deleted,mail_data FROM sync_changes WHERE entity_type='mail' ORDER BY sequence").context("cannot inspect mail history")?;
     let mut history = history.query([]).context("cannot read mail history")?;
-    let mut next = next_change(&mut history)?;
+    let mut next = next_change(&mut history, schema)?;
     // Conflicts at a given reference observe the same pre-state as a successful
     // command at that reference. Never advance state merely by reading a receipt.
     let rule_column = if schema >= 21 { "rule_version" } else { "1" };
@@ -94,7 +113,7 @@ pub(super) fn validate(c: &Connection) -> Result<(), String> {
         }
         while next.as_ref().is_some_and(|n| n.sequence <= reference) {
             replay.advance(next.take().unwrap())?;
-            next = next_change(&mut history)?;
+            next = next_change(&mut history, schema)?;
         }
         let expected = if effect {
             let observation: Effect =
@@ -102,7 +121,12 @@ pub(super) fn validate(c: &Connection) -> Result<(), String> {
             let account: String = row.get(7).context("invalid mail observation account")?;
             let operation: Option<String> =
                 row.get(8).context("invalid mail observation operation")?;
-            if observation.id != key
+            if (schema < 23 && observation.kind == "delivery")
+                || observation
+                    .updates
+                    .iter()
+                    .any(|s| !supported_snapshot(s, schema))
+                || observation.id != key
                 || observation.account_id != account
                 || observation.operation_id != operation
                 || serde_json::to_string(&observation).context("cannot encode mail observation")?
@@ -129,6 +153,21 @@ pub(super) fn validate(c: &Connection) -> Result<(), String> {
                 row.get::<_, i64>(9)
                     .context("invalid mail receipt rule version")?,
             )?;
+            if schema < 23 && rules == mail::RuleVersion::MultiProvider {
+                return Err("mail receipt rules exceed schema version".into());
+            }
+            if rules != mail::RuleVersion::MultiProvider
+                && matches!(
+                    request.operation,
+                    mail::Operation::DisconnectAccount {}
+                        | mail::Operation::CreateAccount {
+                            provider: mail::Provider::Gmail | mail::Provider::Hosted,
+                            ..
+                        }
+                )
+            {
+                return Err("mail command exceeds receipt rule version".into());
+            }
             match request.apply_with_rules(current, &ctx, rules) {
                 Ok(candidate) => {
                     if status != 200 {
@@ -156,7 +195,7 @@ pub(super) fn validate(c: &Connection) -> Result<(), String> {
     }
     while let Some(change) = next.take() {
         replay.advance(change)?;
-        next = next_change(&mut history)?;
+        next = next_change(&mut history, schema)?;
     }
     if replay.covered.len() != replay.history_count {
         return Err("mail history lacks exact receipt coverage".into());
@@ -170,6 +209,7 @@ pub(super) fn validate(c: &Connection) -> Result<(), String> {
         let snapshot = Snapshot::from_row(row).context("invalid mail stored object")?;
         let raw: Option<String> = row.get(4).context("invalid mail stored data")?;
         if !snapshot.valid()
+            || !supported_snapshot(&snapshot, schema)
             || raw
                 != snapshot
                     .data

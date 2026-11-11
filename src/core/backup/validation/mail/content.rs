@@ -27,7 +27,10 @@ impl Replay {
             });
             if m.content_complete
                 && (m.attachments.iter().any(|a| a.blob.is_none())
-                    || (provider == Some(Provider::Graph) && m.mime.is_none()))
+                    || (matches!(
+                        provider,
+                        Some(Provider::Graph | Provider::Gmail | Provider::Hosted)
+                    ) && m.mime.is_none()))
             {
                 return Err("mail content is marked complete without saved bytes".into());
             }
@@ -156,8 +159,10 @@ fn validate_draft_links(
         let remote: String = row.get(2).context("invalid linked remote draft")?;
         let version: i64 = row.get(3).context("invalid linked draft version")?;
         let revision: Option<String> = row.get(4).context("invalid linked draft revision")?;
-        if account(objects, &account_id)?.provider != Provider::Graph
-            || !bounded(&remote, 4096)
+        if !matches!(
+            account(objects, &account_id)?.provider,
+            Provider::Graph | Provider::Gmail
+        ) || !bounded(&remote, 4096)
             || revision.as_ref().is_some_and(|s| !bounded(s, 4096))
             || version < 1
             || !objects

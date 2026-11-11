@@ -42,7 +42,12 @@ fn module_sync_mail_client_requires_local_baseline_before_provider_authorization
     s.stop();
 }
 
-fn graph_authorization(f: &Fixture, s: &Server, h: &Path, peer: &MailProvider) -> String {
+pub(super) fn graph_authorization(
+    f: &Fixture,
+    s: &Server,
+    h: &Path,
+    peer: &MailProvider,
+) -> String {
     let response = call(
         f,
         s,
@@ -77,7 +82,7 @@ fn graph_authorization(f: &Fixture, s: &Server, h: &Path, peer: &MailProvider) -
     query["state"].clone()
 }
 
-fn callback(f: &Fixture, s: &Server, state: &str, expected: &str) {
+pub(super) fn callback(f: &Fixture, s: &Server, state: &str, expected: &str) {
     let response = request(
         f,
         &s.address,

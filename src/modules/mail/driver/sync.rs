@@ -16,7 +16,14 @@ pub(super) async fn graph_sync(
     graph: &Graph,
     token: &str,
 ) -> providers::Result<()> {
-    let folders = graph.folders(token).await?;
+    let mut access = token.to_owned();
+    let folders = match graph.folders(&access).await {
+        Err(e) if e.code == "mail_authorization_required" => {
+            access = super::auth::access_token(db.clone(), op, true).await?;
+            graph.folders(&access).await?
+        }
+        result => result?,
+    };
     let observed = folders
         .iter()
         .map(|f| f.id.clone())
@@ -52,18 +59,21 @@ pub(super) async fn graph_sync(
             .map(|s| serde_json::from_str::<serde_json::Value>(&s))
             .transpose()
             .map_err(|_| ProviderError::new("mail_invalid_cursor"))?;
-        let (mut delta, reset) = match graph
-            .delta(
-                token,
-                &folder_id,
-                cursor.as_ref().and_then(|v| v["delta_link"].as_str()),
-            )
-            .await
+        let (mut delta, reset) = match graph_delta(
+            db.clone(),
+            op,
+            graph,
+            &mut access,
+            &folder_id,
+            cursor.as_ref().and_then(|v| v["delta_link"].as_str()),
+        )
+        .await
         {
             Ok(delta) => (delta, false),
-            Err(e) if e.code == "mail_delta_expired" => {
-                (graph.delta(token, &folder_id, None).await?, true)
-            }
+            Err(e) if e.code == "mail_delta_expired" => (
+                graph_delta(db.clone(), op, graph, &mut access, &folder_id, None).await?,
+                true,
+            ),
             Err(e) => return Err(e),
         };
         if reset {
@@ -87,7 +97,7 @@ pub(super) async fn graph_sync(
             delta.removed.dedup();
         }
         for metadata in delta.messages {
-            match graph.message(token, &metadata.id).await {
+            match graph_message(db.clone(), op, graph, &mut access, &metadata.id).await {
                 Ok(remote) => {
                     ingestion::message(
                         db.clone(),
@@ -114,7 +124,7 @@ pub(super) async fn graph_sync(
         }
         // Delta removals may be moves. Resolve immutable identity before marking absent.
         for remote_id in delta.removed {
-            match graph.message(token, &remote_id).await {
+            match graph_message(db.clone(), op, graph, &mut access, &remote_id).await {
                 Ok(remote) => {
                     ingestion::message(
                         db.clone(),
@@ -147,6 +157,38 @@ pub(super) async fn graph_sync(
     }
     confirm_observed(db, op).await.map_err(local)
 }
+async fn graph_message(
+    db: Arc<Database>,
+    op: &OperationData,
+    graph: &Graph,
+    access: &mut String,
+    id: &str,
+) -> providers::Result<providers::RemoteMessage> {
+    match graph.message(access, id).await {
+        Err(e) if e.code == "mail_authorization_required" => {
+            *access = super::auth::access_token(db, op, true).await?;
+            graph.message(access, id).await
+        }
+        result => result,
+    }
+}
+async fn graph_delta(
+    db: Arc<Database>,
+    op: &OperationData,
+    graph: &Graph,
+    access: &mut String,
+    folder: &str,
+    cursor: Option<&str>,
+) -> providers::Result<providers::Delta> {
+    match graph.delta(access, folder, cursor).await {
+        Err(e) if e.code == "mail_authorization_required" => {
+            *access = super::auth::access_token(db, op, true).await?;
+            graph.delta(access, folder, cursor).await
+        }
+        result => result,
+    }
+}
+
 pub(super) async fn cloud_sync(
     db: Arc<Database>,
     op: &OperationData,
@@ -220,7 +262,7 @@ pub(super) async fn cloud_sync(
     }
     confirm_observed(db, op).await.map_err(local)
 }
-async fn mark_missing_folders(
+pub(super) async fn mark_missing_folders(
     db: Arc<Database>,
     op: &OperationData,
     observed: BTreeSet<String>,
@@ -248,7 +290,10 @@ async fn mark_missing_folders(
         Ok(())
     }).await
 }
-async fn confirm_observed(db: Arc<Database>, op: &OperationData) -> Result<(), ApiError> {
+pub(super) async fn confirm_observed(
+    db: Arc<Database>,
+    op: &OperationData,
+) -> Result<(), ApiError> {
     let account = op.account_id.clone();
     storage::internal(db, move |tx| {
         let mut stmt = tx.prepare("SELECT id,kind,version,deleted,data FROM mail_objects WHERE kind='operation' AND json_extract(data,'$.account_id')=?1 AND json_extract(data,'$.state') IN ('accepted','unknown')")?;

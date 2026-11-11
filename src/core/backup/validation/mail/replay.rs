@@ -6,7 +6,7 @@ use crate::{
 };
 use rusqlite::{Connection, Row, Rows};
 use serde_json::{Value, json};
-fn decode_change(row: &Row<'_>) -> Result<Change, String> {
+fn decode_change(row: &Row<'_>, schema: i32) -> Result<Change, String> {
     let encoded: String = row.get(5).context("invalid mail history encoding")?;
     let snapshot: Snapshot =
         serde_json::from_str(&encoded).context("invalid mail history snapshot")?;
@@ -14,6 +14,7 @@ fn decode_change(row: &Row<'_>) -> Result<Change, String> {
     let version: i64 = row.get(3).context("invalid mail history version")?;
     let deleted: bool = row.get(4).context("invalid mail history deletion")?;
     if !snapshot.valid()
+        || !super::supported_snapshot(&snapshot, schema)
         || snapshot.id != id
         || snapshot.version != version
         || snapshot.deleted != deleted
@@ -27,10 +28,10 @@ fn decode_change(row: &Row<'_>) -> Result<Change, String> {
         snapshot,
     })
 }
-pub(super) fn next_change(rows: &mut Rows<'_>) -> Result<Option<Change>, String> {
+pub(super) fn next_change(rows: &mut Rows<'_>, schema: i32) -> Result<Option<Change>, String> {
     rows.next()
         .context("cannot read mail history")?
-        .map(decode_change)
+        .map(|row| decode_change(row, schema))
         .transpose()
 }
 
@@ -117,7 +118,8 @@ impl Replay {
             .context("cannot read mail receipt history")?;
         let mut result = Vec::new();
         for (index, expected) in updates.iter().enumerate() {
-            let change = next_change(&mut rows)?.ok_or("mail receipt is missing history")?;
+            let change =
+                next_change(&mut rows, self.schema)?.ok_or("mail receipt is missing history")?;
             if change.sequence != reference + index as i64 + 1
                 || change.device != device
                 || change.snapshot != *expected

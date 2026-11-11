@@ -41,7 +41,9 @@ impl Mutation {
                 resolution.as_str(),
                 "mark_sent" | "mark_not_sent" | "cancel"
             ),
-            Operation::DeleteDraft {} | Operation::Execute {} => true,
+            Operation::DeleteDraft {} | Operation::Execute {} | Operation::DisconnectAccount {} => {
+                true
+            }
         };
         if good {
             Ok(())
@@ -63,6 +65,18 @@ impl Mutation {
         ctx: &ContextView<'_>,
         rules: RuleVersion,
     ) -> Result<Snapshot, &'static str> {
+        if rules != RuleVersion::MultiProvider
+            && matches!(
+                self.operation,
+                Operation::DisconnectAccount {}
+                    | Operation::CreateAccount {
+                        provider: Provider::Gmail | Provider::Hosted,
+                        ..
+                    }
+            )
+        {
+            return Err("mail_capability_unavailable");
+        }
         if current.is_some_and(|s| s.deleted) {
             return Err("mail_object_deleted");
         }
@@ -106,6 +120,15 @@ impl Mutation {
                 let mut d = d.clone();
                 d.label = label.clone();
                 d.enabled = *enabled;
+                (Kind::Account, Some(Data::Account(d)))
+            }
+            Operation::DisconnectAccount {} => {
+                let Some(Data::Account(d)) = current.and_then(|s| s.data.as_ref()) else {
+                    return Err("mail_kind_mismatch");
+                };
+                let mut d = d.clone();
+                d.status = "disconnected".into();
+                d.error = None;
                 (Kind::Account, Some(Data::Account(d)))
             }
             Operation::CreateDraft { data } | Operation::ReplaceDraft { data } => {
@@ -154,7 +177,10 @@ impl Mutation {
                         draft_id,
                         draft_version,
                     } => {
-                        if account.provider != Provider::Graph {
+                        if account.provider != Provider::Graph
+                            && !(rules == RuleVersion::MultiProvider
+                                && account.provider == Provider::Gmail)
+                        {
                             return Err("mail_capability_unavailable");
                         }
                         let draft = ctx
@@ -234,7 +260,10 @@ impl Mutation {
                         source_version,
                         folder_id,
                     } => {
-                        if account.provider != Provider::Graph {
+                        if account.provider != Provider::Graph
+                            && !(rules == RuleVersion::MultiProvider
+                                && matches!(account.provider, Provider::Gmail | Provider::Hosted))
+                        {
                             return Err("mail_capability_unavailable");
                         }
                         let Some(Data::Folder(folder)) =

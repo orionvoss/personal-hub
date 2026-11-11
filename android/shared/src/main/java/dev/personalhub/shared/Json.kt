@@ -21,6 +21,7 @@ fun errorText(code: String): String = when (code) {
     "network" -> "连接失败，已保留本机内容。"
     "unauthorized" -> "会话已到期，请用原安装身份重新登录。"
     "baseline_required" -> "本模块基线尚未完整确认，请先同步。"
+    "sync_protocol_upgrade_required", "module_sync_protocol_upgrade_required" -> "App 与服务器同步版本不一致，写入已暂停。请升级到兼容版本后重新同步；本机内容与原请求保留。"
     "pending_request" -> "有尚待核对的请求，请先到状态详情处理。"
     "sync_generation_mismatch", "client_context_unavailable" -> "服务端接入状态已变化。旧草稿和请求已保留，请核对后明确重新接入。"
     "cursor_ahead" -> "服务器进度领先本机，不能跳过数据。请保留本机内容并核对。"
