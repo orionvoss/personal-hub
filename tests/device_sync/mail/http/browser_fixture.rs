@@ -117,7 +117,13 @@ fn mail_workspace_browser_fixture() {
     println!(
         "UI_BROWSER_READY=1; 30 synthetic Graph messages and 1 Hub draft; no real mail connection"
     );
+    let drop_send_file = stop_file.with_file_name("drop-next-send");
     while !stop_file.exists() {
+        if drop_send_file.exists() {
+            std::fs::remove_file(&drop_send_file).expect("consume owned test signal");
+            peer.drop_next_send();
+            println!("UI_BROWSER_DROP_NEXT_SEND_ARMED=1");
+        }
         thread::sleep(Duration::from_millis(200));
     }
     peer.assert_clean();

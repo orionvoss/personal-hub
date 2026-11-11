@@ -78,3 +78,14 @@ Thumbs.db
 /restores/
 .personal-hub-pending-*/
 manifest.json
+
+# Independent native Android build and device artifacts.
+/android/.gradle/
+/android/.kotlin/
+/android/.tools/
+/android/**/build/
+/android/local.properties
+/android/artifacts/
+/android/verification/
+*.apk
+*.aab

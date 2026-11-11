@@ -175,3 +175,11 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-basel
 MCP 自动化仍登记在 tests/device_sync.rs，复用原 Fixture/Server/HTTP/备份和进程核对。owner.rs 封装真实密钥 CLI 和 HTTP 换取会话，replica.rs 维护原持久模拟端。默认完整验收执行全部 Linux MCP 场景。Windows 适配器的构建和本机启动配置见[MCP 合同](mcp.md)。
 
 周期账单规模数据继续使用同一性能入口：daily/large/near 另含 16/250/900 个计划，各有 24 个处理事实（跳过/确认各半）。公元 1 年开始的长期欠期与 9999 年窗口直接定位；复合成功收据由运行时夹具生成并经正常严格备份校验。指标包含计划、待处理、已处理页、远期窗口/详情、完整已处理分页和“读取详情+手动确认”的两次 HTTP 总耗时。阶段 22 记录 daily/large 的实际数量、P50/P95 与候选检查数，未运行 near。
+
+## Android 开发与验收
+
+五应用工程、独立 Windows 工具链、构建副本与 AVD 使用 [android/README.md](../android/README.md) 的 PowerShell 脚本；不在 UNC 上直接执行 Windows Gradle，不在副本改源码。Rust 服务仍使用本页原有入口，本轮没有新增生产接口。
+
+常用定向任务为 assembleDebug、testDebugUnitTest、assembleDebugAndroidTest 和 lintDebug，可通过 build.ps1 -Tasks 传入 Gradle 的模块限定任务。设备脚本只接受本轮隔离 loopback 服务和模拟密钥文件，先核对独立 AVD 后才安装测试包。测试读取实际业务 UI、Room、Android Keystore 和模拟服务，不能用构建通过代替真实界面验收。
+
+同步故障注入在 shared/src/androidTest 的进程内 RecoveryProxy 中，转发到真实 Rust，分别截断 ACK 与成功回执、注入 Room 事务失败、验证旧身份重登和原请求去重。它只编入测试 APK。五模块截图及日志在被忽略的 android/verification，最终 APK 在 android/artifacts；源码文档只登记可复现步骤和真实结果，不提交构建产物或凭据。完整服务端验收仍在产品交付前运行一次 check-server.sh。

@@ -2,7 +2,7 @@
 
 ## 当前实现
 
-客户端形态：网页聚合五模块，未来五个 Android App 分别对应日程、记账、资料、邮件、密码库，本地数据独立。各端直接复用领域 HTTP 权威和公共认证／恢复合同，不依赖网页 DOM 或 MCP；模块同步合同与操作边界见[客户端合同](native-clients.md)。
+客户端形态：网页聚合五模块，五个原生 Android App 分别对应日程、记账、资料、邮件、密码库，本地数据独立。各端直接复用领域 HTTP 权威和公共认证／恢复合同，不依赖网页 DOM 或 MCP；模块同步合同与操作边界见[客户端合同](native-clients.md)。
 
 Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体。沿用 Axum/Tokio、Serde/tracing、rusqlite bundled SQLite/Backup API 和 spawn_blocking。当前为 **schema 22、同步协议 14、冲突 API 1、备份格式 1**。同一二进制增加 MCP 命令模式，薄适配器作为已运行服务的 HTTP 客户端；rmcp 3.8.0、reqwest 0.13.5、jsonschema 0.60.2 保持；所有者访问密钥复用 getrandom 和 SHA-256，MCP 终端隐藏输入使用 rpassword 7.5.4。邮件凭据加密使用 RustCrypto aes-gcm 0.10.3；邮件已实现，已通过必要隔离验收，未连接真实外部邮箱。
 
@@ -263,3 +263,11 @@ Graph v1.0 和 cloud-mail 通过 reqwest 的固定 origin/path 适配，禁代�
 邮件只读查询由 queries.rs 组装；queries/list.rs 的账户、文件夹、草稿及操作仍按稳定 Hub ID 的 BINARY 顺序 seek。来源邮件由 queries/messages.rs 对完整筛选结果选择精确时间最新的一页，只保留至多 limit + 1 个排序键，再载入返回摘要；本人发件优先已发时间，其余优先收件时间，缺主时间回退另一值，同时间按 ID、无时间置尾。分页游标绑定世代、筛选和读取水位，后续消息或账户变化时拒绝拼接旧页，网页和 MCP 均从首页重读。条数与 1 MiB 目标响应预算保持，单个合法超预算对象独占一页；正文 BLOB 仍只由 queries/content.rs 按需加载。方向判定和别名限制见[邮件合同](mail.md)。
 
 网页共用认证、版本、独立草稿和完整基线，列表与正文使用独立请求票据，刷新列表不作废正在加载的正文；详情切换、身份变化、重置和已知新版本仍使旧结果失效。已读正文按精确版本缓存最近 20 封、合计 8 MiB；离线不能授权、上传附件或发起远端操作。MCP 提供 14 个邮件工具，只通过正式 HTTP，基线保存快照与 BLOB 引用，不下载二进制内容或凭据。配置、能力差异、限制及状态规则以[邮件合同](mail.md)为准。
+
+## Android 工程
+
+源码在 android/；time、finance、material、mail、vault 是五个 application 模块，共享代码仅在 shared library。MainActivity 只设置主题、外壳和本领域入口，领域 ViewModel 管理表单、查询及正式命令，不持有另一领域权威。共享部分按 HTTP、Room/Keystore、页验证/确认、冻结请求、冲突及恢复界面拆分。
+
+运行时不共享数据库、UID、凭据、请求槽、游标或草稿。每包的 Application 仅创建自己的 HubRepository；其 Mutex 串行化该安装身份的同步、认证与命令。Room 的快照/草稿/请求/查询缓存/归档职责独立；完整页和游标先事务落盘，再确认。数据库 schema 1 在源码导出，禁止破坏性迁移；接入世代变化保留原上下文供人工核对。
+
+Windows 构建副本从唯一源码单向生成，Rust 仍在 WSL；SDK、JDK、Gradle 缓存、AVD、开发签名与参考 AccountingApp 隔离。没有新的生产服务器或 Node/Python 运行依赖。环境和脚本见 [Android README](../android/README.md)，领域阅读顺序及矩阵见 [日程/记账](android-time-finance.md)、[资料/邮件](android-mail-material.md)、[密码库](android-vault.md)。

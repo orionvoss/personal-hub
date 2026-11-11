@@ -2,9 +2,9 @@
 
 Rust 模块化单体的个人自托管管理系统。一个服务、SQLite 数据库和内置原生网页，提供 **日程、记账、资料、邮件、密码库** 五个模块。运行无需 Python、Node、前端构建服务或独立队列进程。
 
-未来五个模块分别对应五个 Android App，本地数据各自独立，网页才聚合。服务端提供独立程序身份、模块同步与恢复基线；各 App 直接复用领域 HTTP 接口，见[客户端合同](docs/native-clients.md)与[模块同步交付](docs/33-module-client-sync.md)。本轮未创建 Android 工程。
+五个模块分别对应五个原生 Android App，本地数据各自独立，网页才聚合。Android 源码在 [android/](android/README.md)，各 App 直接复用领域 HTTP、独立程序身份与模块同步。构建、安装及实际验收状态见[Android 实施与交付](docs/34-android-implementation.md)，权威接入合同见[客户端合同](docs/native-clients.md)。
 
-日程包含项目／子任务、多执行时段、重复待办和网页提醒；记账保留精确多币种账本及明确确认的周期账单。[资料](docs/material.md)管理笔记、文件和书签；[邮件](docs/mail.md)使用正式 Graph／cloud-mail 适配器；[密码库](docs/vault.md)在浏览器内加解密。首页提供统一搜索和有限跨模块引用，完整边界见[产品范围](docs/01-product-scope.md)。
+日程包含项目／子任务、多执行时段、重复待办和网页提醒；记账保留精确多币种账本及明确确认的周期账单。[资料](docs/material.md)管理笔记、文件和书签；[邮件](docs/mail.md)使用正式 Graph／cloud-mail 适配器；[密码库](docs/vault.md)在客户端本机加解密。首页提供统一搜索和有限跨模块引用，完整边界见[产品范围](docs/01-product-scope.md)。
 
 当前为 schema **22**、同步协议 **14**、冲突 API **1**、备份格式 **1**。邮件凭据用独立服务器密钥加密；备份包含实际邮件 BLOB，但不包含该密钥。
 

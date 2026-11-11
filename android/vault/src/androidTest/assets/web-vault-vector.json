@@ -1,0 +1,45 @@
+{
+  "password": "  模拟主密码🔐é  ",
+  "header": {
+    "format": 1,
+    "vault_id": "e9ddabe5-7efd-49a2-be50-e3e8d0bb00d5",
+    "key_id": "3a1ec83c-c1d1-4110-ab2b-780b10bfc5c2",
+    "kdf": {
+      "name": "PBKDF2",
+      "hash": "SHA-256",
+      "iterations": 600000,
+      "salt": "3iMlw/l6MgaspnY5MVU5sQ=="
+    },
+    "wrap": {
+      "iv": "c2zdUEJMky69gRP/",
+      "ciphertext": "FbfvWYOoRDKfP/BUdrvcvmGAWgLpqZaF4oHTtlOo9GvA+wmznCi/Whcc1zDCXxOS"
+    }
+  },
+  "id": "fixture-web-entry",
+  "cipher": {
+    "format": 1,
+    "vault_id": "e9ddabe5-7efd-49a2-be50-e3e8d0bb00d5",
+    "key_id": "3a1ec83c-c1d1-4110-ab2b-780b10bfc5c2",
+    "revision_id": "8cee15d5-f321-48d1-82af-e08bf308e45a",
+    "iv": "oelqNqsHjRVVA45I",
+    "ciphertext": "u84RRoWkeQnLcOMDcgJTcNQwdol3HixHII7rfp1USxsfDKkQsiKQuKVLJre1uyty98lf7+EK40BFecmJlkzy3lOTr3fxvtSqnfb2TGStABTHH12lLnE2Ql0DbyJjZTa8ZkOnncjBnha7WUph5/e/f8uYNueZ5LzGT3wm6mMK9nfP6cd1gqjEaPLFccHbQtiTmYUDe2hkQADpOqFIrRMX/2lLmTNXn7DjeiJ5yDIq7+bI8ABnrsywVkUErs2C/gpF59L7EYOsb6/2+BJdwSADlqcXTe7d0u8JOo5LXSfYPCFXpqx+SuaYg4yDCHffXeGnQJnlBxGZHbgh6p+mlgK9snmKVe7VtatZW1AGDSc6SBnKe0Bz9R6QFquK6KA+Md7Wdm96BEm3e5XAfldcqd9ll5MaNCpCqp3kMcpqSRcqgg7wDTPKNh8KwaM="
+  },
+  "plain": {
+    "format": 1,
+    "title": "仅供跨端验证",
+    "username": "fixture-user",
+    "password": "fixture-password-never-real",
+    "url": "https://example.invalid/login",
+    "note": "中文与 emoji 🔐，组合字符 é，孤立代码单元 \ud800 / \udc00",
+    "tags": [
+      "测试",
+      "cross-platform"
+    ],
+    "links": [
+      {
+        "kind": "todo",
+        "id": "fixture-todo"
+      }
+    ]
+  }
+}

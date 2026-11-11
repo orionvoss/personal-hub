@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Test-only loopback proxy; production applications retain their own network policies. -->
+    <application android:usesCleartextTraffic="true" />
+</manifest>
