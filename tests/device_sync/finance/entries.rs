@@ -1,10 +1,12 @@
 use super::*;
 
 #[test]
-fn finance_four_types_edit_delete_budget_and_precise_storage() {
+fn finance_types_adjustments_limits_overflow_and_backup_are_atomic() {
     let f = Fixture::new();
     let a = f.add("A");
-    let mut s = Server::start(&f);
+    let mut cmd = f.command();
+    cmd.env("TZ", "Pacific/Honolulu");
+    let mut s = Server::start_command(&f, cmd);
     seed(&f, &s, &a);
     for (key, data) in [
         (
@@ -77,19 +79,9 @@ fn finance_four_types_edit_delete_budget_and_precise_storage() {
         f.count("SELECT json_extract(data,'$.to.amount') FROM finance_entries WHERE id='expense'"),
         1
     );
-    let b = f.directory.path().join("backup");
-    backup_ok(&f, "create", &f.db, Some(&b));
-    backup_ok(&f, "check", &b, None);
-    s.stop();
-}
-#[test]
-fn finance_adjustment_zero_stale_settings_sign_and_edit_are_atomic() {
-    let f = Fixture::new();
-    let a = f.add("A");
-    let mut s = Server::start(&f);
-    seed(&f, &s, &a);
+
     let before = f.count("SELECT count(*) FROM sync_changes");
-    let zero = adjust(&f, &s, &a, "zero", "none", 0, "100", "100", 1);
+    let zero = adjust(&f, &s, &a, "zero", "none", 0, "102.804", "102.804", 1);
     assert_eq!(zero.status, 200, "{}", zero.body);
     assert_eq!(zero.body["unchanged"], true);
     assert_eq!(before, f.count("SELECT count(*) FROM sync_changes"));
@@ -98,7 +90,7 @@ fn finance_adjustment_zero_stale_settings_sign_and_edit_are_atomic() {
         0
     );
     assert_eq!(
-        adjust(&f, &s, &a, "up", "adj", 0, "100", "105", 1).status,
+        adjust(&f, &s, &a, "up", "adj", 0, "102.804", "105", 1).status,
         200
     );
     assert_eq!(
@@ -127,14 +119,25 @@ fn finance_adjustment_zero_stale_settings_sign_and_edit_are_atomic() {
         .body["error"],
         "use_finance_adjustment"
     );
-    assert_eq!(removed(&f, &s, &a, "delete", "adj", 2).status, 200);
-    assert_eq!(balance(&f, &s, &a, "cny"), "100");
+    assert_eq!(removed(&f, &s, &a, "delete-adj", "adj", 2).status, 200);
+    assert_eq!(balance(&f, &s, &a, "cny"), "102.804");
     assert_eq!(
-        adjust(&f, &s, &a, "zero", "none", 0, "100", "100", 1).body,
+        adjust(&f, &s, &a, "zero", "none", 0, "102.804", "102.804", 1).body,
         zero.body
     );
     assert_eq!(
-        adjust(&f, &s, &a, "move-create", "move-adj", 0, "100", "105", 1).status,
+        adjust(
+            &f,
+            &s,
+            &a,
+            "move-create",
+            "move-adj",
+            0,
+            "102.804",
+            "105",
+            1
+        )
+        .status,
         200
     );
     let moved = command(
@@ -144,10 +147,10 @@ fn finance_adjustment_zero_stale_settings_sign_and_edit_are_atomic() {
         "move-adjustment",
         "move-adj",
         1,
-        json!({"type":"adjust","endpoint":"usd","account_version":1,"expected_balance":"0","target_balance":"2","date":"2026-10-04","minute":"12:00","note":"moved"}),
+        json!({"type":"adjust","endpoint":"usd","account_version":1,"expected_balance":"0.00000001","target_balance":"2","date":"2026-10-04","minute":"12:00","note":"moved"}),
     );
     assert_eq!(moved.status, 200, "{}", moved.body);
-    assert_eq!(balance(&f, &s, &a, "cny"), "100");
+    assert_eq!(balance(&f, &s, &a, "cny"), "102.804");
     assert_eq!(balance(&f, &s, &a, "usd"), "2");
     let zero_edit = command(
         &f,
@@ -156,23 +159,11 @@ fn finance_adjustment_zero_stale_settings_sign_and_edit_are_atomic() {
         "zero-edit",
         "move-adj",
         2,
-        json!({"type":"adjust","endpoint":"usd","account_version":1,"expected_balance":"2","target_balance":"0","date":"2026-10-04","minute":"12:00","note":"clear"}),
+        json!({"type":"adjust","endpoint":"usd","account_version":1,"expected_balance":"2","target_balance":"0.00000001","date":"2026-10-04","minute":"12:00","note":"clear"}),
     );
     assert_eq!(zero_edit.status, 200, "{}", zero_edit.body);
     assert_eq!(zero_edit.body["finance"]["deleted"], true);
-    let b = f.directory.path().join("backup");
-    backup_ok(&f, "create", &f.db, Some(&b));
-    backup_ok(&f, "check", &b, None);
-    s.stop();
-}
-#[test]
-fn finance_dates_endpoints_identity_and_historical_overflow_reject_without_partial_writes() {
-    let f = Fixture::new();
-    let a = f.add("A");
-    let mut cmd = f.command();
-    cmd.env("TZ", "Pacific/Honolulu");
-    let mut s = Server::start_command(&f, cmd);
-    seed(&f, &s, &a);
+
     for (kind, date, from, to, code) in [
         (
             "income",
@@ -255,7 +246,7 @@ fn finance_dates_endpoints_identity_and_historical_overflow_reject_without_parti
         .status,
         200
     );
-    let before = f.rows("SELECT json_array(id,version,data) FROM finance_entries ORDER BY id");
+    let rows_before = f.rows("SELECT json_array(id,version,data) FROM finance_entries ORDER BY id");
     let r = save(
         &f,
         &s,
@@ -273,7 +264,7 @@ fn finance_dates_endpoints_identity_and_historical_overflow_reject_without_parti
     assert_eq!(r.body["error"], "balance_overflow", "{}", r.body);
     assert_eq!(
         f.rows("SELECT json_array(id,version,data) FROM finance_entries ORDER BY id"),
-        before
+        rows_before
     );
     assert_eq!(
         save(
@@ -318,5 +309,8 @@ fn finance_dates_endpoints_identity_and_historical_overflow_reject_without_parti
         .body["error"],
         "future_finance_date"
     );
+    let backup = f.directory.path().join("backup");
+    backup_ok(&f, "create", &f.db, Some(&backup));
+    backup_ok(&f, "check", &backup, None);
     s.stop();
 }

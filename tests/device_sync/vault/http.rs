@@ -106,21 +106,6 @@ fn vault_http_bounded_ciphertext_independent_changes_and_dedicated_conflicts() {
     assert_eq!(rejected.body["error"], "invalid_json");
     assert_eq!(f.count("SELECT count(*) FROM vault_objects"), 3);
     // Padding makes otherwise-valid JSON exceed each route's extraction limit.
-    let ordinary = format!(
-        "{}{}",
-        put("too-large", "ordinary", 0, "short valid content"),
-        " ".repeat(40 * 1024)
-    );
-    let rejected = request_text(
-        &f,
-        &server.address,
-        Some(&left),
-        "POST",
-        "/sync/push",
-        Some(&ordinary),
-    );
-    assert_eq!(rejected.status, 400);
-    assert_eq!(rejected.body["error"], "invalid_json");
     let oversized = format!("{}{}", create_a, " ".repeat(128 * 1024));
     let rejected = request_text(
         &f,

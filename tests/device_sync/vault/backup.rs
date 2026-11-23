@@ -2,30 +2,10 @@ use super::*;
 use crypto::{header_data, item_data, open_item, random_bytes, unlock_header};
 
 mod crypto;
-mod legacy;
 
 const ITEM_ID: &str = "fixture-entry";
 const OLD_PASSWORD: &str = "simulated old backup master phrase";
 const NEW_PASSWORD: &str = "simulated new backup master phrase";
-
-fn vault_call(
-    f: &Fixture,
-    s: &Server,
-    header: &Path,
-    method: &str,
-    path: &str,
-    body: &Value,
-) -> Response {
-    request_headers(
-        f,
-        &s.address,
-        Some(header),
-        method,
-        path,
-        Some(&body.to_string()),
-        (Some(&f.generation()), Some("15")),
-    )
-}
 
 fn object_data(connection: &Connection, id: &str) -> Value {
     let raw: String = connection
@@ -54,16 +34,6 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
     let fixture = Fixture::new();
     let header = fixture.add("vault-backup-client");
     let mut server = Server::start(&fixture);
-    assert_eq!(
-        push(
-            &fixture,
-            &server,
-            &header,
-            &put("ordinary-first", "ordinary", 0, "other module reference")
-        )
-        .status,
-        200
-    );
     let key = random_bytes::<32>();
     let original_header = header_data(OLD_PASSWORD, &key);
     let original_plaintext = json!({"title":"simulated backup secret title","password":"fixture-secret-value-not-for-production","tags":["fixture"]});
@@ -71,13 +41,13 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
     let initialize =
         json!({"request_id":"vault-initialize","base_version":0,"data":original_header});
     assert_eq!(
-        vault_call(
+        call(
             &fixture,
             &server,
             &header,
             "POST",
             "/vault/header",
-            &initialize
+            Some(&initialize)
         )
         .status,
         200
@@ -85,7 +55,15 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
     let create =
         json!({"request_id":"vault-create","id":ITEM_ID,"base_version":0,"data":first_item});
     assert_eq!(
-        vault_call(&fixture, &server, &header, "POST", "/vault/items", &create).status,
+        call(
+            &fixture,
+            &server,
+            &header,
+            "POST",
+            "/vault/items",
+            Some(&create)
+        )
+        .status,
         200
     );
     let original_backup = fixture.directory.path().join("before-rewrap");
@@ -93,25 +71,27 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
 
     let new_header = header_data(NEW_PASSWORD, &key);
     assert_eq!(
-        vault_call(
+        call(
             &fixture,
             &server,
             &header,
             "PUT",
             "/vault/header",
-            &json!({"request_id":"vault-rewrap","base_version":1,"data":new_header})
+            Some(&json!({"request_id":"vault-rewrap","base_version":1,"data":new_header}))
         )
         .status,
         200
     );
     assert_eq!(
-        vault_call(
+        call(
             &fixture,
             &server,
             &header,
             "PUT",
             "/vault/header",
-            &json!({"request_id":"vault-header-stale","base_version":1,"data":original_header})
+            Some(
+                &json!({"request_id":"vault-header-stale","base_version":1,"data":original_header})
+            )
         )
         .status,
         409
@@ -129,25 +109,25 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
         "command":{"request_id":"vault-header-decision","vault_object_id":"vault-header","base_version":2,
             "operation":{"type":"rewrap","data":final_header}}});
     assert_eq!(
-        vault_call(
+        call(
             &fixture,
             &server,
             &header,
             "POST",
             &format!("/vault/conflicts/{conflict_id}/decision"),
-            &decision
+            Some(&decision)
         )
         .status,
         200
     );
     assert_eq!(
-        vault_call(
+        call(
             &fixture,
             &server,
             &header,
             "POST",
             &format!("/vault/conflicts/{conflict_id}/apply"),
-            &json!({"decision_id":"vault-header-decision"})
+            Some(&json!({"decision_id":"vault-header-decision"}))
         )
         .status,
         200
@@ -156,35 +136,35 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
     changed_plaintext["password"] = json!("fixture-secret-after-rewrap");
     let second_item = item_data(&key, ITEM_ID, "revision-two", &changed_plaintext);
     let update = json!({"request_id":"vault-update","base_version":1,"data":second_item});
-    let updated = vault_call(
+    let updated = call(
         &fixture,
         &server,
         &header,
         "PUT",
         &format!("/vault/items/{ITEM_ID}"),
-        &update,
+        Some(&update),
     );
     assert_eq!(updated.status, 200);
     assert_eq!(
-        vault_call(
+        call(
             &fixture,
             &server,
             &header,
             "PUT",
             &format!("/vault/items/{ITEM_ID}"),
-            &update
+            Some(&update)
         )
         .body,
         updated.body
     );
     assert_eq!(
-        vault_call(
+        call(
             &fixture,
             &server,
             &header,
             "PUT",
             &format!("/vault/items/{ITEM_ID}"),
-            &json!({"request_id":"vault-stale","base_version":1,"data":first_item})
+            Some(&json!({"request_id":"vault-stale","base_version":1,"data":first_item}))
         )
         .status,
         409
@@ -195,16 +175,26 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
         "removed-revision",
         &json!({"password":"removed simulated secret"}),
     );
-    assert_eq!(vault_call(&fixture,&server,&header,"POST","/vault/items",
-        &json!({"request_id":"vault-create-removed","id":"removed-entry","base_version":0,"data":removed})).status,200);
     assert_eq!(
-        vault_call(
+        call(
+            &fixture,
+            &server,
+            &header,
+            "POST",
+            "/vault/items",
+            Some(&json!({"request_id":"vault-create-removed","id":"removed-entry","base_version":0,"data":removed}))
+        )
+        .status,
+        200
+    );
+    assert_eq!(
+        call(
             &fixture,
             &server,
             &header,
             "DELETE",
             "/vault/items/removed-entry",
-            &json!({"request_id":"vault-delete","base_version":1})
+            Some(&json!({"request_id":"vault-delete","base_version":1}))
         )
         .status,
         200
@@ -214,7 +204,7 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
     backup_ok(&fixture, "create", &fixture.db, Some(&artifact));
     backup_ok(&fixture, "check", &artifact, None);
     let restored = restore_fixture(&artifact, "restored-ciphertext");
-    assert_eq!(restored.count("PRAGMA user_version"), 23);
+    assert_eq!(restored.count("PRAGMA user_version"), SCHEMA_VERSION);
     assert_eq!(vault_bytes(&restored.connection()), before);
     let restored_header = object_data(&restored.connection(), "vault-header");
     let restored_item = object_data(&restored.connection(), ITEM_ID);
@@ -262,45 +252,28 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
 
     // Rehashing deliberately damaged private copies exercises semantic validation,
     // not merely the outer checksum. The server cannot authenticate a GCM tag.
-    for (name, sql) in [
-        (
-            "envelope",
-            "UPDATE vault_objects SET data=json_set(data,'$.iv','not-base64') WHERE id='fixture-entry';",
-        ),
-        (
-            "identity",
-            "UPDATE vault_objects SET data=replace(data,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"') WHERE id='fixture-entry'; UPDATE sync_changes SET vault_data=replace(vault_data,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"') WHERE vault_id='fixture-entry'; UPDATE vault_requests SET request_json=replace(request_json,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"'),response_json=replace(response_json,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"') WHERE request_id='vault-create';",
-        ),
-        (
-            "receipt",
-            "DELETE FROM vault_requests WHERE request_id='vault-create';",
-        ),
-        (
-            "reference",
-            "UPDATE vault_requests SET reference_sequence=0 WHERE request_id='vault-create';",
-        ),
-    ] {
-        let damaged = fixture.directory.path().join(name);
-        fs::create_dir(&damaged).unwrap();
-        copy_artifact_files(&original_backup, &damaged);
-        let connection = Connection::open(damaged.join("database.sqlite3")).unwrap();
-        connection.execute_batch(sql).unwrap();
-        connection.close().unwrap();
-        rehash_artifact(&damaged);
-        let output = backup_command(&fixture, "check", &damaged, None)
-            .output()
-            .unwrap();
-        assert!(!output.status.success(), "accepted damaged vault {name}");
-        let target = fixture.directory.path().join(format!("rejected-{name}"));
-        assert!(
-            !backup_command(&fixture, "restore", &damaged, Some(&target))
-                .output()
-                .unwrap()
-                .status
-                .success()
-        );
-        assert!(!target.exists());
-    }
+    assert_corruptions_rejected(
+        &fixture,
+        &original_backup,
+        &[
+            (
+                "envelope",
+                "UPDATE vault_objects SET data=json_set(data,'$.iv','not-base64') WHERE id='fixture-entry';",
+            ),
+            (
+                "identity",
+                "UPDATE vault_objects SET data=replace(data,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"') WHERE id='fixture-entry'; UPDATE sync_changes SET vault_data=replace(vault_data,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"') WHERE vault_id='fixture-entry'; UPDATE vault_requests SET request_json=replace(request_json,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"'),response_json=replace(response_json,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"') WHERE request_id='vault-create';",
+            ),
+            (
+                "receipt",
+                "DELETE FROM vault_requests WHERE request_id='vault-create';",
+            ),
+            (
+                "reference",
+                "UPDATE vault_requests SET reference_sequence=0 WHERE request_id='vault-create';",
+            ),
+        ],
+    );
     assert_no_pending(&fixture);
     println!(
         "PASS vault backup: actual AES-GCM data and both wraps retained; exact requests/history/tombstones; malformed envelope, foreign vault, missing receipt and false reference rejected without output publication"

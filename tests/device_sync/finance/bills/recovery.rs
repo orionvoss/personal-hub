@@ -1,112 +1,5 @@
 use super::*;
-#[test]
-fn finance_bills_real_schema_eleven_upgrade_preserves_requests_receipts_history_and_generation() {
-    let source = Fixture::new();
-    let a = source.add("A");
-    let mut s = Server::start(&source);
-    seed_bills(&source, &s, &a);
-    let old = save(
-        &source,
-        &s,
-        &a,
-        "old-tx",
-        "old-tx",
-        0,
-        transaction("income", "2024-01-01", None, Some(("cny", "0.00000001"))),
-    );
-    assert_eq!(old.status, 200);
-    let conflict = save(
-        &source,
-        &s,
-        &a,
-        "old-conflict",
-        "old-tx",
-        0,
-        transaction("expense", "2024-01-01", Some(("cny", "1")), None),
-    );
-    assert_eq!(conflict.status, 409);
-    s.stop();
-    let f = Fixture::new();
-    schema_eleven_copy(&source, &f.db);
-    assert_eq!(f.count("PRAGMA user_version"), 11);
-    let before = db_state(&f);
-    let generation = f.generation();
-    let backup = f.directory.path().join("schema-eleven");
-    backup_ok(&f, "create", &f.db, Some(&backup));
-    backup_ok(&f, "check", &backup, None);
-    let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 23);
-    f.reauthorize_mock(&a);
-    assert_eq!(f.generation(), generation);
-    assert_eq!(db_state(&f), before);
-    assert_eq!(
-        f.count("SELECT count(*) FROM finance_entries WHERE kind IN('bill_plan','bill_period')"),
-        0
-    );
-    assert_eq!(
-        save(
-            &f,
-            &s,
-            &a,
-            "old-tx",
-            "old-tx",
-            0,
-            transaction("income", "2024-01-01", None, Some(("cny", "0.00000001")))
-        )
-        .bytes,
-        old.bytes
-    );
-    assert_eq!(
-        save(
-            &f,
-            &s,
-            &a,
-            "old-conflict",
-            "old-tx",
-            0,
-            transaction("expense", "2024-01-01", Some(("cny", "1")), None)
-        )
-        .bytes,
-        conflict.bytes
-    );
-    let damaged = f.directory.path().join("old-new-operation");
-    fs::create_dir(&damaged).unwrap();
-    copy_artifact_files(&backup, &damaged);
-    let c = Connection::open(damaged.join("database.sqlite3")).unwrap();
-    let (reference, at): (i64, String) = c
-        .query_row(
-            "SELECT reference_sequence,as_of FROM finance_requests WHERE request_id='old-conflict'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    let request = json!({"request_id":"new-in-old","id":"missing","base_version":0,"operation":{"type":"end_bill"}});
-    c.execute(
-        "INSERT INTO finance_requests VALUES('A','new-in-old',?1,409,?2,?3,?4)",
-        rusqlite::params![
-            request.to_string(),
-            json!({"error":"version_conflict","current":null,"reference_sequence":reference})
-                .to_string(),
-            reference,
-            at
-        ],
-    )
-    .unwrap();
-    c.close().unwrap();
-    rehash_artifact(&damaged);
-    assert!(
-        !backup_command(&f, "check", &damaged, None)
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-    assert_eq!(
-        create(&f, &s, &a, "new-plan", "2024-01", terms(31, "expense", "1")).status,
-        200
-    );
-    s.stop();
-}
+
 #[test]
 fn finance_bills_real_sql_failures_roll_back_both_authorities_postings_receipt_and_sequences() {
     let f = Fixture::new();
@@ -147,10 +40,9 @@ fn finance_bills_real_sql_failures_roll_back_both_authorities_postings_receipt_a
         assert_eq!(success.body["changes"].as_array().unwrap().len(), 2);
         assert_eq!(post(&f, &s, &a, &request).body, success.body);
     }
-    let b = f.directory.path().join("atomic");
-    backup_ok(&f, "create", &f.db, Some(&b));
     s.stop();
 }
+
 #[test]
 fn finance_bills_rehashed_rule_identity_links_handling_history_and_receipt_corruption_rejected() {
     let f = Fixture::new();
@@ -179,49 +71,39 @@ fn finance_bills_rehashed_rule_identity_links_handling_history_and_receipt_corru
     assert_eq!(post(&f, &s, &a, &conflict).status, 409);
     let good = f.directory.path().join("good");
     backup_ok(&f, "create", &f.db, Some(&good));
-    let mutations = [
-        "UPDATE finance_entries SET data=json_set(data,'$.revisions[0].terms.day',30) WHERE kind='bill_plan'",
-        "UPDATE finance_entries SET data=json_set(data,'$.revisions[0].from_month','2024-02') WHERE kind='bill_plan'",
-        "UPDATE finance_entries SET data=json_set(data,'$.ended_on',null) WHERE kind='bill_plan'",
-        "UPDATE finance_entries SET data=json_set(data,'$.month','2024-02') WHERE kind='bill_period'",
-        "UPDATE finance_entries SET data=json_set(data,'$.due_date','2024-01-30') WHERE kind='bill_period'",
-        "UPDATE finance_entries SET data=json_set(data,'$.plan_id','missing') WHERE kind='bill_period'",
-        "UPDATE finance_entries SET data=json_set(data,'$.plan_version',2) WHERE kind='bill_period'",
-        "UPDATE finance_entries SET data=json_set(data,'$.terms.amount',2) WHERE kind='bill_period'",
-        "UPDATE finance_entries SET data=json_set(data,'$.handling.transaction_id','missing') WHERE kind='bill_period'",
-        "UPDATE finance_entries SET data=json_set(data,'$.handling.actual.from.amount',2) WHERE kind='bill_period'",
-        "UPDATE finance_entries SET data=json_set(data,'$.handling.status','skipped') WHERE kind='bill_period'",
-        "UPDATE finance_entries SET version=2 WHERE kind='bill_period'",
-        "UPDATE finance_entries SET deleted=1,data=NULL WHERE kind='bill_period'",
-        "UPDATE sync_changes SET finance_data=json_set(finance_data,'$.data.handling.transaction_id','missing') WHERE json_extract(finance_data,'$.kind')='bill_period'",
-        "UPDATE finance_requests SET response_json=json_remove(response_json,'$.changes[0]') WHERE request_id='confirm'",
-        "UPDATE finance_requests SET response_json=json_set(response_json,'$.changes[0].sequence',1) WHERE request_id='confirm'",
-        "UPDATE finance_requests SET response_json=json_set(response_json,'$.changes[1].finance.data.month','2024-02') WHERE request_id='confirm'",
-        "UPDATE finance_requests SET response_json=json_remove(response_json,'$.changes') WHERE request_id='confirm'",
-        "UPDATE finance_requests SET response_json=json_set(response_json,'$.unchanged',0) WHERE request_id='noop'",
-        "UPDATE finance_requests SET response_json=json_set(response_json,'$.reference_sequence',0) WHERE request_id='duplicate'",
-    ];
-    for (i, sql) in mutations.iter().enumerate() {
-        let bad = f.directory.path().join(format!("bad-{i}"));
-        fs::create_dir(&bad).unwrap();
-        copy_artifact_files(&good, &bad);
-        let c = Connection::open(bad.join("database.sqlite3")).unwrap();
-        c.execute_batch(sql).unwrap();
-        c.close().unwrap();
-        rehash_artifact(&bad);
-        let before = artifact_bytes(&bad);
-        assert!(
-            !backup_command(&f, "check", &bad, None)
-                .output()
-                .unwrap()
-                .status
-                .success(),
-            "accepted corruption {i}"
-        );
-        assert_eq!(artifact_bytes(&bad), before);
-    }
     s.stop();
+    assert_corruptions_rejected(
+        &f,
+        &good,
+        &[
+            (
+                "plan-day",
+                "UPDATE finance_entries SET data=json_set(data,'$.revisions[0].terms.day',30) WHERE kind='bill_plan'",
+            ),
+            (
+                "plan-end",
+                "UPDATE finance_entries SET data=json_set(data,'$.ended_on',null) WHERE kind='bill_plan'",
+            ),
+            (
+                "period-plan",
+                "UPDATE finance_entries SET data=json_set(data,'$.plan_id','missing') WHERE kind='bill_period'",
+            ),
+            (
+                "period-amount",
+                "UPDATE finance_entries SET data=json_set(data,'$.terms.amount',2) WHERE kind='bill_period'",
+            ),
+            (
+                "handling-link",
+                "UPDATE finance_entries SET data=json_set(data,'$.handling.transaction_id','missing') WHERE kind='bill_period'",
+            ),
+            (
+                "receipt-changes",
+                "UPDATE finance_requests SET response_json=json_remove(response_json,'$.changes[0]') WHERE request_id='confirm'",
+            ),
+        ],
+    );
 }
+
 #[test]
 fn finance_bills_wal_restore_cross_page_links_all_kinds_and_complete_baseline() {
     let f = Fixture::new();

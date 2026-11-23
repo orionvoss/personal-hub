@@ -82,3 +82,44 @@ pub(crate) fn copy_artifact_files(source: &Path, destination: &Path) {
         fs::copy(source.join(name), destination.join(name)).unwrap();
     }
 }
+
+pub(crate) fn corrupt_and_rehash(source: &Path, target: &Path, sql: &str) {
+    if target.exists() {
+        fs::remove_dir_all(target).unwrap();
+    }
+    fs::create_dir_all(target).unwrap();
+    copy_artifact_files(source, target);
+    let c = Connection::open(target.join("database.sqlite3")).unwrap();
+    c.pragma_update(None, "ignore_check_constraints", true)
+        .unwrap();
+    c.execute_batch(sql).unwrap();
+    c.close().unwrap();
+    rehash_artifact(target);
+}
+
+pub(crate) fn assert_corruptions_rejected(f: &Fixture, artifact: &Path, cases: &[(&str, &str)]) {
+    for (i, (name, sql)) in cases.iter().enumerate() {
+        let bad = f.directory.path().join(format!("corrupt-{name}"));
+        corrupt_and_rehash(artifact, &bad, sql);
+        assert!(
+            !backup_command(f, "check", &bad, None)
+                .output()
+                .unwrap()
+                .status
+                .success(),
+            "corrupt backup check must fail: {name}"
+        );
+        if i == 0 {
+            let out = f.directory.path().join(format!("restored-{name}"));
+            assert!(
+                !backup_command(f, "restore", &bad, Some(&out))
+                    .output()
+                    .unwrap()
+                    .status
+                    .success(),
+                "corrupt backup restore must fail: {name}"
+            );
+            assert!(!out.exists());
+        }
+    }
+}

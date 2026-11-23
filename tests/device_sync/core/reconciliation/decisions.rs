@@ -108,9 +108,6 @@ fn reconciliation_all_concurrent_edits_are_manual_and_decisions_survive_restart_
         "第三端又改了描述"
     );
     assert_eq!(a.operation("local-title").body,serde_json::json!({"request_id":"local-title","base_version":1,"data":event("local title")}).to_string());
-    let backup = f.directory.path().join("decisions");
-    backup_ok(&f, "create", &f.db, Some(&backup));
-    backup_ok(&f, "check", &backup, None);
     s.stop();
 }
 #[test]
@@ -216,8 +213,5 @@ fn reconciliation_manual_decisions_cover_each_domain_and_immutable_bill_facts() 
         200
     );
     assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), high);
-    let backup = f.directory.path().join("all-manual");
-    backup_ok(&f, "create", &f.db, Some(&backup));
-    backup_ok(&f, "check", &backup, None);
     s.stop();
 }

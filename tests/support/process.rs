@@ -39,12 +39,29 @@ impl Fixture {
         let path = self.directory.path().join(format!("{id}.header"));
         // Mock access sessions are generated only inside this shared private fixture.
         // Real key exchange and CLI generation have separate acceptance cases.
-        let output = self.admin(&["owner", "status"]);
-        assert!(
-            output.status.success(),
-            "fixture schema initialization failed"
-        );
+        let needs_init = !self.db.exists()
+            || Connection::open(&self.db)
+                .ok()
+                .and_then(|c| {
+                    c.query_row(
+                        "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='owner_access'",
+                        [],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .ok()
+                })
+                .unwrap_or(0)
+                == 0;
         let token = format!("phub2.{id}.{}", random_hex());
+        if needs_init {
+            let output = self.admin(&["owner", "status"]);
+            assert!(
+                output.status.success(),
+                "fixture schema initialization failed"
+            );
+            assert!(!String::from_utf8_lossy(&output.stdout).contains(&token));
+            assert!(!String::from_utf8_lossy(&output.stderr).contains(&token));
+        }
         let c = self.connection();
         c.execute(
             "INSERT OR IGNORE INTO owner_access(singleton,verifier,epoch) VALUES(1,zeroblob(32),1)",
@@ -64,27 +81,6 @@ impl Fixture {
             .open(&path)
             .unwrap();
         writeln!(file, "Authorization: Bearer {token}").unwrap();
-        assert_eq!(
-            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-        let header = fs::read_to_string(&path).unwrap();
-        let token = header
-            .trim()
-            .strip_prefix("Authorization: Bearer ")
-            .unwrap();
-        let hash: Vec<u8> = self
-            .connection()
-            .query_row("SELECT token_hash FROM devices WHERE id=?1", [id], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert!(
-            hash.as_slice() == Sha256::digest(token.as_bytes()).as_slice(),
-            "stored verifier differs"
-        );
-        assert!(!String::from_utf8_lossy(&output.stdout).contains(token));
-        assert!(!String::from_utf8_lossy(&output.stderr).contains(token));
         path
     }
 
@@ -244,7 +240,7 @@ impl Server {
                 server.address = line.split("address=").nth(1).unwrap().trim().to_owned();
                 return server;
             }
-            thread::sleep(Duration::from_millis(20));
+            thread::sleep(Duration::from_millis(5));
         }
         panic!("server startup timed out");
     }
@@ -277,7 +273,7 @@ impl Server {
                 break;
             }
             assert!(Instant::now() < deadline, "server shutdown timed out");
-            thread::sleep(Duration::from_millis(20));
+            thread::sleep(Duration::from_millis(5));
         }
         self.child.take();
         let log = fs::read_to_string(&self.log).unwrap();

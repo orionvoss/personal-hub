@@ -447,7 +447,7 @@ fn mail_hosted_browser_fixture() {
     let (id, address) = identity();
     seed(&f, &s, &h, &id, &address);
     create_account(&f, &s, &h, "native-graph", "graph", "graph");
-    let state = program_authorization::graph_authorization(&f, &s, &h, &peer);
+    let state = program_authorization::graph_authorization(&f, &s, &h, &peer, "native-graph");
     program_authorization::callback(&f, &s, &state, "complete");
     sync(&f, &s, &h, "native-graph", "hosted-preview-graph-sync");
     create_account(&f, &s, &h, "preview-gmail", "gmail", "gmail");

@@ -1,7 +1,49 @@
 use super::*;
+use std::io::{BufRead, BufReader, Read};
+use std::net::TcpStream;
+
+fn open_keepalive_streams(f: &Fixture, s: &Server, a: &Path) -> Vec<TcpStream> {
+    let generation = f.generation();
+    let credential = fs::read_to_string(a).unwrap();
+    let mut streams = Vec::new();
+    for _ in 0..8 {
+        let mut stream = TcpStream::connect(&s.address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        write!(
+            stream,
+            "GET /todos?due=all&time_zone=UTC HTTP/1.1\r\nHost: {}\r\n{}\r\nX-Personal-Hub-Generation: {}\r\nX-Personal-Hub-Sync-Protocol: {SYNC_PROTOCOL}\r\nConnection: keep-alive\r\n\r\n",
+            s.address,
+            credential.trim_end(),
+            generation
+        )
+        .unwrap();
+        let mut response = BufReader::new(&mut stream);
+        let mut line = String::new();
+        response.read_line(&mut line).unwrap();
+        assert!(line.starts_with("HTTP/1.1 200"));
+        let mut length = None;
+        loop {
+            line.clear();
+            response.read_line(&mut line).unwrap();
+            if line == "\r\n" {
+                break;
+            }
+            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = Some(value.trim().parse::<usize>().unwrap());
+            }
+        }
+        let mut body = vec![0; length.unwrap()];
+        response.read_exact(&mut body).unwrap();
+        assert!(serde_json::from_slice::<Value>(&body).unwrap()["todos"].is_array());
+        streams.push(stream);
+    }
+    streams
+}
 
 #[test]
-fn deadlines_atomic_creation_conversion_moves_completion_and_one_authority_sync() {
+fn deadlines_lifecycle_concurrency_sql_rollback_and_keepalive_drain() {
     let f = Fixture::new();
     let a = f.add("A");
     let b = f.add("B");
@@ -16,7 +58,7 @@ fn deadlines_atomic_creation_conversion_moves_completion_and_one_authority_sync(
     );
     assert_eq!(first.status, 200);
     assert_eq!(first.body["sequence"], 1);
-    let mut tb = Terminal::new(&f, &s, b);
+    let mut tb = Terminal::new(&f, &s, b.clone());
     tb.sync(&f, &s);
     assert!(tb.item("todo", "one") == &first.body["todo"]);
     let r = query(&f, &s, &a, "2026-10-26", "2026-10-27", "UTC");
@@ -131,9 +173,120 @@ fn deadlines_atomic_creation_conversion_moves_completion_and_one_authority_sync(
     tb.sync(&f, &s);
     assert!(tb.item("todo", "one") == &deleted.body["todo"]);
     assert_eq!(f.count("SELECT count(*) FROM todos"), 1);
+
+    for (i, (method, path, op)) in [
+        ("PUT", "title", json!({"title":"racing"})),
+        ("PUT", "completion", json!({"completed":true})),
+        ("DELETE", "", json!({})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("race-{i}");
+        assert_eq!(
+            call(
+                &f,
+                &s,
+                &a,
+                "POST",
+                "/todos",
+                Some(&create(&id, &id, date("2026-10-26")))
+            )
+            .status,
+            200
+        );
+        let d = change(&format!("deadline-{i}"), 1, date("2026-10-27"));
+        let mut op = op;
+        op["request_id"] = json!(format!("other-{i}"));
+        op["base_version"] = json!(1);
+        let path = if path.is_empty() {
+            format!("/todos/{id}")
+        } else {
+            format!("/todos/{id}/{path}")
+        };
+        let (one, two) = thread::scope(|scope| {
+            let one = scope.spawn(|| set(&f, &s, &a, &id, &d));
+            let two = scope.spawn(|| call(&f, &s, &b, method, &path, Some(&op)));
+            (one.join().unwrap(), two.join().unwrap())
+        });
+        let mut statuses = [one.status, two.status];
+        statuses.sort();
+        assert_eq!(statuses, [200, 409]);
+        assert_eq!(
+            f.count(&format!("SELECT version FROM todos WHERE id='{id}'")),
+            2
+        );
+        assert!(set(&f, &s, &a, &id, &d).body == one.body);
+    }
+    let original = create("retry", "retry", date("2026-10-26"));
+    let results = thread::scope(|scope| {
+        let one = scope.spawn(|| call(&f, &s, &a, "POST", "/todos", Some(&original)));
+        let two = scope.spawn(|| call(&f, &s, &a, "POST", "/todos", Some(&original)));
+        (one.join().unwrap(), two.join().unwrap())
+    });
+    assert_eq!(results.0.status, 200);
+    assert!(results.0.body == results.1.body);
+    let mut version = 1;
+    for (method, path, body) in [
+        (
+            "POST",
+            "/todos/new".to_owned(),
+            create("fail-create", "new", date("2026-10-26")),
+        ),
+        (
+            "PUT",
+            "/todos/retry/deadline".to_owned(),
+            change("fail-set", 1, point("2026-10-26T12:00:00.123456789Z")),
+        ),
+        (
+            "PUT",
+            "/todos/retry".to_owned(),
+            json!({"request_id":"fail-details","base_version":2,"title":"full","completed":true,"deadline":date("2026-10-28")}),
+        ),
+        (
+            "PUT",
+            "/todos/retry/deadline".to_owned(),
+            change("fail-clear", 3, Value::Null),
+        ),
+        (
+            "DELETE",
+            "/todos/retry".to_owned(),
+            json!({"request_id":"fail-delete","base_version":4}),
+        ),
+    ] {
+        let path = if method == "POST" { "/todos" } else { &path };
+        let before = f.snapshot();
+        f.connection().execute_batch("CREATE TRIGGER deadline_fixture_failure BEFORE INSERT ON todo_requests BEGIN SELECT RAISE(ABORT,'isolated fixture'); END").unwrap();
+        assert_eq!(call(&f, &s, &a, method, path, Some(&body)).status, 500);
+        assert!(f.snapshot() == before);
+        f.connection()
+            .execute_batch("DROP TRIGGER deadline_fixture_failure")
+            .unwrap();
+        assert_eq!(call(&f, &s, &a, method, path, Some(&body)).status, 200);
+        if method != "POST" {
+            version += 1;
+        }
+    }
+    assert_eq!(version, 5);
+    let before = f.snapshot();
+    let genid = f.generation();
+    let pid = s.pid;
+    let streams = open_keepalive_streams(&f, &s, &a);
+    s.stop();
+    drop(streams);
+    assert_eq!(f.generation(), genid);
+
+    let mut next = Server::start(&f);
+    assert_ne!(next.pid, pid);
+    assert_eq!(f.generation(), genid);
+    assert!(f.snapshot() == before);
+    assert!(call(&f, &next, &a, "POST", "/todos", Some(&original)).body == results.0.body);
     let artifact = f.directory.path().join("all-transitions");
     backup_ok(&f, "create", &f.db, Some(&artifact));
     backup_ok(&f, "check", &artifact, None);
-    s.stop();
+    let streams = open_keepalive_streams(&f, &next, &a);
+    next.stop();
+    drop(streams);
+    assert_eq!(f.generation(), genid);
     assert_no_pending(&f);
 }

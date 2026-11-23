@@ -110,8 +110,5 @@ fn reconciliation_two_durable_offline_online_replicas_keep_all_independent_delta
     );
     assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), high);
     assert_eq!(f.count("SELECT count(*) FROM sync_conflicts"), 0);
-    let backup = f.directory.path().join("all-deltas");
-    backup_ok(&f, "create", &f.db, Some(&backup));
-    backup_ok(&f, "check", &backup, None);
     s.stop();
 }

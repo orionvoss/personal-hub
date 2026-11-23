@@ -1,13 +1,16 @@
 use super::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_real_sql_500_freezes_original_body_and_blocks_other_tools_until_retry() {
+async fn mcp_sql_500_lost_commit_and_network_faults_replay_exact_request() {
     let f = Fixture::new();
     let header = f.add("mcp");
+    let web = f.add("web");
     let mut server = Server::start(&f);
-    let config = mcp_config(&f, &server.address, &header, "failure", true);
+    let proxy = McpProxy::start(&server.address);
+    let config = mcp_config(&f, &proxy.address, &header, "failures", true);
     let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
     m.baseline().await;
+
     f.connection().execute_batch("CREATE TRIGGER mcp_test_failure BEFORE INSERT ON sync_changes BEGIN SELECT RAISE(ABORT,'private-body-marker'); END;").unwrap();
     let request =
         json!({"request_id":"frozen","id":"frozen","base_version":0,"data":event("冻结")});
@@ -33,47 +36,30 @@ async fn mcp_real_sql_500_freezes_original_body_and_blocks_other_tools_until_ret
         .execute_batch("DROP TRIGGER mcp_test_failure")
         .unwrap();
     m.close().await;
-    let mut restarted = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
+    let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
     assert_eq!(
-        restarted.ok("connection_status", json!({})).await["pending_request_id"],
+        m.ok("connection_status", json!({})).await["pending_request_id"],
         "frozen"
     );
-    let first = restarted
+    let first = m
         .ok("retry_operation", json!({"request_id":"frozen"}))
         .await;
-    assert_eq!(restarted.ok("event_create", request).await, first);
+    assert_eq!(m.ok("event_create", request).await, first);
     assert_eq!(f.count("SELECT count(*) FROM events"), 1);
     assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 1);
-    restarted.close().await;
-    f.assert_no_credentials_in_logs(&m.log, &[&header]);
-    assert!(
-        !fs::read_to_string(&m.log)
-            .unwrap()
-            .contains("private-body-marker")
-    );
-    server.stop();
-}
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_lost_commit_response_and_process_restart_replay_exact_original_request() {
-    let f = Fixture::new();
-    let header = f.add("mcp");
-    let web = f.add("web");
-    let mut server = Server::start(&f);
-    let proxy = McpProxy::start(&server.address);
-    let config = mcp_config(&f, &proxy.address, &header, "loss", true);
-    let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
-    m.baseline().await;
+    let writes_before = proxy.writes.lock().unwrap().len();
     proxy.arm(2);
-    let request =
+    let lost_request =
         json!({"request_id":"lost","id":"lost","base_version":0,"data":event("原始正文")});
     assert_eq!(
-        m.call("event_create", request.clone()).await["outcome"],
+        m.call("event_create", lost_request).await["outcome"],
         "unknown"
     );
-    assert_eq!(f.count("SELECT count(*) FROM events"), 1);
-    assert_eq!(f.count("SELECT count(*) FROM event_requests"), 1);
-    let stored_before = f.rows("SELECT request_json||response_json FROM event_requests");
+    assert_eq!(f.count("SELECT count(*) FROM events"), 2);
+    assert_eq!(f.count("SELECT count(*) FROM event_requests"), 2);
+    let stored_before =
+        f.rows("SELECT request_json||response_json FROM event_requests WHERE request_id='lost'");
     // A later ordinary HTTP edit must not be merged into the old retry.
     let mut current =
         call(&f, &server, &web, "GET", "/events/lost", None).body["event"]["data"].clone();
@@ -91,43 +77,29 @@ async fn mcp_lost_commit_response_and_process_restart_replay_exact_original_requ
         200
     );
     m.close().await;
-    let mut restarted = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
-    let old = restarted
-        .ok("retry_operation", json!({"request_id":"lost"}))
-        .await;
+    let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
+    let old = m.ok("retry_operation", json!({"request_id":"lost"})).await;
     assert_eq!(old["event"]["version"], 1);
     assert_eq!(old["event"]["data"]["title"], "原始正文");
     assert_eq!(
-        restarted.ok("event_get", json!({"id":"lost"})).await["event"]["data"]["title"],
+        m.ok("event_get", json!({"id":"lost"})).await["event"]["data"]["title"],
         "网页较新版本"
     );
     {
         let sent = proxy.writes.lock().unwrap();
-        assert_eq!(sent.len(), 2);
-        assert_eq!(sent[0], sent[1]);
+        assert_eq!(sent.len(), writes_before + 2);
+        assert_eq!(sent[writes_before], sent[writes_before + 1]);
     }
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 2);
-    assert!(
-        f.rows("SELECT request_json||response_json FROM event_requests")
-            .contains(&stored_before[0])
+    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 3);
+    assert_eq!(
+        f.rows("SELECT request_json||response_json FROM event_requests WHERE request_id='lost'"),
+        stored_before
     );
-    restarted.close().await;
-    server.stop();
-}
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_drop_before_send_redirect_and_timeout_remain_unknown_without_automatic_retry() {
-    let f = Fixture::new();
-    let header = f.add("mcp");
-    let mut server = Server::start(&f);
-    let proxy = McpProxy::start(&server.address);
-    let config = mcp_config(&f, &proxy.address, &header, "network", true);
-    let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
-    m.baseline().await;
     for (mode, id) in [(1, "network"), (4, "redirect"), (3, "timeout")] {
         proxy.arm(mode);
-        let request = json!({"request_id":id,"id":id,"base_version":0,"data":event(id)});
-        assert_eq!(m.call("event_create", request).await["outcome"], "unknown");
+        let req = json!({"request_id":id,"id":id,"base_version":0,"data":event(id)});
+        assert_eq!(m.call("event_create", req).await["outcome"], "unknown");
         assert_eq!(
             proxy
                 .writes
@@ -146,17 +118,24 @@ async fn mcp_drop_before_send_redirect_and_timeout_remain_unknown_without_automa
             .store(true, std::sync::atomic::Ordering::SeqCst);
         m.ok("retry_operation", json!({"request_id":id})).await;
     }
-    assert_eq!(f.count("SELECT count(*) FROM events"), 3);
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 3);
+    assert_eq!(f.count("SELECT count(*) FROM events"), 5);
+    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 6);
     assert!(!proxy.redirected.load(std::sync::atomic::Ordering::SeqCst));
     m.close().await;
+    f.assert_no_credentials_in_logs(&m.log, &[&header]);
+    assert!(
+        !fs::read_to_string(&m.log)
+            .unwrap()
+            .contains("private-body-marker")
+    );
     server.stop();
 }
 
-#[test]
-fn mcp_cancel_after_commit_and_killed_adapter_retain_same_operation_across_restart() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_cancel_kill_concurrent_web_edit_and_generation_mismatch() {
     let f = Fixture::new();
     let header = f.add("mcp");
+    let web = f.add("web");
     let mut server = Server::start(&f);
     let proxy = McpProxy::start(&server.address);
     let config = mcp_config(&f, &proxy.address, &header, "cancel", true);
@@ -170,9 +149,6 @@ fn mcp_cancel_after_commit_and_killed_adapter_retain_same_operation_across_resta
     raw.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"event_create","arguments":{"request_id":"cancelled","id":"cancelled","base_version":0,"data":event("cancelled")}}}));
     proxy.wait_commit();
     raw.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2,"reason":"private-body-marker"}}));
-    // MCP may suppress the cancelled request's response. Query the durable slot
-    // through a new request; cancellation is not evidence of rollback. The
-    // notification does not acknowledge that the handler released its lock.
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut request_id = 3;
     let cancelled = loop {
@@ -222,65 +198,19 @@ fn mcp_cancel_after_commit_and_killed_adapter_retain_same_operation_across_resta
             .unwrap()
             .contains("private-body-marker")
     );
-    server.stop();
-}
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_lost_result_then_generation_change_never_resends_old_body() {
-    let f = Fixture::new();
-    let header = f.add("mcp");
-    let mut server = Server::start(&f);
-    let proxy = McpProxy::start(&server.address);
-    let config = mcp_config(&f, &proxy.address, &header, "pending-generation", true);
-    let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
-    m.baseline().await;
-    proxy.arm(2);
-    assert_eq!(
-        m.call(
-            "event_create",
-            json!({"request_id":"old","id":"old","base_version":0,"data":event("old")})
-        )
-        .await["outcome"],
-        "unknown"
-    );
-    f.connection()
-        .execute("UPDATE sync_history SET generation=?1", ["b".repeat(64)])
-        .unwrap();
-    let result = m.call("retry_operation", json!({"request_id":"old"})).await;
-    assert_eq!(result["error"], "sync_generation_mismatch");
-    assert_eq!(result["outcome"], "unknown");
-    assert_eq!(proxy.writes.lock().unwrap().len(), 1);
-    m.close().await;
-    let mut restarted = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
-    assert_eq!(
-        restarted
-            .call("retry_operation", json!({"request_id":"old"}))
-            .await["error"],
-        "sync_generation_mismatch"
-    );
-    assert_eq!(proxy.writes.lock().unwrap().len(), 1);
-    restarted.close().await;
-    server.stop();
-}
-
-#[test]
-fn mcp_concurrent_web_edit_between_read_and_commit_returns_current_version_without_overwrite() {
-    let f = Fixture::new();
-    let header = f.add("mcp");
-    let web = f.add("web");
-    let mut server = Server::start(&f);
-    let proxy = McpProxy::start(&server.address);
-    let config = mcp_config(&f, &proxy.address, &header, "concurrency", true);
-    let mut raw = RawMcp::start(&f, &config);
+    let conc_header = f.add("mcp-conc");
+    let conc_config = mcp_config(&f, &proxy.address, &conc_header, "concurrency", true);
+    let mut raw = RawMcp::start(&f, &conc_config);
     raw.initialize("2025-11-25");
     raw.call(1, "baseline_sync", json!({}));
     raw.call(
         2,
         "event_create",
-        json!({"request_id":"create","id":"event","base_version":0,"data":event("original")}),
+        json!({"request_id":"race-seed","id":"race","base_version":0,"data":event("original")}),
     );
     proxy.arm(6);
-    raw.send(json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"event_update","arguments":{"request_id":"race","id":"event","base_version":1,"patch":{"title":"MCP edit"}}}}));
+    raw.send(json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"event_update","arguments":{"request_id":"race","id":"race","base_version":1,"patch":{"title":"MCP edit"}}}}));
     proxy.wait_commit();
     let mut data = event("web wins");
     data["description"] = json!("web description");
@@ -290,7 +220,7 @@ fn mcp_concurrent_web_edit_between_read_and_commit_returns_current_version_witho
             &server,
             &web,
             "PUT",
-            "/events/event",
+            "/events/race",
             Some(&json!({"request_id":"web-race","base_version":1,"data":data}))
         )
         .status,
@@ -308,9 +238,9 @@ fn mcp_concurrent_web_edit_between_read_and_commit_returns_current_version_witho
         result["result"]["structuredContent"]["data"]["response"]["current"]["version"],
         2
     );
-    assert_eq!(f.count("SELECT version FROM events WHERE id='event'"), 2);
+    assert_eq!(f.count("SELECT version FROM events WHERE id='race'"), 2);
     assert_eq!(
-        call(&f, &server, &web, "GET", "/events/event", None).body["event"]["data"]["title"],
+        call(&f, &server, &web, "GET", "/events/race", None).body["event"]["data"]["title"],
         "web wins"
     );
     let stored = f.rows("SELECT request_json FROM event_requests WHERE request_id='race'");
@@ -318,5 +248,37 @@ fn mcp_concurrent_web_edit_between_read_and_commit_returns_current_version_witho
     assert!(stored[0].contains("private-body-marker"));
     assert!(!stored[0].contains("web description"));
     raw.kill();
+
+    let gen_header = f.add("mcp-gen");
+    let gen_config = mcp_config(&f, &proxy.address, &gen_header, "pending-generation", true);
+    let mut m = Mcp::start(&f, &gen_config, ProtocolVersion::V_2025_11_25).await;
+    m.baseline().await;
+    proxy.arm(2);
+    assert_eq!(
+        m.call(
+            "event_create",
+            json!({"request_id":"old","id":"old","base_version":0,"data":event("old")})
+        )
+        .await["outcome"],
+        "unknown"
+    );
+    let writes_before = proxy.writes.lock().unwrap().len();
+    f.connection()
+        .execute("UPDATE sync_history SET generation=?1", ["b".repeat(64)])
+        .unwrap();
+    let result = m.call("retry_operation", json!({"request_id":"old"})).await;
+    assert_eq!(result["error"], "sync_generation_mismatch");
+    assert_eq!(result["outcome"], "unknown");
+    assert_eq!(proxy.writes.lock().unwrap().len(), writes_before);
+    m.close().await;
+    let mut restarted = Mcp::start(&f, &gen_config, ProtocolVersion::V_2025_11_25).await;
+    assert_eq!(
+        restarted
+            .call("retry_operation", json!({"request_id":"old"}))
+            .await["error"],
+        "sync_generation_mismatch"
+    );
+    assert_eq!(proxy.writes.lock().unwrap().len(), writes_before);
+    restarted.close().await;
     server.stop();
 }

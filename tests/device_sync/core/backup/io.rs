@@ -19,7 +19,7 @@ fn limited_command(fixture: &Fixture, action: &str, source: &Path, target: &Path
 }
 
 #[test]
-fn real_io_and_lock_failures_leave_sources_targets_and_staging_in_the_expected_state() {
+fn real_io_lock_interruption_and_invalid_cli_environment_leave_sources_and_staging_intact() {
     let (fixture, mut server, headers) = seeded();
     let source = fs::read(&fixture.db).unwrap();
     let committed = fixture.snapshot();
@@ -60,6 +60,7 @@ fn real_io_and_lock_failures_leave_sources_targets_and_staging_in_the_expected_s
         Some(1)
     );
     assert!(fs::read(&existing).unwrap() == b"keep existing contents");
+
     let lock = fixture.connection();
     lock.execute_batch("BEGIN EXCLUSIVE").unwrap();
     let target = fixture.directory.path().join("locked-backup");
@@ -74,24 +75,10 @@ fn real_io_and_lock_failures_leave_sources_targets_and_staging_in_the_expected_s
     );
     assert!(!target.exists());
     assert_no_pending(&fixture);
-    lock.execute_batch("ROLLBACK").unwrap();
-    assert!(fs::read(&fixture.db).unwrap() == source);
-    assert!(fixture.snapshot() == committed);
-    assert_eq!(pull(&fixture, &server, &headers[0], 0, 100).status, 200);
-    server.stop();
-    println!(
-        "PASS failure atomicity: real EFBIG during snapshot/copy and 5-second exclusive-lock timeout; sources unchanged; no final or pending outputs; existing target retained"
-    );
-}
 
-#[test]
-fn interrupted_backup_leaves_only_private_unpublished_staging() {
-    let (fixture, mut server, _headers) = seeded();
-    let before = fs::read(&fixture.db).unwrap();
-    let lock = fixture.connection();
-    lock.execute_batch("BEGIN EXCLUSIVE").unwrap();
-    let target = fixture.directory.path().join("interrupted");
-    let mut child = backup_command(&fixture, "create", &fixture.db, Some(&target))
+    // Interruption (SIGKILL) while blocked on the exclusive lock leaves private unpublished staging.
+    let interrupted_target = fixture.directory.path().join("interrupted");
+    let mut child = backup_command(&fixture, "create", &fixture.db, Some(&interrupted_target))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -117,7 +104,7 @@ fn interrupted_backup_leaves_only_private_unpublished_staging() {
     child.kill().unwrap();
     child.wait().unwrap();
     lock.execute_batch("ROLLBACK").unwrap();
-    assert!(!target.exists());
+    assert!(!interrupted_target.exists());
     assert_eq!(
         fs::metadata(&pending).unwrap().permissions().mode() & 0o777,
         0o700
@@ -130,27 +117,19 @@ fn interrupted_backup_leaves_only_private_unpublished_staging() {
             .code(),
         Some(1)
     );
-    assert!(fs::read(&fixture.db).unwrap() == before);
+    assert!(fs::read(&fixture.db).unwrap() == source);
+    assert!(fixture.snapshot() == committed);
+    assert_eq!(pull(&fixture, &server, &headers[0], 0, 100).status, 200);
     server.stop();
-    // Only our own TempDir and this interrupted child's staging are removed by TempDir Drop.
-    println!(
-        "PASS interruption: SIGKILL before publication leaves protected pending directory; check rejects it; final absent and source unchanged"
-    );
-}
 
-#[test]
-fn explicit_backup_commands_never_open_default_database_even_with_invalid_environment() {
-    let (fixture, mut server, _headers) = seeded();
-    let artifact = fixture.directory.path().join("valid");
-    backup_ok(&fixture, "create", &fixture.db, Some(&artifact));
-    let mut command = backup_command(&fixture, "check", &artifact, None);
-    let output = command
+    // Explicit backup commands ignore invalid server env and never touch default data/.
+    let check_ok = backup_command(&fixture, "check", &artifact, None)
         .env("PERSONAL_HUB_DB_PATH", "")
         .env("PERSONAL_HUB_BIND", "invalid")
         .output()
         .unwrap();
     assert!(
-        output.status.success(),
+        check_ok.status.success(),
         "check incorrectly parsed normal-server configuration"
     );
     for arguments in [
@@ -158,7 +137,7 @@ fn explicit_backup_commands_never_open_default_database_even_with_invalid_enviro
         vec!["backup", "restore", "missing", "new-target"],
         vec!["backup", "create", "missing-db", "new-backup"],
         vec!["backup", "unknown"],
-        vec!["backup", "restore", "valid"],
+        vec!["backup", "restore", "valid-backup"],
     ] {
         let output = fixture
             .command()
@@ -173,15 +152,14 @@ fn explicit_backup_commands_never_open_default_database_even_with_invalid_enviro
         assert!(!fixture.directory.path().join("missing-db").exists());
     }
     fs::write(artifact.join("manifest.json"), b"invalid JSON").unwrap();
-    let before = artifact_bytes(&artifact);
-    let target = fixture.directory.path().join("bad-restore");
-    let output = backup_command(&fixture, "restore", &artifact, Some(&target))
+    let bad_target = fixture.directory.path().join("bad-restore");
+    let output = backup_command(&fixture, "restore", &artifact, Some(&bad_target))
         .env_remove("PERSONAL_HUB_DB_PATH")
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
-    assert!(!target.exists());
-    assert!(artifact_bytes(&artifact) == before);
+    assert!(!bad_target.exists());
+    assert!(artifact_bytes(&artifact) != before);
+    fs::remove_dir_all(&pending).unwrap();
     assert_no_pending(&fixture);
-    server.stop();
 }

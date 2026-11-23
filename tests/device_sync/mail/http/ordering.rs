@@ -16,45 +16,7 @@ async fn mail_chronological_pages_and_mcp_cursor_reject_new_mail() {
     let mut s = start(&f, &peer);
     let h = browser(&f, &s, &key);
     create_account(&f, &s, &h, "outlook", "graph", "graph");
-    let auth = call(
-        &f,
-        &s,
-        &h,
-        "POST",
-        "/mail/accounts/outlook/oauth/start",
-        Some(&json!({})),
-    );
-    assert_eq!(auth.status, 200);
-    let authorize = reqwest::Url::parse(auth.body["authorization_url"].as_str().unwrap()).unwrap();
-    assert_eq!(authorize.origin().ascii_serialization(), peer.origin());
-    let query: HashMap<_, _> = authorize.query_pairs().into_owned().collect();
-    assert_eq!(
-        request(
-            &f,
-            peer.origin().trim_start_matches("http://"),
-            None,
-            "GET",
-            &format!("{}?{}", authorize.path(), authorize.query().unwrap()),
-            None
-        )
-        .status,
-        302
-    );
-    assert_eq!(
-        request(
-            &f,
-            &s.address,
-            None,
-            "GET",
-            &format!(
-                "/mail/oauth/callback?state={}&code=isolated-code",
-                query["state"]
-            ),
-            None
-        )
-        .status,
-        303
-    );
+    graph_connect(&f, &s, &h, &peer, "outlook", json!({}));
     assert_eq!(
         operation(
             &f,

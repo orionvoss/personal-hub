@@ -8,8 +8,9 @@ fn scoped_progress(c: &Connection) -> Vec<String> {
 }
 
 #[test]
-fn scoped_client_backup_preserves_progress_and_restore_revokes_all_scopes() {
+fn scoped_client_backup_preserves_progress_revokes_on_restore_and_rejects_corruption() {
     let (fixture, mut server, _headers) = seeded();
+    server.stop();
     let c = fixture.connection();
     for (id, scope, target, ack, seen, pending) in [
         ("scoped-time", "time", 5, 1, -1, true),
@@ -34,7 +35,7 @@ fn scoped_client_backup_preserves_progress_and_restore_revokes_all_scopes() {
     snapshot.close().unwrap();
 
     let restored = restore_fixture(&artifact, "scoped-restored");
-    assert_eq!(restored.count("PRAGMA user_version"), 23);
+    assert_eq!(restored.count("PRAGMA user_version"), SCHEMA_VERSION);
     assert_ne!(restored.generation(), fixture.generation());
     assert_eq!(historical_state(&restored.connection()), history);
     assert_eq!(restored.count("SELECT count(*) FROM devices WHERE revoked!=1 OR acknowledged_cursor!=0 OR baseline_required!=1 OR baseline_seen_cursor!=-1"), 0);
@@ -51,97 +52,59 @@ fn scoped_client_backup_preserves_progress_and_restore_revokes_all_scopes() {
         restored.rows("SELECT id||':'||sync_scope FROM devices ORDER BY id"),
         fixture.rows("SELECT id||':'||sync_scope FROM devices ORDER BY id"),
     );
-    assert_eq!(artifact_bytes(&artifact), original);
-    server.stop();
-}
 
-#[test]
-fn scoped_client_backup_rejects_invalid_scope_and_progress_even_when_rehashed() {
-    let (fixture, mut server, _headers) = seeded();
-    fixture.connection().execute("INSERT INTO devices(id,token_hash,sync_scope,baseline_target,acknowledged_cursor,baseline_seen_cursor,baseline_required) VALUES('scoped',randomblob(32),'finance',5,2,3,1)", []).unwrap();
-    let artifact = fixture.directory.path().join("valid-scoped-backup");
-    backup_ok(&fixture, "create", &fixture.db, Some(&artifact));
-    let original = artifact_bytes(&artifact);
-    for (case, sql) in [
-        (
-            "unknown-scope",
-            "UPDATE devices SET sync_scope='other' WHERE id='scoped'",
-        ),
-        (
-            "negative-target",
-            "UPDATE devices SET baseline_target=-1 WHERE id='scoped'",
-        ),
-        (
-            "future-target",
-            "UPDATE devices SET baseline_target=6 WHERE id='scoped'",
-        ),
-        (
-            "all-target",
-            "UPDATE devices SET baseline_target=1 WHERE id='A'",
-        ),
-        (
-            "ack-beyond-seen",
-            "UPDATE devices SET acknowledged_cursor=4 WHERE id='scoped'",
-        ),
-        (
-            "pending-seen-beyond-target",
-            "UPDATE devices SET baseline_target=2 WHERE id='scoped'",
-        ),
-        (
-            "pending-ack-beyond-target",
-            "UPDATE devices SET baseline_target=1 WHERE id='scoped'",
-        ),
-        (
-            "ready-before-target",
-            "UPDATE devices SET baseline_required=0 WHERE id='scoped'",
-        ),
-        (
-            "cross-scope-history",
-            "UPDATE devices SET sync_scope='time',baseline_target=0,baseline_seen_cursor=-1 WHERE id='A'",
-        ),
-        (
-            "ready-ack-beyond-seen",
-            "UPDATE devices SET baseline_required=0,baseline_target=1,acknowledged_cursor=4 WHERE id='scoped'",
-        ),
-        (
-            "future-seen",
-            "UPDATE devices SET baseline_seen_cursor=6 WHERE id='scoped'",
-        ),
-    ] {
-        let damaged = fixture.directory.path().join(case);
-        fs::create_dir(&damaged).unwrap();
-        fs::set_permissions(&damaged, fs::Permissions::from_mode(0o700)).unwrap();
-        copy_artifact_files(&artifact, &damaged);
-        let c = Connection::open(damaged.join("database.sqlite3")).unwrap();
-        c.execute_batch("PRAGMA ignore_check_constraints=ON")
-            .unwrap();
-        c.execute(sql, []).unwrap();
-        c.close().unwrap();
-        rehash_artifact(&damaged);
-        let before = artifact_bytes(&damaged);
-        assert!(
-            !backup_command(&fixture, "check", &damaged, None)
-                .output()
-                .unwrap()
-                .status
-                .success(),
-            "accepted {case}"
-        );
-        let target = fixture.directory.path().join(format!("restore-{case}"));
-        assert!(
-            !backup_command(&fixture, "restore", &damaged, Some(&target))
-                .output()
-                .unwrap()
-                .status
-                .success(),
-            "restored {case}"
-        );
-        assert!(!target.exists());
-        assert_eq!(artifact_bytes(&damaged), before, "modified {case}");
-        assert_no_pending(&fixture);
-    }
+    assert_corruptions_rejected(
+        &fixture,
+        &artifact,
+        &[
+            (
+                "unknown-scope",
+                "UPDATE devices SET sync_scope='other' WHERE id='scoped-finance'",
+            ),
+            (
+                "negative-target",
+                "UPDATE devices SET baseline_target=-1 WHERE id='scoped-finance'",
+            ),
+            (
+                "future-target",
+                "UPDATE devices SET baseline_target=6 WHERE id='scoped-finance'",
+            ),
+            (
+                "all-target",
+                "UPDATE devices SET baseline_target=1 WHERE id='A'",
+            ),
+            (
+                "ack-beyond-seen",
+                "UPDATE devices SET acknowledged_cursor=4 WHERE id='scoped-finance'",
+            ),
+            (
+                "pending-seen-beyond-target",
+                "UPDATE devices SET baseline_target=2 WHERE id='scoped-finance'",
+            ),
+            (
+                "pending-ack-beyond-target",
+                "UPDATE devices SET baseline_target=1 WHERE id='scoped-finance'",
+            ),
+            (
+                "ready-before-target",
+                "UPDATE devices SET baseline_required=0 WHERE id='scoped-finance'",
+            ),
+            (
+                "cross-scope-history",
+                "UPDATE devices SET sync_scope='time',baseline_target=0,baseline_seen_cursor=-1 WHERE id='A'",
+            ),
+            (
+                "ready-ack-beyond-seen",
+                "UPDATE devices SET baseline_required=0,baseline_target=1,acknowledged_cursor=4 WHERE id='scoped-finance'",
+            ),
+            (
+                "future-seen",
+                "UPDATE devices SET baseline_seen_cursor=6 WHERE id='scoped-finance'",
+            ),
+        ],
+    );
+    assert_no_pending(&fixture);
     assert_eq!(artifact_bytes(&artifact), original);
-    server.stop();
 }
 
 #[test]
@@ -170,7 +133,7 @@ fn schema_twenty_one_backup_is_verified_before_upgrade_and_restores_as_all_scope
     assert_eq!(manifest["schema_version"], 21);
     let original = artifact_bytes(&artifact);
     let restored = restore_fixture(&artifact, "from-schema21");
-    assert_eq!(restored.count("PRAGMA user_version"), 23);
+    assert_eq!(restored.count("PRAGMA user_version"), SCHEMA_VERSION);
     assert_eq!(historical_state(&restored.connection()), history);
     assert_eq!(restored.count("SELECT count(*) FROM devices WHERE sync_scope!='all' OR baseline_target!=0 OR revoked!=1 OR acknowledged_cursor!=0 OR baseline_required!=1 OR baseline_seen_cursor!=-1"), 0);
     assert_eq!(
@@ -181,30 +144,13 @@ fn schema_twenty_one_backup_is_verified_before_upgrade_and_restores_as_all_scope
     assert_eq!(fs::read(&source).unwrap(), bytes);
 
     // A file claiming the old version must still match its old schema exactly.
-    let malformed = fixture.directory.path().join("schema21-with-new-column");
-    fs::create_dir(&malformed).unwrap();
-    fs::set_permissions(&malformed, fs::Permissions::from_mode(0o700)).unwrap();
-    copy_artifact_files(&artifact, &malformed);
-    let c = Connection::open(malformed.join("database.sqlite3")).unwrap();
-    c.execute_batch("ALTER TABLE devices ADD COLUMN sync_scope TEXT NOT NULL DEFAULT 'all'")
-        .unwrap();
-    c.close().unwrap();
-    rehash_artifact(&malformed);
-    assert!(
-        !backup_command(&fixture, "check", &malformed, None)
-            .output()
-            .unwrap()
-            .status
-            .success()
+    assert_corruptions_rejected(
+        &fixture,
+        &artifact,
+        &[(
+            "schema21-with-new-column",
+            "ALTER TABLE devices ADD COLUMN sync_scope TEXT NOT NULL DEFAULT 'all'",
+        )],
     );
-    let destination = fixture.directory.path().join("invalid-legacy-restore");
-    assert!(
-        !backup_command(&fixture, "restore", &malformed, Some(&destination))
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-    assert!(!destination.exists());
     assert_no_pending(&fixture);
 }

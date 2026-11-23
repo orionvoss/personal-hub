@@ -125,26 +125,24 @@ fn calendar_restore_wal_backup_recovery_full_baselines_and_strict_damage_rejecti
     let fresh = r.directory.path().join("fresh");
     backup_ok(&r, "create", &r.db, Some(&fresh));
     backup_ok(&r, "check", &fresh, None);
-    for damage in [
-        "UPDATE series_requests SET request_json=json_set(request_json,'$.operation.position',2) WHERE request_id='wal-restore'",
-        "UPDATE series_requests SET response_json=json_set(response_json,'$.series.version',99) WHERE request_id='wal-restore'",
-        "UPDATE calendar_series SET data=json_set(data,'$.exceptions',json('[]')) WHERE id='one'",
-    ] {
-        let bad = f.directory.path().join(format!("damage-{}", damage.len()));
-        fs::create_dir(&bad).unwrap();
-        copy_artifact_files(&artifact, &bad);
-        let c = Connection::open(bad.join("database.sqlite3")).unwrap();
-        c.execute_batch(damage).unwrap();
-        c.close().unwrap();
-        rehash_artifact(&bad);
-        assert!(
-            !backup_command(&f, "check", &bad, None)
-                .output()
-                .unwrap()
-                .status
-                .success()
-        );
-    }
+    assert_corruptions_rejected(
+        &f,
+        &artifact,
+        &[
+            (
+                "bad-pos",
+                "UPDATE series_requests SET request_json=json_set(request_json,'$.operation.position',2) WHERE request_id='wal-restore'",
+            ),
+            (
+                "bad-ver",
+                "UPDATE series_requests SET response_json=json_set(response_json,'$.series.version',99) WHERE request_id='wal-restore'",
+            ),
+            (
+                "bad-exc",
+                "UPDATE calendar_series SET data=json_set(data,'$.exceptions',json('[]')) WHERE id='one'",
+            ),
+        ],
+    );
     new.stop();
     s.stop();
 }

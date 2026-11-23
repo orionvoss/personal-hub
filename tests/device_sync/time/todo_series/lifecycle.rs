@@ -239,6 +239,130 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
         terminal.item("todo_series", "series"),
         &cancelled["todo_series"]
     );
+
+    ok(
+        &f,
+        &s,
+        &a,
+        "POST",
+        "/todo-series",
+        json!({"request_id":"c-series","id":"c-series","base_version":0,
+        "data":{"start_date":"2026-11-10","rule":{"frequency":"daily","interval":1,"weekdays":[],"ending":{"type":"count","count":2}},"title":"original template","relations":null,"ended_on":null}}),
+    );
+    let c_path = "/todo-series/c-series/occurrences/2026-11-10/materialize";
+    let c_opened = ok(
+        &f,
+        &s,
+        &b,
+        "POST",
+        c_path,
+        json!({"request_id":"c-open","series_version":1,"action":"open"}),
+    );
+    let cid = c_opened["todo"]["id"].as_str().unwrap();
+    let remote = ok(
+        &f,
+        &s,
+        &b,
+        "PUT",
+        &format!("/todos/{cid}/title"),
+        json!({"request_id":"c-remote-first","base_version":1,"title":"remote at conflict"}),
+    );
+    let refused = call(
+        &f,
+        &s,
+        &a,
+        "POST",
+        c_path,
+        Some(
+            &json!({"request_id":"c-complete-old","series_version":1,"action":"complete","completed_at":"2026-11-10T03:00:00Z"}),
+        ),
+    );
+    assert_eq!(refused.status, 409);
+    assert_eq!(refused.body["error"], "occurrence_already_materialized");
+    let conflicts = call(&f, &s, &a, "GET", "/sync/conflicts", None);
+    let conflict_id = conflicts.body["conflicts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["entity_id"] == "c-series")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    ok(
+        &f,
+        &s,
+        &b,
+        "PUT",
+        &format!("/todos/{cid}/title"),
+        json!({"request_id":"c-remote-later","base_version":2,"title":"newer remote title"}),
+    );
+    let current = ok(
+        &f,
+        &s,
+        &b,
+        "PUT",
+        &format!("/todos/{cid}/skip"),
+        json!({"request_id":"c-remote-skip","base_version":3,"skipped":true}),
+    );
+    let c_high = f.count("SELECT max(sequence) FROM sync_changes");
+    let detail = call(
+        &f,
+        &s,
+        &a,
+        "GET",
+        &format!("/sync/conflicts/{conflict_id}"),
+        None,
+    );
+    assert_eq!(detail.status, 200);
+    let review = &detail.body["conflict"];
+    assert_eq!(review["occurrence_remote"], remote["todo"]);
+    assert_eq!(review["occurrence_current"], current["todo"]);
+    assert_eq!(review["occurrence_local"]["id"], cid);
+    assert_eq!(review["occurrence_local"]["title"], "original template");
+    assert_eq!(review["occurrence_local"]["completed"], true);
+    assert_eq!(
+        review["occurrence_local"]["completed_at"],
+        "2026-11-10T03:00:00.000000000Z"
+    );
+    assert_eq!(
+        review["occurrence_local"]["source"],
+        c_opened["todo"]["source"]
+    );
+    assert_eq!(review["current"]["id"], "c-series");
+    assert_eq!(review["current"]["version"], 1);
+    assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), c_high);
+    let actual_id = review["occurrence_current"]["id"].as_str().unwrap();
+    let actual = call(&f, &s, &a, "GET", &format!("/todos/{actual_id}"), None);
+    assert_eq!(actual.body["todo"], current["todo"]);
+    let edited_c = ok(
+        &f,
+        &s,
+        &a,
+        "PUT",
+        &format!("/todos/{actual_id}/title"),
+        json!({"request_id":"c-edit-actual","base_version":4,"title":"explicit actual edit"}),
+    );
+    assert_eq!(edited_c["todo"]["source"], c_opened["todo"]["source"]);
+    assert_eq!(edited_c["todo"]["skipped"], true);
+    let after = call(
+        &f,
+        &s,
+        &a,
+        "GET",
+        &format!("/sync/conflicts/{conflict_id}"),
+        None,
+    );
+    assert_eq!(after.body["conflict"]["occurrence_remote"], remote["todo"]);
+    assert_eq!(
+        after.body["conflict"]["occurrence_current"],
+        edited_c["todo"]
+    );
+    assert_eq!(
+        after.body["conflict"]["occurrence_local"],
+        review["occurrence_local"]
+    );
+    terminal.sync(&f, &s);
+
     let artifact = f.directory.path().join("recurring-backup");
     backup_ok(&f, "create", &f.db, Some(&artifact));
     backup_ok(&f, "check", &artifact, None);
@@ -253,20 +377,21 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
 
     // Rehashing cannot legitimize a fabricated historical source version or
     // a false no-op receipt: validation replays the original shared timeline.
-    for (name,sql) in [
-        ("wrong-source-version", "UPDATE todos SET source=replace(source,'\"series_version\":1','\"series_version\":2') WHERE source IS NOT NULL;
-          UPDATE sync_changes SET todo_source=replace(todo_source,'\"series_version\":1','\"series_version\":2') WHERE todo_source IS NOT NULL;
-          UPDATE todo_series_requests SET response_json=replace(response_json,'\"series_version\":1','\"series_version\":2');
-          UPDATE todo_requests SET response_json=replace(response_json,'\"series_version\":1','\"series_version\":2');"),
-        ("fabricated-existing", "UPDATE todo_series_requests SET reference_sequence=0 WHERE request_id='open-again';"),
-    ] {
-        let damaged=f.directory.path().join(name);
-        fs::create_dir(&damaged).unwrap();
-        copy_artifact_files(&artifact,&damaged);
-        let c=Connection::open(damaged.join("database.sqlite3")).unwrap();
-        c.execute_batch(sql).unwrap();
-        c.close().unwrap();
-        rehash_artifact(&damaged);
-        assert!(!backup_command(&f,"check",&damaged,None).output().unwrap().status.success(),"accepted {name}");
-    }
+    assert_corruptions_rejected(
+        &f,
+        &artifact,
+        &[
+            (
+                "wrong-source-version",
+                "UPDATE todos SET source=replace(source,'\"series_version\":1','\"series_version\":2') WHERE source IS NOT NULL;
+                 UPDATE sync_changes SET todo_source=replace(todo_source,'\"series_version\":1','\"series_version\":2') WHERE todo_source IS NOT NULL;
+                 UPDATE todo_series_requests SET response_json=replace(response_json,'\"series_version\":1','\"series_version\":2');
+                 UPDATE todo_requests SET response_json=replace(response_json,'\"series_version\":1','\"series_version\":2');",
+            ),
+            (
+                "fabricated-existing",
+                "UPDATE todo_series_requests SET reference_sequence=0 WHERE request_id='open-again';",
+            ),
+        ],
+    );
 }

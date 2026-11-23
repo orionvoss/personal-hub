@@ -126,13 +126,7 @@ fn owner_key_initialization_cookie_csrf_independent_contexts_logout_and_expiry()
     assert_eq!(call(&f, &s, &a2, "GET", "/devices/me", None).status, 401);
     assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), 1);
     assert!(!fs::read_to_string(&s.log).unwrap().contains(&key));
-    s.stop();
-}
-#[test]
-fn owner_login_rejects_old_credentials_cross_site_wrong_key_and_limits_attempts() {
-    let f = Fixture::new();
-    let key = owner_key(&f, "init");
-    let mut s = Server::start(&f);
+
     for (i, headers) in [
         "X-Personal-Hub-Login: 1\nOrigin: https://attacker.invalid\n",
         "X-Personal-Hub-Login: 1\nOrigin: http://127.0.0.1:1\n",
@@ -165,6 +159,7 @@ fn owner_login_rejects_old_credentials_cross_site_wrong_key_and_limits_attempts(
             .status
             .success()
     );
+    let sessions_before = f.count("SELECT count(*) FROM owner_sessions");
     let login_header = f.header("login.headers", "X-Personal-Hub-Login: 1\n");
     assert_eq!(
         call(
@@ -178,7 +173,10 @@ fn owner_login_rejects_old_credentials_cross_site_wrong_key_and_limits_attempts(
         .status,
         401
     );
-    assert_eq!(f.count("SELECT count(*) FROM owner_sessions"), 0);
+    assert_eq!(
+        f.count("SELECT count(*) FROM owner_sessions"),
+        sessions_before
+    );
     f.connection()
         .execute(
             "UPDATE owner_login_limit SET attempts=30,window_start=unixepoch()",
@@ -186,19 +184,22 @@ fn owner_login_rejects_old_credentials_cross_site_wrong_key_and_limits_attempts(
         )
         .unwrap();
     assert_eq!(key_login(&f, &s, &key, None, true).status, 429);
-    assert_eq!(f.count("SELECT count(*) FROM owner_sessions"), 0);
+    assert_eq!(
+        f.count("SELECT count(*) FROM owner_sessions"),
+        sessions_before
+    );
     let rotated = owner_key(&f, "rotate");
     assert_ne!(key, rotated);
     assert_eq!(key_login(&f, &s, &key, None, true).status, 401);
     let login = key_login(&f, &s, &rotated, None, true);
-    let a = program_header(&f, &login);
-    assert_eq!(call(&f, &s, &a, "GET", "/devices/me", None).status, 200);
+    let p1 = program_header(&f, &login);
+    assert_eq!(call(&f, &s, &p1, "GET", "/devices/me", None).status, 200);
     assert!(f.admin(&["owner", "revoke-all"]).status.success());
-    assert_eq!(call(&f, &s, &a, "GET", "/devices/me", None).status, 401);
+    assert_eq!(call(&f, &s, &p1, "GET", "/devices/me", None).status, 401);
     let resumed = key_login(&f, &s, &rotated, Some(login.body["client"].clone()), true);
-    let b = program_header(&f, &resumed);
+    let p2 = program_header(&f, &resumed);
     assert_eq!(
-        call(&f, &s, &b, "GET", "/devices/me", None).body["device_id"],
+        call(&f, &s, &p2, "GET", "/devices/me", None).body["device_id"],
         login.body["client"]["id"]
     );
     s.stop();
@@ -262,13 +263,11 @@ fn schema_thirteen_local_conversion_preserves_conflicts_progress_and_exact_recei
     let original = artifact_bytes(&artifact);
     backup_ok(&f, "check", &artifact, None);
     let damaged = f.directory.path().join("bad-old-owner");
-    fs::create_dir(&damaged).unwrap();
-    copy_artifact_files(&artifact, &damaged);
-    let c = Connection::open(damaged.join("database.sqlite3")).unwrap();
-    c.execute("UPDATE owner_account SET username=' invalid '", [])
-        .unwrap();
-    c.close().unwrap();
-    rehash_artifact(&damaged);
+    corrupt_and_rehash(
+        &artifact,
+        &damaged,
+        "UPDATE owner_account SET username=' invalid '",
+    );
     assert!(
         !backup_command(&f, "check", &damaged, None)
             .output()
@@ -279,7 +278,7 @@ fn schema_thirteen_local_conversion_preserves_conflicts_progress_and_exact_recei
 
     let converted = owner_key(&f, "convert");
     assert!(!owner_terminal(&f, "convert").status.success());
-    assert_eq!(f.count("PRAGMA user_version"), 23);
+    assert_eq!(f.count("PRAGMA user_version"), SCHEMA_VERSION);
     assert_eq!(f.count("SELECT epoch FROM owner_access"), 2);
     assert_eq!(
         f.count("SELECT count(*) FROM owner_sessions WHERE revoked=0"),

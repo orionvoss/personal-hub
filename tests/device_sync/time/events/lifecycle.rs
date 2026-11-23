@@ -135,11 +135,112 @@ fn calendar_two_terminals_crud_moves_conversions_conflicts_and_three_type_isolat
     );
     assert_eq!(f.count("SELECT version FROM events WHERE id='shared'"), 5);
     assert_eq!(call(&f, &s, &a, "GET", "/events/other", None).status, 200);
-    let backup = f.directory.path().join("mixed");
-    backup_ok(&f, "create", &f.db, Some(&backup));
-    backup_ok(&f, "check", &backup, None);
+    let revoked = f.add("C");
+    assert_eq!(
+        post(
+            &f,
+            &s,
+            &revoked,
+            &create("revoked-seed", "revoked", standard())
+        )
+        .status,
+        200
+    );
+    assert!(f.admin(&["device", "revoke", "C"]).status.success());
+
+    let retry_req = create("conc-retry", "conc-retry", standard());
+    let (l, r) = thread::scope(|scope| {
+        let l = scope.spawn(|| post(&f, &s, &a, &retry_req));
+        let r = scope.spawn(|| post(&f, &s, &a, &retry_req));
+        (l.join().unwrap(), r.join().unwrap())
+    });
+    assert_eq!(l.status, 200);
+    assert_eq!(r.status, 200);
+    assert!(l.body == r.body);
+    let left = replace("conc-race-a", 1, data(all_day("2026-10-24", "2026-10-25")));
+    let right = replace("conc-race-b", 1, standard());
+    let (l, r) = thread::scope(|scope| {
+        let l = scope.spawn(|| edit(&f, &s, &a, "conc-retry", &left));
+        let r = scope.spawn(|| edit(&f, &s, &b, "conc-retry", &right));
+        (l.join().unwrap(), r.join().unwrap())
+    });
+    assert!((l.status == 200 && r.status == 409) || (l.status == 409 && r.status == 200));
+    assert_eq!(
+        f.count("SELECT version FROM events WHERE id='conc-retry'"),
+        2
+    );
+    let conc_snap = f.snapshot();
+    assert!(edit(&f, &s, &a, "conc-retry", &left).body == l.body);
+    assert!(edit(&f, &s, &b, "conc-retry", &right).body == r.body);
+    assert!(f.snapshot() == conc_snap);
+    for id in ["conc-edit", "conc-delete"] {
+        assert_eq!(post(&f, &s, &a, &create(id, id, standard())).status, 200);
+    }
+    f.connection().execute_batch("CREATE TRIGGER fail_event_receipt BEFORE INSERT ON event_requests WHEN NEW.request_id LIKE 'conc-fail-%' BEGIN SELECT RAISE(ABORT,'acceptance rollback'); END;").unwrap();
+    let before = f.snapshot();
+    let requests = [
+        (
+            "POST",
+            "/events",
+            create("conc-fail-create", "conc-new", standard()),
+        ),
+        (
+            "PUT",
+            "/events/conc-edit",
+            replace(
+                "conc-fail-edit",
+                1,
+                data(all_day("2026-10-24", "2026-10-27")),
+            ),
+        ),
+        (
+            "DELETE",
+            "/events/conc-delete",
+            remove("conc-fail-delete", 1),
+        ),
+    ];
+    for (method, path, body) in &requests {
+        assert_eq!(call(&f, &s, &a, method, path, Some(body)).status, 500);
+        assert!(
+            f.snapshot() == before,
+            "independent disk rows, versions, logs, receipts or sequence changed"
+        );
+    }
+    f.connection()
+        .execute_batch("DROP TRIGGER fail_event_receipt")
+        .unwrap();
+    for (method, path, body) in &requests {
+        let response = call(&f, &s, &a, method, path, Some(body));
+        assert_eq!(response.status, 200);
+        let snap = f.snapshot();
+        assert!(call(&f, &s, &a, method, path, Some(body)).body == response.body);
+        assert!(f.snapshot() == snap);
+    }
+
+    ca.sync(&f, &s);
+    let state_before_restart = f.snapshot();
+    let gen_before_restart = f.generation();
+    let old_pid = s.pid;
     s.stop();
-    f.assert_no_credentials_in_logs(&s.log, &[&a, &b]);
-    let log = fs::read_to_string(&s.log).unwrap();
+    let mut next = Server::start(&f);
+    assert_ne!(old_pid, next.pid);
+    assert!(f.snapshot() == state_before_restart && f.generation() == gen_before_restart);
+    assert_eq!(
+        call(&f, &next, &revoked, "GET", "/events/other", None).status,
+        401
+    );
+    assert!(edit(&f, &next, &b, "shared", &conflict_body).body == conflict.body);
+    assert!(drop_event(&f, &next, &b, "shared", &remove("delete", 4)).body == gone.body);
+    assert_eq!(
+        call(&f, &next, &a, "GET", "/events/shared", None).status,
+        404
+    );
+    assert_eq!(
+        call(&f, &next, &a, "GET", "/devices/me", None).body["acknowledged_cursor"],
+        ca.cursor
+    );
+    next.stop();
+    f.assert_no_credentials_in_logs(&next.log, &[&a, &b, &revoked]);
+    let log = fs::read_to_string(&next.log).unwrap();
     assert!(!log.contains("模拟日历") && !log.contains("测试地点"));
 }

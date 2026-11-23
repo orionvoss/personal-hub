@@ -87,7 +87,7 @@ pub(crate) fn request_text_generation(
         method,
         path,
         body,
-        (generation, Some("15")),
+        (generation, Some(SYNC_PROTOCOL)),
     )
 }
 
@@ -192,4 +192,59 @@ pub(crate) fn calendar_range(
         &format!("/events?start_date={start}&end_date={end}&time_zone={zone}"),
         None,
     )
+}
+
+pub(crate) fn assert_http_gates(
+    f: &Fixture,
+    s: &Server,
+    h: &Path,
+    routes: &[(&str, &str, Option<&str>)],
+) {
+    let generation = f.generation();
+    let bad_gen = "f".repeat(64);
+    for &(method, path, body) in routes {
+        let unauth = request_headers(
+            f,
+            &s.address,
+            None,
+            method,
+            path,
+            body,
+            (Some(&generation), Some(SYNC_PROTOCOL)),
+        );
+        assert_eq!(unauth.status, 401, "{method} {path}");
+        let missing_gen = request_headers(
+            f,
+            &s.address,
+            Some(h),
+            method,
+            path,
+            body,
+            (None, Some(SYNC_PROTOCOL)),
+        );
+        assert_eq!(missing_gen.status, 400, "{method} {path}");
+        assert_eq!(missing_gen.body["error"], "sync_generation_required");
+        let wrong_gen = request_headers(
+            f,
+            &s.address,
+            Some(h),
+            method,
+            path,
+            body,
+            (Some(&bad_gen), Some(SYNC_PROTOCOL)),
+        );
+        assert_eq!(wrong_gen.status, 409, "{method} {path}");
+        assert_eq!(wrong_gen.body["error"], "sync_generation_mismatch");
+        let old_proto = request_headers(
+            f,
+            &s.address,
+            Some(h),
+            method,
+            path,
+            body,
+            (Some(&generation), Some("14")),
+        );
+        assert_eq!(old_proto.status, 409, "{method} {path}");
+        assert_eq!(old_proto.body["error"], "sync_protocol_upgrade_required");
+    }
 }

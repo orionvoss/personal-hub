@@ -79,47 +79,35 @@ fn reconciliation_candidate_receipt_and_decision_sql_failures_roll_back_and_reha
     backup_ok(&f, "create", &f.db, Some(&artifact));
     backup_ok(&f, "check", &artifact, None);
     let original = artifact_bytes(&artifact);
-    for (name, sql) in [
-        (
-            "candidate",
-            "UPDATE sync_conflicts SET local_json=json_set(local_json,'$.content','forged')",
-        ),
-        (
-            "result",
-            "UPDATE sync_decisions SET result_json=json_set(result_json,'$.result.record.content','forged')",
-        ),
-        (
-            "decision",
-            "UPDATE sync_decisions SET decision_json=json_set(decision_json,'$.command.operation.content','forged')",
-        ),
-        (
-            "second-success",
-            "INSERT INTO sync_decisions
-             SELECT 'also-approved',id,client_id,generation,
-                json_object('decision_id','also-approved','expected_version',2,'action','keep_remote','confirm',json('true')),
-                200,json_object('conflict_id',id,'decision_id','also-approved','result',
-                    json_object('kept_remote',json('true'),'current',json(remote_json),'decision_id','also-approved'))
-             FROM sync_conflicts",
-        ),
-        ("limit", "DELETE FROM owner_login_limit"),
-        ("owner-epoch", "UPDATE owner_access SET epoch=epoch+1"),
-    ] {
-        let bad = f.directory.path().join(name);
-        fs::create_dir(&bad).unwrap();
-        copy_artifact_files(&artifact, &bad);
-        let c = Connection::open(bad.join("database.sqlite3")).unwrap();
-        c.execute_batch(sql).unwrap();
-        c.close().unwrap();
-        rehash_artifact(&bad);
-        assert!(
-            !backup_command(&f, "check", &bad, None)
-                .output()
-                .unwrap()
-                .status
-                .success(),
-            "accepted forged {name}"
-        );
-    }
+    assert_corruptions_rejected(
+        &f,
+        &artifact,
+        &[
+            (
+                "candidate",
+                "UPDATE sync_conflicts SET local_json=json_set(local_json,'$.content','forged')",
+            ),
+            (
+                "result",
+                "UPDATE sync_decisions SET result_json=json_set(result_json,'$.result.record.content','forged')",
+            ),
+            (
+                "decision",
+                "UPDATE sync_decisions SET decision_json=json_set(decision_json,'$.command.operation.content','forged')",
+            ),
+            (
+                "second-success",
+                "INSERT INTO sync_decisions
+                 SELECT 'also-approved',id,client_id,generation,
+                    json_object('decision_id','also-approved','expected_version',2,'action','keep_remote','confirm',json('true')),
+                    200,json_object('conflict_id',id,'decision_id','also-approved','result',
+                        json_object('kept_remote',json('true'),'current',json(remote_json),'decision_id','also-approved'))
+                 FROM sync_conflicts",
+            ),
+            ("limit", "DELETE FROM owner_login_limit"),
+            ("owner-epoch", "UPDATE owner_access SET epoch=epoch+1"),
+        ],
+    );
     assert_eq!(artifact_bytes(&artifact), original);
     let restored = restore_fixture(&artifact, "conflict-restore");
     let new = restored.add("new");

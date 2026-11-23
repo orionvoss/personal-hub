@@ -1,69 +1,7 @@
 use super::*;
 
 #[test]
-fn owner_cached_statements_rebind_contexts_and_observe_revocation_immediately() {
-    let f = Fixture::new();
-    let key = owner_key(&f, "init");
-    let mut s = Server::start(&f);
-    let browser = key_login(&f, &s, &key, None, false);
-    let cookie = cookie_header(&f, &browser, true, None);
-    let first = call(&f, &s, &cookie, "POST", "/auth/client", Some(&Value::Null));
-    let second = call(&f, &s, &cookie, "POST", "/auth/client", Some(&Value::Null));
-    assert_eq!(first.status, 200);
-    assert_eq!(second.status, 200);
-    let a = cookie_header(&f, &browser, true, Some(&first.body["client"]));
-    let b = cookie_header(&f, &browser, true, Some(&second.body["client"]));
-    let program = key_login(&f, &s, &key, None, true);
-    let bearer = program_header(&f, &program);
-    assert_eq!(
-        push(&f, &s, &bearer, &put("seed", "record", 0, "one")).status,
-        200
-    );
-    assert_eq!(
-        call(&f, &s, &a, "POST", "/sync/ack", Some(&json!({"cursor":1}))).status,
-        200
-    );
-    // Reuse the same SQL on one server connection while its parameters alternate
-    // between independent browser contexts and a program login.
-    for _ in 0..5 {
-        for (header, client, cursor) in [
-            (&a, &first.body["client"]["id"], 1),
-            (&bearer, &program.body["client"]["id"], 0),
-            (&b, &second.body["client"]["id"], 0),
-        ] {
-            let response = call(&f, &s, header, "GET", "/devices/me", None);
-            assert_eq!(response.status, 200);
-            assert_eq!(&response.body["device_id"], client);
-            assert_eq!(response.body["acknowledged_cursor"], cursor);
-        }
-    }
-    let first_id = first.body["client"]["id"].as_str().unwrap();
-    assert!(f.admin(&["device", "revoke", first_id]).status.success());
-    assert_eq!(call(&f, &s, &a, "GET", "/devices/me", None).status, 401);
-    assert_eq!(call(&f, &s, &b, "GET", "/devices/me", None).status, 200);
-    assert_eq!(
-        call(&f, &s, &bearer, "GET", "/devices/me", None).status,
-        200
-    );
-    assert_eq!(
-        call(&f, &s, &b, "POST", "/auth/logout", Some(&json!({}))).status,
-        200
-    );
-    assert_eq!(call(&f, &s, &b, "GET", "/devices/me", None).status, 401);
-    assert_eq!(
-        call(&f, &s, &bearer, "GET", "/devices/me", None).status,
-        200
-    );
-    let _rotated_key = owner_key(&f, "rotate");
-    assert_eq!(
-        call(&f, &s, &bearer, "GET", "/devices/me", None).status,
-        401
-    );
-    s.stop();
-}
-
-#[test]
-fn owner_cached_auth_activity_rolls_back_with_failed_mutation_and_can_retry() {
+fn owner_cached_auth_rollback_and_statement_context_rebinding() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let mut s = Server::start(&f);
@@ -135,5 +73,58 @@ fn owner_cached_auth_activity_rolls_back_with_failed_mutation_and_can_retry() {
     assert_eq!(f.count("SELECT count(*) FROM sync_records"), 1);
     assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 1);
     assert_eq!(f.count("SELECT count(*) FROM sync_requests"), 1);
+
+    let browser = key_login(&f, &s, &key, None, false);
+    let cookie = cookie_header(&f, &browser, true, None);
+    let first = call(&f, &s, &cookie, "POST", "/auth/client", Some(&Value::Null));
+    let second = call(&f, &s, &cookie, "POST", "/auth/client", Some(&Value::Null));
+    assert_eq!(first.status, 200);
+    assert_eq!(second.status, 200);
+    let ca = cookie_header(&f, &browser, true, Some(&first.body["client"]));
+    let cb = cookie_header(&f, &browser, true, Some(&second.body["client"]));
+    let program = key_login(&f, &s, &key, None, true);
+    let bearer = program_header(&f, &program);
+    assert_eq!(
+        push(&f, &s, &bearer, &put("seed", "record", 0, "one")).status,
+        200
+    );
+    assert_eq!(
+        call(&f, &s, &ca, "POST", "/sync/ack", Some(&json!({"cursor":2}))).status,
+        200
+    );
+    for _ in 0..5 {
+        for (header, client, cursor) in [
+            (&ca, &first.body["client"]["id"], 2),
+            (&bearer, &program.body["client"]["id"], 0),
+            (&cb, &second.body["client"]["id"], 0),
+        ] {
+            let response = call(&f, &s, header, "GET", "/devices/me", None);
+            assert_eq!(response.status, 200);
+            assert_eq!(&response.body["device_id"], client);
+            assert_eq!(response.body["acknowledged_cursor"], cursor);
+        }
+    }
+    let first_id = first.body["client"]["id"].as_str().unwrap();
+    assert!(f.admin(&["device", "revoke", first_id]).status.success());
+    assert_eq!(call(&f, &s, &ca, "GET", "/devices/me", None).status, 401);
+    assert_eq!(call(&f, &s, &cb, "GET", "/devices/me", None).status, 200);
+    assert_eq!(
+        call(&f, &s, &bearer, "GET", "/devices/me", None).status,
+        200
+    );
+    assert_eq!(
+        call(&f, &s, &cb, "POST", "/auth/logout", Some(&json!({}))).status,
+        200
+    );
+    assert_eq!(call(&f, &s, &cb, "GET", "/devices/me", None).status, 401);
+    assert_eq!(
+        call(&f, &s, &bearer, "GET", "/devices/me", None).status,
+        200
+    );
+    let _rotated_key = owner_key(&f, "rotate");
+    assert_eq!(
+        call(&f, &s, &bearer, "GET", "/devices/me", None).status,
+        401
+    );
     s.stop();
 }

@@ -27,7 +27,7 @@ fn module_sync_mail_client_requires_local_baseline_before_provider_authorization
     assert_eq!(f.count("SELECT count(*) FROM mail_authorizations"), 0);
     let mut app = ModuleReplica::open(&f, &s, h, "mail");
     app.sync(&f, &s, 1);
-    let state = graph_authorization(&f, &s, &app.header, &peer);
+    let state = graph_authorization(&f, &s, &app.header, &peer, "native-graph");
     callback(&f, &s, &state, "complete");
     assert_eq!(
         object(&f, &s, &app.header, "accounts", "native-graph")["data"]["status"],
@@ -47,13 +47,14 @@ pub(super) fn graph_authorization(
     s: &Server,
     h: &Path,
     peer: &MailProvider,
+    account: &str,
 ) -> String {
     let response = call(
         f,
         s,
         h,
         "POST",
-        "/mail/accounts/native-graph/oauth/start",
+        &format!("/mail/accounts/{account}/oauth/start"),
         Some(&json!({})),
     );
     assert_eq!(response.status, 200, "{}", response.body);
@@ -115,7 +116,7 @@ fn mail_program_sessions_authorize_graph_and_cloud_with_bound_one_use_state() {
         90 * 24 * 60 * 60
     );
     create_account(&f, &s, &h, "native-graph", "graph", "graph");
-    let state = graph_authorization(&f, &s, &h, &peer);
+    let state = graph_authorization(&f, &s, &h, &peer, "native-graph");
     // This is within the program's 30-day idle lifetime, beyond browser's 7.
     f.connection()
         .execute(
@@ -201,7 +202,13 @@ fn mail_program_sessions_authorize_graph_and_cloud_with_bound_one_use_state() {
 
 #[test]
 fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version() {
-    for reason in [
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let peer = MailProvider::start();
+    let mut s = start(&f, &peer);
+    let orig_generation = f.generation();
+    let orig_epoch = f.count("SELECT epoch FROM owner_access");
+    for (i, reason) in [
         "session",
         "device",
         "absolute-expiry",
@@ -210,15 +217,15 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
         "generation",
         "account-version",
         "epoch",
-    ] {
-        let f = Fixture::new();
-        let key = owner_key(&f, "init");
-        let peer = MailProvider::start();
-        let mut s = start(&f, &peer);
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let login = key_login(&f, &s, &key, None, true);
         let h = program_header(&f, &login);
-        create_account(&f, &s, &h, "native-graph", "graph", "graph");
-        let state = graph_authorization(&f, &s, &h, &peer);
+        let acct = format!("native-graph-{i}");
+        create_account(&f, &s, &h, &acct, "graph", "graph");
+        let state = graph_authorization(&f, &s, &h, &peer, &acct);
         match reason {
             "session" => {
                 assert_eq!(
@@ -238,16 +245,26 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
                 );
             }
             "absolute-expiry" => {
-                f.connection().execute("UPDATE owner_sessions SET created_at=unixepoch()-100,last_seen=unixepoch()-100,expires_at=unixepoch()-1", []).unwrap();
+                f.connection()
+                    .execute(
+                        "UPDATE owner_sessions SET created_at=unixepoch()-100,last_seen=unixepoch()-100,expires_at=unixepoch()-1 WHERE client_id=?1",
+                        [login.body["client"]["id"].as_str().unwrap()],
+                    )
+                    .unwrap();
             }
             "idle-expiry" => {
-                f.connection().execute("UPDATE owner_sessions SET created_at=unixepoch()-2764800,last_seen=unixepoch()-2678400", []).unwrap();
+                f.connection()
+                    .execute(
+                        "UPDATE owner_sessions SET created_at=unixepoch()-2764800,last_seen=unixepoch()-2678400 WHERE client_id=?1",
+                        [login.body["client"]["id"].as_str().unwrap()],
+                    )
+                    .unwrap();
             }
             "state-expiry" => {
                 f.connection()
                     .execute(
-                        "UPDATE mail_authorizations SET expires_at=unixepoch()-1",
-                        [],
+                        "UPDATE mail_authorizations SET expires_at=unixepoch()-1 WHERE account_id=?1",
+                        [&acct],
                     )
                     .unwrap();
             }
@@ -260,7 +277,7 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
                     .unwrap();
             }
             "account-version" => {
-                assert_eq!(call(&f, &s, &h, "PUT", "/mail/accounts/native-graph", Some(&json!({"request_id":"changed-account","base_version":1,"label":"Changed while authorizing","enabled":true}))).status, 200);
+                assert_eq!(call(&f, &s, &h, "PUT", &format!("/mail/accounts/{acct}"), Some(&json!({"request_id":format!("changed-{acct}"),"base_version":1,"label":"Changed while authorizing","enabled":true}))).status, 200);
             }
             "epoch" => {
                 f.connection()
@@ -285,7 +302,7 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
                     &s,
                     &h,
                     "POST",
-                    "/mail/accounts/native-graph/oauth/start",
+                    &format!("/mail/accounts/{acct}/oauth/start"),
                     Some(&json!({}))
                 )
                 .status,
@@ -300,34 +317,47 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
                     &s,
                     &h,
                     "POST",
-                    "/mail/accounts/native-graph/oauth/start",
+                    &format!("/mail/accounts/{acct}/oauth/start"),
                     Some(&json!({}))
                 )
                 .status,
                 409
             );
+            f.connection()
+                .execute("UPDATE sync_history SET generation=?1", [&orig_generation])
+                .unwrap();
+        }
+        if reason == "epoch" {
+            f.connection()
+                .execute("UPDATE owner_access SET epoch=?1", [orig_epoch])
+                .unwrap();
         }
         assert_eq!(peer.send_count(), 0);
-        peer.assert_clean();
-        s.stop();
     }
+    peer.assert_clean();
+    s.stop();
 }
 
 #[test]
 fn mail_program_cloud_selection_rejects_expired_revoked_or_stale_authorization() {
-    for reason in ["session", "state-expiry", "generation", "account-version"] {
-        let f = Fixture::new();
-        let key = owner_key(&f, "init");
-        let peer = MailProvider::start();
-        let mut s = start(&f, &peer);
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let peer = MailProvider::start();
+    let mut s = start(&f, &peer);
+    let orig_generation = f.generation();
+    for (i, reason) in ["session", "state-expiry", "generation", "account-version"]
+        .into_iter()
+        .enumerate()
+    {
         let h = program_header(&f, &key_login(&f, &s, &key, None, true));
-        create_account(&f, &s, &h, "native-cloud", "cloud_mail", peer.origin());
+        let acct = format!("native-cloud-{i}");
+        create_account(&f, &s, &h, &acct, "cloud_mail", peer.origin());
         let authorization = call(
             &f,
             &s,
             &h,
             "POST",
-            "/mail/accounts/native-cloud/cloud/authorize",
+            &format!("/mail/accounts/{acct}/cloud/authorize"),
             Some(&json!({"email":"owner@example.test","password":CLOUD_PASSWORD})),
         );
         assert_eq!(authorization.status, 200);
@@ -343,8 +373,8 @@ fn mail_program_cloud_selection_rejects_expired_revoked_or_stale_authorization()
             "state-expiry" => {
                 f.connection()
                     .execute(
-                        "UPDATE mail_authorizations SET expires_at=unixepoch()-1",
-                        [],
+                        "UPDATE mail_authorizations SET expires_at=unixepoch()-1 WHERE account_id=?1",
+                        [&acct],
                     )
                     .unwrap();
                 400
@@ -359,7 +389,7 @@ fn mail_program_cloud_selection_rejects_expired_revoked_or_stale_authorization()
                 409
             }
             "account-version" => {
-                assert_eq!(call(&f, &s, &h, "PUT", "/mail/accounts/native-cloud", Some(&json!({"request_id":"changed-account","base_version":1,"label":"Changed while authorizing","enabled":true}))).status, 200);
+                assert_eq!(call(&f, &s, &h, "PUT", &format!("/mail/accounts/{acct}"), Some(&json!({"request_id":format!("changed-{acct}"),"base_version":1,"label":"Changed while authorizing","enabled":true}))).status, 200);
                 409
             }
             _ => unreachable!(),
@@ -370,19 +400,24 @@ fn mail_program_cloud_selection_rejects_expired_revoked_or_stale_authorization()
                 &s,
                 &h,
                 "POST",
-                "/mail/accounts/native-cloud/cloud/select",
+                &format!("/mail/accounts/{acct}/cloud/select"),
                 Some(&selection)
             )
             .status,
             expected,
             "{reason}"
         );
+        if reason == "generation" {
+            f.connection()
+                .execute("UPDATE sync_history SET generation=?1", [&orig_generation])
+                .unwrap();
+        }
         assert_eq!(
             f.count("SELECT count(*) FROM mail_credentials"),
             0,
             "{reason}"
         );
-        peer.assert_clean();
-        s.stop();
     }
+    peer.assert_clean();
+    s.stop();
 }

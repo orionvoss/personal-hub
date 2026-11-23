@@ -1,6 +1,112 @@
 //! Explicit, isolated load; run the compiled test and normal Mox in one cgroup.
 use super::*;
-mod tls;
+
+mod tls {
+    //! Actual Caddy with fixture-only certificates, no ACME or system trust changes.
+    use super::*;
+
+    pub(super) struct Proxy {
+        child: std::process::Child,
+        port: u16,
+        cert: PathBuf,
+    }
+    impl Proxy {
+        pub(super) fn start(f: &Fixture, s: &Server) -> Self {
+            let binary =
+                PathBuf::from(std::env::var("PHUB_TEST_CADDY").expect("isolated Caddy binary"));
+            assert!(binary.is_absolute() && binary.is_file());
+            let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = socket.local_addr().unwrap().port();
+            drop(socket);
+            let runtime = runtime();
+            let dir = runtime.parent().unwrap();
+            let cert = dir.join("localhost.crt");
+            let key = dir.join("localhost.key");
+            let config = f.directory.path().join("Caddyfile");
+            fs::write(&config,format!("{{\n admin off\n auto_https off\n}}\nhttps://localhost:{port} {{\n bind 127.0.0.1\n tls {} {}\n reverse_proxy {}\n}}\n",cert.display(),key.display(),s.address)).unwrap();
+            let child = Command::new(binary)
+                .arg("run")
+                .arg("--config")
+                .arg(config)
+                .arg("--adapter")
+                .arg("caddyfile")
+                .current_dir(f.directory.path())
+                .env("XDG_CONFIG_HOME", f.directory.path().join("caddy-config"))
+                .env("XDG_DATA_HOME", f.directory.path().join("caddy-data"))
+                .stdout(Stdio::null())
+                .stderr(File::create(f.directory.path().join("caddy.log")).unwrap())
+                .spawn()
+                .unwrap();
+            let mut proxy = Self { child, port, cert };
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                assert!(
+                    proxy.child.try_wait().unwrap().is_none(),
+                    "isolated Caddy exited"
+                );
+                let response = proxy.curl("/health").output().unwrap();
+                if response.status.success() {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "isolated TLS proxy not ready");
+                thread::sleep(Duration::from_millis(100));
+            }
+            proxy
+        }
+        fn curl(&self, path: &str) -> Command {
+            let mut cmd = Command::new("curl");
+            cmd.args([
+                "--noproxy",
+                "*",
+                "--silent",
+                "--show-error",
+                "--fail",
+                "--max-time",
+                "30",
+                "--cacert",
+            ])
+            .arg(&self.cert)
+            .arg("--resolve")
+            .arg(format!("localhost:{}:127.0.0.1", self.port))
+            .arg(format!("https://localhost:{}{path}", self.port));
+            cmd
+        }
+        pub(super) fn verify_blob(&self, f: &Fixture, h: &Path, hash: &str) {
+            let output = NamedTempFile::new_in(f.directory.path()).unwrap();
+            let generation = f.generations.lock().unwrap().get(h).unwrap().clone();
+            let result = self
+                .curl(&format!("/mail/blobs/{hash}"))
+                .arg("--header")
+                .arg(format!("@{}", h.display()))
+                .args(["--header"])
+                .arg(format!("X-Personal-Hub-Sync-Protocol: {SYNC_PROTOCOL}"))
+                .args(["--header"])
+                .arg(format!("X-Personal-Hub-Generation: {generation}"))
+                .arg("--output")
+                .arg(output.path())
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "large MIME download through verified TLS failed"
+            );
+            assert_eq!(super::hash(&fs::read(output.path()).unwrap()), hash);
+        }
+        pub(super) fn status(&self) -> Value {
+            rss(self.child.id())
+        }
+    }
+    impl Drop for Proxy {
+        fn drop(&mut self) {
+            if self.child.try_wait().ok().flatten().is_none() {
+                let _ = Command::new("kill")
+                    .args(["-TERM", &self.child.id().to_string()])
+                    .status();
+                let _ = self.child.wait();
+            }
+        }
+    }
+}
 
 fn hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -31,48 +137,6 @@ fn record(samples: &mut Vec<Value>, stage: &str, hub: u32, started: Instant) {
     let mox: u32 = std::env::var("PHUB_TEST_MOX_PID").unwrap().parse().unwrap();
     samples.push(json!({"stage":stage,"elapsed_ms":started.elapsed().as_millis(),"hub":rss(hub),"mox":rss(mox),"memory_current":cgroup_file("memory.current"),"memory_peak":cgroup_file("memory.peak"),"memory_events":cgroup_file("memory.events"),"swap_current":cgroup_file("memory.swap.current"),"cpu_stat":cgroup_file("cpu.stat")}));
 }
-fn graph_connect(f: &Fixture, s: &Server, h: &Path, peer: &MailProvider) {
-    let response = call(
-        f,
-        s,
-        h,
-        "POST",
-        "/mail/accounts/resource-graph/oauth/start",
-        Some(&json!({})),
-    );
-    assert_eq!(response.status, 200);
-    let url = reqwest::Url::parse(response.body["authorization_url"].as_str().unwrap()).unwrap();
-    let state = url
-        .query_pairs()
-        .find(|(k, _)| k == "state")
-        .unwrap()
-        .1
-        .into_owned();
-    assert_eq!(
-        request(
-            f,
-            peer.origin().trim_start_matches("http://"),
-            None,
-            "GET",
-            &format!("{}?{}", url.path(), url.query().unwrap()),
-            None
-        )
-        .status,
-        302
-    );
-    assert_eq!(
-        request(
-            f,
-            &s.address,
-            None,
-            "GET",
-            &format!("/mail/oauth/callback?state={state}&code=isolated-code"),
-            None
-        )
-        .status,
-        303
-    );
-}
 fn upload(f: &Fixture, s: &Server, h: &Path, data: &[u8]) -> Value {
     let mut file = NamedTempFile::new_in(f.directory.path()).unwrap();
     file.write_all(data).unwrap();
@@ -92,9 +156,9 @@ fn upload(f: &Fixture, s: &Server, h: &Path, data: &[u8]) -> Value {
             "--header",
             "Content-Type: application/octet-stream",
             "--header",
-            "X-Personal-Hub-Sync-Protocol: 15",
-            "--header",
         ])
+        .arg(format!("X-Personal-Hub-Sync-Protocol: {SYNC_PROTOCOL}"))
+        .arg("--header")
         .arg(format!("X-Personal-Hub-Generation: {generation}"))
         .arg("--header")
         .arg(format!("@{}", h.display()))
@@ -164,7 +228,7 @@ fn mail_hosted_combined_resource_load() {
     provision(&f, &s, &h, &account, &address);
     incoming(&address);
     create_account(&f, &s, &h, "resource-graph", "graph", "graph");
-    graph_connect(&f, &s, &h, &peer);
+    super::super::graph_connect(&f, &s, &h, &peer, "resource-graph", json!({}));
     create_account(&f, &s, &h, "resource-gmail", "gmail", "gmail");
     gmail::connect(&f, &s, &h, &peer, "resource-gmail", false);
     record(&mut samples, "three_sources_connected", s.pid, started);

@@ -47,9 +47,22 @@ pub(crate) fn mcp_config(
     adapter_config(f, address, name, writes)
 }
 
+fn cached_validator(schema: Value) -> std::sync::Arc<jsonschema::Validator> {
+    use std::sync::{Arc, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, Arc<jsonschema::Validator>>>> = OnceLock::new();
+    let key = schema.to_string();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(existing) = cache.lock().unwrap().get(&key).cloned() {
+        return existing;
+    }
+    let compiled = Arc::new(jsonschema::validator_for(&schema).unwrap());
+    cache.lock().unwrap().insert(key, compiled.clone());
+    compiled
+}
+
 pub(crate) struct Mcp {
     pub(crate) service: Option<RunningService<RoleClient, ClientConfig>>,
-    outputs: HashMap<String, jsonschema::Validator>,
+    outputs: HashMap<String, std::sync::Arc<jsonschema::Validator>>,
     pub(crate) pid: u32,
     database: PathBuf,
     pub(crate) log: PathBuf,
@@ -98,10 +111,7 @@ impl Mcp {
             .into_iter()
             .map(|tool| {
                 let schema = Value::Object(tool.output_schema.unwrap().as_ref().clone());
-                (
-                    tool.name.into_owned(),
-                    jsonschema::validator_for(&schema).unwrap(),
-                )
+                (tool.name.into_owned(), cached_validator(schema))
             })
             .collect();
         Self {

@@ -108,92 +108,51 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
         post(&f, &s, &a, &create("long", &"z".repeat(64), "valid")).status,
         200
     );
-    let wrong = f.header(
-        "wrong.header",
-        &format!("Authorization: Bearer phub1.A.{}\n", "0".repeat(64)),
-    );
     let before = f.snapshot();
     let generation = f.generation();
-    for (method, path, body) in [
-        ("GET", "/todos", None),
-        ("GET", "/todos/one", None),
-        ("GET", "/todos/%FF", None),
-        (
-            "POST",
+    assert_http_gates(
+        &f,
+        &s,
+        &a,
+        &[
+            ("GET", "/todos", None),
+            ("GET", "/todos/one", None),
+            ("GET", "/todos/%FF", None),
+            (
+                "POST",
+                "/todos",
+                Some(&create("forbidden", "new", "blocked").to_string()),
+            ),
+            (
+                "PUT",
+                "/todos/one/title",
+                Some(&title("forbidden", 1, "blocked").to_string()),
+            ),
+            (
+                "PUT",
+                "/todos/one/completion",
+                Some(&completed("forbidden", 1, true).to_string()),
+            ),
+            (
+                "DELETE",
+                "/todos/one",
+                Some(&remove("forbidden", 1).to_string()),
+            ),
+        ],
+    );
+    assert_eq!(
+        request_headers(
+            &f,
+            &s.address,
+            Some(&a),
+            "GET",
             "/todos",
-            Some(create("forbidden", "new", "blocked")),
-        ),
-        (
-            "PUT",
-            "/todos/one/title",
-            Some(title("forbidden", 1, "blocked")),
-        ),
-        (
-            "PUT",
-            "/todos/one/completion",
-            Some(completed("forbidden", 1, true)),
-        ),
-        ("DELETE", "/todos/one", Some(remove("forbidden", 1))),
-    ] {
-        for header in [None, Some(wrong.as_path())] {
-            assert_eq!(
-                request_headers(
-                    &f,
-                    &s.address,
-                    header,
-                    method,
-                    path,
-                    body.as_ref().map(Value::to_string).as_deref(),
-                    (None, None)
-                )
-                .status,
-                401
-            );
-        }
-        assert_eq!(
-            request_headers(&f, &s.address, Some(&a), method, path, None, (None, None)).body["error"],
-            "sync_generation_required"
-        );
-        assert_eq!(
-            request_headers(
-                &f,
-                &s.address,
-                Some(&a),
-                method,
-                path,
-                None,
-                (Some("bad"), None)
-            )
-            .body["error"],
-            "invalid_sync_generation"
-        );
-        assert_eq!(
-            request_headers(
-                &f,
-                &s.address,
-                Some(&a),
-                method,
-                path,
-                None,
-                (Some(&"f".repeat(64)), Some("2"))
-            )
-            .body["error"],
-            "sync_generation_mismatch"
-        );
-        for protocol in [None, Some("1"), Some("2"), Some("bad")] {
-            let r = request_headers(
-                &f,
-                &s.address,
-                Some(&a),
-                method,
-                path,
-                None,
-                (Some(&generation), protocol),
-            );
-            assert_eq!(r.status, 409);
-            assert_eq!(r.body["error"], "sync_protocol_upgrade_required");
-        }
-    }
+            None,
+            (Some("bad"), None)
+        )
+        .body["error"],
+        "invalid_sync_generation"
+    );
     for (path, body) in [
         ("/todos/%FF/title", title("bad-path", 1, "valid")),
         ("/todos/%FF/completion", completed("bad-path", 1, true)),

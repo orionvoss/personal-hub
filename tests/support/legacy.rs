@@ -1,29 +1,11 @@
 //! Explicit old-schema fixtures preserve the original canonical operations.
 use super::*;
 
-/// Construct an actual schema-11 file from its original migration prefix, then
-/// copy compatible runtime rows byte-for-byte. No production or saved fixture.
-pub(crate) fn schema_eleven_copy(source: &Fixture, target: &Path) {
-    assert_eq!(
-        source
-            .count("SELECT count(*) FROM finance_entries WHERE kind IN('bill_plan','bill_period')"),
-        0
-    );
-    schema_prefix_copy(source, target, 11);
-}
 pub(crate) fn schema_fourteen_copy(source: &Fixture, target: &Path) {
     schema_prefix_copy(source, target, 14);
 }
 pub(crate) fn schema_fifteen_copy(source: &Fixture, target: &Path) {
     schema_prefix_copy(source, target, 15);
-}
-pub(crate) fn schema_sixteen_copy(source: &Fixture, target: &Path) {
-    assert_eq!(source.count("SELECT count(*) FROM todo_series"), 0);
-    assert_eq!(
-        source.count("SELECT count(*) FROM todos WHERE source IS NOT NULL OR skipped IS NOT NULL"),
-        0
-    );
-    schema_prefix_copy(source, target, 16);
 }
 pub(crate) fn schema_twenty_one_copy(source: &Fixture, target: &Path) {
     assert_eq!(
@@ -32,7 +14,7 @@ pub(crate) fn schema_twenty_one_copy(source: &Fixture, target: &Path) {
     );
     schema_prefix_copy(source, target, 21);
 }
-fn schema_prefix_copy(source: &Fixture, target: &Path, version: i32) {
+pub(crate) fn schema_prefix_copy(source: &Fixture, target: &Path, version: i32) {
     if version < 15 {
         assert_eq!(source.count("SELECT count(*) FROM time_projects"), 0);
         assert_eq!(
@@ -226,13 +208,4 @@ pub(crate) fn seed_v4(f: &Fixture) -> PathBuf {
     .unwrap();
     c.close().unwrap();
     header
-}
-
-/// Runtime-only old-layout fixture. Current finance must be empty.
-pub(crate) fn pre_finance_schema(f: &Fixture, version: i32) {
-    assert!((9..=10).contains(&version));
-    assert_eq!(f.count("SELECT count(*) FROM finance_entries"), 0);
-    let target = f.directory.path().join("pre-finance.sqlite3");
-    schema_prefix_copy(f, &target, version);
-    fs::rename(target, &f.db).unwrap();
 }

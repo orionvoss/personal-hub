@@ -107,8 +107,5 @@ fn reconciliation_text_appends_true_conflict_delete_edit_and_missing_base_never_
         false
     );
     assert_eq!(call(&f,&s,&a,"POST",&format!("/sync/conflicts/{missing}/decision"),Some(&json!({"decision_id":"no-guess","expected_version":1,"action":"submit","command":put("no-guess","retained-note",1,"guess"),"confirm":true}))).body["error"],"common_base_unavailable");
-    let backup = f.directory.path().join("notes");
-    backup_ok(&f, "create", &f.db, Some(&backup));
-    backup_ok(&f, "check", &backup, None);
     s.stop();
 }

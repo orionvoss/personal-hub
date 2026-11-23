@@ -1,11 +1,10 @@
 //! Controlled Gmail REST/OAuth peer. All addresses and bytes are synthetic.
 use super::{
     Request, Response, State,
-    http::{fail, json_response},
+    http::{fail, json_response, oauth_authorize, oauth_token},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 pub(crate) const GMAIL_ATTACHMENT: &[u8] = b"gmail attachment actual bytes\0\xff";
 pub(super) struct GmailState {
@@ -78,65 +77,27 @@ pub(super) fn dispatch(
     body: Value,
 ) -> Option<Response> {
     if path == "/o/oauth2/v2/auth" {
-        if query.get("code_challenge_method").map(String::as_str) != Some("S256")
-            || query.get("scope").map(String::as_str)
-                != Some("https://www.googleapis.com/auth/gmail.modify")
+        if query.get("scope").map(String::as_str)
+            != Some("https://www.googleapis.com/auth/gmail.modify")
             || query.get("access_type").map(String::as_str) != Some("offline")
         {
             return fail(state, "Gmail OAuth parameters mismatch");
         }
-        state.challenge = query.get("code_challenge").cloned();
-        let mut location = reqwest::Url::parse(query.get("redirect_uri")?).ok()?;
-        location
-            .query_pairs_mut()
-            .append_pair("code", "isolated-gmail-code")
-            .append_pair("state", query.get("state")?);
-        return Some(Response {
-            status: 302,
-            content_type: "text/plain",
-            headers: vec![("Location", location.into())],
-            bytes: vec![],
-        });
+        return oauth_authorize(state, &query, "isolated-gmail-code");
     }
     if path == "/token" {
-        let form = reqwest::Url::parse(&format!(
-            "http://peer.invalid/?{}",
-            String::from_utf8_lossy(&request.bytes)
-        ))
-        .ok()?;
-        let fields: BTreeMap<_, _> = form.query_pairs().into_owned().collect();
-        if fields.get("client_id").map(String::as_str) != Some("isolated-gmail-client")
-            || fields.get("client_secret").map(String::as_str) != Some("isolated-gmail-secret")
-        {
-            return fail(state, "Gmail OAuth client mismatch");
-        }
-        match fields.get("grant_type").map(String::as_str) {
-            Some("authorization_code") => {
-                let verifier = fields.get("code_verifier")?;
-                if state.challenge.as_ref()
-                    != Some(&URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())))
-                    || fields.get("code").map(String::as_str) != Some("isolated-gmail-code")
-                {
-                    return fail(state, "Gmail PKCE mismatch");
-                }
-                state.gmail.revoked = false;
-            }
-            Some("refresh_token") => {
-                if state.gmail.revoked {
-                    return Some(json_response(400, json!({"error":"invalid_grant"})));
-                }
-                if fields.get("refresh_token").map(String::as_str) != Some("isolated-gmail-refresh")
-                {
-                    return fail(state, "Gmail refresh mismatch");
-                }
-                state.refresh_count += 1;
-            }
-            _ => return fail(state, "Gmail grant mismatch"),
-        }
-        return Some(json_response(
-            200,
+        let mut revoked = state.gmail.revoked;
+        let response = oauth_token(
+            state,
+            &request,
+            ("isolated-gmail-client", "isolated-gmail-secret"),
+            Some("isolated-gmail-code"),
+            "isolated-gmail-refresh",
+            &mut revoked,
             json!({"access_token":"isolated-gmail-access","refresh_token":"isolated-gmail-refresh","token_type":"Bearer","expires_in":1,"scope":"https://www.googleapis.com/auth/gmail.modify"}),
-        ));
+        );
+        state.gmail.revoked = revoked;
+        return response;
     }
     if state.gmail.revoked {
         return Some(json_response(401, json!({"error":"revoked"})));

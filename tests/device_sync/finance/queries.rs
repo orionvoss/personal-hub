@@ -1,6 +1,7 @@
 use super::*;
+
 #[test]
-fn finance_filters_daily_totals_pages_hidden_types_and_concurrent_refresh() {
+fn finance_filters_totals_pages_endpoints_and_query_limit() {
     let f = Fixture::new();
     let a = f.add("A");
     let b = f.add("B");
@@ -137,7 +138,18 @@ fn finance_filters_daily_totals_pages_hidden_types_and_concurrent_refresh() {
         call(&f, &s, &a, "GET", "/finance/transactions?note=food", None).body["total"],
         0
     );
-    assert_eq!(call(&f,&s,&a,"GET","/finance/transactions?note=only&types=income&category=food&currency=CNY&min_amount=0.004&max_amount=0.004&start_date=2026-10-02&end_date=2026-10-02",None).body["total"],1);
+    assert_eq!(
+        call(
+            &f,
+            &s,
+            &a,
+            "GET",
+            "/finance/transactions?note=only&types=income&category=food&currency=CNY&min_amount=0.004&max_amount=0.004&start_date=2026-10-02&end_date=2026-10-02",
+            None
+        )
+        .body["total"],
+        1
+    );
     for query in [
         "start_date=2026-10-03&end_date=2026-10-02",
         "min_amount=2&max_amount=1&currency=CNY",
@@ -203,8 +215,88 @@ fn finance_filters_daily_totals_pages_hidden_types_and_concurrent_refresh() {
         .body["total"],
         7
     );
+
+    assert_eq!(
+        save(
+            &f,
+            &s,
+            &a,
+            "future",
+            "future",
+            0,
+            account("future", &[("ep", "CNY", "-1", "9999-01-01")])
+        )
+        .status,
+        200
+    );
+    let r = call(&f, &s, &a, "GET", "/finance/accounts?limit=1", None);
+    assert!(r.body["balances"]["ep"].is_null());
+    assert_eq!(removed(&f, &s, &a, "del", "future", 1).status, 200);
+    assert_eq!(
+        save(
+            &f,
+            &s,
+            &a,
+            "reuse",
+            "other-acct",
+            0,
+            account("other", &[("ep", "USD", "0", "2026-10-01")])
+        )
+        .body["error"],
+        "finance_endpoint_identity"
+    );
+    assert_eq!(
+        save(
+            &f,
+            &s,
+            &a,
+            "revive",
+            "future",
+            0,
+            account("revive", &[("new", "USD", "0", "2026-10-01")])
+        )
+        .body["error"],
+        "finance_deleted"
+    );
+
+    let c = f.connection();
+    let tx = c.unchecked_transaction().unwrap();
+    tx.execute_batch(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100001)
+ INSERT INTO finance_entries(id,kind,version,deleted,data,created_at,updated_at)
+ SELECT 'limit-'||i,'transaction',1,0,json_object('type','transaction','kind','income','date','2026-10-01','minute','12:00','from',NULL,'to',json_object('endpoint','cny','amount',1),'category','limit','note','','included_in_budget',json('true')),'2026-10-01T00:00:00.000000000Z','2026-10-01T00:00:00.000000000Z' FROM n;",
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    drop(c);
+    for path in [
+        "/finance/transactions",
+        "/finance/transactions?note=no-match",
+        "/finance/month?month=2026-10",
+    ] {
+        let r = call(&f, &s, &a, "GET", path, None);
+        assert_eq!(r.body["error"], "finance_query_limit");
+        assert!(r.body.get("daily").is_none());
+    }
+    assert_eq!(
+        call(&f, &s, &a, "GET", "/finance/transactions?types=none", None).body["total"],
+        0
+    );
+    assert_eq!(
+        call(
+            &f,
+            &s,
+            &a,
+            "GET",
+            "/finance/transactions?start_date=2026-10-05&end_date=2026-10-05",
+            None
+        )
+        .body["total"],
+        0
+    );
     s.stop();
 }
+
 #[test]
 fn finance_aggregate_exceeds_i64_without_rounding_or_currency_mixing() {
     let f = Fixture::new();
@@ -266,95 +358,5 @@ fn finance_aggregate_exceeds_i64_without_rounding_or_currency_mixing() {
         None,
     );
     assert_eq!(p.body["total"], 2);
-    s.stop();
-}
-#[test]
-fn finance_account_paging_unknown_opening_and_permanent_endpoint_registry() {
-    let f = Fixture::new();
-    let a = f.add("A");
-    let mut s = Server::start(&f);
-    assert_eq!(
-        save(
-            &f,
-            &s,
-            &a,
-            "future",
-            "future",
-            0,
-            account("future", &[("ep", "CNY", "-1", "9999-01-01")])
-        )
-        .status,
-        200
-    );
-    let r = call(&f, &s, &a, "GET", "/finance/accounts?limit=1", None);
-    assert!(r.body["balances"]["ep"].is_null());
-    assert_eq!(removed(&f, &s, &a, "del", "future", 1).status, 200);
-    assert_eq!(
-        save(
-            &f,
-            &s,
-            &a,
-            "reuse",
-            "other",
-            0,
-            account("other", &[("ep", "USD", "0", "2026-10-01")])
-        )
-        .body["error"],
-        "finance_endpoint_identity"
-    );
-    assert_eq!(
-        save(
-            &f,
-            &s,
-            &a,
-            "revive",
-            "future",
-            0,
-            account("revive", &[("new", "USD", "0", "2026-10-01")])
-        )
-        .body["error"],
-        "finance_deleted"
-    );
-    s.stop();
-}
-
-#[test]
-fn finance_candidate_budget_rejects_partial_totals_even_for_no_matching_notes() {
-    let f = Fixture::new();
-    let a = f.add("A");
-    let mut s = Server::start(&f);
-    seed(&f, &s, &a);
-    let c = f.connection();
-    let tx = c.unchecked_transaction().unwrap();
-    tx.execute_batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100001)
- INSERT INTO finance_entries(id,kind,version,deleted,data,created_at,updated_at)
- SELECT 'limit-'||i,'transaction',1,0,json_object('type','transaction','kind','income','date','2026-10-01','minute','12:00','from',NULL,'to',json_object('endpoint','cny','amount',1),'category','limit','note','','included_in_budget',json('true')),'2026-10-01T00:00:00.000000000Z','2026-10-01T00:00:00.000000000Z' FROM n;").unwrap();
-    tx.commit().unwrap();
-    drop(c);
-    for path in [
-        "/finance/transactions",
-        "/finance/transactions?note=no-match",
-        "/finance/month?month=2026-10",
-    ] {
-        let r = call(&f, &s, &a, "GET", path, None);
-        assert_eq!(r.body["error"], "finance_query_limit");
-        assert!(r.body.get("daily").is_none());
-    }
-    assert_eq!(
-        call(&f, &s, &a, "GET", "/finance/transactions?types=none", None).body["total"],
-        0
-    );
-    assert_eq!(
-        call(
-            &f,
-            &s,
-            &a,
-            "GET",
-            "/finance/transactions?start_date=2026-10-02&end_date=2026-10-02",
-            None
-        )
-        .body["total"],
-        0
-    );
     s.stop();
 }

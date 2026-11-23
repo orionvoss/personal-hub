@@ -19,7 +19,7 @@ fn sigterm_bounds_an_admitted_partial_upload_without_writing_blob_data() {
         .unwrap();
     let mut stream = TcpStream::connect(&server.address).unwrap();
     write!(stream,
-        "POST /mail/blobs HTTP/1.1\r\nHost: {}\r\n{}X-Personal-Hub-Sync-Protocol: 15\r\nX-Personal-Hub-Generation: {}\r\nContent-Type: application/octet-stream\r\nContent-Length: 4\r\nConnection: close\r\n\r\nte",
+        "POST /mail/blobs HTTP/1.1\r\nHost: {}\r\n{}X-Personal-Hub-Sync-Protocol: {SYNC_PROTOCOL}\r\nX-Personal-Hub-Generation: {}\r\nContent-Type: application/octet-stream\r\nContent-Length: 4\r\nConnection: close\r\n\r\nte",
         server.address, fs::read_to_string(&actor).unwrap().replace('\n', "\r\n"), f.generation()
     ).unwrap();
     stream.flush().unwrap();

@@ -42,29 +42,16 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
     let same = module_login(&f, &s, &key, "time", Some(client));
     assert_eq!(same.status, 200);
     assert_eq!(same.body["client"], login.body["client"]);
-    rejected(
-        call(
-            &f,
-            &s,
-            &bare,
-            "GET",
-            "/sync/modules/time/changes?after=0&limit=2",
-            None,
-        ),
-        "module_sync_protocol_upgrade_required",
-    );
-    for suffix in [
+    for (i, suffix) in [
+        "",
         "X-Personal-Hub-Module-Sync-Protocol: 1\n",
         "X-Personal-Hub-Module-Sync-Protocol: 2\nX-Personal-Hub-Module-Sync-Protocol: 2\n",
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let bad = f.header(
-            &format!(
-                "bad-module-{}.headers",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ),
+            &format!("bad-module-{i}.headers"),
             &(fs::read_to_string(&bare).unwrap() + suffix),
         );
         rejected(
@@ -79,15 +66,20 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
             "module_sync_protocol_upgrade_required",
         );
     }
-    rejected(pull(&f, &s, &h, 0, 2), "module_sync_required");
-    rejected(
-        call(&f, &s, &h, "POST", "/sync/ack", Some(&json!({"cursor":0}))),
-        "module_sync_required",
-    );
-    rejected(
-        push(&f, &s, &h, &put("not-global", "record", 0, "forbidden")),
-        "module_sync_required",
-    );
+    for (method, path, body) in [
+        ("GET", "/sync/changes?after=0&limit=2", None),
+        ("POST", "/sync/ack", Some(json!({"cursor": 0}))),
+        (
+            "POST",
+            "/sync/push",
+            Some(put("not-global", "record", 0, "forbidden")),
+        ),
+    ] {
+        rejected(
+            call(&f, &s, &h, method, path, body.as_ref()),
+            "module_sync_required",
+        );
+    }
     rejected(
         call(
             &f,
@@ -225,31 +217,31 @@ fn module_sync_conflicts_history_search_and_references_respect_the_domain_bounda
             .status,
         200
     );
-    rejected(
-        app.request(&f, &s, "GET", &format!("/sync/conflicts/{foreign}"), None),
-        "sync_scope_mismatch",
-    );
-    rejected(app.request(&f, &s, "POST", &format!("/sync/conflicts/{foreign}/decision"), Some(&json!({"decision_id":"foreign-decision","expected_version":2,"action":"keep_remote","confirm":true}))), "sync_scope_mismatch");
-    rejected(
-        app.request(
-            &f,
-            &s,
+    for (method, path, body) in [
+        ("GET", format!("/sync/conflicts/{foreign}"), None),
+        (
             "POST",
-            &format!("/sync/conflicts/{foreign}/apply"),
-            Some(&json!({"decision_id":"foreign-decision"})),
+            format!("/sync/conflicts/{foreign}/decision"),
+            Some(
+                json!({"decision_id":"foreign-decision","expected_version":2,"action":"keep_remote","confirm":true}),
+            ),
         ),
-        "sync_scope_mismatch",
-    );
-    rejected(
-        app.request(
-            &f,
-            &s,
+        (
+            "POST",
+            format!("/sync/conflicts/{foreign}/apply"),
+            Some(json!({"decision_id":"foreign-decision"})),
+        ),
+        (
             "GET",
-            "/sync/history/material/material-private-title?version=1",
+            "/sync/history/material/material-private-title?version=1".into(),
             None,
         ),
-        "sync_scope_mismatch",
-    );
+    ] {
+        rejected(
+            app.request(&f, &s, method, &path, body.as_ref()),
+            "sync_scope_mismatch",
+        );
+    }
     let history = app.request(&f, &s, "GET", "/sync/history/todo/task?version=1", None);
     assert_eq!(history.status, 200);
     assert_eq!(history.body["snapshot"]["title"], "time-private-task");

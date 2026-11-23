@@ -61,44 +61,7 @@ fn mail_workspace_browser_fixture() {
         })),
     );
     assert_eq!(created.status, 200, "{}", created.body);
-    let auth = call(
-        &f,
-        &s,
-        &h,
-        "POST",
-        "/mail/accounts/preview-outlook/oauth/start",
-        Some(&json!({})),
-    );
-    assert_eq!(auth.status, 200, "{}", auth.body);
-    let authorize = reqwest::Url::parse(auth.body["authorization_url"].as_str().unwrap()).unwrap();
-    assert_eq!(authorize.origin().ascii_serialization(), peer.origin());
-    let query: HashMap<_, _> = authorize.query_pairs().into_owned().collect();
-    let consent = request(
-        &f,
-        peer.origin().trim_start_matches("http://"),
-        None,
-        "GET",
-        &format!("{}?{}", authorize.path(), authorize.query().unwrap()),
-        None,
-    );
-    assert_eq!(consent.status, 302);
-    let callback = request(
-        &f,
-        &s.address,
-        None,
-        "GET",
-        &format!(
-            "/mail/oauth/callback?state={}&code=isolated-code",
-            query["state"]
-        ),
-        None,
-    );
-    assert_eq!(callback.status, 303);
-    assert!(
-        callback
-            .headers
-            .contains("location: /mail?authorization=complete")
-    );
+    graph_connect(&f, &s, &h, &peer, "preview-outlook", json!({}));
     let synced = operation(
         &f,
         &s,

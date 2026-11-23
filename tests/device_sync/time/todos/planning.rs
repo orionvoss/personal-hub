@@ -37,8 +37,6 @@ fn projection_ids(r: &Response, key: &str) -> Vec<String> {
         .map(|t| t["id"].as_str().unwrap().to_owned())
         .collect()
 }
-mod concurrency;
 mod lifecycle;
 mod queries;
 mod recovery;
-mod validation;

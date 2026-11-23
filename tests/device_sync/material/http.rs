@@ -62,10 +62,10 @@ fn upload(f: &Fixture, s: &Server, h: &Path, bytes: &[u8]) -> Value {
             "POST",
             "--header",
             "Content-Type: application/octet-stream",
-            "--header",
-            "X-Personal-Hub-Sync-Protocol: 15",
-            "--header",
         ])
+        .arg("--header")
+        .arg(format!("X-Personal-Hub-Sync-Protocol: {SYNC_PROTOCOL}"))
+        .arg("--header")
         .arg(format!("X-Personal-Hub-Generation: {}", f.generation()))
         .arg("--header")
         .arg(format!("@{}", h.display()))
@@ -92,47 +92,12 @@ fn rows(f: &Fixture) -> Vec<Vec<String>> {
 }
 
 #[test]
-fn material_kinds_conflicts_and_real_file_backup_preserve_schema19_history() {
-    let mut f = Fixture::new();
-    let legacy_header = f.add("material-legacy");
-    let mut old_server = Server::start(&f);
-    assert_eq!(
-        push(
-            &f,
-            &old_server,
-            &legacy_header,
-            &put(
-                "pre-material",
-                "old-record",
-                0,
-                "Original record and receipt"
-            )
-        )
-        .status,
-        200
-    );
-    old_server.stop();
-    let old_history = f.rows("SELECT json_array(sequence,record_id,version,deleted,content,device_id) FROM sync_changes WHERE entity_type='record' ORDER BY sequence");
-    let old_receipts = f.rows("SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM sync_requests ORDER BY device_id,request_id");
-    let legacy = f.directory.path().join("schema19.sqlite3");
-    schema_sixteen_copy(&f, &legacy);
-    let c = Connection::open(&legacy).unwrap();
-    for migration in [
-        include_str!("../../../migrations/0017_recurring_todos.sql"),
-        include_str!("../../../migrations/0018_vault.sql"),
-        include_str!("../../../migrations/0019_mail.sql"),
-    ] {
-        c.execute_batch(migration).unwrap();
-    }
-    c.pragma_update(None, "user_version", 19).unwrap();
-    c.close().unwrap();
-    f.db = legacy;
-    let mut s = Server::start(&f);
-    assert_eq!(f.count("PRAGMA user_version"), 23);
-    assert_eq!(f.rows("SELECT json_array(sequence,record_id,version,deleted,content,device_id) FROM sync_changes WHERE entity_type='record' ORDER BY sequence"), old_history);
-    assert_eq!(f.rows("SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM sync_requests ORDER BY device_id,request_id"), old_receipts);
+fn material_kinds_conflicts_and_real_file_backup() {
+    let f = Fixture::new();
     let a = f.add("material-a");
     let b = f.add("material-b");
+    let mut s = Server::start(&f);
+    assert_eq!(f.count("PRAGMA user_version"), SCHEMA_VERSION);
 
     let note = data(
         "Research note",
@@ -363,27 +328,15 @@ fn material_kinds_conflicts_and_real_file_backup_preserve_schema19_history() {
         )
         .unwrap();
     assert_eq!(bytes, FILE_BYTES);
-    assert_eq!(restored.rows("SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM sync_requests ORDER BY device_id,request_id"), old_receipts);
 
     // Both the replacement blob's digest and the outer manifest are correct.
     // It is the retained history of the deleted file that proves inconsistency.
-    let damaged = f.directory.path().join("materials-history-damaged");
-    fs::create_dir(&damaged).unwrap();
-    copy_artifact_files(&artifact, &damaged);
     let altered = vec![0_u8; FILE_BYTES.len()];
-    let c = Connection::open(damaged.join("database.sqlite3")).unwrap();
-    c.execute(
-        "UPDATE material_blobs SET hash=?1,bytes=?2 WHERE hash=?3",
-        rusqlite::params![digest(&altered), altered, hash],
-    )
-    .unwrap();
-    c.close().unwrap();
-    rehash_artifact(&damaged);
-    assert!(
-        !backup_command(&f, "check", &damaged, None)
-            .output()
-            .unwrap()
-            .status
-            .success()
+    let sql = format!(
+        "UPDATE material_blobs SET hash='{}',bytes=X'{}' WHERE hash='{}';",
+        digest(&altered),
+        "00".repeat(FILE_BYTES.len()),
+        hash
     );
+    assert_corruptions_rejected(&f, &artifact, &[("history-damaged", &sql)]);
 }

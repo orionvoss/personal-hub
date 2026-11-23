@@ -1,10 +1,20 @@
 use super::*;
 
 #[test]
-fn finance_bills_long_overdue_and_far_future_pages_have_stable_identity_and_refresh_guards() {
+fn finance_bills_gates_paging_month_boundaries_limits_and_revocation() {
     let f = Fixture::new();
     let a = f.add("A");
     let mut s = Server::start(&f);
+    assert_http_gates(
+        &f,
+        &s,
+        &a,
+        &[
+            ("GET", "/finance/bill-periods?status=bad", None),
+            ("GET", "/finance/bills/bad%FF/periods/bad", None),
+            ("POST", "/finance/commands", Some("not-json")),
+        ],
+    );
     seed_bills(&f, &s, &a);
     create(&f, &s, &a, "one", "0001-01", terms(31, "expense", "1"));
     let page = call(
@@ -59,24 +69,20 @@ fn finance_bills_long_overdue_and_far_future_pages_have_stable_identity_and_refr
         call(&f, &s, &a, "GET", &path, None).body["error"],
         "finance_refresh_required"
     );
-    for path in [
+    for invalid_path in [
         "/finance/bill-periods?status=bad",
         "/finance/bill-periods?start_date=2024-02-30",
         "/finance/bill-periods?after_date=2024-01-01",
         "/finance/bill-periods?status=pending&status=due",
         "/finance/bills?limit=101",
     ] {
-        assert_eq!(call(&f, &s, &a, "GET", path, None).status, 400, "{path}");
+        assert_eq!(
+            call(&f, &s, &a, "GET", invalid_path, None).status,
+            400,
+            "{invalid_path}"
+        );
     }
-    s.stop();
-}
 
-#[test]
-fn finance_bills_month_end_first_last_boundaries_and_read_only_query_limits() {
-    let f = Fixture::new();
-    let a = f.add("A");
-    let mut s = Server::start(&f);
-    seed_bills(&f, &s, &a);
     for day in [29, 30, 31] {
         let id = format!("anchor-{day}");
         let r = command(
@@ -133,8 +139,14 @@ fn finance_bills_month_end_first_last_boundaries_and_read_only_query_limits() {
     assert_eq!(bounded.status, 200);
     assert_eq!(bounded.body["periods"].as_array().unwrap().len(), 1);
     // The query cap is unrelated to the complete history stream.
-    let mut terminal = Terminal::new(&f, &s, a);
+    let mut terminal = Terminal::new(&f, &s, a.clone());
     terminal.sync(&f, &s);
     assert!(terminal.state.values().any(|s| s["id"] == "today"));
+
+    assert!(f.admin(&["device", "revoke", "A"]).status.success());
+    assert_eq!(
+        call(&f, &s, &a, "GET", "/finance/bill-periods", None).status,
+        401
+    );
     s.stop();
 }

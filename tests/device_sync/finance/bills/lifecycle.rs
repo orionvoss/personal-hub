@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn finance_bills_plan_reads_refresh_start_restart_never_post_or_consume_budget() {
+fn finance_bills_reads_edits_skip_end_delete_and_linked_transactions() {
     let f = Fixture::new();
     let a = f.add("A");
     let mut s = Server::start(&f);
@@ -69,26 +69,18 @@ fn finance_bills_plan_reads_refresh_start_restart_never_post_or_consume_budget()
         "future_finance_date"
     );
     assert_eq!(f.count("SELECT count(*) FROM finance_postings"), 0);
-    s.stop();
-}
-#[test]
-fn finance_bills_edit_effective_next_month_preserves_past_current_and_first_month() {
-    let f = Fixture::new();
-    let a = f.add("A");
-    let mut s = Server::start(&f);
-    seed_bills(&f, &s, &a);
+
     assert_eq!(
         create(&f, &s, &a, "one", "2024-01", terms(31, "expense", "1")).status,
         200
     );
-    let old = first(&f, &s, &a, "one");
-    let today = old["reference"]["today"].as_str().unwrap();
+    let old_one = first(&f, &s, &a, "one");
     let current = &today[..7];
     let next = (chrono::NaiveDate::parse_from_str(&format!("{current}-01"), "%Y-%m-%d").unwrap()
         + chrono::Months::new(1))
     .format("%Y-%m")
     .to_string();
-    let before = period(&f, &s, &a, "one", current).body;
+    let before_edit = period(&f, &s, &a, "one", current).body;
     assert_eq!(
         command(
             &f,
@@ -103,17 +95,17 @@ fn finance_bills_edit_effective_next_month_preserves_past_current_and_first_mont
         200
     );
     let now = first(&f, &s, &a, "one");
-    assert_eq!(old["period"]["id"], now["period"]["id"]);
+    assert_eq!(old_one["period"]["id"], now["period"]["id"]);
     assert_eq!(now["period"]["terms"]["amount"], "1");
     assert_eq!(
         period(&f, &s, &a, "one", current).body["period"]["terms"],
-        before["period"]["terms"]
+        before_edit["period"]["terms"]
     );
     let future = period(&f, &s, &a, "one", &next);
     assert_eq!(future.body["period"]["terms"]["amount"], "0.00000001");
     assert_eq!(future.body["period"]["terms"]["kind"], "income");
     assert_eq!(
-        post(&f, &s, &a, &confirmation(&old, "stale", "1", today)).body["error"],
+        post(&f, &s, &a, &confirmation(&old_one, "stale", "1", today)).body["error"],
         "bill_rule_conflict"
     );
     assert_eq!(
@@ -124,20 +116,13 @@ fn finance_bills_edit_effective_next_month_preserves_past_current_and_first_mont
         period(&f, &s, &a, "one", "2024-01").body["period"]["terms"]["day"],
         31
     );
-    s.stop();
-}
-#[test]
-fn finance_bills_skip_end_delete_keep_handled_history_and_transactions() {
-    let f = Fixture::new();
-    let a = f.add("A");
-    let mut s = Server::start(&f);
-    seed_bills(&f, &s, &a);
+
     assert_eq!(
-        create(&f, &s, &a, "one", "2024-01", terms(1, "expense", "1")).status,
+        create(&f, &s, &a, "skip-end", "2024-01", terms(1, "expense", "1")).status,
         200
     );
-    let p = first(&f, &s, &a, "one");
-    let d = &p["period"];
+    let p_skip = first(&f, &s, &a, "skip-end");
+    let d = &p_skip["period"];
     let skip = command(
         &f,
         &s,
@@ -145,72 +130,86 @@ fn finance_bills_skip_end_delete_keep_handled_history_and_transactions() {
         "skip",
         d["id"].as_str().unwrap(),
         0,
-        json!({"type":"skip_bill","plan_id":"one","plan_version":1,"month":"2024-01"}),
+        json!({"type":"skip_bill","plan_id":"skip-end","plan_version":1,"month":"2024-01"}),
     );
     assert_eq!(skip.status, 200, "{}", skip.body);
     assert_eq!(
         removed(&f, &s, &a, "remove-period", d["id"].as_str().unwrap(), 1).body["error"],
         "bill_period_immutable"
     );
-    let p = period(&f, &s, &a, "one", "2024-02").body;
-    let today = p["reference"]["today"].as_str().unwrap();
+    let p_two = period(&f, &s, &a, "skip-end", "2024-02").body;
     assert_eq!(
-        post(&f, &s, &a, &confirmation(&p, "confirm", "1", today)).status,
+        post(&f, &s, &a, &confirmation(&p_two, "confirm", "1", today)).status,
         200
     );
     assert_eq!(
-        command(&f, &s, &a, "end", "one", 1, json!({"type":"end_bill"})).status,
+        command(&f, &s, &a, "end", "skip-end", 1, json!({"type":"end_bill"})).status,
         200
     );
-    assert_eq!(period(&f, &s, &a, "one", "9999-12").status, 404);
-    assert_eq!(period(&f, &s, &a, "one", "2024-03").status, 200);
+    assert_eq!(period(&f, &s, &a, "skip-end", "9999-12").status, 404);
+    assert_eq!(period(&f, &s, &a, "skip-end", "2024-03").status, 200);
     assert_eq!(
         command(
             &f,
             &s,
             &a,
             "no-resume",
-            "one",
+            "skip-end",
             2,
             json!({"type":"edit_bill","terms":terms(2,"expense","2"),"end_date":null})
         )
         .body["error"],
         "bill_ended"
     );
-    assert_eq!(removed(&f, &s, &a, "delete-plan", "one", 2).status, 200);
-    assert_eq!(period(&f, &s, &a, "one", "2024-03").status, 404);
     assert_eq!(
-        period(&f, &s, &a, "one", "2024-01").body["period"]["status"],
+        removed(&f, &s, &a, "delete-plan", "skip-end", 2).status,
+        200
+    );
+    assert_eq!(period(&f, &s, &a, "skip-end", "2024-03").status, 404);
+    assert_eq!(
+        period(&f, &s, &a, "skip-end", "2024-01").body["period"]["status"],
         "skipped"
     );
     assert_eq!(
-        period(&f, &s, &a, "one", "2024-02").body["period"]["status"],
+        period(&f, &s, &a, "skip-end", "2024-02").body["period"]["status"],
         "confirmed"
     );
-    assert_eq!(balance(&f, &s, &a, "cny"), "99");
+    assert_eq!(balance(&f, &s, &a, "cny"), "98");
     let records = call(
         &f,
         &s,
         &a,
         "GET",
-        "/finance/bill-periods?status=processed&plan_id=one",
+        "/finance/bill-periods?status=processed&plan_id=skip-end",
         None,
     );
     assert_eq!(records.body["periods"].as_array().unwrap().len(), 2);
-    let backup = f.directory.path().join("deleted");
-    backup_ok(&f, "create", &f.db, Some(&backup));
-    s.stop();
-}
-#[test]
-fn finance_bills_linked_transaction_edits_deletion_never_reopen_period() {
-    let f = Fixture::new();
-    let a = f.add("A");
-    let mut s = Server::start(&f);
-    seed_bills(&f, &s, &a);
-    create(&f, &s, &a, "one", "2024-01", terms(31, "expense", "10"));
-    let p = first(&f, &s, &a, "one");
-    let today = p["reference"]["today"].as_str().unwrap();
-    let request = confirmation(&p, "confirm", "0.00000001", today);
+
+    assert_eq!(
+        save(
+            &f,
+            &s,
+            &a,
+            "link-acct",
+            "link-acct",
+            0,
+            account(
+                "link-acct",
+                &[
+                    ("link-cny", "CNY", "100", "0001-01-01"),
+                    ("link-usd", "USD", "0", "0001-01-01")
+                ]
+            )
+        )
+        .status,
+        200
+    );
+    let mut link_terms = terms(31, "expense", "10");
+    link_terms["endpoint"] = json!("link-cny");
+    create(&f, &s, &a, "linked", "2024-01", link_terms);
+    let p_link = first(&f, &s, &a, "linked");
+    let mut request = confirmation(&p_link, "confirm-link", "0.00000001", today);
+    request["operation"]["transaction"]["from"]["endpoint"] = json!("link-cny");
     let result = post(&f, &s, &a, &request);
     assert_eq!(result.status, 200, "{}", result.body);
     let id = result.body["finance"]["data"]["handling"]["transaction_id"]
@@ -229,7 +228,7 @@ fn finance_bills_linked_transaction_edits_deletion_never_reopen_period() {
         .status,
         200
     );
-    let view = period(&f, &s, &a, "one", "2024-01");
+    let view = period(&f, &s, &a, "linked", "2024-01");
     assert_eq!(view.body["period"]["transaction"]["data"]["kind"], "income");
     assert_eq!(
         view.body["period"]["finance"]["data"]["handling"]["actual"]["from"]["amount"],
@@ -237,7 +236,7 @@ fn finance_bills_linked_transaction_edits_deletion_never_reopen_period() {
     );
     assert_eq!(removed(&f, &s, &a, "delete-tx", id, 2).status, 200);
     assert_eq!(
-        period(&f, &s, &a, "one", "2024-01").body["period"]["status"],
+        period(&f, &s, &a, "linked", "2024-01").body["period"]["status"],
         "transaction_deleted"
     );
     let mut retry = request;
@@ -245,9 +244,8 @@ fn finance_bills_linked_transaction_edits_deletion_never_reopen_period() {
     assert_eq!(post(&f, &s, &a, &retry).status, 409);
     assert_eq!(
         f.count("SELECT count(*) FROM finance_entries WHERE kind='transaction'"),
-        1
+        3
     );
-    let backup = f.directory.path().join("link");
     // Restore must use the old account configuration at confirmation time.
     assert_eq!(
         save(
@@ -255,19 +253,20 @@ fn finance_bills_linked_transaction_edits_deletion_never_reopen_period() {
             &s,
             &a,
             "later-opening",
-            "wallet",
+            "link-acct",
             1,
             account(
                 "later",
                 &[
-                    ("cny", "CNY", "-3", "9999-01-01"),
-                    ("usd", "USD", "0", "9999-01-01")
+                    ("link-cny", "CNY", "-3", "9999-01-01"),
+                    ("link-usd", "USD", "0", "9999-01-01")
                 ]
             )
         )
         .status,
         200
     );
+    let backup = f.directory.path().join("link");
     backup_ok(&f, "create", &f.db, Some(&backup));
     backup_ok(&f, "check", &backup, None);
     s.stop();

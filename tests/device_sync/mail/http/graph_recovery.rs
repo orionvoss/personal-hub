@@ -1,47 +1,14 @@
 use super::*;
 
 fn native_connect(f: &Fixture, s: &Server, h: &Path, peer: &MailProvider) {
-    let response = call(
+    graph_connect(
         f,
         s,
         h,
-        "POST",
-        "/mail/accounts/native-graph/oauth/start",
-        Some(&json!({"return_to":"android_mail"})),
+        peer,
+        "native-graph",
+        json!({"return_to":"android_mail"}),
     );
-    assert_eq!(response.status, 200, "{}", response.body);
-    let url = reqwest::Url::parse(response.body["authorization_url"].as_str().unwrap()).unwrap();
-    let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
-    assert_eq!(
-        request(
-            f,
-            peer.origin().trim_start_matches("http://"),
-            None,
-            "GET",
-            &format!("{}?{}", url.path(), url.query().unwrap()),
-            None
-        )
-        .status,
-        302
-    );
-    let result = request(
-        f,
-        &s.address,
-        None,
-        "GET",
-        &format!(
-            "/mail/oauth/callback?state={}&code=isolated-code",
-            query["state"]
-        ),
-        None,
-    );
-    assert_eq!(result.status, 303);
-    assert!(
-        result
-            .headers
-            .contains("location: dev.personalhub.mail://oauth/complete?authorization=complete")
-    );
-    assert!(!result.headers.contains(&query["state"]));
 }
 #[test]
 fn mail_graph_native_reauthorization_delta_reset_and_real_source_operations() {

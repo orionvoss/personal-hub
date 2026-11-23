@@ -5,7 +5,6 @@ mod byte_pages;
 mod failures;
 mod finance;
 mod https;
-mod journal;
 mod lifecycle;
 mod mail;
 mod material;

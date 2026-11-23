@@ -1,13 +1,9 @@
 use super::{
     Request, Response, State,
-    http::{bytes_response, fail, json_response},
+    http::{bytes_response, fail, json_response, oauth_authorize, oauth_token},
 };
-use base64::{
-    Engine,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub(crate) const GRAPH_ATTACHMENT: &[u8] = b"graph attachment: actual isolated bytes\0\xff";
@@ -24,62 +20,22 @@ pub(super) fn dispatch(
     body: Value,
 ) -> Option<Response> {
     if path == "/common/oauth2/v2.0/authorize" {
-        if query.get("code_challenge_method").map(String::as_str) != Some("S256") {
-            return fail(state, "PKCE missing");
-        }
-        state.challenge = query.get("code_challenge").cloned();
-        let mut location = reqwest::Url::parse(query.get("redirect_uri")?).ok()?;
-        location
-            .query_pairs_mut()
-            .append_pair("code", "isolated-code")
-            .append_pair("state", query.get("state")?);
-        return Some(Response {
-            status: 302,
-            content_type: "text/plain",
-            headers: vec![("Location", location.into())],
-            bytes: vec![],
-        });
+        return oauth_authorize(state, &query, "isolated-code");
     }
     if path == "/common/oauth2/v2.0/token" && request.method == "POST" {
-        let form = reqwest::Url::parse(&format!(
-            "http://peer.invalid/?{}",
-            String::from_utf8_lossy(&request.bytes)
-        ))
-        .ok()?;
-        let fields: BTreeMap<_, _> = form
-            .query_pairs()
-            .map(|(k, v)| (k.into_owned(), v.into_owned()))
-            .collect();
-        if fields.get("client_id").map(String::as_str) != Some("isolated-client")
-            || fields.get("client_secret").map(String::as_str) != Some("isolated-client-secret")
-        {
-            return fail(state, "OAuth client mismatch");
-        }
-        match fields.get("grant_type").map(String::as_str) {
-            Some("authorization_code") => {
-                state.graph_revoked = false;
-                let verifier = fields.get("code_verifier")?;
-                if state.challenge.as_ref()
-                    != Some(&URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())))
-                {
-                    return fail(state, "PKCE verifier mismatch");
-                }
-            }
-            Some("refresh_token") => {
-                if state.graph_revoked {
-                    return Some(json_response(400, json!({"error":"invalid_grant"})));
-                }
-                if fields.get("refresh_token").map(String::as_str) != Some("isolated-refresh") {
-                    return fail(state, "refresh mismatch");
-                }
-                state.refresh_count += 1;
-            }
-            _ => return fail(state, "OAuth grant mismatch"),
-        }
-        return Some(json_response(
-            200,
-            json!({"token_type":"Bearer","access_token":"isolated-graph-access","refresh_token":"isolated-refresh","expires_in":if state.refresh_count==0{1}else{3600}}),
-        ));
+        let expires = if state.refresh_count == 0 { 1 } else { 3600 };
+        let mut revoked = state.graph_revoked;
+        let response = oauth_token(
+            state,
+            &request,
+            ("isolated-client", "isolated-client-secret"),
+            None,
+            "isolated-refresh",
+            &mut revoked,
+            json!({"token_type":"Bearer","access_token":"isolated-graph-access","refresh_token":"isolated-refresh","expires_in":expires}),
+        );
+        state.graph_revoked = revoked;
+        return response;
     }
     if path.starts_with("/v1.0/") {
         if state.graph_revoked {

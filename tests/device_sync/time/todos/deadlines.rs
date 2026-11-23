@@ -25,8 +25,6 @@ fn set(f: &Fixture, s: &Server, h: &Path, id: &str, body: &Value) -> Response {
     call(f, s, h, "PUT", &format!("/todos/{id}/deadline"), Some(body))
 }
 
-mod concurrency;
 mod lifecycle;
 mod queries;
 mod recovery;
-mod validation;

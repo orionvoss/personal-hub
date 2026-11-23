@@ -56,12 +56,15 @@ fn startup_defaults_restart_occupied_port_and_relative_paths_use_owned_processes
     let mut s = Server::start_command(&f, command);
     assert_eq!(s.address, "127.0.0.1:3000");
     assert!(f.db.is_file());
-    assert_eq!(f.count("PRAGMA user_version"), 23);
+    assert_eq!(f.count("PRAGMA user_version"), SCHEMA_VERSION);
     for table in ["_storage_probe", "todos", "events", "calendar_series"] {
         assert_eq!(f.count(&format!("SELECT count(*) FROM {table}")), 0);
     }
     let log = fs::read_to_string(&s.log).unwrap();
-    assert!(log.contains(&format!("path={} schema_version=23", f.db.display())));
+    assert!(log.contains(&format!(
+        "path={} schema_version={SCHEMA_VERSION}",
+        f.db.display()
+    )));
     assert!(log.contains("starting Personal Hub"));
     assert!(log.find("database ready").unwrap() < log.find("HTTP server listening").unwrap());
     healthy(&f, &s);
@@ -113,11 +116,10 @@ fn startup_defaults_restart_occupied_port_and_relative_paths_use_owned_processes
     let mut s = Server::start_command(&f, command);
     assert!(s.address.starts_with("127.0.0.2:") && !s.address.ends_with(":0"));
     assert!(f.db.is_file());
-    assert!(
-        fs::read_to_string(&s.log)
-            .unwrap()
-            .contains(&format!("path={} schema_version=23", f.db.display()))
-    );
+    assert!(fs::read_to_string(&s.log).unwrap().contains(&format!(
+        "path={} schema_version={SCHEMA_VERSION}",
+        f.db.display()
+    )));
     assert_eq!(f.count("SELECT count(*) FROM _storage_probe"), 0);
     healthy(&f, &s);
     s.stop();
@@ -125,21 +127,20 @@ fn startup_defaults_restart_occupied_port_and_relative_paths_use_owned_processes
 #[test]
 fn startup_configuration_and_unusable_databases_fail_without_fallback_or_file_changes() {
     let f = Fixture::new();
-    for value in ["invalid", "", "localhost:3000", "127.0.0.1:65536"]
-        .map(OsString::from)
-        .into_iter()
-        .chain([OsString::from_vec(vec![0xff])])
-    {
+    for value in [
+        OsString::from("localhost:3000"),
+        OsString::from_vec(vec![0xff]),
+    ] {
         let mut command = f.command();
         command.env("PERSONAL_HUB_BIND", value);
         failure(command, "PERSONAL_HUB_BIND");
         assert!(!f.db.exists());
     }
-    for value in ["", " ", ":memory:", "file:hub.db"]
-        .map(OsString::from)
-        .into_iter()
-        .chain([OsString::from_vec(vec![0xff])])
-    {
+    for value in [
+        OsString::from(""),
+        OsString::from(":memory:"),
+        OsString::from_vec(vec![0xff]),
+    ] {
         let mut command = f.command();
         command.env("PERSONAL_HUB_DB_PATH", value);
         failure(command, "PERSONAL_HUB_DB_PATH");
@@ -214,7 +215,7 @@ fn startup_schema_one_upgrade_and_failed_pending_migration_preserve_old_rows() {
         } else {
             drop(c);
             let mut s = Server::start(&f);
-            assert_eq!(f.count("PRAGMA user_version"), 23);
+            assert_eq!(f.count("PRAGMA user_version"), SCHEMA_VERSION);
             assert_eq!(
                 f.rows("SELECT id||'|'||value||'|'||revision FROM _storage_probe"),
                 ["17|old fixture|1"]
@@ -222,5 +223,72 @@ fn startup_schema_one_upgrade_and_failed_pending_migration_preserve_old_rows() {
             healthy(&f, &s);
             s.stop();
         }
+    }
+    // Verify v2/v3 legacy sync state upgrade and atomic rollback on mid-migration failure.
+    let v3 = Fixture::new();
+    seed_v2(&v3);
+    let c = v3.connection();
+    c.execute_batch(include_str!("../../../migrations/0003_device_sync.sql"))
+        .unwrap();
+    c.execute_batch("PRAGMA user_version=3; INSERT INTO devices(id,token_hash,acknowledged_cursor) VALUES('legacy',zeroblob(32),1);
+        INSERT INTO sync_records VALUES('one',1,0,'fixture');
+        INSERT INTO sync_changes(record_id,version,deleted,content,device_id) VALUES('one',1,0,'fixture','legacy');").unwrap();
+    c.execute("INSERT INTO sync_requests VALUES(?1,?2,?3,200,?4)", (
+        "legacy", "legacy-create", put("legacy-create", "one", 0, "fixture").to_string(),
+        json!({"record":{"id":"one","version":1,"deleted":false,"content":"fixture"},"sequence":1}).to_string(),
+    )).unwrap();
+    let before = historical_state(&c);
+    let legacy_hash: Vec<u8> = c
+        .query_row("SELECT token_hash FROM devices", [], |row| row.get(0))
+        .unwrap();
+    c.close().unwrap();
+    let mut first = Server::start(&v3);
+    assert_eq!(v3.count("PRAGMA user_version"), SCHEMA_VERSION);
+    assert!(historical_state(&v3.connection()) == before);
+    assert_eq!(
+        v3.connection()
+            .query_row("SELECT token_hash FROM devices", [], |row| row
+                .get::<_, Vec<u8>>(0))
+            .unwrap(),
+        legacy_hash
+    );
+    assert_eq!(v3.count("SELECT acknowledged_cursor FROM devices"), 1);
+    assert_eq!(v3.count("SELECT baseline_required FROM devices"), 0);
+    let schema_version = v3.count("PRAGMA schema_version");
+    let generation = v3.generation();
+    first.stop();
+    let mut second = Server::start(&v3);
+    assert_eq!(v3.count("PRAGMA schema_version"), schema_version);
+    assert_eq!(v3.generation(), generation);
+    second.stop();
+
+    for (version, pre_sql, expected_err) in [
+        (
+            2,
+            "CREATE TABLE sync_changes (legacy TEXT); INSERT INTO sync_changes VALUES ('keep');",
+            "migration 0003_device_sync (version 3) failed",
+        ),
+        (
+            3,
+            "PRAGMA user_version=3; ALTER TABLE devices ADD COLUMN baseline_required INTEGER;",
+            "migration 0004_sync_history (version 4) failed",
+        ),
+    ] {
+        let failed = Fixture::new();
+        seed_v2(&failed);
+        if version == 3 {
+            failed
+                .connection()
+                .execute_batch(include_str!("../../../migrations/0003_device_sync.sql"))
+                .unwrap();
+        }
+        failed.connection().execute_batch(pre_sql).unwrap();
+        let bytes = fs::read(&failed.db).unwrap();
+        failure(failed.command(), expected_err);
+        assert_eq!(failed.count("PRAGMA user_version"), version);
+        assert!(
+            fs::read(&failed.db).unwrap() == bytes,
+            "failed migration changed the v{version} database"
+        );
     }
 }

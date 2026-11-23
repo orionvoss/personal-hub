@@ -1,13 +1,61 @@
 use super::*;
 use crate::support::mail_provider::{CLOUD_PASSWORD, GRAPH_ATTACHMENT, GRAPH_MIME, MailProvider};
 mod browser_fixture;
-mod cloud_recovery;
 mod gmail;
 mod graph_recovery;
 mod hosted;
 mod ordering;
 mod program_authorization;
 mod recipients;
+
+pub(super) fn graph_connect(
+    f: &Fixture,
+    s: &Server,
+    h: &Path,
+    peer: &MailProvider,
+    account: &str,
+    body: Value,
+) -> String {
+    let auth = call(
+        f,
+        s,
+        h,
+        "POST",
+        &format!("/mail/accounts/{account}/oauth/start"),
+        Some(&body),
+    );
+    assert_eq!(auth.status, 200, "{}", auth.body);
+    let authorize = reqwest::Url::parse(auth.body["authorization_url"].as_str().unwrap()).unwrap();
+    assert_eq!(authorize.origin().ascii_serialization(), peer.origin());
+    let query: HashMap<_, _> = authorize.query_pairs().into_owned().collect();
+    assert_eq!(query["code_challenge_method"], "S256");
+    assert_eq!(query["code_challenge"].len(), 43);
+    // The isolated authorization endpoint checks the verifier against this challenge
+    // when the production callback exchanges the code at its token endpoint.
+    assert_eq!(
+        request(
+            f,
+            peer.origin().trim_start_matches("http://"),
+            None,
+            "GET",
+            &format!("{}?{}", authorize.path(), authorize.query().unwrap()),
+            None,
+        )
+        .status,
+        302
+    );
+    let state = query["state"].clone();
+    let connected = request(
+        f,
+        &s.address,
+        None,
+        "GET",
+        &format!("/mail/oauth/callback?state={state}&code=isolated-code"),
+        None,
+    );
+    assert_eq!(connected.status, 303);
+    state
+}
 
 fn start(f: &Fixture, peer: &MailProvider) -> Server {
     let mut command = f.command();
@@ -135,42 +183,8 @@ fn mail_graph_formal_oauth_delta_content_draft_and_uncertain_send_restart() {
     let mut s = start(&f, &peer);
     let h = browser(&f, &s, &key);
     create_account(&f, &s, &h, "outlook", "graph", "graph");
-    let auth = call(
-        &f,
-        &s,
-        &h,
-        "POST",
-        "/mail/accounts/outlook/oauth/start",
-        Some(&json!({})),
-    );
-    assert_eq!(auth.status, 200, "{}", auth.body);
-    let authorize = reqwest::Url::parse(auth.body["authorization_url"].as_str().unwrap()).unwrap();
-    assert_eq!(authorize.origin().ascii_serialization(), peer.origin());
-    let query: HashMap<_, _> = authorize.query_pairs().into_owned().collect();
-    assert_eq!(query["code_challenge_method"], "S256");
-    assert_eq!(query["code_challenge"].len(), 43);
-    // The isolated authorization endpoint checks the verifier against this challenge
-    // when the production callback exchanges the code at its token endpoint.
-    let consent = request(
-        &f,
-        peer.origin().trim_start_matches("http://"),
-        None,
-        "GET",
-        &format!("{}?{}", authorize.path(), authorize.query().unwrap()),
-        None,
-    );
-    assert_eq!(consent.status, 302);
-    let callback = format!(
-        "/mail/oauth/callback?state={}&code=isolated-code",
-        query["state"]
-    );
-    let connected = request(&f, &s.address, None, "GET", &callback, None);
-    assert_eq!(connected.status, 303);
-    assert!(
-        connected
-            .headers
-            .contains("location: /mail?authorization=complete")
-    );
+    let state = graph_connect(&f, &s, &h, &peer, "outlook", json!({}));
+    let callback = format!("/mail/oauth/callback?state={state}&code=isolated-code");
     assert_eq!(
         object(&f, &s, &h, "accounts", "outlook")["data"]["status"],
         "ready"
@@ -329,39 +343,12 @@ fn mail_graph_formal_oauth_delta_content_draft_and_uncertain_send_restart() {
 }
 
 #[test]
-fn mail_cloud_paging_account_identity_draft_conflict_and_blob_backup_upgrade() {
-    let mut f = Fixture::new();
+fn mail_cloud_paging_account_identity_draft_conflict_read_delete_and_blob_backup() {
+    let f = Fixture::new();
     let key = owner_key(&f, "init");
-    let old_header = f.add("mail-old-client");
-    let mut old_server = Server::start(&f);
-    assert_eq!(
-        push(
-            &f,
-            &old_server,
-            &old_header,
-            &put("pre-mail", "old-record", 0, "Historical record retained")
-        )
-        .status,
-        200
-    );
-    old_server.stop();
-    let legacy_rows=f.rows("SELECT json_array(sequence,record_id,version,deleted,content,device_id) FROM sync_changes WHERE entity_type='record' ORDER BY sequence");
-    let legacy_receipts=f.rows("SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM sync_requests ORDER BY device_id,request_id");
-    let old = f.directory.path().join("schema18.sqlite3");
-    schema_sixteen_copy(&f, &old);
-    let c = Connection::open(&old).unwrap();
-    c.execute_batch(include_str!("../../../migrations/0017_recurring_todos.sql"))
-        .unwrap();
-    c.execute_batch(include_str!("../../../migrations/0018_vault.sql"))
-        .unwrap();
-    c.pragma_update(None, "user_version", 18).unwrap();
-    c.close().unwrap();
-    f.db = old;
     let peer = MailProvider::start();
     let mut s = start(&f, &peer);
-    assert_eq!(f.count("PRAGMA user_version"), 23);
-    assert_eq!(f.rows("SELECT json_array(sequence,record_id,version,deleted,content,device_id) FROM sync_changes WHERE entity_type='record' ORDER BY sequence"),legacy_rows);
-    assert_eq!(f.rows("SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM sync_requests ORDER BY device_id,request_id"),legacy_receipts);
+    assert_eq!(f.count("PRAGMA user_version"), SCHEMA_VERSION);
     let h = browser(&f, &s, &key);
     for (id, remote) in [("cloud-one", "11"), ("cloud-two", "22")] {
         create_account(&f, &s, &h, id, "cloud_mail", peer.origin());
@@ -382,10 +369,10 @@ fn mail_cloud_paging_account_identity_draft_conflict_and_blob_backup_upgrade() {
         52
     );
     let first = source_object(&f, "cloud-one", "1");
-    let second = source_object(&f, "cloud-two", "1");
-    assert_ne!(first, second);
+    let second_id = source_object(&f, "cloud-two", "1");
+    assert_ne!(first, second_id);
     let first = object(&f, &s, &h, "messages", &first);
-    let second = object(&f, &s, &h, "messages", &second);
+    let second = object(&f, &s, &h, "messages", &second_id);
     assert_eq!(first["data"]["account_id"], "cloud-one");
     assert_eq!(second["data"]["account_id"], "cloud-two");
     assert_eq!(first["data"]["received_at"], "2026-11-10T01:02:03+00:00");
@@ -440,6 +427,37 @@ fn mail_cloud_paging_account_identity_draft_conflict_and_blob_backup_upgrade() {
         "{sent}"
     );
     assert_eq!(peer.send_count(), 1);
+    let read = operation(
+        &f,
+        &s,
+        &h,
+        "cloud-read",
+        "cloud-two",
+        json!({"type":"set_read","message_id":second_id,"source_version":second["version"],"is_read":true}),
+    );
+    assert_eq!(read["data"]["state"], "confirmed", "{read}");
+    let read_message = object(&f, &s, &h, "messages", &second_id);
+    assert_eq!(read_message["data"]["is_read"], true);
+    assert_ne!(
+        read_message["data"]["remote_revision"],
+        second["data"]["remote_revision"]
+    );
+    let deleted = operation(
+        &f,
+        &s,
+        &h,
+        "cloud-delete",
+        "cloud-two",
+        json!({"type":"delete","message_id":second_id,"source_version":read_message["version"]}),
+    );
+    assert_eq!(
+        deleted["data"]["state"], "confirmed",
+        "acknowledged read left a stale source revision: {deleted}"
+    );
+    assert_eq!(
+        object(&f, &s, &h, "messages", &second_id)["data"]["remote_missing"],
+        true
+    );
     s.stop();
     let before = mail_rows(&f);
     let artifact = f.directory.path().join("cloud-complete-backup");
@@ -451,23 +469,15 @@ fn mail_cloud_paging_account_identity_draft_conflict_and_blob_backup_upgrade() {
         bytes(&restored, attachment),
         b"Cloud 11: saved attachment bytes\0"
     );
-    let damaged = f.directory.path().join("damaged-mail");
-    fs::create_dir(&damaged).unwrap();
-    copy_artifact_files(&artifact, &damaged);
-    let c = Connection::open(damaged.join("database.sqlite3")).unwrap();
-    c.execute(
-        "UPDATE mail_blobs SET bytes=zeroblob(byte_length) WHERE hash=?1",
-        [attachment],
-    )
-    .unwrap();
-    c.close().unwrap();
-    rehash_artifact(&damaged);
-    assert!(
-        !backup_command(&f, "check", &damaged, None)
-            .output()
-            .unwrap()
-            .status
-            .success()
+    assert_corruptions_rejected(
+        &f,
+        &artifact,
+        &[(
+            "damaged-mail",
+            &format!(
+                "UPDATE mail_blobs SET bytes=zeroblob(byte_length) WHERE hash='{attachment}';"
+            ),
+        )],
     );
     peer.assert_clean();
 }

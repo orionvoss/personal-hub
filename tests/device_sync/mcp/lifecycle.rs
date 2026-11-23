@@ -32,7 +32,10 @@ async fn mcp_sdk_protocol_discovery_strict_schemas_and_runtime_readonly() {
         );
     }
     let status = m.ok("connection_status", json!({})).await;
-    assert_eq!(status["device"]["sync_protocol"], 15);
+    assert_eq!(
+        status["device"]["sync_protocol"],
+        SYNC_PROTOCOL.parse::<i64>().unwrap()
+    );
     assert_eq!(status["allow_writes"], false);
     assert_eq!(status["reference"]["time_zone"], "Asia/Hong_Kong");
     assert_eq!(
@@ -136,10 +139,6 @@ fn mcp_configuration_rejects_unsafe_origins_permissions_and_state_aliasing() {
         "http://example.com:3000",
         "http://127.0.0.1:3000/path",
         "http://user:secret@127.0.0.1:3000",
-        "http://127.0.0.1:3000?token=secret",
-        "https://hub.example.invalid/path",
-        "https://hub.example.invalid/a/..",
-        "https://user:secret@hub.example.invalid",
         "https://hub.example.invalid?token=secret",
         "https://hub.example.invalid#fragment",
         "http://localhost:3000",

@@ -1,5 +1,32 @@
 use super::*;
 
+fn assert_sync_error(
+    f: &Fixture,
+    s: &Server,
+    header: &Path,
+    generation: Option<&str>,
+    cases: &[(&str, &str, Option<Value>)],
+    expected_status: u16,
+    expected_error: Option<&str>,
+) {
+    for (method, path, body) in cases {
+        let text = body.as_ref().map(Value::to_string);
+        let response = request_text_generation(
+            f,
+            &s.address,
+            Some(header),
+            method,
+            path,
+            text.as_deref(),
+            generation,
+        );
+        assert_eq!(response.status, expected_status, "{method} {path}");
+        if let Some(code) = expected_error {
+            assert_eq!(response.body["error"], code, "{method} {path}");
+        }
+    }
+}
+
 #[test]
 fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real_restarts() {
     let (fixture, mut original, headers) = seeded();
@@ -111,37 +138,31 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
 
     let mut server = Server::start(&restored);
     let mut second_server = Server::start(&second);
+    let old_cases = [
+        ("GET", "/devices/me", None),
+        ("GET", "/sync/changes?after=3", None),
+        ("POST", "/sync/ack", Some(json!({"cursor": 3}))),
+        (
+            "POST",
+            "/sync/push",
+            Some(put(
+                "cached-before-revoke",
+                "revoked-owned",
+                0,
+                "non-sensitive",
+            )),
+        ),
+    ];
     for header in &headers {
-        for (method, path, body) in [
-            ("GET", "/devices/me", None),
-            ("GET", "/sync/changes?after=3", None),
-            ("POST", "/sync/ack", Some(json!({"cursor": 3}))),
-            (
-                "POST",
-                "/sync/push",
-                Some(put(
-                    "cached-before-revoke",
-                    "revoked-owned",
-                    0,
-                    "non-sensitive",
-                )),
-            ),
-        ] {
-            let text = body.map(|value| value.to_string());
-            let response = request_text_generation(
-                &restored,
-                &server.address,
-                Some(header),
-                method,
-                path,
-                text.as_deref(),
-                Some(&old_generation),
-            );
-            assert_eq!(
-                response.status, 401,
-                "old credential became valid after restore"
-            );
-        }
+        assert_sync_error(
+            &restored,
+            &server,
+            header,
+            Some(&old_generation),
+            &old_cases,
+            401,
+            None,
+        );
     }
     assert_eq!(
         request(
@@ -183,43 +204,36 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
         .unwrap()
         .to_owned();
 
-    for (method, path, body) in [
-        ("GET", "/sync/changes?after=3", None),
-        ("POST", "/sync/ack", Some(json!({"cursor": 3}))),
-        (
-            "POST",
-            "/sync/push",
-            Some(put("old-base-coincides", "live", 2, "must not overwrite")),
-        ),
-    ] {
-        let text = body.map(|value| value.to_string());
-        let response = request_text_generation(
-            &restored,
-            &server.address,
-            Some(&a),
-            method,
-            path,
-            text.as_deref(),
-            Some(&old_generation),
-        );
-        assert_eq!(response.status, 409);
-        assert_eq!(response.body["error"], "sync_generation_mismatch");
-    }
+    assert_sync_error(
+        &restored,
+        &server,
+        &a,
+        Some(&old_generation),
+        &[
+            ("GET", "/sync/changes?after=3", None),
+            ("POST", "/sync/ack", Some(json!({"cursor": 3}))),
+            (
+                "POST",
+                "/sync/push",
+                Some(put("old-base-coincides", "live", 2, "must not overwrite")),
+            ),
+        ],
+        409,
+        Some("sync_generation_mismatch"),
+    );
     for (generation, code) in [
         (None, "sync_generation_required"),
         (Some("invalid"), "invalid_sync_generation"),
     ] {
-        let response = request_text_generation(
+        assert_sync_error(
             &restored,
-            &server.address,
-            Some(&a),
-            "GET",
-            "/sync/changes?after=0",
-            None,
+            &server,
+            &a,
             generation,
+            &[("GET", "/sync/changes?after=0", None)],
+            400,
+            Some(code),
         );
-        assert_eq!(response.status, 400);
-        assert_eq!(response.body["error"], code);
     }
     let authorization = fs::read_to_string(&a).unwrap();
     let duplicate_generation = restored.header("duplicate-generation.header", &format!("{authorization}X-Personal-Hub-Generation: {generation}\nX-Personal-Hub-Generation: {generation}\n"));
@@ -236,31 +250,22 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
         .status,
         400
     );
-    assert_eq!(
-        push(
-            &restored,
-            &server,
-            &a,
-            &put("too-early", "new", 0, "blocked")
-        )
-        .body["error"],
-        "baseline_required"
-    );
-    assert_eq!(
-        pull(&restored, &server, &a, 3, 2).body["error"],
-        "baseline_required"
-    );
-    assert_eq!(
-        request(
-            &restored,
-            &server.address,
-            Some(&a),
-            "POST",
-            "/sync/ack",
-            Some(&json!({"cursor": 5}))
-        )
-        .body["error"],
-        "baseline_required"
+    assert_sync_error(
+        &restored,
+        &server,
+        &a,
+        Some(&generation),
+        &[
+            (
+                "POST",
+                "/sync/push",
+                Some(put("too-early", "new", 0, "blocked")),
+            ),
+            ("GET", "/sync/changes?after=3&limit=2", None),
+            ("POST", "/sync/ack", Some(json!({"cursor": 5}))),
+        ],
+        409,
+        Some("baseline_required"),
     );
     let a_records = bootstrap(&restored, &server, &a);
     let b_records = bootstrap(&restored, &server, &b);

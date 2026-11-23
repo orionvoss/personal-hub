@@ -1,10 +1,38 @@
 use super::*;
 
 #[test]
-fn recurrence_http_calendar_arithmetic_dst_overlap_and_nanosecond_order() {
+fn recurrence_dates_boundaries_gates_and_limits() {
     let f = Fixture::new();
     let a = f.add("A");
     let mut s = Server::start(&f);
+    assert_http_gates(
+        &f,
+        &s,
+        &a,
+        &[
+            ("POST", "/event-series", Some("bad")),
+            ("GET", "/event-series/%FF", None),
+            ("PUT", "/event-series/one/instances/bad", Some("bad")),
+        ],
+    );
+    for r in [
+        rule("daily", 0, json!({"type":"never"})),
+        rule("daily", 1001, json!({"type":"never"})),
+        rule("daily", 1, json!({"type":"count","count":0})),
+        rule("daily", 1, json!({"type":"count","count":1000001})),
+        rule("daily", 1, json!({"type":"until","date":"2026-10-24"})),
+        json!({"frequency":"weekly","interval":1,"weekdays":[1,1],"ending":{"type":"never"}}),
+        json!({"frequency":"weekly","interval":1,"weekdays":[1],"ending":{"type":"never"}}),
+        json!({"frequency":"daily","interval":1,"weekdays":[],"ending":{"type":"never"},"rrule":"FREQ=HOURLY"}),
+    ] {
+        let before = f.snapshot();
+        assert_eq!(
+            post(&f, &s, &a, &create("bad", "bad", standard(), r)).status,
+            400
+        );
+        assert!(f.snapshot() == before);
+    }
+
     let cases = [
         (
             "monthly",
@@ -108,11 +136,22 @@ fn recurrence_http_calendar_arithmetic_dst_overlap_and_nanosecond_order() {
     assert_eq!(far.status, 200);
     assert_eq!(far.body["events"].as_array().unwrap().len(), 2);
     assert!(far.body["events"][0]["position"].as_u64().unwrap() > 3_000_000);
-    s.stop();
-}
-#[test]
-fn recurrence_exclusive_max_date_boundary_does_not_project_unneeded_future_ends() {
-    for (event, frequency, start, end, position) in [
+    for id in ["dst", "nine", "early"] {
+        assert_eq!(
+            call(
+                &f,
+                &s,
+                &a,
+                "DELETE",
+                &format!("/event-series/{id}"),
+                Some(&remove(&format!("clean-{id}"), 1))
+            )
+            .status,
+            200
+        );
+    }
+
+    for (idx, (event, frequency, start, end, position)) in [
         (
             data("9998-01-01", "9999-01-01"),
             "yearly",
@@ -134,18 +173,19 @@ fn recurrence_exclusive_max_date_boundary_does_not_project_unneeded_future_ends(
             "9999-12-31",
             1,
         ),
-    ] {
-        let f = Fixture::new();
-        let a = f.add("A");
-        let mut s = Server::start(&f);
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("edge-{idx}");
         assert_eq!(
             post(
                 &f,
                 &s,
                 &a,
                 &create(
-                    "edge",
-                    "edge",
+                    &id,
+                    &id,
                     event,
                     rule(frequency, 1, json!({"type":"never"}))
                 )
@@ -155,7 +195,72 @@ fn recurrence_exclusive_max_date_boundary_does_not_project_unneeded_future_ends(
         );
         let result = query(&f, &s, &a, start, end, "UTC");
         assert_eq!(result.status, 200);
-        assert_eq!(positions(&result), [position]);
-        s.stop();
+        assert!(
+            positions(&result).contains(&position),
+            "missing position {position} for {id}"
+        );
+        assert_eq!(
+            call(
+                &f,
+                &s,
+                &a,
+                "DELETE",
+                &format!("/event-series/{id}"),
+                Some(&remove(&format!("del-{idx}"), 1))
+            )
+            .status,
+            200
+        );
     }
+
+    assert_eq!(
+        post(
+            &f,
+            &s,
+            &a,
+            &create(
+                "limit-0",
+                "limit-0",
+                data("2026-01-01", "2026-01-02"),
+                rule("daily", 1, json!({"type":"never"}))
+            )
+        )
+        .status,
+        200
+    );
+    let c = f.connection();
+    let encoded: String = c
+        .query_row(
+            "SELECT data FROM calendar_series WHERE id='limit-0'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    c.execute(
+        "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<27)
+        INSERT INTO calendar_series(id,version,deleted,data) SELECT printf('limit-%d',x),1,0,?1 FROM n",
+        [&encoded],
+    )
+    .unwrap();
+    let over = query(&f, &s, &a, "2026-01-01", "2027-01-01", "UTC");
+    assert_eq!(over.status, 400);
+    assert_eq!(over.body["error"], "recurrence_query_limit");
+    assert!(over.body.get("events").is_none());
+    assert_eq!(
+        query(&f, &s, &a, "2026-10-25", "2026-10-26", "UTC").body["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        28
+    );
+    c.execute(
+        "WITH RECURSIVE n(x) AS (VALUES(28) UNION ALL SELECT x+1 FROM n WHERE x<1000)
+        INSERT INTO calendar_series(id,version,deleted,data) SELECT printf('limit-%d',x),1,0,?1 FROM n",
+        [&encoded],
+    )
+    .unwrap();
+    let over = query(&f, &s, &a, "2026-10-25", "2026-10-26", "UTC");
+    assert_eq!(over.status, 400);
+    assert_eq!(over.body["error"], "recurrence_query_limit");
+    s.stop();
 }

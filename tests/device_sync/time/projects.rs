@@ -11,7 +11,6 @@ fn ok(f: &Fixture, s: &Server, h: &Path, method: &str, path: &str, body: Value) 
     r.body
 }
 
-mod execution_upgrade;
 mod legacy;
 mod lifecycle;
 mod recovery;

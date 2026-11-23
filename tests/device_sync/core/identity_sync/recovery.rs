@@ -56,7 +56,7 @@ fn actual_new_server_process_retains_credentials_revocations_tombstones_cache_an
     );
     assert_eq!(
         me.body,
-        json!({"device_id": "A", "acknowledged_cursor": 4, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": 15})
+        json!({"device_id": "A", "acknowledged_cursor": 4, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": SYNC_PROTOCOL.parse::<i64>().unwrap()})
     );
     assert_eq!(
         request(
@@ -128,60 +128,5 @@ fn actual_new_server_process_retains_credentials_revocations_tombstones_cache_an
     assert!(
         !fixture.directory.path().join("data").exists(),
         "test must never use default data location"
-    );
-}
-
-#[test]
-fn version_two_upgrade_and_mid_migration_failure_are_checked_in_real_processes() {
-    let fixture = Fixture::new();
-    seed_v2(&fixture);
-    let mut first = Server::start(&fixture);
-    assert_eq!(fixture.count("PRAGMA user_version"), 23);
-    assert_eq!(
-        fixture.rows("SELECT json_array(id, value, revision) FROM _storage_probe"),
-        vec!["[17,\"old fixture\",7]"]
-    );
-    assert_eq!(fixture.count("SELECT count(*) FROM devices"), 0);
-    let schema_version = fixture.count("PRAGMA schema_version");
-    first.stop();
-    let mut second = Server::start(&fixture);
-    assert_eq!(fixture.count("PRAGMA schema_version"), schema_version);
-    second.stop();
-
-    let failed = Fixture::new();
-    seed_v2(&failed);
-    failed
-        .connection()
-        .execute_batch(
-            "CREATE TABLE sync_changes (legacy TEXT); INSERT INTO sync_changes VALUES ('keep');",
-        )
-        .unwrap();
-    let schema = failed.rows("SELECT sql FROM sqlite_schema ORDER BY name");
-    let bytes = fs::read(&failed.db).unwrap();
-    let output = Command::new("timeout")
-        .arg("8")
-        .arg(BINARY)
-        .current_dir(failed.directory.path())
-        .env("PERSONAL_HUB_DB_PATH", &failed.db)
-        .env("PERSONAL_HUB_BIND", "127.0.0.1:0")
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    let log = String::from_utf8_lossy(&output.stderr);
-    assert!(log.contains("migration 0003_device_sync (version 3) failed"));
-    assert!(!log.contains("HTTP server listening"));
-    assert_eq!(failed.count("PRAGMA user_version"), 2);
-    assert_eq!(
-        failed.rows("SELECT sql FROM sqlite_schema ORDER BY name"),
-        schema
-    );
-    assert_eq!(
-        failed.rows("SELECT json_array(id, value, revision) FROM _storage_probe"),
-        vec!["[17,\"old fixture\",7]"]
-    );
-    assert_eq!(failed.rows("SELECT legacy FROM sync_changes"), vec!["keep"]);
-    assert!(
-        fs::read(&failed.db).unwrap() == bytes,
-        "failed startup must preserve the original database bytes"
     );
 }
