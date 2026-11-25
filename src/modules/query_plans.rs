@@ -17,7 +17,7 @@ fn paged_domain_queries_seek_primary_keys_and_preserve_cursor_boundaries() {
         ),
         (
             "material",
-            super::material::queries::LIST_SQL,
+            super::material::LIST_SQL,
             "material_entries",
             "note",
             3,
@@ -95,4 +95,92 @@ fn paged_domain_queries_seek_primary_keys_and_preserve_cursor_boundaries() {
             );
         }
     }
+}
+
+#[test]
+fn module_stream_queries_seek_their_scope_and_sequence_without_sorting() {
+    use crate::core::{identity::Scope, sync::module_select_sql};
+    let mut connection = Connection::open_in_memory().unwrap();
+    crate::core::storage::upgrade(&mut connection).unwrap();
+    for scope in [
+        Scope::Time,
+        Scope::Finance,
+        Scope::Material,
+        Scope::Mail,
+        Scope::Vault,
+    ] {
+        let sql = module_select_sql(super::SYNC_ENTITIES, scope);
+        let plan: Vec<String> = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map(rusqlite::params![7, 100, scope.as_str(), 201], |row| {
+                row.get(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|step| step.starts_with("SEARCH ")
+                && step.contains("sync_changes_module_sequence")
+                && step.contains("<expr>=?")),
+            "{scope:?} must seek its own history: {plan:?}"
+        );
+        assert!(
+            plan.iter()
+                .all(|step| !step.contains("TEMP B-TREE") && !step.starts_with("SCAN ")),
+            "{scope:?} must preserve sequence order without scanning or sorting other modules: {plan:?}"
+        );
+    }
+}
+
+#[test]
+fn reference_lookup_seeks_primary_keys_without_scanning_other_objects() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    crate::core::storage::upgrade(&mut connection).unwrap();
+    for source in super::SEARCH_SOURCES {
+        let mut statement = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", source.exact_sql))
+            .unwrap();
+        let plan: Vec<String> = statement
+            .query_map(rusqlite::params!["t-009999", "", 1], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|step| step.starts_with("SEARCH ") && step.contains("(id=?)")),
+            "{}: reference lookup must seek the authority's primary key: {plan:?}",
+            source.kind
+        );
+    }
+    let transaction = connection.transaction().unwrap();
+    {
+        let mut insert = transaction
+            .prepare("INSERT INTO todos(id,version,deleted,title,completed) VALUES(?1,1,0,'synthetic',0)")
+            .unwrap();
+        for number in 0..10_000 {
+            insert.execute([format!("t-{number:06}")]).unwrap();
+        }
+    }
+    transaction.commit().unwrap();
+    let todo = super::SEARCH_SOURCES
+        .iter()
+        .copied()
+        .find(|source| source.kind == "todo")
+        .unwrap();
+    let mut lookup = connection.prepare(todo.exact_sql).unwrap();
+    let found: String = lookup
+        .query_row(rusqlite::params!["t-009999", "", 1], |row| row.get(0))
+        .unwrap();
+    assert_eq!(found, "t-009999");
+    assert_eq!(lookup.get_status(StatementStatus::FullscanStep), 0);
+    assert!(lookup.get_status(StatementStatus::VmStep) < 100);
+    let first: String = connection
+        .query_row(
+            todo.list_sql,
+            rusqlite::params![Option::<&str>::None, "", 1],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(first, "t-000000");
 }

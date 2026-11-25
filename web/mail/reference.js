@@ -1,6 +1,7 @@
 import { $, node } from "/assets/shared/dom.js";
 import { status } from "./session.js";
-import { mountDeepLink, createReferenceList } from "/assets/shared/references.js";
+import { mountDeepLink } from "/assets/shared/references.js";
+import { createReferenceList } from "/assets/domains.js";
 import { validateMail } from "./snapshot.js";
 
 // Bounded read-only views for account, folder, message, draft and operation targets.

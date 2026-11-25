@@ -1,14 +1,13 @@
 use super::{
     config::Config,
     effects,
-    model::*,
     providers::{self, cloud::Cloud, gmail::Gmail, graph::Graph},
     secrets::Secrets,
-    storage,
+    storage, *,
 };
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{self, Credential, Device},
+    identity::{self, Credential, Device, Scope},
     storage::Database,
     sync,
 };
@@ -42,7 +41,7 @@ struct Authorization {
     private: String,
 }
 fn check_client_scope(device: &Device) -> Result<(), ApiError> {
-    device.sync_scope.check_entity("mail")?;
+    device.sync_scope.check(Scope::Mail)?;
     if device.sync_scope.as_str() != "all" && device.baseline_required {
         return Err(ApiError::conflict("baseline_required"));
     }

@@ -2,7 +2,7 @@ import { $, node, bindErrors } from "/assets/shared/dom.js";
 import { createAccess, bindAccessControls } from "/assets/shared/access.js";
 import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
 import { createSyncApi } from "/assets/shared/requests.js";
-import { referenceKinds, searchReferences } from "/assets/shared/references.js";
+import { syncSchema, homeOffline, referenceKinds, searchReferences } from "/assets/domains.js";
 import { createDashboard } from "./dashboard.js";
 const status = (text, error = false) => {
     $("status").textContent = text;
@@ -53,7 +53,7 @@ function disconnect() {
   status("已退出，搜索结果已清除。各模块本机草稿仍保留。");
 }
 async function activate(saved) {
-  const own = await activateSync(io, access, saved, safe, failure);
+  const own = await activateSync(io, access, saved, safe, failure, syncSchema);
   if (own !== io.session) return;
   $("login-form").hidden = true;
   $("logout").hidden = false;
@@ -88,7 +88,7 @@ Object.assign(io, {
   lock,
   disconnect,
   refresh,
-  api: createSyncApi(io, access, failure, disconnect),
+  api: createSyncApi(io, access, failure, disconnect, { offline: homeOffline }),
 });
 bindAccessControls(io, access, activate, on, show);
 on("search-form", "submit", async (event) => {
@@ -136,7 +136,7 @@ on("baseline", "click", async () => {
   io.busy = true;
   io.lock();
   try {
-    await rebuildBaseline(io, access, own, safe, failure);
+    await rebuildBaseline(io, access, own, safe, failure, syncSchema);
     if (own === io.session) status("同步基线已确认。");
   } finally {
     if (own === io.session) {

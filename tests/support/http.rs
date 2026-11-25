@@ -1,5 +1,8 @@
-//! Curl requests pin each simulated device generation once; bodies stay private.
+//! Curl HTTP helpers, owner access-key helpers and typed sync client helpers.
 use super::*;
+
+pub(crate) const WRONG_KEY: &str =
+    "phubk1_0000000000000000000000000000000000000000000000000000000000000000";
 
 pub(crate) struct Response {
     pub(crate) status: u16,
@@ -176,6 +179,7 @@ pub(crate) fn call(
 ) -> Response {
     request(f, &s.address, Some(h), method, path, body)
 }
+
 pub(crate) fn calendar_range(
     f: &Fixture,
     s: &Server,
@@ -246,5 +250,249 @@ pub(crate) fn assert_http_gates(
         );
         assert_eq!(old_proto.status, 409, "{method} {path}");
         assert_eq!(old_proto.body["error"], "sync_protocol_upgrade_required");
+    }
+}
+
+pub(crate) fn login_command(f: &Fixture, args: &[&str], key: &str) -> Output {
+    login_command_with(f.command(), args, key)
+}
+
+pub(crate) fn login_command_with(mut command: Command, args: &[&str], key: &str) -> Output {
+    let mut child = command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(key.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(!String::from_utf8_lossy(&out.stdout).contains(key));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains(key));
+    out
+}
+
+pub(crate) fn owner_terminal(f: &Fixture, action: &str) -> Output {
+    Command::new("script")
+        .args([
+            "-qec",
+            "exec \"$PHUB_TEST_BINARY\" owner \"$PHUB_TEST_ACTION\"",
+            "/dev/null",
+        ])
+        .current_dir(f.directory.path())
+        .env("PHUB_TEST_BINARY", BINARY)
+        .env("PHUB_TEST_ACTION", action)
+        .env("PERSONAL_HUB_DB_PATH", &f.db)
+        .env("PERSONAL_HUB_BIND", "127.0.0.1:0")
+        .output()
+        .unwrap()
+}
+
+pub(crate) fn owner_key(f: &Fixture, action: &str) -> String {
+    let output = owner_terminal(f, action);
+    assert!(output.status.success(), "owner {action} failed");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let mut lines = text.lines().filter(|line| line.starts_with("phubk1_"));
+    let key = lines.next().expect("terminal returned no access key");
+    assert!(lines.next().is_none() && key.len() == 71);
+    assert_eq!(text.matches(key).count(), 1);
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(key));
+    key.to_owned()
+}
+
+pub(crate) fn key_login(
+    f: &Fixture,
+    s: &Server,
+    key: &str,
+    client: Option<Value>,
+    program: bool,
+) -> Response {
+    let h = f.header(
+        &format!("login-{}.headers", process::random_hex()),
+        &format!("X-Personal-Hub-Login: 1\nOrigin: http://{}\n", s.address),
+    );
+    let mut body = json!({"access_key":key,"program":program});
+    if let Some(c) = client {
+        body["client"] = c;
+    }
+    call(f, s, &h, "POST", "/auth/login", Some(&body))
+}
+
+pub(crate) fn program_header(f: &Fixture, response: &Response) -> PathBuf {
+    assert_eq!(response.status, 200);
+    f.header(
+        &format!("program-{}.header", process::random_hex()),
+        &format!(
+            "Authorization: Bearer {}\n",
+            response.body["session_token"].as_str().unwrap()
+        ),
+    )
+}
+
+pub(crate) fn cookie_header(
+    f: &Fixture,
+    response: &Response,
+    csrf: bool,
+    client: Option<&Value>,
+) -> PathBuf {
+    assert_eq!(response.status, 200);
+    let cookie = response
+        .headers
+        .lines()
+        .find_map(|l| {
+            l.split_once(':')
+                .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+                .map(|(_, v)| v.trim().split(';').next().unwrap())
+        })
+        .unwrap();
+    let mut text = format!("Cookie: {cookie}\n");
+    if csrf {
+        text += &format!(
+            "X-Personal-Hub-CSRF: {}\n",
+            response.body["csrf"].as_str().unwrap()
+        );
+    }
+    if let Some(c) = client {
+        text += &format!(
+            "X-Personal-Hub-Client: {}\nX-Personal-Hub-Client-Proof: {}\n",
+            c["id"].as_str().unwrap(),
+            c["secret"].as_str().unwrap()
+        );
+    }
+    f.header(&format!("cookie-{}.headers", process::random_hex()), &text)
+}
+
+pub(crate) fn put(request_id: &str, record_id: &str, version: i64, content: &str) -> Value {
+    json!({"request_id": request_id, "record_id": record_id, "base_version": version,
+        "operation": {"type": "put", "content": content}})
+}
+
+pub(crate) fn delete(request_id: &str, record_id: &str, version: i64) -> Value {
+    json!({"request_id": request_id, "record_id": record_id, "base_version": version,
+        "operation": {"type": "delete"}})
+}
+
+pub(crate) fn push(fixture: &Fixture, server: &Server, header: &Path, body: &Value) -> Response {
+    request(
+        fixture,
+        &server.address,
+        Some(header),
+        "POST",
+        "/sync/push",
+        Some(body),
+    )
+}
+
+pub(crate) fn pull(
+    fixture: &Fixture,
+    server: &Server,
+    header: &Path,
+    after: i64,
+    limit: usize,
+) -> Response {
+    request(
+        fixture,
+        &server.address,
+        Some(header),
+        "GET",
+        &format!("/sync/changes?after={after}&limit={limit}"),
+        None,
+    )
+}
+
+// Each simulated terminal pins a generation via /devices/me, retains all typed
+// snapshots including tombstones, applies pages before ack, and never changes
+// generation or resubmits an old queue on a mismatch.
+pub(crate) struct Terminal {
+    pub(crate) header: PathBuf,
+    pub(crate) cursor: i64,
+    pub(crate) state: HashMap<(String, String), Value>,
+}
+
+impl Terminal {
+    pub(crate) fn new(f: &Fixture, s: &Server, header: PathBuf) -> Self {
+        let me = call(f, s, &header, "GET", "/devices/me", None);
+        assert_eq!(me.status, 200);
+        f.generations.lock().unwrap().insert(
+            header.clone(),
+            me.body["sync_generation"].as_str().unwrap().to_owned(),
+        );
+        Self {
+            header,
+            cursor: 0,
+            state: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn sync(&mut self, f: &Fixture, s: &Server) {
+        loop {
+            let page = pull(f, s, &self.header, self.cursor, 2);
+            assert_eq!(page.status, 200);
+            for event in page.body["changes"].as_array().unwrap() {
+                let kind = event["entity_type"].as_str().unwrap();
+                assert!(
+                    matches!(
+                        kind,
+                        "todo"
+                            | "record"
+                            | "event"
+                            | "series"
+                            | "finance"
+                            | "project"
+                            | "todo_series"
+                            | "vault"
+                    ),
+                    "unsupported business event"
+                );
+                let snapshot = &event[kind];
+                if kind == "finance" {
+                    assert!(
+                        matches!(
+                            snapshot["kind"].as_str(),
+                            Some(
+                                "account" | "transaction" | "budget" | "bill_plan" | "bill_period"
+                            )
+                        ),
+                        "unsupported finance authority"
+                    );
+                    if snapshot["kind"] == "bill_period" {
+                        assert_eq!(snapshot["version"], 1);
+                        assert!(matches!(
+                            snapshot["data"]["handling"]["status"].as_str(),
+                            Some("confirmed" | "skipped")
+                        ));
+                    }
+                }
+                let id = snapshot["id"].as_str().unwrap();
+                self.state
+                    .insert((kind.to_owned(), id.to_owned()), snapshot.clone());
+            }
+            let cursor = page.body["next_cursor"].as_i64().unwrap();
+            assert_eq!(
+                call(
+                    f,
+                    s,
+                    &self.header,
+                    "POST",
+                    "/sync/ack",
+                    Some(&json!({"cursor":cursor}))
+                )
+                .status,
+                200
+            );
+            self.cursor = cursor;
+            if page.body["has_more"] == false {
+                break;
+            }
+        }
+    }
+
+    pub(crate) fn item(&self, kind: &str, id: &str) -> &Value {
+        &self.state[&(kind.to_owned(), id.to_owned())]
     }
 }

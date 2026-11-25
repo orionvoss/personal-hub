@@ -3,7 +3,7 @@ import { objects, current, validDraft } from "./snapshot.js";
 import { on, show, status } from "./session.js";
 import { htmlText } from "./content.js";
 import { tags, links } from "./fields.js";
-import { createReferencePicker } from "/assets/shared/references.js";
+import { createReferencePicker } from "/assets/domains.js";
 import { recipients, formatRecipients, recipientSummary, initialDraft } from "./compose-data.js";
 export function createCompose({ io, queue, accountLabel, getAccount }) {
   let editing = null,

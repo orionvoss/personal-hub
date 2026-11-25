@@ -10,7 +10,7 @@ import {
   fileSize,
 } from "./snapshot.js";
 import { on, status } from "./session.js";
-import { createReferencePicker } from "/assets/shared/references.js";
+import { createReferencePicker } from "/assets/domains.js";
 export function createMaterialEditor({ io }) {
   let editing = null,
     file = null,

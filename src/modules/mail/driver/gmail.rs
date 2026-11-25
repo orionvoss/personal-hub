@@ -1,14 +1,12 @@
 use super::{
-    drafts, local,
-    state::update,
+    access_token, actions, local,
     sync::{confirm_observed, mark_missing_folders},
+    update,
 };
 use crate::core::{http::ApiError, storage::Database};
 use crate::modules::mail::{
-    ingestion,
-    model::*,
     providers::{self, ProviderError, gmail::Gmail},
-    storage,
+    *,
 };
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
@@ -23,7 +21,7 @@ pub(super) async fn sync(
     let mut access = token.to_owned();
     let folders = match gmail.folders(&access).await {
         Err(e) if e.code == "mail_authorization_required" => {
-            access = super::auth::access_token(db.clone(), op, true).await?;
+            access = access_token(db.clone(), op, true).await?;
             gmail.folders(&access).await?
         }
         result => result?,
@@ -36,7 +34,7 @@ pub(super) async fn sync(
     .await
     .map_err(local)?;
     for folder in folders {
-        ingestion::folder(
+        effects::folder(
             db.clone(),
             op.actor_id.clone(),
             op.account_id.clone(),
@@ -64,7 +62,7 @@ pub(super) async fn sync(
     let cursor_value = cursor.as_ref().and_then(|v| v["history_id"].as_str());
     let changes = match gmail.changes(&access, cursor_value).await {
         Err(e) if e.code == "mail_authorization_required" => {
-            access = super::auth::access_token(db.clone(), op, true).await?;
+            access = access_token(db.clone(), op, true).await?;
             gmail.changes(&access, cursor_value).await?
         }
         result => result?,
@@ -73,7 +71,7 @@ pub(super) async fn sync(
     for id in changes.ids {
         match read_message(db.clone(), op, gmail, &mut access, &id).await {
             Ok(message) => {
-                ingestion::message(
+                effects::message(
                     db.clone(),
                     op.actor_id.clone(),
                     op.account_id.clone(),
@@ -83,7 +81,7 @@ pub(super) async fn sync(
                 .map_err(local)?;
             }
             Err(e) if e.code == "mail_remote_not_found" => {
-                ingestion::missing(db.clone(), op.actor_id.clone(), op.account_id.clone(), id)
+                effects::missing(db.clone(), op.actor_id.clone(), op.account_id.clone(), id)
                     .await
                     .map_err(local)?;
             }
@@ -109,7 +107,7 @@ pub(super) async fn sync(
             // A full list isn't an atomic snapshot. Resolve identity before marking absent.
             match read_message(db.clone(), op, gmail, &mut access, &id).await {
                 Ok(message) => {
-                    ingestion::message(
+                    effects::message(
                         db.clone(),
                         op.actor_id.clone(),
                         op.account_id.clone(),
@@ -119,7 +117,7 @@ pub(super) async fn sync(
                     .map_err(local)?;
                 }
                 Err(e) if e.code == "mail_remote_not_found" => {
-                    ingestion::missing(db.clone(), op.actor_id.clone(), op.account_id.clone(), id)
+                    effects::missing(db.clone(), op.actor_id.clone(), op.account_id.clone(), id)
                         .await
                         .map_err(local)?;
                 }
@@ -145,7 +143,7 @@ async fn read_message(
 ) -> providers::Result<providers::RemoteMessage> {
     match gmail.message(access, id).await {
         Err(e) if e.code == "mail_authorization_required" => {
-            *access = super::auth::access_token(db, op, true).await?;
+            *access = access_token(db, op, true).await?;
             gmail.message(access, id).await
         }
         result => result,
@@ -164,7 +162,7 @@ pub(super) async fn draft(
         .frozen_draft
         .as_ref()
         .ok_or_else(|| ProviderError::new("mail_invalid_draft"))?;
-    let (draft, source) = drafts::draft(db.clone(), frozen.clone())
+    let (draft, source) = actions::draft(db.clone(), frozen.clone())
         .await
         .map_err(local)?;
     let (draft_id, version) = match &op.action {
@@ -205,7 +203,7 @@ pub(super) async fn draft(
     let remote_id = if let Some((remote, revision)) = link {
         let current = gmail.draft(token, &remote).await?;
         if current.message.remote_revision != revision {
-            ingestion::message(
+            effects::message(
                 db.clone(),
                 op.actor_id.clone(),
                 op.account_id.clone(),
@@ -231,7 +229,7 @@ pub(super) async fn draft(
             token,
             remote_id.as_deref(),
             &from,
-            drafts::draft_mode(&frozen.mode, source.as_deref())?,
+            actions::draft_mode(&frozen.mode, source.as_deref())?,
             &draft,
         )
         .await?;
@@ -248,7 +246,7 @@ pub(super) async fn draft(
     .map_err(local)?;
     let revision = saved.message.remote_revision.clone();
     let remote = saved.id.clone();
-    ingestion::message(
+    effects::message(
         db.clone(),
         op.actor_id.clone(),
         op.account_id.clone(),
@@ -320,7 +318,7 @@ pub(super) async fn source(
         || current.is_read != base.is_read
         || folders != base.folder_ids.iter().cloned().collect()
     {
-        ingestion::message(
+        effects::message(
             db.clone(),
             op.actor_id.clone(),
             op.account_id.clone(),
@@ -367,7 +365,7 @@ pub(super) async fn source(
         .message(token, &base.remote_id)
         .await
         .map_err(ProviderError::uncertain)?;
-    ingestion::message(
+    effects::message(
         db.clone(),
         op.actor_id.clone(),
         op.account_id.clone(),

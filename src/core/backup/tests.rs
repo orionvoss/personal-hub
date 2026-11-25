@@ -1,11 +1,7 @@
 use super::{
-    create::create,
-    files::{PENDING, digest, output_path, publish, stage_in},
-    manifest::{MANIFEST, SNAPSHOT},
-    restore::restore,
-    snapshot::immutable,
+    check, create, restore,
+    storage::{MANIFEST, PENDING, SNAPSHOT, digest, immutable, output_path, publish, stage_in},
     validation,
-    verify::check,
 };
 use rusqlite::Connection;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -40,7 +36,13 @@ fn fixture() -> (TempDir, PathBuf, PathBuf) {
         .unwrap();
     connection.close().unwrap();
     let artifact = directory.path().join("snapshot");
-    create(&source, &artifact).unwrap();
+    create(
+        &source,
+        &artifact,
+        &[&crate::core::sync::RECORD_ENTITY],
+        &[],
+    )
+    .unwrap();
     (directory, source, artifact)
 }
 
@@ -79,7 +81,7 @@ fn valid_backup_is_read_only_private_and_restorable_with_special_path_characters
     let (directory, source, artifact) = fixture();
     let before_source = fs::read(&source).unwrap();
     let before = files(&artifact);
-    check(&artifact).unwrap();
+    check(&artifact, &[&crate::core::sync::RECORD_ENTITY], &[]).unwrap();
     assert_eq!(files(&artifact), before);
     assert_eq!(fs::read(&source).unwrap(), before_source);
     assert_eq!(
@@ -97,7 +99,13 @@ fn valid_backup_is_read_only_private_and_restorable_with_special_path_characters
         );
     }
     let special = directory.path().join("space % ? # 中文");
-    restore(&artifact, &special).unwrap();
+    restore(
+        &artifact,
+        &special,
+        &[&crate::core::sync::RECORD_ENTITY],
+        &[],
+    )
+    .unwrap();
     let connection = immutable(&special.join(SNAPSHOT)).unwrap();
     assert_eq!(
         connection
@@ -109,7 +117,12 @@ fn valid_backup_is_read_only_private_and_restorable_with_special_path_characters
             .unwrap(),
         7
     );
-    assert_eq!(validation::database(&connection).unwrap().high, 0);
+    assert_eq!(
+        validation::database(&connection, &[&crate::core::sync::RECORD_ENTITY], &[])
+            .unwrap()
+            .high,
+        0
+    );
     assert_eq!(files(&artifact), before);
 }
 
@@ -125,7 +138,15 @@ fn backup_creation_rejects_inconsistent_source_before_publication() {
     connection.close().unwrap();
     let original_source = fs::read(&source).unwrap();
     let candidate = directory.path().join("must-not-publish");
-    assert!(create(&source, &candidate).is_err());
+    assert!(
+        create(
+            &source,
+            &candidate,
+            &[&crate::core::sync::RECORD_ENTITY],
+            &[]
+        )
+        .is_err()
+    );
     assert!(!candidate.exists());
     assert_eq!(files(&original), old_backup);
     assert_eq!(fs::read(&source).unwrap(), original_source);
@@ -246,10 +267,19 @@ fn malformed_and_incompatible_artifacts_are_rejected_without_changes() {
         }
         let before = files(&artifact);
         let source_before = fs::read(&source).unwrap();
-        assert!(check(&artifact).is_err(), "accepted case: {case}");
+        assert!(
+            check(&artifact, &[&crate::core::sync::RECORD_ENTITY], &[]).is_err(),
+            "accepted case: {case}"
+        );
         let target = directory.path().join("rejected-restore");
         assert!(
-            restore(&artifact, &target).is_err(),
+            restore(
+                &artifact,
+                &target,
+                &[&crate::core::sync::RECORD_ENTITY],
+                &[]
+            )
+            .is_err(),
             "restored case: {case}"
         );
         assert!(!target.exists());
@@ -271,30 +301,110 @@ fn conflicts_aliases_and_nonexistent_sources_preserve_existing_paths() {
     let (directory, source, artifact) = fixture();
     let source_before = fs::read(&source).unwrap();
     let artifact_before = files(&artifact);
-    assert!(create(&source, &artifact).is_err());
-    assert!(restore(&artifact, &artifact).is_err());
-    assert!(restore(&artifact, &artifact.join("new")).is_err());
-    assert!(restore(&artifact, &source).is_err());
+    assert!(
+        create(
+            &source,
+            &artifact,
+            &[&crate::core::sync::RECORD_ENTITY],
+            &[]
+        )
+        .is_err()
+    );
+    assert!(
+        restore(
+            &artifact,
+            &artifact,
+            &[&crate::core::sync::RECORD_ENTITY],
+            &[]
+        )
+        .is_err()
+    );
+    assert!(
+        restore(
+            &artifact,
+            &artifact.join("new"),
+            &[&crate::core::sync::RECORD_ENTITY],
+            &[]
+        )
+        .is_err()
+    );
+    assert!(
+        restore(
+            &artifact,
+            &source,
+            &[&crate::core::sync::RECORD_ENTITY],
+            &[]
+        )
+        .is_err()
+    );
     let alias = directory.path().join("alias");
     symlink(&artifact, &alias).unwrap();
-    assert!(restore(&artifact, &alias).is_err());
-    assert!(check(&alias).is_err());
+    assert!(restore(&artifact, &alias, &[&crate::core::sync::RECORD_ENTITY], &[]).is_err());
+    assert!(check(&alias, &[&crate::core::sync::RECORD_ENTITY], &[]).is_err());
     let dangling = directory.path().join("dangling");
     symlink(directory.path().join("absent"), &dangling).unwrap();
-    assert!(create(&source, &dangling).is_err());
-    assert!(restore(&artifact, &dangling).is_err());
+    assert!(
+        create(
+            &source,
+            &dangling,
+            &[&crate::core::sync::RECORD_ENTITY],
+            &[]
+        )
+        .is_err()
+    );
+    assert!(
+        restore(
+            &artifact,
+            &dangling,
+            &[&crate::core::sync::RECORD_ENTITY],
+            &[]
+        )
+        .is_err()
+    );
     let new = directory.path().join("new");
-    assert!(create(&directory.path().join("missing.sqlite3"), &new).is_err());
+    assert!(
+        create(
+            &directory.path().join("missing.sqlite3"),
+            &new,
+            &[&crate::core::sync::RECORD_ENTITY],
+            &[]
+        )
+        .is_err()
+    );
     assert!(!new.exists());
     assert!(!directory.path().join("missing.sqlite3").exists());
     let blocker = directory.path().join("blocker");
     fs::write(&blocker, b"keep").unwrap();
-    assert!(create(&source, &blocker.join("new")).is_err());
-    assert!(restore(&artifact, &blocker.join("new")).is_err());
+    assert!(
+        create(
+            &source,
+            &blocker.join("new"),
+            &[&crate::core::sync::RECORD_ENTITY],
+            &[]
+        )
+        .is_err()
+    );
+    assert!(
+        restore(
+            &artifact,
+            &blocker.join("new"),
+            &[&crate::core::sync::RECORD_ENTITY],
+            &[]
+        )
+        .is_err()
+    );
     assert_eq!(fs::read(&blocker).unwrap(), b"keep");
     let existing_directory = directory.path().join("existing-directory");
     fs::create_dir(&existing_directory).unwrap();
-    assert!(restore(&artifact, &existing_directory).is_err());
+    assert!(
+        restore(
+            &artifact,
+            &existing_directory,
+            &[&crate::core::sync::RECORD_ENTITY],
+            &[]
+        )
+        .is_err()
+    );
     assert!(existing_directory.read_dir().unwrap().next().is_none());
     assert_eq!(fs::read(&source).unwrap(), source_before);
     assert_eq!(files(&artifact), artifact_before);
@@ -323,8 +433,16 @@ fn pending_directories_are_never_accepted_as_published_backups() {
     let (directory, _source, artifact) = fixture();
     let pending = directory.path().join(format!("{PENDING}interrupted"));
     fs::rename(&artifact, &pending).unwrap();
-    assert!(check(&pending).is_err());
-    assert!(restore(&pending, &directory.path().join("new")).is_err());
+    assert!(check(&pending, &[&crate::core::sync::RECORD_ENTITY], &[]).is_err());
+    assert!(
+        restore(
+            &pending,
+            &directory.path().join("new"),
+            &[&crate::core::sync::RECORD_ENTITY],
+            &[]
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -359,7 +477,7 @@ fn inconsistent_records_changes_receipts_and_progress_are_rejected_even_with_rec
             value["high_watermark"] = serde_json::json!(1)
         });
         rehash(&artifact);
-        check(&artifact).unwrap();
+        check(&artifact, &[&crate::core::sync::RECORD_ENTITY], &[]).unwrap();
         let connection = Connection::open(artifact.join(SNAPSHOT)).unwrap();
         match case {
             "record" => {
@@ -416,7 +534,7 @@ fn inconsistent_records_changes_receipts_and_progress_are_rejected_even_with_rec
         rehash(&artifact);
         let before = files(&artifact);
         assert!(
-            check(&artifact).is_err(),
+            check(&artifact, &[&crate::core::sync::RECORD_ENTITY], &[]).is_err(),
             "accepted inconsistent transaction: {case}"
         );
         assert!(

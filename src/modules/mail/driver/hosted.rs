@@ -1,19 +1,17 @@
 use super::{
-    drafts::{draft, draft_mode},
-    local,
-    state::{account_status, update},
+    account_status,
+    actions::{draft, draft_mode},
+    local, update,
 };
 use crate::{
     core::{http::ApiError, storage::Database},
     modules::mail::{
         config::Config,
-        effects, ingestion,
-        model::*,
         providers::{
             self, ProviderError,
             hosted::{Delivery, Hosted},
         },
-        storage,
+        *,
     },
 };
 use serde_json::Value;
@@ -88,7 +86,7 @@ pub(super) async fn perform(
                 .ok_or_else(|| ProviderError::new("mail_source_unavailable"))?;
             let current = hosted.message(token, &base.remote_id).await?;
             if current.remote_revision != base.remote_revision || current.is_read != base.is_read {
-                ingestion::message(
+                effects::message(
                     db.clone(),
                     op.actor_id.clone(),
                     op.account_id.clone(),
@@ -166,7 +164,7 @@ async fn synchronize(
     let mut seen = BTreeSet::new();
     for folder in folders {
         let remote_folder = folder.id.clone();
-        ingestion::folder(
+        effects::folder(
             db.clone(),
             op.actor_id.clone(),
             op.account_id.clone(),
@@ -183,7 +181,7 @@ async fn synchronize(
                 match hosted.message(token, &remote_id).await {
                     Ok(remote) => {
                         seen.insert(remote_id);
-                        ingestion::message(
+                        effects::message(
                             db.clone(),
                             op.actor_id.clone(),
                             op.account_id.clone(),
@@ -218,7 +216,7 @@ async fn synchronize(
         Ok(ids.into_iter().filter(|id|!seen.contains(id)).collect::<Vec<_>>())
     }).await.map_err(local)?;
     for id in missing {
-        ingestion::missing(db.clone(), op.actor_id.clone(), op.account_id.clone(), id)
+        effects::missing(db.clone(), op.actor_id.clone(), op.account_id.clone(), id)
             .await
             .map_err(local)?;
     }

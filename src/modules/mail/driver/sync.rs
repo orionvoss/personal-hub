@@ -1,10 +1,8 @@
-use super::local;
+use super::{access_token, local};
 use crate::core::{http::ApiError, storage::Database};
 use crate::modules::mail::{
-    effects, ingestion,
-    model::*,
     providers::{self, ProviderError, cloud::Cloud, graph::Graph},
-    storage,
+    *,
 };
 use rusqlite::OptionalExtension;
 use serde_json::json;
@@ -19,7 +17,7 @@ pub(super) async fn graph_sync(
     let mut access = token.to_owned();
     let folders = match graph.folders(&access).await {
         Err(e) if e.code == "mail_authorization_required" => {
-            access = super::auth::access_token(db.clone(), op, true).await?;
+            access = access_token(db.clone(), op, true).await?;
             graph.folders(&access).await?
         }
         result => result?,
@@ -33,7 +31,7 @@ pub(super) async fn graph_sync(
         .map_err(local)?;
     for folder in folders {
         let folder_id = folder.id.clone();
-        ingestion::folder(
+        effects::folder(
             db.clone(),
             op.actor_id.clone(),
             op.account_id.clone(),
@@ -99,7 +97,7 @@ pub(super) async fn graph_sync(
         for metadata in delta.messages {
             match graph_message(db.clone(), op, graph, &mut access, &metadata.id).await {
                 Ok(remote) => {
-                    ingestion::message(
+                    effects::message(
                         db.clone(),
                         op.actor_id.clone(),
                         op.account_id.clone(),
@@ -109,7 +107,7 @@ pub(super) async fn graph_sync(
                     .map_err(local)?;
                 }
                 Err(e) => {
-                    ingestion::incomplete(
+                    effects::incomplete(
                         db.clone(),
                         op.actor_id.clone(),
                         op.account_id.clone(),
@@ -126,7 +124,7 @@ pub(super) async fn graph_sync(
         for remote_id in delta.removed {
             match graph_message(db.clone(), op, graph, &mut access, &remote_id).await {
                 Ok(remote) => {
-                    ingestion::message(
+                    effects::message(
                         db.clone(),
                         op.actor_id.clone(),
                         op.account_id.clone(),
@@ -136,7 +134,7 @@ pub(super) async fn graph_sync(
                     .map_err(local)?;
                 }
                 Err(e) if e.code == "mail_remote_not_found" => {
-                    ingestion::missing(
+                    effects::missing(
                         db.clone(),
                         op.actor_id.clone(),
                         op.account_id.clone(),
@@ -166,7 +164,7 @@ async fn graph_message(
 ) -> providers::Result<providers::RemoteMessage> {
     match graph.message(access, id).await {
         Err(e) if e.code == "mail_authorization_required" => {
-            *access = super::auth::access_token(db, op, true).await?;
+            *access = access_token(db, op, true).await?;
             graph.message(access, id).await
         }
         result => result,
@@ -182,7 +180,7 @@ async fn graph_delta(
 ) -> providers::Result<providers::Delta> {
     match graph.delta(access, folder, cursor).await {
         Err(e) if e.code == "mail_authorization_required" => {
-            *access = super::auth::access_token(db, op, true).await?;
+            *access = access_token(db, op, true).await?;
             graph.delta(access, folder, cursor).await
         }
         result => result,
@@ -206,7 +204,7 @@ pub(super) async fn cloud_sync(
         .await?;
     let mut seen = BTreeSet::new();
     for f in mailbox.folders {
-        ingestion::folder(db.clone(), op.actor_id.clone(), op.account_id.clone(), f)
+        effects::folder(db.clone(), op.actor_id.clone(), op.account_id.clone(), f)
             .await
             .map_err(local)?;
     }
@@ -214,7 +212,7 @@ pub(super) async fn cloud_sync(
         seen.insert(metadata.id.clone());
         match cloud.hydrate(token, &metadata).await {
             Ok(remote) => {
-                ingestion::message(
+                effects::message(
                     db.clone(),
                     op.actor_id.clone(),
                     op.account_id.clone(),
@@ -224,7 +222,7 @@ pub(super) async fn cloud_sync(
                 .map_err(local)?;
             }
             Err(e) => {
-                ingestion::incomplete(
+                effects::incomplete(
                     db.clone(),
                     op.actor_id.clone(),
                     op.account_id.clone(),
@@ -251,7 +249,7 @@ pub(super) async fn cloud_sync(
     .await
     .map_err(local)?;
     for remote in missing {
-        ingestion::missing(
+        effects::missing(
             db.clone(),
             op.actor_id.clone(),
             op.account_id.clone(),

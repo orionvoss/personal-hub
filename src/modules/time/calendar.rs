@@ -1,5 +1,5 @@
 //! Read-only composition of events, recurring instances and todo projections.
-use super::{dates, events::Event, search::Search};
+use super::{Search, dates, events::Event};
 use crate::core::http::{ApiError, Reply};
 use rusqlite::Transaction;
 use serde::Deserialize;

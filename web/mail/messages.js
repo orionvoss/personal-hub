@@ -2,7 +2,7 @@ import { $, node } from "/assets/shared/dom.js";
 import { offlineChanged } from "/assets/shared/offline.js";
 import { objects, current, validateMail } from "./snapshot.js";
 import { on, show, status, failure } from "./session.js";
-import { createReferenceList } from "/assets/shared/references.js";
+import { createReferenceList } from "/assets/domains.js";
 import { createMessageContent, htmlText, saveFile } from "./content.js";
 import { createMailLocalEditor } from "./local-editor.js";
 import { showMailPane, selectMailRow, renderMailFolders, mailTimestamp } from "./workspace.js";

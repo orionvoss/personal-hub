@@ -2,6 +2,8 @@ import { $ } from "/assets/shared/dom.js";
 import { createAccess, bindAccessControls } from "/assets/shared/access.js";
 import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
 import { createSyncApi, createPendingWrites } from "/assets/shared/requests.js";
+import { syncSchema } from "/assets/domains.js";
+import { validVaultReceipt } from "./snapshot.js";
 const messages = {
   network: "连接失败。密文与未确认请求仍保留，请联网后原样重试。",
   unauthorized: "登录已失效，请重新输入访问密钥。",
@@ -95,7 +97,7 @@ export function createVaultSession(callbacks) {
   }
   async function activate(saved) {
     callbacks.clearSecrets("页面重新接入，密码库保持锁定。");
-    const own = await activateSync(io, access, saved, safe, failure);
+    const own = await activateSync(io, access, saved, safe, failure, syncSchema);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("login-form").hidden = true;
     $("logout").hidden = false;
@@ -118,6 +120,7 @@ export function createVaultSession(callbacks) {
     api: createSyncApi(io, access, failure, (error) => disconnect(error.message)),
     ...createPendingWrites(io, access, {
       failure,
+      validReceipt: validVaultReceipt,
       canCommit: () => !io.preparing && !io.session?.syncing,
       async confirmed(result, item) {
         await callbacks.confirmed(result, item);
@@ -140,7 +143,7 @@ export function createVaultSession(callbacks) {
     io.busy = true;
     lock();
     try {
-      await rebuildBaseline(io, access, own, safe, failure);
+      await rebuildBaseline(io, access, own, safe, failure, syncSchema);
       await callbacks.refreshed();
     } finally {
       if (own === io.session) {

@@ -45,3 +45,7 @@ export function manualFields({ local, current, command }) {
 export function mergedOperation(data) {
   return { type: "put", data };
 }
+
+export const entityTypes = ["finance"];
+export const note = "计划、调整与账期仍按原操作处理关联。需要组合内容时，请逐项明确选择或通过正式编辑另作决定。";
+export const recreateNote = "账户身份或复杂操作须按正常业务入口另建并逐项核对。原候选仍可查看。";

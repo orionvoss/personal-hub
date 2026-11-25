@@ -1,8 +1,21 @@
 import { cacheableView, cachedView, rememberView, isNetworkFailure, offlineChanged } from "/assets/shared/offline.js";
-import { validateMail } from "/assets/mail/snapshot.js";
 // Shared HTTP and durable request mechanics. Each page still owns its write lock and UI.
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function validVersionReceipt(data, field, expectedId, baseVersion) {
+  const snapshot = data[field];
+  return Number.isSafeInteger(data.sequence) && data.sequence > 0
+    && isObject(snapshot) && snapshot.id === expectedId
+    && Number.isSafeInteger(snapshot.version) && snapshot.version === baseVersion + 1;
+}
+
+export function validConflictReceipt(item, data, prefix = "sync") {
+  const [, area, target, conflictId, action] = item.path.split("/");
+  if (area !== prefix || target !== "conflicts"
+      || data.conflict_id !== conflictId || data.decision_id !== item.body?.decision_id) return false;
+  return action === "decision" ? data.saved === true : action === "apply" && isObject(data.result);
 }
 
 export async function requestJSON(path, { method, headers, body, signal }, failure) {
@@ -34,13 +47,13 @@ export async function requestJSON(path, { method, headers, body, signal }, failu
   return data;
 }
 
-export function createSyncApi(io, access, failure, disconnect) {
+export function createSyncApi(io, access, failure, disconnect, { offline } = {}) {
   return async (path, method = "GET", body, own = io.session, discovery = false) => {
     if (!own || own !== io.session) throw failure("cancelled");
     try {
       await access.assertAccess();
       if (own !== io.session) throw failure("cancelled");
-      if (own.offline) return await cachedView(access, own, path, method, body, failure);
+      if (own.offline) return await cachedView(access, own, path, method, body, failure, offline);
       const headers = access.headers(own.clientId);
       if (!discovery) {
         headers["X-Personal-Hub-Generation"] = own.generation;
@@ -49,13 +62,13 @@ export function createSyncApi(io, access, failure, disconnect) {
       if (body !== undefined) headers["Content-Type"] = "application/json";
       const data = await requestJSON(path, { method, headers, body, signal: own.controller.signal }, failure);
       if (own !== io.session) throw failure("cancelled");
-      if (!discovery) await rememberView(access, own, path, method, body, data);
+      if (!discovery) await rememberView(access, own, path, method, body, data, offline);
       return data;
     } catch (error) {
       if (own !== io.session) throw failure("cancelled");
-      if (isNetworkFailure(error) && !discovery && cacheableView(path, method)) {
+      if (isNetworkFailure(error) && !discovery && cacheableView(path, method, offline)) {
         offlineChanged(own, true);
-        try { return await cachedView(access, own, path, method, body, failure); }
+        try { return await cachedView(access, own, path, method, body, failure, offline); }
         catch (cachedError) { error = cachedError; }
       }
       if (["unauthorized", "sync_generation_mismatch", "sync_protocol_upgrade_required", "module_sync_protocol_upgrade_required", "client_context_unavailable"].includes(error.code)) {
@@ -71,57 +84,6 @@ export function createSyncApi(io, access, failure, disconnect) {
   };
 }
 
-async function validReceipt(item, data) {
-  const [, area, target, conflictId, action] = item.path.split("/");
-  const body = item.body;
-  if (area === "materials") {
-    return Number.isSafeInteger(data.sequence) && data.sequence > 0 && isObject(data.material)
-      && data.material.id === body.material_id && data.material.version === body.base_version + 1;
-  }
-  if (area === "mail") {
-    // A matching envelope alone cannot acknowledge a durable write. Validate the
-    // same complete snapshot contract used by baseline and incremental sync.
-    try {
-      validateMail(data.mail);
-    } catch (_) { return false; }
-    return Number.isSafeInteger(data.sequence) && data.sequence > 0 && isObject(data.mail)
-      && data.mail.id === (body.mail_object_id ?? body.id ?? conflictId)
-      && data.mail.version === body.base_version + 1;
-  }
-  if (["sync", "vault"].includes(area) && target === "conflicts") {
-    if (data.conflict_id !== conflictId || data.decision_id !== body.decision_id) return false;
-    return action === "decision" ? data.saved === true : action === "apply" && isObject(data.result);
-  }
-  if (area === "vault") {
-    const expectedId = target === "header" ? "vault-header" : (body.id ?? conflictId);
-    return Number.isSafeInteger(data.sequence) && data.sequence > 0 && isObject(data.vault)
-      && data.vault.id === expectedId && data.vault.version === body.base_version + 1;
-  }
-  if (area === "todo-series" && conflictId === "occurrences" && item.path.endsWith("/materialize")) {
-    const todo = data.todo;
-    const input = new TextEncoder().encode("personal-hub:todo-occurrence:v1\0" + target + "\0" + action);
-    const id = [...new Uint8Array(await crypto.subtle.digest("SHA-256", input))].map((b) => b.toString(16).padStart(2,"0")).join("");
-    return isObject(todo) && todo.id === id
-      && todo.source?.series_id === target && todo.source?.nominal_date === action
-      && Number.isSafeInteger(todo.version) && todo.version > 0
-      && (data.existing === true ? body.action === "open" && data.sequence === null
-        : todo.version === 1 && todo.source.series_version === body.series_version && !todo.deleted
-          && todo.completed === (body.action === "complete") && Boolean(todo.skipped) === (body.action === "skip")
-          && (body.action !== "complete" || typeof todo.completed_at === "string" && Date.parse(todo.completed_at) === Date.parse(body.completed_at))
-          && Number.isSafeInteger(data.sequence) && data.sequence > 0);
-  }
-  const field = { projects: "project", todos: "todo", events: "event", "event-series": "series", "todo-series": "todo_series", finance: "finance" }[area];
-  if (field === "finance" && data.unchanged === true) {
-    return ["adjust", "end_bill"].includes(body.operation.type)
-      && data.finance === null && data.sequence === null
-      && Number.isSafeInteger(data.reference_sequence);
-  }
-  const snapshot = data[field];
-  return Number.isSafeInteger(data.sequence) && data.sequence > 0
-    && isObject(snapshot) && snapshot.id === (body.id ?? target)
-    && Number.isSafeInteger(snapshot.version) && snapshot.version === body.base_version + 1;
-}
-
 function knownRejection(error) {
   // A pre-dispatch recovery gate says nothing about an earlier lost result.
   // Neither a proxy's non-JSON 4xx nor an upgrade/baseline gate may settle it.
@@ -132,7 +94,7 @@ function knownRejection(error) {
     && typeof error.data?.error === "string" && error.data.error === error.code;
 }
 
-export function createPendingWrites(io, access, { failure, canCommit, confirmed, rejected, show, disconnect }) {
+export function createPendingWrites(io, access, { failure, canCommit, confirmed, rejected, show, disconnect, validReceipt }) {
   function commit(path, method, body, success, draft = {}) {
     const own = io.session;
     if (own?.offline) { show(failure("offline_save_draft")); return; }
@@ -188,7 +150,11 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
       let result;
       try {
         result = await io.api(item.path, item.method, item.body, own);
-        if (!await validReceipt(item, result)) throw failure("invalid_write_receipt");
+        const [, area, target] = item.path.split("/");
+        const receiptOk = area === "sync" && target === "conflicts"
+          ? validConflictReceipt(item, result, "sync")
+          : typeof validReceipt === "function" && await validReceipt(item, result);
+        if (!receiptOk) throw failure("invalid_write_receipt");
       } catch (error) {
         if (knownRejection(error) && await clear()) rejected(error, item);
         throw error;

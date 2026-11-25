@@ -21,7 +21,7 @@ use tokio::{
 use tracing::{error, info};
 
 pub(crate) async fn entry(arguments: Vec<OsString>) -> ExitCode {
-    let command = match super::cli::parse(arguments) {
+    let command = match super::parse_cli(arguments) {
         Ok(command) => command,
         Err(error) => {
             eprintln!("{error}");
@@ -53,13 +53,19 @@ pub(crate) async fn entry(arguments: Vec<OsString>) -> ExitCode {
     }
 }
 
-async fn run(selected: super::cli::Command) -> Result<(), Box<dyn Error>> {
+async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
     let command = match selected {
-        super::cli::Command::Backup(command) => {
-            return backup::run(command).await.map_err(Into::into);
+        super::Command::Backup(command) => {
+            return backup::run(
+                command,
+                crate::modules::SYNC_ENTITIES,
+                crate::modules::BACKUP_DOMAINS,
+            )
+            .await
+            .map_err(Into::into);
         }
-        super::cli::Command::Owner(command) => Some(command),
-        super::cli::Command::Serve => None,
+        super::Command::Owner(command) => Some(command),
+        super::Command::Serve => None,
     };
     let config = config::Config::from_env()?;
     if let Some(command) = &command {
@@ -117,7 +123,7 @@ async fn serve(
 
     let (force_close, stopped) = watch::channel(false);
     let listener = DrainListener { listener, stopped };
-    axum::serve(listener, super::routes::router(database))
+    axum::serve(listener, super::router(database))
         .with_graceful_shutdown(async move {
             tokio::select! {
                 _ = interrupt.recv() => info!("Ctrl+C received; shutting down"),

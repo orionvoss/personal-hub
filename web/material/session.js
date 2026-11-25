@@ -2,6 +2,8 @@ import { $, bindErrors } from "/assets/shared/dom.js";
 import { createAccess, bindAccessControls } from "/assets/shared/access.js";
 import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
 import { createSyncApi, createPendingWrites } from "/assets/shared/requests.js";
+import { syncSchema } from "/assets/domains.js";
+import { validMaterialReceipt } from "./snapshot.js";
 export const status = (text, error = false) => {
   $("status").textContent = text;
   $("status").classList.toggle("error", error);
@@ -70,7 +72,7 @@ export function createMaterialSession(callbacks) {
   }
   async function activate(saved) {
     callbacks.reset();
-    const own = await activateSync(io, access, saved, safe, failure);
+    const own = await activateSync(io, access, saved, safe, failure, syncSchema);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("login-form").hidden = true;
     $("logout").hidden = false;
@@ -92,6 +94,7 @@ export function createMaterialSession(callbacks) {
     api: createSyncApi(io, access, failure, disconnect),
     ...createPendingWrites(io, access, {
       failure,
+      validReceipt: validMaterialReceipt,
       canCommit: () => !io.preparing,
       async confirmed(result, item) {
         await callbacks.confirmed(result, item);
@@ -171,7 +174,7 @@ export function createMaterialSession(callbacks) {
     io.busy = true;
     io.lock();
     try {
-      await rebuildBaseline(io, access, own, safe, failure);
+      await rebuildBaseline(io, access, own, safe, failure, syncSchema);
       if (own === io.session) await callbacks.refreshed();
     } finally {
       if (own === io.session) {

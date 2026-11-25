@@ -10,37 +10,20 @@ pub(crate) struct Decision {
     pub command: Option<Value>,
     pub confirm: bool,
 }
+
 impl Decision {
     pub(crate) fn validate_current(
         &self,
+        entity: &EntityAdapter,
         conflict: &Conflict,
         current: &Value,
     ) -> Result<(), ApiError> {
-        if conflict.entity_type == "vault"
-            && self.action != "keep_remote"
-            && current["data"].is_object()
-        {
-            let candidate = &self
-                .command
-                .as_ref()
-                .ok_or_else(|| ApiError::bad_request("decision_command_required"))?["operation"]["data"];
-            if conflict.entity_id == "vault-header" {
-                if candidate["kdf"]["salt"] == current["data"]["kdf"]["salt"]
-                    || candidate["wrap"]["iv"] == current["data"]["wrap"]["iv"]
-                    || candidate["wrap"]["ciphertext"] == current["data"]["wrap"]["ciphertext"]
-                {
-                    return Err(ApiError::bad_request("vault_fresh_wrap_required"));
-                }
-            } else if self.action == "recreate"
-                && ["revision_id", "iv", "ciphertext"]
-                    .iter()
-                    .any(|key| candidate[*key] == current["data"][*key])
-            {
-                return Err(ApiError::bad_request("vault_reencrypt_required"));
-            }
+        if let Some(validate) = entity.validate_current {
+            validate(conflict, self, current)?;
         }
         Ok(())
     }
+
     pub(crate) fn validate_form(&self) -> Result<(), ApiError> {
         if !valid_id(&self.decision_id)
             || self.expected_version < 0
@@ -56,6 +39,7 @@ impl Decision {
     // The canonical domain form is used to verify any eventual business receipt.
     pub(crate) fn validated_command(
         &self,
+        entity: &EntityAdapter,
         conflict: &Conflict,
     ) -> Result<Option<String>, ApiError> {
         if self.decision_id == conflict.request_id {
@@ -74,10 +58,10 @@ impl Decision {
             .command
             .as_ref()
             .ok_or_else(|| ApiError::bad_request("decision_command_required"))?;
-        let kind = &conflict.entity_type;
-        let target = entity_id(kind, command)
+        let target = command[entity.command_id_field]
+            .as_str()
             .ok_or_else(|| ApiError::bad_request("invalid_decision_command"))?;
-        let canonical = canonical_command(kind, command.clone())?;
+        let canonical = (entity.sync_canonical)(command.clone())?;
         let recreate = self.action == "recreate";
         let version = if recreate { 0 } else { self.expected_version };
         if command["request_id"] != self.decision_id || command["base_version"] != version {
@@ -89,49 +73,31 @@ impl Decision {
         if !recreate && target != conflict.entity_id {
             return Err(ApiError::bad_request("decision_entity_mismatch"));
         }
-        if kind == "mail" {
-            let operation = command["operation"]["type"].as_str().unwrap_or("");
-            if !matches!(
-                operation,
-                "create_draft" | "replace_draft" | "delete_draft" | "annotate" | "update_account"
-            ) || (recreate && operation != "create_draft")
-            {
-                return Err(ApiError::bad_request("mail_explicit_operation_required"));
-            }
-        }
-        if kind == "vault" {
-            let operation = &command["operation"];
-            if conflict.entity_id == "vault-header" {
-                if recreate || operation["type"] != "rewrap" {
-                    return Err(ApiError::bad_request("vault_header_requires_rewrap"));
-                }
-            } else if recreate && operation["type"] != "put" {
-                return Err(ApiError::bad_request("vault_reencrypt_required"));
-            }
-            // Reject reuse of every known candidate. The server still cannot authenticate AEAD.
-            for known in [&conflict.base, &conflict.local, &conflict.remote] {
-                self.validate_current(conflict, known)?;
-            }
+        if let Some(validate) = entity.validate_decision {
+            validate(conflict, self, command)?;
         }
         Ok(Some(canonical))
     }
 }
+
 pub(in crate::core::sync) fn decide(
     tx: &Transaction<'_>,
-    device: &Device,
+    entities: &'static [&'static EntityAdapter],
+    device: &crate::core::identity::Device,
     id: &str,
     d: Decision,
 ) -> Result<Reply, ApiError> {
     d.validate_form()?;
     let conflict = Conflict::read(tx, id)?;
-    device.sync_scope.check_entity(&conflict.entity_type)?;
-    if device.sync_scope.as_str() != "all" && device.baseline_required {
+    let entity = find_entity(entities, &conflict.entity_type).ok_or_else(ApiError::internal)?;
+    device.sync_scope.check(entity.scope)?;
+    if !device.sync_scope.is_all() && device.baseline_required {
         return Err(ApiError::conflict("baseline_required"));
     }
     if conflict.generation != device.sync_generation {
         return Err(ApiError::conflict("conflict_generation_mismatch"));
     }
-    d.validated_command(&conflict)?;
+    d.validated_command(entity, &conflict)?;
     let canonical = serde_json::to_string(&d).map_err(|_| ApiError::internal())?;
     let prior: Option<(String, String)> = tx
         .query_row(
@@ -148,26 +114,40 @@ pub(in crate::core::sync) fn decide(
         if conflict.resolved {
             return Err(ApiError::conflict("conflict_already_resolved"));
         }
-        tx.execute("INSERT INTO sync_decisions(id,conflict_id,client_id,generation,decision_json) VALUES(?1,?2,?3,?4,?5)",(&d.decision_id,id,&device.device_id,&device.sync_generation,canonical))?;
+        tx.execute(
+            "INSERT INTO sync_decisions(id,conflict_id,client_id,generation,decision_json) VALUES(?1,?2,?3,?4,?5)",
+            (&d.decision_id, id, &device.device_id, &device.sync_generation, canonical),
+        )?;
     }
     Ok(Reply::ok(
         json!({"saved":true,"decision_id":d.decision_id,"conflict_id":id}),
     ))
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::core::sync) struct Apply {
     pub decision_id: String,
 }
+
 pub(in crate::core::sync) fn apply(
     tx: &Transaction<'_>,
-    device: Device,
+    entities: &'static [&'static EntityAdapter],
+    device: crate::core::identity::Device,
     id: &str,
     a: Apply,
 ) -> Result<Reply, ApiError> {
     let conflict = Conflict::read(tx, id)?;
-    device.sync_scope.check_entity(&conflict.entity_type)?;
-    let (generation,body,status,result):(String,String,Option<u16>,Option<String>)=tx.query_row("SELECT generation,decision_json,result_status,result_json FROM sync_decisions WHERE client_id=?1 AND id=?2 AND conflict_id=?3",(&device.device_id,&a.decision_id,id),|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or_else(||ApiError::not_found("decision_not_found"))?;
+    let entity = find_entity(entities, &conflict.entity_type).ok_or_else(ApiError::internal)?;
+    device.sync_scope.check(entity.scope)?;
+    let (generation, body, status, result): (String, String, Option<u16>, Option<String>) = tx
+        .query_row(
+            "SELECT generation,decision_json,result_status,result_json FROM sync_decisions WHERE client_id=?1 AND id=?2 AND conflict_id=?3",
+            (&device.device_id, &a.decision_id, id),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?
+        .ok_or_else(|| ApiError::not_found("decision_not_found"))?;
     if generation != device.sync_generation || conflict.generation != device.sync_generation {
         return Err(ApiError::conflict("conflict_generation_mismatch"));
     }
@@ -181,12 +161,11 @@ pub(in crate::core::sync) fn apply(
         return Err(ApiError::conflict("baseline_required"));
     }
     let d: Decision = serde_json::from_str(&body).map_err(|_| ApiError::internal())?;
-    let kind = conflict.entity_type.as_str();
-    if kind == "vault" {
-        d.validated_command(&conflict)?;
+    if entity.recheck_decision_on_apply {
+        d.validated_command(entity, &conflict)?;
     }
-    let current = conflict.snapshot(tx, None)?;
-    d.validate_current(&conflict, &current)?;
+    let current = conflict.snapshot(tx, entities, None)?;
+    d.validate_current(entity, &conflict, &current)?;
     let reply = if current["version"].as_i64().unwrap_or(0) != d.expected_version {
         Reply::conflict(
             json!({"error":"conflict_remote_changed","current":current,"decision_id":d.decision_id}),
@@ -203,28 +182,7 @@ pub(in crate::core::sync) fn apply(
         let command = d
             .command
             .ok_or_else(|| ApiError::bad_request("decision_command_required"))?;
-        match kind {
-            "record" => super::super::records::push(
-                tx,
-                device.clone(),
-                serde_json::from_value(command)
-                    .map_err(|_| ApiError::bad_request("invalid_decision_command"))?,
-            )?,
-            "todo" => crate::modules::time::todos::sync_command(tx, device.clone(), command)?,
-            "event" => crate::modules::time::events::sync_command(tx, device.clone(), command)?,
-            "series" => {
-                crate::modules::time::recurrence::sync_command(tx, device.clone(), command)?
-            }
-            "todo_series" => {
-                crate::modules::time::todo_series::sync_command(tx, device.clone(), command)?
-            }
-            "finance" => crate::modules::finance::sync_command(tx, device.clone(), command)?,
-            "vault" => crate::modules::vault::sync_command(tx, device.clone(), command)?,
-            "mail" => crate::modules::mail::sync_command(tx, device.clone(), command)?,
-            "material" => crate::modules::material::sync_command(tx, device.clone(), command)?,
-            "project" => crate::modules::time::projects::sync_command(tx, device.clone(), command)?,
-            _ => return Err(ApiError::internal()),
-        }
+        (entity.sync_command)(tx, device.clone(), command)?
     };
     let reply = if reply.status.is_success() {
         Reply::ok(json!({"conflict_id":id,"decision_id":a.decision_id,"result":reply.body}))

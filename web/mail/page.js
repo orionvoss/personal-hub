@@ -83,7 +83,7 @@ conflicts = createMailConflicts({ io });
 features = [accounts, messages, compose, outbox, conflicts];
 const reference = createMailReference({ io, accounts, messages, targetPanel, targetLinks });
 features.push(reference);
-createDraftManager({ io, area: "mail", show: status });
+createDraftManager({ io, area: "mail", show: status, pendingNote: "邮件的外部发送结果另见操作记录。" });
 messages.mountDrafts();
 compose.mountDrafts();
 $("filter-account").addEventListener("change", () => {

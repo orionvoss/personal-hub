@@ -99,3 +99,21 @@ export function manualFields({ entity_type: kind, local, current, command }) {
 export function mergedOperation(data, kind) {
   return kind === "todo" ? todoDetails(data) : { type: kind === "event" ? "replace" : "put", data };
 }
+
+export const entityTypes = ["todo", "event", "series", "todo_series", "project"];
+export const note = "待办按完整候选提交。系列仍按原操作处理关联。需要组合内容时，请逐项明确选择或通过正式编辑另作决定。";
+export const recreateNote = "重复待办来源、已结束系列、系列例外或复杂操作须按正常业务入口另建并逐项核对。原候选仍可查看。";
+
+export function extraComparison(conflict, { openTodo, comparison, run, detail, node }) {
+  if (!Object.hasOwn(conflict, "occurrence_local")) return;
+  detail.append(
+    node("h4", "这一次待办的候选与实际记录"),
+    node("p", "下表对比拟建立的任务、冲突时已有的任务和现在的任务。系列操作不会覆盖实际任务；请先核对，再打开实际任务按其版本处理。"),
+    comparison({ base: null, local: conflict.occurrence_local, remote: conflict.occurrence_remote, current: conflict.occurrence_current }),
+  );
+  if (conflict.occurrence_current && !conflict.occurrence_current.deleted && openTodo) {
+    const open = node("button", "打开这次实际任务");
+    open.onclick = () => run(() => openTodo(conflict.occurrence_current.id));
+    detail.append(open);
+  }
+}

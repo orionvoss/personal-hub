@@ -9,11 +9,11 @@ mod core;
 mod finance;
 #[path = "device_sync/mail/mod.rs"]
 mod mail;
-#[path = "device_sync/material/mod.rs"]
+#[path = "device_sync/material.rs"]
 mod material;
 #[path = "device_sync/mcp/mod.rs"]
 mod mcp;
 #[path = "device_sync/time/mod.rs"]
 mod time;
-#[path = "device_sync/vault/mod.rs"]
+#[path = "device_sync/vault.rs"]
 mod vault;

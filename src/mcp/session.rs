@@ -291,7 +291,7 @@ impl Session {
             }
             return self.send_frozen(key).await;
         }
-        let (method, path, query, body) = super::reads::request(name, a)?;
+        let (method, path, query, body) = super::client::read_request(name, a)?;
         let data = self.http(method, &path, &query, body.as_deref()).await?;
         Ok(schema::envelope(
             "read",

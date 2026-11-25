@@ -1,4 +1,4 @@
-//! Common static responses and routing; domain catalogs live beside their modules.
+//! Common static responses, shared browser asset catalog, and routing; domain catalogs live beside their modules.
 use crate::core::storage::Database;
 use axum::{
     Router,
@@ -8,6 +8,69 @@ use axum::{
 use std::sync::Arc;
 
 pub(crate) type StaticAsset = (&'static str, &'static str);
+
+pub(crate) const ASSETS: &[StaticAsset] = &[
+    (
+        "/assets/shared/basecoat-1.1.0.min.css",
+        include_str!("../../../web/shared/basecoat-1.1.0.min.css"),
+    ),
+    (
+        "/assets/shared/workspace.css",
+        include_str!("../../../web/shared/workspace.css"),
+    ),
+    (
+        "/assets/shared/shell.js",
+        include_str!("../../../web/shared/shell.js"),
+    ),
+    (
+        "/assets/shared/preferences.js",
+        include_str!("../../../web/shared/preferences.js"),
+    ),
+    (
+        "/assets/shared/references.js",
+        include_str!("../../../web/shared/references.js"),
+    ),
+    (
+        "/assets/shared/access.css",
+        include_str!("../../../web/shared/access.css"),
+    ),
+    (
+        "/assets/shared/access.js",
+        include_str!("../../../web/shared/access.js"),
+    ),
+    (
+        "/assets/shared/conflicts.js",
+        include_str!("../../../web/shared/conflicts.js"),
+    ),
+    (
+        "/assets/shared/dom.js",
+        include_str!("../../../web/shared/dom.js"),
+    ),
+    (
+        "/assets/shared/requests.js",
+        include_str!("../../../web/shared/requests.js"),
+    ),
+    (
+        "/assets/shared/sync.js",
+        include_str!("../../../web/shared/sync.js"),
+    ),
+    (
+        "/assets/shared/service-worker.js",
+        include_str!("../../../web/shared/service-worker.js"),
+    ),
+    (
+        "/assets/shared/drafts.js",
+        include_str!("../../../web/shared/drafts.js"),
+    ),
+    (
+        "/assets/shared/offline.js",
+        include_str!("../../../web/shared/offline.js"),
+    ),
+    (
+        "/assets/shared/offline.css",
+        include_str!("../../../web/shared/offline.css"),
+    ),
+];
 
 pub(crate) fn asset(kind: &'static str, body: &'static str) -> Response {
     ([

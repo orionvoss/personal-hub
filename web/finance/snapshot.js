@@ -1,4 +1,6 @@
 // Both online pages retain full typed finance aggregates in baseline state.
+import { validVersionReceipt } from "/assets/shared/requests.js";
+
 export function validateFinance(s) {
   const fail = () => {
     throw new Error("财务同步快照不兼容，请重新加载最新页面。");
@@ -75,3 +77,60 @@ export function validateFinance(s) {
   }
   check(s.data);
 }
+
+export function validateFinanceLinks(state) {
+  const endpoints = new Set();
+  for (const [key, snapshot] of state)
+    if (key.startsWith("finance:") && snapshot.kind === "account" && !snapshot.deleted)
+      for (const c of snapshot.data.currencies) endpoints.add(c.id);
+  for (const [key, snapshot] of state) {
+    if (!key.startsWith("finance:")) continue;
+    if (snapshot.kind === "transaction" && !snapshot.deleted)
+      for (const leg of [snapshot.data.from, snapshot.data.to])
+        if (leg && !endpoints.has(leg.endpoint)) throw new Error("恢复基线的账户关联尚不完整。");
+    if (snapshot.kind !== "bill_period" || snapshot.deleted) continue;
+    const data = snapshot.data;
+    if (state.get("finance:" + data.plan_id)?.kind !== "bill_plan") throw new Error("恢复基线的计划关联尚不完整。");
+    if (data.handling.status === "confirmed" && state.get("finance:" + data.handling.transaction_id)?.kind !== "transaction")
+      throw new Error("恢复基线的交易关联尚不完整。");
+  }
+}
+
+export const financeSync = {
+  entities: { finance: (snapshot) => validateFinance(snapshot) },
+  linkValidators: [validateFinanceLinks],
+};
+
+export const financeOffline = {
+  isCacheable(url, method = "GET") {
+    return method === "GET" && /^\/finance\/(?:accounts|transactions|categories|month|bill-periods|entries\/[\w-]+|bills(?:\/[\w-]+\/periods\/\d{4}-\d{2})?)$/.test(url.pathname);
+  },
+  readSnapshot(own, url, deletedSnapshot) {
+    const match = /^\/finance\/entries\/([\w-]+)$/.exec(url.pathname);
+    if (!match) return null;
+    const snapshot = own.state.get("finance:" + match[1]);
+    return snapshot?.deleted ? deletedSnapshot : snapshot ? { finance: structuredClone(snapshot) } : null;
+  },
+};
+
+export function validFinanceReceipt(item, data) {
+  const body = item.body;
+  if (data.unchanged === true) {
+    return ["adjust", "end_bill"].includes(body.operation.type)
+      && data.finance === null && data.sequence === null
+      && Number.isSafeInteger(data.reference_sequence);
+  }
+  return validVersionReceipt(data, "finance", body.id ?? item.path.split("/")[2], body.base_version);
+}
+
+export const financeReferences = [
+  {
+    kind: "finance",
+    label: "记账",
+    href: (id) => "/finance?" + new URLSearchParams({ open: "entry", id }),
+    cachedTitle(snapshot) {
+      const data = snapshot.data || snapshot;
+      return data.name || data.terms?.name || data.revisions?.at(-1)?.terms?.name || { budget: "月预算", bill_period: "账期" }[snapshot.kind];
+    },
+  },
+];

@@ -1,5 +1,5 @@
 import { $ } from "/assets/shared/dom.js";
-import { createReferencePicker } from "/assets/shared/references.js";
+import { createReferencePicker } from "/assets/domains.js";
 import { validLocal } from "./snapshot.js";
 import { tags, links } from "./fields.js";
 import { on, status } from "./session.js";

@@ -49,9 +49,9 @@ function selectPanel(id, focus = false) {
   document.dispatchEvent(new CustomEvent("personal-hub-panel-change", { detail: { id } }));
 }
 export function setupTabs() {
-  // Remember an explicit view choice only; deep links/recovery must not replace it.
-  const preferenceKey = ["/calendar", "/finance"].includes(location.pathname) ? "workspace-tab:" + location.pathname : null;
   for (const tabs of document.querySelectorAll("[data-workspace-tabs]:not([data-tabs-ready])")) {
+    // Remember an explicit view choice only when opted in; deep links/recovery must not replace it.
+    const preferenceKey = tabs.hasAttribute("data-remember-tab") ? "workspace-tab:" + location.pathname : null;
     tabs.dataset.tabsReady = ""; tabs.setAttribute("role", "tablist");
     const buttons = [...tabs.querySelectorAll("[data-workspace-tab]")];
     for (const button of buttons) {

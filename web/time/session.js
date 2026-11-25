@@ -5,6 +5,8 @@ import { bindAccessControls, createAccess } from "/assets/shared/access.js";
 import { createPendingWrites, createSyncApi } from "/assets/shared/requests.js";
 import { mountConflicts } from "/assets/shared/conflicts.js";
 import { createDraftManager } from "/assets/shared/drafts.js";
+import { syncSchema, conflictConfig } from "/assets/domains.js";
+import { timeOffline, validTimeReceipt } from "./snapshot.js";
 import { ApiFailure, safeInteger, message, notice, showError, on } from "./ui.js";
 
 export function createTimeSession({ reset, lockFeatures, refresh, conflict, openTodo }) {
@@ -78,7 +80,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
   }
 
   async function activate(saved) {
-    const own = await activateSync(io, access, saved, safeInteger, failure);
+    const own = await activateSync(io, access, saved, safeInteger, failure, syncSchema);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("logout").hidden = false;
     $("login-form").hidden = true;
@@ -95,7 +97,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
     lock();
     try {
       notice("正在读取并确认所有类型的恢复基线…");
-      await rebuildBaseline(io, access, own, safeInteger, failure);
+      await rebuildBaseline(io, access, own, safeInteger, failure, syncSchema);
       await io.refresh();
       notice("恢复基线已重建，可继续保存新的日程。");
     } finally {
@@ -108,11 +110,12 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
 
   const endSession = (error) => disconnect(message(error));
   Object.assign(io, {
-    api: createSyncApi(io, access, failure, endSession),
+    api: createSyncApi(io, access, failure, endSession, { offline: timeOffline }),
     lock,
     disconnect,
     ...createPendingWrites(io, access, {
       failure,
+      validReceipt: validTimeReceipt,
       canCommit: () => !io.preparing && !io.loading,
       async confirmed(result, item) {
         const refreshed = await (item.success ? item.success(result) : io.refresh());
@@ -131,7 +134,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
       disconnect: endSession,
     }),
   });
-  const conflicts = mountConflicts(io, { openTodo });
+  const conflicts = mountConflicts(io, { ...conflictConfig, openTodo });
   bindAccessControls(io, access, activate, on, showError);
   io.drafts = createDraftManager({ io, area: "time", show: notice });
   window.addEventListener("personal-hub-offline-change", () => { connectionLabel(); lock(); });

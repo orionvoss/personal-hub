@@ -1,103 +1,40 @@
-import { validateFinance } from "/assets/finance/snapshot.js";
-import { validateTodo, validateProject, validateTodoSeries } from "/assets/time/snapshot.js";
-import { validateMail, validateMailLinks } from "/assets/mail/snapshot.js";
-import { validateMaterial, validateMaterialLinks } from "/assets/material/snapshot.js";
-import { validateVault } from "/assets/vault/snapshot.js";
 import { isNetworkFailure, offlineChanged } from "/assets/shared/offline.js";
+
+function validateRecord(snapshot, _safe, fail) {
+  if (snapshot.deleted ? snapshot.content !== null : typeof snapshot.content !== "string")
+    throw fail("invalid_baseline");
+}
+
 // Apply complete typed snapshots in sequence order. Cross-page links can still be incomplete.
 // Only the caller finishing every page may mark a recovery baseline complete.
-export function applyChanges(page, state, safe, fail, cursor) {
+export function applyChanges(page, state, safe, fail, cursor, schema = {}) {
   if (!Array.isArray(page.changes) || typeof page.has_more !== "boolean") throw fail("invalid_baseline");
   let sequence = cursor;
   const staged = new Map();
+  const entities = schema.entities || {};
   for (const change of page.changes) {
-    if (!["record", "todo", "event", "series", "finance", "project", "todo_series", "vault", "mail", "material"].includes(change?.entity_type))
-      throw fail("sync_protocol_upgrade_required");
-    const snapshot = change[change.entity_type];
+    const entity = change?.entity_type;
+    let validator;
+    if (entity === "record") validator = validateRecord;
+    else if (typeof entity === "string" && Object.hasOwn(entities, entity)) validator = entities[entity];
+    if (typeof validator !== "function") throw fail("sync_protocol_upgrade_required");
+    const snapshot = change[entity];
     if (typeof snapshot?.id !== "string" || !/^[\w-]{1,64}$/.test(snapshot.id)
         || typeof snapshot.deleted !== "boolean") throw fail("invalid_baseline");
     safe(change.sequence);
     safe(snapshot.version);
     if (cursor !== undefined && change.sequence !== ++sequence) throw fail("invalid_baseline");
-    const key=change.entity_type+":"+snapshot.id;
-    const prior=staged.get(key)||state.get(key);
-    if (snapshot.version !== (prior?.version || 0)+1) throw fail("invalid_baseline_version");
-    switch (change.entity_type) {
-      case "material":
-        validateMaterial(snapshot, safe, fail);
-        break;
-      case "mail":
-        validateMail(snapshot, safe, fail);
-        break;
-      case "vault":
-        validateVault(snapshot, safe, fail);
-        break;
-      case "todo":
-        validateTodo(snapshot, safe, fail);
-        break;
-      case "project":
-        validateProject(snapshot, safe, fail);
-        break;
-      case "todo_series":
-        validateTodoSeries(snapshot, safe, fail);
-        break;
-      case "finance":
-        validateFinance(snapshot);
-        break;
-      case "record":
-        if (snapshot.deleted ? snapshot.content !== null : typeof snapshot.content !== "string")
-          throw fail("invalid_baseline");
-        break;
-      default: // Event and series snapshots both carry complete data or a tombstone.
-        if (snapshot.deleted ? snapshot.data !== null : !snapshot.data || typeof snapshot.data !== "object" || Array.isArray(snapshot.data))
-          throw fail("invalid_baseline");
-    }
+    const key = entity + ":" + snapshot.id;
+    const prior = staged.get(key) || state.get(key);
+    if (snapshot.version !== (prior?.version || 0) + 1) throw fail("invalid_baseline_version");
+    validator(snapshot, safe, fail);
     staged.set(key, snapshot);
   }
   if (cursor !== undefined && (page.next_cursor !== sequence || !Number.isSafeInteger(page.high_watermark) || page.high_watermark < sequence || (page.has_more && !page.changes.length) || (!page.has_more && page.high_watermark !== sequence))) throw fail("invalid_baseline");
-  for(const [key,snapshot] of staged)state.set(key,snapshot);
+  for (const [key, snapshot] of staged) state.set(key, snapshot);
 }
-export function validateLinks(state) {
-  validateMailLinks(state);
-  validateMaterialLinks(state);
-  const header = state.get("vault:vault-header");
-  for (const [key,snapshot] of state) if (key.startsWith("vault:") && snapshot.kind === "item") {
-    if (!header || header.kind !== "header" || header.deleted || (!snapshot.deleted &&
-      (snapshot.data.vault_id !== header.data.vault_id || snapshot.data.key_id !== header.data.key_id)))
-      throw new Error("密码库密文基线与加密头不一致。");
-  }
-  const active = (kind,id) => { const s=state.get(kind+":"+id);if(!s || s.deleted)throw new Error("恢复基线的项目／子任务关系不完整。");return s; };
-  for (const [key,s] of state) {
-    if (key.startsWith("todo:") && s.source) {
-      const series=state.get("todo_series:"+s.source.series_id);
-      if(!series || series.version < s.source.series_version) throw new Error("恢复基线的重复待办来源不完整。");
-    }
-    if (s.deleted) continue;
-    const kind=key.split(":")[0];
-    if (kind === "todo_series") {
-      const r=s.data.relations;
-      for(const id of [r?.primary_project_id,...(r?.project_ids||[])].filter(Boolean))active("project",id);
-      if(r?.parent_id)active("todo",r.parent_id);
-      continue;
-    }
-    if(kind!=="todo" && kind!=="project")continue;
-    if(kind==="todo")for(const id of [s.relations?.primary_project_id,...(s.relations?.project_ids||[])].filter(Boolean))active("project",id);
-    const seen=new Set([s.id]); let parent=kind==="todo"?s.relations?.parent_id:s.data.parent_id;
-    while(parent){
-      if(seen.has(parent))throw new Error("恢复基线含循环层次。");seen.add(parent);
-      const p=active(kind,parent);parent=kind==="todo"?p.relations?.parent_id:p.data.parent_id;
-    }
-  }
-
-  const endpoints=new Set();
-  for(const [key,snapshot] of state)if(key.startsWith("finance:")&&snapshot.kind==="account"&&!snapshot.deleted)for(const c of snapshot.data.currencies)endpoints.add(c.id);
-  for (const snapshot of state.values()) {
-    if(snapshot.kind==="transaction"&&!snapshot.deleted)for(const leg of [snapshot.data.from,snapshot.data.to])if(leg&&!endpoints.has(leg.endpoint))throw new Error("恢复基线的账户关联尚不完整。");
-    if (snapshot.kind !== "bill_period" || snapshot.deleted) continue;
-    const data=snapshot.data;
-    if (state.get("finance:"+data.plan_id)?.kind !== "bill_plan") throw new Error("恢复基线的计划关联尚不完整。");
-    if (data.handling.status === "confirmed" && state.get("finance:"+data.handling.transaction_id)?.kind !== "transaction") throw new Error("恢复基线的交易关联尚不完整。");
-  }
+export function validateLinks(state, schema = {}) {
+  for (const check of schema.linkValidators || []) check(state);
 }
 
 async function device(io, own, safe, failure) {
@@ -114,7 +51,7 @@ async function device(io, own, safe, failure) {
   return me;
 }
 
-export async function activateSync(io, access, saved, safe, failure) {
+export async function activateSync(io, access, saved, safe, failure, schema = {}) {
   const previous = io.session;
   const previousSync = io.sync;
   const own = {
@@ -132,7 +69,7 @@ export async function activateSync(io, access, saved, safe, failure) {
   io.session = own;
   io.sync = async () => {
     if (own !== io.session || own.offline) return;
-    try { await rebuildBaseline(io, access, own, safe, failure); }
+    try { await rebuildBaseline(io, access, own, safe, failure, schema); }
     catch (error) {
       if (isNetworkFailure(error) && own === io.session) offlineChanged(own, true);
       throw error;
@@ -143,7 +80,7 @@ export async function activateSync(io, access, saved, safe, failure) {
     const me = await device(io, own, safe, failure);
     own.generation = me.sync_generation;
     await access.save({ generation: own.generation }, own.clientId);
-    await rebuildBaseline(io, access, own, safe, failure);
+    await rebuildBaseline(io, access, own, safe, failure, schema);
     if (own !== io.session) throw failure("cancelled");
     previous?.controller.abort(); offlineChanged(own, false); return own;
   } catch (error) {
@@ -162,13 +99,13 @@ export async function activateSync(io, access, saved, safe, failure) {
   }
 }
 
-export function rebuildBaseline(io, access, own, safe, failure) {
+export function rebuildBaseline(io, access, own, safe, failure, schema = {}) {
   if (own !== io.session) return Promise.reject(failure("cancelled"));
   if (own.offline) return Promise.resolve();
   if (own.syncPromise) return own.syncPromise;
   own.syncing = true;
   io.lock();
-  own.syncPromise = pullBaseline(io, access, own, safe, failure).catch(async (error) => {
+  own.syncPromise = pullBaseline(io, access, own, safe, failure, schema).catch(async (error) => {
     if (error.status === 401 || ["sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(error.code)) {
       io.beforeLogout?.();
       try { await access.invalidateLocal(error.code); }
@@ -182,7 +119,7 @@ export function rebuildBaseline(io, access, own, safe, failure) {
   return own.syncPromise;
 }
 
-async function pullBaseline(io, access, own, safe, failure) {
+async function pullBaseline(io, access, own, safe, failure, schema = {}) {
   async function ack() {
     const result = await io.api("/sync/ack", "POST", { cursor: own.cursor }, own);
     if (result.acknowledged_cursor !== own.cursor) throw failure("invalid_baseline_ack");
@@ -194,9 +131,9 @@ async function pullBaseline(io, access, own, safe, failure) {
     const page = await io.api("/sync/changes?after=" + own.cursor + "&limit=200", "GET", undefined, own);
     const saved = await access.load();
     try {
-      applyChanges(page, own.state, safe, failure, own.cursor);
+      applyChanges(page, own.state, safe, failure, own.cursor, schema);
       io.snapshotsChanged?.(own);
-      if (!page.has_more) validateLinks(own.state);
+      if (!page.has_more) validateLinks(own.state, schema);
       const alreadyConfirmed = own.baseline === false && own.syncIncomplete === false
         && saved.baselinePending === false && saved.localAccess === true && saved.invalidReason === null
         && saved.client?.id === own.clientId && saved.generation === own.generation

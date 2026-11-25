@@ -4,6 +4,8 @@ import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
 import { bindAccessControls, createAccess } from "/assets/shared/access.js";
 import { createPendingWrites, createSyncApi } from "/assets/shared/requests.js";
 import { mountConflicts } from "/assets/shared/conflicts.js";
+import { syncSchema, conflictConfig } from "/assets/domains.js";
+import { financeOffline, validFinanceReceipt } from "./snapshot.js";
 import { failure, status, show, safe, on } from "./ui.js";
 
 export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, rememberTransaction }) {
@@ -44,7 +46,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
   }
 
   async function activate(saved) {
-    const own = await activateSync(io, access, saved, safe, failure);
+    const own = await activateSync(io, access, saved, safe, failure, syncSchema);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("login-form").hidden = true;
     $("logout").hidden = false;
@@ -59,7 +61,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
     io.busy = true;
     lock();
     try {
-      await rebuildBaseline(io, access, own, safe, failure);
+      await rebuildBaseline(io, access, own, safe, failure, syncSchema);
       status("全部类型基线已应用并确认。");
     } finally {
       if (own === io.session) {
@@ -110,7 +112,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
   }
 
   Object.assign(io, {
-    api: createSyncApi(io, access, failure, endSession),
+    api: createSyncApi(io, access, failure, endSession, { offline: financeOffline }),
     lock,
     disconnect,
     submit,
@@ -120,6 +122,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
       : what + " · 本次服务器读取 " + new Date().toLocaleString(),
     ...createPendingWrites(io, access, {
       failure,
+      validReceipt: validFinanceReceipt,
       canCommit: () => !io.session?.syncing,
       async confirmed(result, item) {
         if (item.path === "/finance/commands" && item.body.operation.type === "put" &&
@@ -139,7 +142,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
       disconnect: endSession,
     }),
   });
-  const conflicts = mountConflicts(io);
+  const conflicts = mountConflicts(io, conflictConfig);
   bindAccessControls(io, access, activate, on, show);
   on("baseline", "click", baseline);
   on("retry", "click", io.sendPending);

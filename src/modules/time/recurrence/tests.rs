@@ -1,9 +1,14 @@
-use super::{model::*, schedule::Schedule};
+use super::{
+    queries::{instances, project_with_schedule, push_visible},
+    *,
+};
 use crate::modules::time::{
-    dates,
+    Search, dates,
     events::{EventData, EventTime},
 };
+use rusqlite::Connection;
 use serde_json::json;
+
 fn day(start: &str, end: &str) -> EventData {
     serde_json::from_value(
         json!({"title":"fixture","time":{"type":"all_day","start_date":start,"end_date":end}}),
@@ -61,7 +66,7 @@ fn weekly_multiple_days_start_partial_week_and_every_n_weeks() {
         weekdays: vec![5, 1, 3],
         ending: Ending::Count { count: 6 },
     };
-    super::rules::normalize(&mut event, &mut r).unwrap();
+    normalize(&mut event, &mut r).unwrap();
     assert_eq!(r.weekdays, [1, 3, 5]);
     assert_eq!(
         dates_of(&event, &r, 8),
@@ -75,9 +80,7 @@ fn weekly_multiple_days_start_partial_week_and_every_n_weeks() {
         ]
     );
     r.weekdays = vec![1];
-    assert!(
-        super::rules::normalize(&mut event, &mut r) == Err("recurrence_start_weekday_required")
-    );
+    assert!(normalize(&mut event, &mut r) == Err("recurrence_start_weekday_required"));
 }
 #[test]
 fn month_end_and_leap_year_clamp_from_original_anchor_without_drift() {
@@ -249,11 +252,11 @@ fn strict_rules_bounds_durations_and_unknown_rule_parts_are_rejected() {
     ] {
         let mut event = event.clone();
         let mut r = rule(Frequency::Daily, interval, ending);
-        assert!(super::rules::normalize(&mut event, &mut r) == Err(code));
+        assert!(normalize(&mut event, &mut r) == Err(code));
     }
     let mut event = day("2026-01-01", "2028-01-01");
     let mut r = rule(Frequency::Yearly, 1, Ending::Never {});
-    assert!(super::rules::normalize(&mut event, &mut r) == Err("invalid_recurrence_duration"));
+    assert!(normalize(&mut event, &mut r) == Err("invalid_recurrence_duration"));
     assert!(serde_json::from_value::<Rule>(json!({"frequency":"daily","interval":1,"weekdays":[],"ending":{"type":"never"},"rrule":"FREQ=HOURLY"})).is_err());
 }
 
@@ -393,4 +396,101 @@ fn restore_a_valid_exception_at_a_default_dst_gap_removes_it_without_inventing_a
             .is_none()
     );
     assert!(next.valid());
+}
+
+#[test]
+fn time_query_window_reuses_schedule_across_dst_gap_cancelled_and_moved_slots() {
+    let event: EventData = serde_json::from_value(json!({
+        "title":"Synthetic DST series",
+        "time":{"type":"timed","start_at":"2026-03-07T07:30:00.000000000Z","end_at":"2026-03-07T08:30:00.000000000Z","time_zone":"America/New_York"}
+    })).unwrap();
+    let mut moved = event.clone();
+    moved.title = "Moved final slot".into();
+    moved.time = EventTime::Timed {
+        start_at: "2026-03-07T15:00:00.000000000Z".into(),
+        end_at: "2026-03-07T16:00:00.000000000Z".into(),
+        time_zone: "America/New_York".into(),
+    };
+    let series = Series {
+        id: "measured-series".into(),
+        version: 2,
+        deleted: false,
+        data: Some(SeriesData {
+            event,
+            rule: Rule {
+                frequency: Frequency::Daily,
+                interval: 1,
+                weekdays: vec![],
+                ending: Ending::Count { count: 5 },
+            },
+            exceptions: vec![
+                Exception {
+                    position: 2,
+                    cancelled: true,
+                    data: None,
+                },
+                Exception {
+                    position: 4,
+                    cancelled: false,
+                    data: Some(moved),
+                },
+            ],
+        }),
+    };
+    assert!(series.valid());
+    let mut c = Connection::open_in_memory().unwrap();
+    c.execute_batch(
+        "CREATE TABLE calendar_series(id TEXT,version INTEGER,deleted INTEGER,data TEXT)",
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO calendar_series VALUES(?1,?2,0,?3)",
+        (
+            &series.id,
+            series.version,
+            serde_json::to_string(&series.data).unwrap(),
+        ),
+    )
+    .unwrap();
+    let (start, end) = ("2026-03-07", "2026-03-11");
+    let (from, until) = (
+        "2026-03-07T05:00:00.000000000Z",
+        "2026-03-11T04:00:00.000000000Z",
+    );
+    let upper = dates::instant(until).unwrap();
+    let search = Search::new(None).unwrap();
+    let data = series.data.as_ref().unwrap();
+    take_construction_count();
+    // The former window built one schedule to seek, then rebuilt it for each
+    // projected position: regular slots 0,1,3 and the moved exception at 4.
+    let _seek_schedule = Schedule::new(&data.event, &data.rule).unwrap();
+    let mut legacy = Vec::new();
+    for position in [0, 1, 3, 4] {
+        let rebuilt = Schedule::new(&data.event, &data.rule).unwrap();
+        let instance = project_with_schedule(&series, &rebuilt, position, Some(upper))
+            .unwrap_or_else(|_| panic!("valid synthetic instance"));
+        push_visible(&mut legacy, instance, start, end, from, until, &search)
+            .unwrap_or_else(|_| panic!("valid synthetic window"));
+    }
+    let old_constructions = take_construction_count();
+    let tx = c.transaction().unwrap();
+    let actual = instances(&tx, start, end, from, until, &search)
+        .unwrap_or_else(|_| panic!("valid synthetic window"));
+    let new_constructions = take_construction_count();
+    assert_eq!(actual, legacy);
+    assert_eq!(
+        actual
+            .iter()
+            .map(|v| v["position"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [0, 3, 4]
+    );
+    assert_eq!(
+        actual[1]["data"]["time"]["start_at"],
+        "2026-03-10T06:30:00.000000000Z"
+    );
+    assert_eq!((old_constructions, new_constructions), (5, 1));
+    eprintln!(
+        "same DST/cancel/move window: Schedule constructions={old_constructions} -> {new_constructions}; identical full output, 3 visible slots"
+    );
 }

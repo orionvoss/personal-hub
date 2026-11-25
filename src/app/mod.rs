@@ -1,9 +1,107 @@
-//! Binary composition: command selection, lifecycle and global HTTP routes.
+//! Binary composition: command selection, lifecycle, global HTTP routes and upload admission.
 mod assets;
-mod cli;
-mod home;
-mod offline;
-mod routes;
 mod runtime;
-mod upload_admission;
 pub(crate) use runtime::entry;
+
+use crate::core::{
+    backup,
+    http::ApiError,
+    identity::{self, Credential},
+    storage::Database,
+    sync,
+};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Request, State},
+    http::Method,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use serde::Serialize;
+use std::{ffi::OsString, sync::Arc};
+
+pub(super) enum Command {
+    Serve,
+    Owner(identity::Command),
+    Backup(backup::Command),
+}
+
+pub(super) fn parse_cli(arguments: Vec<OsString>) -> Result<Command, String> {
+    // Explicit backup paths bypass configuration and never open the default database.
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "backup")
+    {
+        return backup::Command::parse(arguments).map(Command::Backup);
+    }
+    Ok(match identity::Command::parse(arguments)? {
+        Some(command) => Command::Owner(command),
+        None => Command::Serve,
+    })
+}
+
+pub(super) fn router(database: Arc<Database>) -> Router {
+    Router::new()
+        .merge(crate::modules::finance::http::routes())
+        .merge(crate::modules::time::todos::http::routes())
+        .merge(crate::modules::time::projects::routes())
+        .merge(crate::modules::time::todo_series::http::routes())
+        .merge(crate::modules::time::events::routes())
+        .merge(crate::modules::time::recurrence::http::routes())
+        .merge(assets::routes())
+        .merge(crate::core::search::routes(crate::modules::SEARCH_SOURCES))
+        .route("/health", get(health))
+        .merge(identity::http::routes())
+        .merge(sync::http::routes(crate::modules::SYNC_ENTITIES))
+        .layer(DefaultBodyLimit::max(32 * 1024))
+        .merge(crate::modules::mail::http::routes())
+        .merge(crate::modules::material::http::routes())
+        .merge(crate::modules::vault::http::routes())
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&database),
+            upload_admission,
+        ))
+        .with_state(database)
+}
+
+#[derive(Serialize)]
+struct HealthResponse {
+    status: &'static str,
+}
+
+async fn health() -> Json<HealthResponse> {
+    Json(HealthResponse { status: "ok" })
+}
+
+// Reject invalid large uploads before Axum buffers their bodies. The domain
+// handler authenticates again in the write transaction after reading the body.
+async fn upload_admission(
+    State(db): State<Arc<Database>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let scope = match (request.method(), request.uri().path()) {
+        (&Method::POST, "/mail/blobs") => identity::Scope::Mail,
+        (&Method::POST, "/materials/blobs") => identity::Scope::Material,
+        _ => return next.run(request).await,
+    };
+    let headers = request.headers().clone();
+    let credential = match Credential::from_headers(&headers) {
+        Ok(credential) => credential,
+        Err(error) => return error.into_response(),
+    };
+    let admission = identity::authorized(db, credential, move |_, device| {
+        sync::check_generation(&headers, &device)?;
+        device.sync_scope.check(scope)?;
+        if !device.sync_scope.is_all() && device.baseline_required {
+            return Err(ApiError::conflict("baseline_required"));
+        }
+        Ok(())
+    })
+    .await;
+    match admission {
+        Ok(()) => next.run(request).await,
+        Err(error) => error.into_response(),
+    }
+}

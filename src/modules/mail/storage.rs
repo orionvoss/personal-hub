@@ -1,4 +1,4 @@
-use super::model::*;
+use super::*;
 use crate::core::http::ApiError;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction};
 use sha2::{Digest, Sha256};

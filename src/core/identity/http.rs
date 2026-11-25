@@ -1,10 +1,13 @@
+//! HTTP login, session discovery, logout, client context registration and device inspection.
 use super::{
-    self as auth, Credential, context::ClientContext, credentials::browser_cookie_name, login,
+    self as auth, Credential, Scope,
+    auth::{browser_cookie_name, proof_digest},
+    digest, now, random_hex, valid_id, valid_key,
 };
 use crate::core::{
     http::{ApiError, Reply},
     storage::Database,
-    sync,
+    sync::{self, valid_generation},
 };
 use axum::{
     Json, Router,
@@ -17,8 +20,169 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use subtle::ConstantTimeEq;
+use tokio::sync::Semaphore;
+
+static LOGIN_WORKERS: Semaphore = Semaphore::const_new(2);
+const BROWSER_MAX_AGE: i64 = 2_592_000;
+const PROGRAM_MAX_AGE: i64 = 7_776_000;
+
+/// A recovery proof selects a sync identity after owner authentication.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ClientContext {
+    pub id: String,
+    secret: String,
+}
+
+impl ClientContext {
+    fn resolve(input: Option<Self>) -> Result<Self, ApiError> {
+        let context = match input {
+            Some(context) => context,
+            None => Self {
+                id: random_hex().map_err(|_| ApiError::internal())?,
+                secret: random_hex().map_err(|_| ApiError::internal())?,
+            },
+        };
+        if !valid_id(&context.id) || !valid_generation(&context.secret) {
+            return Err(ApiError::bad_request("invalid_client_context"));
+        }
+        Ok(context)
+    }
+
+    fn register(&self, tx: &Transaction<'_>, scope: Scope) -> Result<(), ApiError> {
+        let proof = proof_digest(&self.id, &self.secret).ok_or_else(ApiError::internal)?;
+        let existing = tx
+            .query_row(
+                "SELECT token_hash, revoked, sync_scope FROM devices WHERE id=?1",
+                [&self.id],
+                |row| {
+                    Ok((
+                        row.get::<_, Vec<u8>>(0)?,
+                        row.get::<_, bool>(1)?,
+                        row.get::<_, Scope>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        if let Some((stored, revoked, original_scope)) = existing {
+            if revoked || !bool::from(stored.as_slice().ct_eq(&proof)) {
+                return Err(ApiError::conflict("client_context_unavailable"));
+            }
+            if original_scope != scope {
+                return Err(ApiError::conflict("sync_scope_mismatch"));
+            }
+        } else {
+            tx.execute(
+                "INSERT INTO devices(id,token_hash,baseline_required,sync_scope,baseline_target)
+                 SELECT ?1,?2,(?3!='all' OR restored_from_generation IS NOT NULL),?3,
+                   CASE WHEN ?3='all' THEN 0 ELSE (SELECT coalesce(max(sequence),0) FROM sync_changes) END
+                 FROM sync_history WHERE singleton=1",
+                params![&self.id, proof.as_slice(), scope.as_str()],
+            )?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoginRequest {
+    access_key: String,
+    #[serde(default)]
+    client: Option<ClientContext>,
+    #[serde(default)]
+    program: bool,
+    #[serde(default)]
+    sync_scope: Scope,
+}
+
+struct LoginSession {
+    client: ClientContext,
+    token: String,
+    csrf: String,
+    sync_scope: Scope,
+}
+
+// Exchange the owner's high-entropy key for a revocable session.
+async fn exchange_login(
+    database: Arc<Database>,
+    input: LoginRequest,
+) -> Result<LoginSession, ApiError> {
+    if !input.sync_scope.is_all() && !input.program {
+        return Err(ApiError::bad_request(
+            "module_sync_requires_program_session",
+        ));
+    }
+    let permit = LOGIN_WORKERS
+        .try_acquire()
+        .map_err(|_| ApiError::limited())?;
+    database
+        .call("exchange owner access key", move |connection| {
+            let _permit = permit;
+            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let now = now();
+            let attempts: i64 = tx.query_row(
+                "UPDATE owner_login_limit SET
+                    attempts=CASE WHEN window_start<=?1-60 THEN 1 WHEN attempts<31 THEN attempts+1 ELSE attempts END,
+                    window_start=CASE WHEN window_start<=?1-60 THEN ?1 ELSE window_start END
+                 WHERE singleton=1 RETURNING attempts",
+                [now],
+                |row| row.get(0),
+            )?;
+            // Count attempts even if the supplied client context cannot be used.
+            tx.commit()?;
+            if attempts > 30 {
+                return Ok(Err(ApiError::limited()));
+            }
+            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let verifier = tx
+                .query_row(
+                    "SELECT verifier,epoch FROM owner_access WHERE singleton=1 AND verifier IS NOT NULL",
+                    [],
+                    |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .optional()?;
+            let epoch = verifier.and_then(|(expected, epoch)| {
+                let matches = bool::from(expected.as_slice().ct_eq(&digest(&input.access_key)));
+                (matches && valid_key(&input.access_key)).then_some(epoch)
+            });
+            let Some(epoch) = epoch else {
+                return Ok(Err(ApiError::unauthorized()));
+            };
+            let client = match ClientContext::resolve(input.client) {
+                Ok(client) => client,
+                Err(error) => return Ok(Err(error)),
+            };
+            if let Err(error) = client.register(&tx, input.sync_scope) {
+                return Ok(Err(error));
+            }
+            let (Ok(secret), Ok(csrf)) = (random_hex(), random_hex()) else {
+                return Ok(Err(ApiError::internal()));
+            };
+            let session = LoginSession {
+                token: format!("phub2.{}.{secret}", client.id),
+                csrf,
+                client,
+                sync_scope: input.sync_scope,
+            };
+            let program = input.program;
+            let expires = now + if program { PROGRAM_MAX_AGE } else { BROWSER_MAX_AGE };
+            tx.execute(
+                "INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,?6,?7)",
+                params![digest(&session.token).as_slice(), session.client.id, epoch, program, session.csrf, now, expires],
+            )?;
+            tx.commit()?;
+            Ok(Ok(session))
+        })
+        .await
+        .map_err(|_| ApiError::internal())?
+}
 
 pub(crate) fn routes() -> Router<Arc<Database>> {
     Router::new()
@@ -31,10 +195,11 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         .route("/auth/logout", post(logout))
         .route("/auth/client", post(client))
 }
+
 async fn login(
     State(db): State<Arc<Database>>,
     headers: HeaderMap,
-    body: Result<Json<login::Login>, JsonRejection>,
+    body: Result<Json<LoginRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let mut markers = headers.get_all("x-personal-hub-login").iter();
     if markers.next().is_none_or(|v| v != "1") || markers.next().is_some() {
@@ -45,7 +210,7 @@ async fn login(
     if !same_origin(&headers, program) {
         return Err(ApiError::unauthorized());
     }
-    let session = login::login(db, body).await?;
+    let session = exchange_login(db, body).await?;
     let mut data = json!({"authenticated":true,"client":session.client,"csrf":session.csrf});
     if !session.sync_scope.is_all() {
         data["sync_scope"] = json!(session.sync_scope);
@@ -58,6 +223,7 @@ async fn login(
         Ok(response(data, Some(cookie(&session.token, false))))
     }
 }
+
 async fn session(
     State(db): State<Arc<Database>>,
     headers: HeaderMap,
@@ -77,6 +243,7 @@ async fn session(
         Ok(response(body, None))
     }).await
 }
+
 async fn logout(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<Response, ApiError> {
     let credential = Credential::from_headers(&headers)?;
     let digest = credential.digest;
@@ -89,6 +256,7 @@ async fn logout(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<R
     })
     .await
 }
+
 async fn client(
     State(db): State<Arc<Database>>,
     headers: HeaderMap,
@@ -154,11 +322,12 @@ fn same_origin(headers: &HeaderMap, program: bool) -> bool {
             .is_ok_and(|ip| ip.is_loopback());
     loopback && origin.map_or(program, |value| value == format!("http://{host}").as_str())
 }
+
 fn cookie(token: &str, clear: bool) -> String {
     let name = browser_cookie_name();
     format!(
         "{name}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{}",
-        if clear { 0 } else { login::BROWSER_MAX_AGE },
+        if clear { 0 } else { BROWSER_MAX_AGE },
         if name.starts_with("__Host-") {
             "; Secure"
         } else {
@@ -166,6 +335,7 @@ fn cookie(token: &str, clear: bool) -> String {
         }
     )
 }
+
 fn response(body: Value, session_cookie: Option<String>) -> Response {
     let mut response = ([(CACHE_CONTROL, "no-store")], Json(body)).into_response();
     if let Some(cookie) = session_cookie {

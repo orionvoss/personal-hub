@@ -1,3 +1,5 @@
+import { validVersionReceipt } from "/assets/shared/requests.js";
+
 const bytes = (s) => new TextEncoder().encode(s).length;
 export const validId = (s) => typeof s === "string" && /^[\w-]{1,64}$/.test(s);
 const hash = (s) => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
@@ -282,3 +284,38 @@ export function objects(io, kind) {
 export function current(io, id) {
   return io.session?.state.get("mail:" + id) || null;
 }
+
+export const mailSync = {
+  entities: { mail: validateMail },
+  linkValidators: [validateMailLinks],
+};
+
+export function validMailReceipt(item, data) {
+  // A matching envelope alone cannot acknowledge a durable write. Validate the
+  // same complete snapshot contract used by baseline and incremental sync.
+  try {
+    validateMail(data.mail);
+  } catch (_) {
+    return false;
+  }
+  const body = item.body;
+  return validVersionReceipt(data, "mail", body.mail_object_id ?? body.id ?? item.path.split("/")[3], body.base_version);
+}
+
+export const mailReferences = [
+  {
+    kind: "mail",
+    label: "邮件",
+    href: (id) => "/mail?" + new URLSearchParams({ open: "object", id }),
+    cachedTitle(snapshot) {
+      const data = snapshot.data || snapshot;
+      return data.subject || data.name || { operation: "邮件操作", folder: "邮件文件夹", account: "邮箱" }[snapshot.kind];
+    },
+  },
+];
+
+export const mailConflictRedirect = {
+  href: "/mail#conflicts",
+  linkText: "前往邮件核对草稿与本地整理",
+  description: "邮件来源状态和本地编辑分别处理；外部发送结果请在邮件任务中核对。",
+};

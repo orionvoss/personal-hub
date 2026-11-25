@@ -12,64 +12,50 @@ Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单�
 
 ~~~text
 src/
-  main.rs
-  app/                     # 命令分流、生命周期、路由组装
-    assets.rs              # 组装首页、共享和五领域资源清单，供路由与离线壳共用
-    home.rs                # 首页 HTML、样式和搜索入口资源
-    offline.rs             # Service Worker 与静态壳 manifest，不另维护领域资源表
+  main.rs                  # 进程入口与命令行参数分派
+  app/                     # 命令分流、生命周期、路由组装与统一静态资源表
+    mod.rs                 # 应用启动、路由组装与公共状态
+    assets.rs              # 首页、共享与五领域资源清单及离线 Shell manifest
+    runtime.rs             # 服务生命周期、单连接准入、SIGTERM 停机与阻塞排空
   mcp/                     # stdio/工具 Schema、固定 HTTP、基线、私有日志及写入协调
-    schema/                # 按 time/finance/material/mail/vault 分开的工具合同；common 为连接和冲突工具
-    writes/                # 各领域请求准备、候选决定及统一收据校验
+    mod.rs, config.rs      # MCP 命令入口、协议周期与配置校验
+    client.rs, session.rs  # 受限 HTTPS/回环 HTTP 客户端与串行会话
+    state.rs, baseline.rs  # 冻结操作日志、流式校验、分类型全量基线拉取与核对
+    writes.rs              # 统一写前基准检查、请求准备与手动冲突决定
+    private_fs.rs          # 私有状态目录与原子替换；private_fs/{unix,windows}.rs 平台实现
+    schema/                # mod.rs 公共工具与分派；{time,finance,mail,material}.rs 领域工具合同
   core/
-    config.rs              # 配置与纯解析
-    identity/              # 单所有者密钥验证、会话、同步上下文、认证事务
-    storage/               # 连接、阻塞线程、原子迁移、schema 检查；tests/按连接、迁移引擎和领域迁移分组
-    http/                  # 固定错误、Reply、缓存与认证响应头
-      assets.rs            # 通用静态响应、安全头和路由注册
-      shared_assets.rs     # 仅登记 web/shared 与公共离线入口资源
-      size.rs              # 不分配第二份正文的 JSON 实际字节计量
-    sync/                  # 协议门禁、record、统一历史/确认、手动冲突/决定
-      conflicts/           # 历史、候选、存储、查询、手动决定各司其职
-    search/                # 跨模块只读搜索/引用；HTTP、固定查询及展示标签
-      sql.rs               # 编译期固定 SQL：主键引用与包含搜索使用各自形状
-      labels.rs            # 公共展示助手；labels/{finance,mail}.rs 处理各自搜索标签
-    backup/                # 命令、清单、快照、安全文件、校验和恢复
-      validation/          # 十类同步权威的有限一致性适配
-  modules/time/
-    todos/                 # 唯一待办权威；http/按基础操作、计划、关联、执行拆分
-      rules/               # 命令规范化、状态转移、快照校验
-      queries.rs           # 查询入口；queries/{row,list,calendar}.rs 分别解码、列表、日历投影
-      tests/               # 旧合同、截止、计划和执行的原有单元场景
-    projects/              # 项目/时期权威、版本、日期与层次
-    relations.rs           # 有限父子/归属图，正式写入及历史重放共用
-    calendar.rs            # 只读组合事件、重复实例、计划与截止；筛选、排序和总量
-    events/                # 单次事件权威、规则、写入与单项读取
-    recurrence/            # model、rules、schedule、queries、commands、http、tests
-      queries.rs           # 查询入口；queries/{series,instance,window}.rs 分别系列、实例、窗口
-    dates.rs               # 严格日期、UTC、IANA/DST、查询边界
-    text.rs                # 原有共用标题规则
-    page.rs                # 日程页面、兼容 URL 和单份 ASSETS 清单；编译期拼接 HTML/CSS
-  modules/finance/         # 独立记账权威、规则、写入和历史重放
-    rules.rs               # 规则入口；rules/{shape,normalize,book,apply}.rs 按功能实现
-    validation.rs          # 校验入口；validation/{replay,receipts,projections}.rs 分别重放、收据、投影
-    storage/               # codec：整数持久 JSON；book：SQL 读取适配及行解码
-    queries/               # accounts、transactions、summary、reference
-    bills/                 # 月计划/处理事实；model、schedule、rules、queries、http
-    page.rs                # 记账 HTML/CSS、兼容入口和单份 ASSETS 清单
-  modules/vault/           # 密文头/条目、有限外壳、版本/收据及正式 HTTP
-    page.rs                # 密码库页面和领域资源清单
-  modules/material/        # 笔记/文件/书签、不可变文件BLOB、分类标签及有限引用
-    page.rs                # 资料页面和领域资源清单
-  modules/mail/            # 本地草稿/来源副本、BLOB、操作队列、OAuth 与正式 HTTP
-    page.rs                # 邮件页面和领域资源清单
-    driver/                # 同步、草稿、外部操作及来源身份协调
-    rules/                 # 数据/快照校验、命令状态转移和上下文
-    http/                  # 读取、修改、授权、操作队列、实际字节
-    providers/{graph,gmail,cloud,hosted}/ # 各来源授权、读取、写入；mime.rs 复用 MIME 编解码
-    config.rs, secrets.rs  # 环境白名单、独立服务器密钥与凭据封装
+    config.rs              # 服务配置与纯解析
+    dates.rs               # 严格日期/IANA/DST 与时间戳解析工具
+    identity/              # mod.rs 上下文/范围；auth.rs 会话密钥；http.rs 登录；owner.rs 本机命令
+    storage/               # mod.rs 连接准入与错误辅助、schema.rs 检查、migrations.rs 原子迁移、tests.rs
+    http/                  # mod.rs 固定错误/Reply/查询串校验/响应头；assets.rs 公共静态资源与安全头
+    sync/                  # mod.rs 门禁与 EntityAdapter 合同、changes.rs 同步流、http.rs、conflicts/ 手动决定
+    search/                # mod.rs 跨模块只读搜索/引用与 SearchSource 合同
+    backup/                # mod.rs BackupDomain 合同与命令/清单/校验恢复、storage.rs 快照与安全文件、tests.rs
+      validation/          # mod.rs 与 access.rs（公共历史/收据/范围校对，各领域规则留在 modules/）
+  modules/
+    mod.rs, query_plans.rs # 领域静态组装清单与作用域/参考查询计划测试
+    time/
+      mod.rs, page.rs      # 日程入口、页面 HTML/CSS 与单份 ASSETS 清单
+      dates.rs, relations.rs # 日程日期/重复规则算术与有限父子/项目归属图
+      calendar.rs, events.rs, projects.rs # 范围联合投影、单次事件与项目/时期权威
+      todos/               # mod、rules、queries、http、tests、tests_execution
+      todo_series/         # 重复待办模板与实例物化；mod.rs 与 http.rs
+      recurrence/          # 重复事件系列；mod、queries、http、tests
+      validation/          # mod、calendar、tasks 日程历史与收据核对
+    finance/               # mod、money、rules、storage、queries、validation、http、page
+      bills/               # 月计划与账期处理事实；mod、http、tests
+    vault/                 # 密文头/条目、有限外壳、历史核对与页面；mod、validation、http、page
+    material/              # 笔记/文件/书签、不可变 BLOB、历史核对与页面；mod、validation、http、page
+    mail/                  # mod、config、secrets、storage、effects、rules、commands、queries、oauth、hosted_auth、http、page
+      driver/              # 同步、动作分派与来源驱动：mod、actions、sync、gmail、hosted
+      providers/           # 来源协议与 MIME：mod、cloud、gmail、graph、hosted、hosted_imap、mime
+      validation/          # mod、private、tests 邮件历史与 BLOB/搜索核对
 migrations/                # 1–22 保留；23 追加邮件规则3、Gmail授权及Hosted开户恢复
 web/
   calendar.js, finance.js   # 旧脚本 URL 的两行模块启动入口
+  domains.js               # 静态组装五领域同步/冲突/离线/引用适配
   finance-snapshot.js      # 旧资源 URL 的显式导出兼容入口
   time/                    # 日历视图、事件、系列、会话及时间显示；todos/为待办编辑/显示/时段
     calendar-view.js       # 接收当前状态并渲染；calendar.js 保留请求、导航和票据
@@ -85,21 +71,22 @@ web/
     dashboard.js           # 现有待办查询与记账同步快照的只读展示
   mail/                    # 账户/阅读/写信、离线草稿、正文缓存和显式操作队列
     compose-data.js        # 地址表示、收件摘要与回复/转发数据构造；compose.js 管理编辑状态
-  shared/                  # DOM、全站访问门、持久上下文、冻结请求、十类型基线及静态壳
+  shared/                  # DOM、全站访问门、持久上下文、冻结请求、基线与静态壳（无领域硬编码）
     basecoat-1.1.0.min.css  # 锁定版本的预编译组件样式，本地内置；许可在 licenses/
     workspace.css          # 共享设计变量、控件、侧栏、顶部工具区和明暗主题
     shell.js               # 公共导航、状态详情、标签页与可见区域展开；不拥有领域写入
     preferences.js         # 可选本机界面/录入偏好；不保存业务正文、凭据或写请求
+tests/android_recovery_fixture.rs # 独立 Android 空恢复夹具
 tests/device_sync.rs       # 单一进程/HTTP 测试二进制的模块入口
 tests/device_sync/
-  mcp/                     # 官方 SDK 真实 stdio、写入/故障/取消/恢复及独立 HTTP 读回
-  core/                    # 身份/同步、启动、全资源合同、跨模块搜索和通用备份恢复
-  time/                    # todos、todo_series、events、recurrence、calendar 的合同场景
-  finance/                 # 记账基础、查询、恢复与 bills 场景
-  material/                # 笔记/文件/书签及实际字节恢复
-  mail/                    # 正式提供方协议、草稿、发送和邮件备份
-  vault/                   # 密文管理及密码库备份恢复
-tests/support/             # 模拟设备/进程/HTTP/SQL/备份/旧库；mail_provider 正式协议对端
+  mcp/                     # mod、account、domains、finance、recovery、time
+  core/                    # mod、assets、backup_{baselines,io}、identity_sync、install、module_sync、owner_access、reconciliation、search、startup
+  time/                    # mod、calendar、events、projects、recurrence、recurrence_recovery、todo_series 及 todos/{mod,deadlines,execution,planning,recovery}
+  finance/                 # mod、entries、recovery、bills、bills_recovery
+  material.rs              # 笔记/文件/书签、分页及实际字节恢复
+  mail/                    # mod、providers、gmail、hosted、hosted_resources
+  vault.rs                 # 密文外壳、AES-GCM 历史与备份恢复
+tests/support/             # mod、backup、http、mcp、process、replica、ui_browser_seed 及 mail_provider/{mod,providers}
 examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具、HTTP、样本与统计分离
 ~~~
 
@@ -109,25 +96,27 @@ mod.rs 主要声明模块、必要导出和简短组装，具体规则放在职�
 
 2026-11-11 将本轮开始的 `7671896` 与本轮整理结果按已跟踪物理行比较：Rust 生产源码最大文件由 1,002 行降为 348 行，超过 500 行的文件由 9 个降为 0；网页 JS 最大由 722 行降为 459 行，超过 500 行由 1 个降为 0。专用 Rust 测试／夹具最大由 833 行降为 481 行，超过 500 行由 12 个降为 0；最后将存储连接保护、迁移引擎和各领域迁移分组，完整场景与断言保留。统计排除文档、迁移、CSS、HTML；行数用于观察整理结果，不是强制拆文件的门槛。
 
-从 `src/app/routes.rs` 看服务组装，再进入对应 `src/modules/<领域>/` 的入口、HTTP、规则和存储；网页在同名 `web/<领域>/`，真实进程场景在同名 `tests/device_sync/<领域>/`。日程的时期、项目、子任务和重复待办都留在 time 内。MCP 是适配层，不保存第二份领域权威；其工具合同和请求准备同样按五领域归类。
+随后针对源码与测试过度碎片化（`src/` 320 个文件平均约 117 行、41 个不足 25 行；`tests/` 127 个文件平均约 186 行）做了适度合并整理：按职责内聚与完整业务链路重构目录，使 `src/` 归并至 112 个 `.rs` 文件（合计 36,887 行，平均 329.3 行，最大 `src/core/storage/tests.rs` 701 行，仅 3 个根／模块声明文件不足 25 行，0 个超过 750 行），`tests/` 归并至 52 个 `.rs` 文件（合计 23,758 行，平均 456.9 行，最大 `tests/device_sync/time/calendar.rs` 846 行，仅 3 个根／模块声明文件不足 25 行，0 个超过 900 行），同时保持 HTTP 接口、数据库 Schema、同步协议、MCP Schema 与测试断言不变。
 
-通用认证、存储、HTTP、同步、备份放 `src/core/`；共享网页访问状态、草稿、请求和DOM工具放 `web/shared/`；测试夹具放 `tests/support/`。领域内部共用实现留在领域目录，跨模块的固定查询／一致性适配由 core 中明确命名的目录承担，不建立任意实体或插件框架。网页公共冲突面板只负责比较、显式选择和决定协议，有限导入日程／记账各自的纯候选规则，保留两页跨领域核对能力；邮件、资料和密码库仍跳转各自专用页面。
+从 `src/app/mod.rs` 看服务组装，再进入对应 `src/modules/<领域>/` 的入口、HTTP、规则和存储；网页在同名 `web/<领域>/`，真实进程场景在同名 `tests/device_sync/`。日程的时期、项目、子任务和重复待办都留在 time 内。MCP 是适配层，不保存第二份领域权威；其工具合同和请求准备同样按五领域归类。
 
-单个文件尽量承担所属模块的一项功能；功能本身较复杂时，再按有独立含义的子功能拆分。入口文件负责组装和导出，领域特有规则留在领域内部，不为了缩短文件放入公共工具。行数只提示检查职责，不能替代边界判断，也不通过压缩代码缩短文件。测试按行为分类，共用夹具只保留一份，完整业务场景不拆碎断言。网页 HTML/CSS 片段在 Rust 编译期拼接，保留原 URL、内容顺序和请求数；JavaScript 继续使用原生模块，无新构建服务或运行时依赖。
+通用认证、存储、HTTP、日期解析、同步、搜索、备份协调放 `src/core/`（不导入具体业务领域，通过编译期静态适配描述介入各领域）；共享网页访问状态、草稿、请求和 DOM 工具放 `web/shared/`（不导入业务目录或硬编码领域路由），由 `web/domains.js` 静态组装五领域前端适配；测试夹具放 `tests/support/`。领域内部共用实现留在各自领域目录，同级领域间不直接横向导入，跨模块的固定查询／一致性适配由 core 中明确命名的静态适配接口协调，不建立任意实体或动态插件运行时。网页公共冲突面板只负责比较、显式选择和决定协议，由领域会话传入适配与跳转配置，保留两页跨领域核对能力；邮件、资料和密码库仍跳转各自专用页面。
+
+单个文件尽量承担所属模块的一项完整职责或完整业务流，避免过碎子目录跳转或将整个模块塞进单个大文件。入口文件负责组装和导出，领域特有规则留在领域内部，不为了缩短文件放入公共工具。行数只提示检查职责，不能替代边界判断，也不通过压缩代码缩短文件。测试按行为分类，共用夹具只保留一份，完整业务场景不拆碎断言。网页 HTML/CSS 片段在 Rust 编译期拼接，保留原 URL、内容顺序和请求数；JavaScript 继续使用原生模块，无新构建服务或运行时依赖。
 
 ## MCP 适配边界
 
-`main.rs` 在 Linux 服务配置之前将 MCP 命令交给 mcp/cli.rs。Windows 可构建同一 Cargo package 的本机适配器，服务器运行入口在 Linux。mcp/mod.rs 处理 SDK 生命周期和能力，schema.rs 组装各领域的 87 个任务工具，只读配置发现 37 个；schema/output.rs 分派响应模型，output/{common,time,finance}.rs 与 schema/{material,mail,vault}.rs 分别维护对应合同。reads.rs 与 writes/ 只映射有限正式 API，writes.rs 协调公共读基准与领域请求准备。client.rs 固定所有者配置的 HTTPS origin 或开发回环 HTTP 地址，禁代理、重定向和自动重试。服务端以所有者会话认证访问并独立核对同步身份。
+`main.rs` 在 Linux 服务配置之前将 MCP 命令交给 `mcp/mod.rs`。Windows 可构建同一 Cargo package 的本机适配器，服务器运行入口在 Linux。`mcp/mod.rs` 处理 SDK 生命周期和能力，`schema/mod.rs` 与 `schema/{time,finance,mail,material}.rs` 组装各领域的 87 个任务工具，只读配置发现 37 个（含输出 Schema 校验）。`writes.rs` 与 `session.rs` 只映射有限正式 API 并协调公共读基准与领域请求准备。`client.rs` 固定所有者配置的 HTTPS origin 或开发回环 HTTP 地址，禁代理、重定向和自动重试。服务端以所有者会话认证访问并独立核对同步身份。
 
-session.rs 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。writes.rs 在指定版本展开一次 patch 或准备明确的冲突决定。state.rs 保留模型与一致性验证，state/journal.rs 在发送前原子持久保存完整原请求与固定世代，并保存原结果；state/integrity.rs 按原格式 1 的字段顺序流式计算 SHA-256，不复制整份状态或建立完整 JSON 缓冲。摘要计算和发布均恢复原内存 integrity 字段，保存失败继续由 Session 停止后续操作。private_fs 提供两端的私有文件校验、启动和日志互斥及状态发布；摘要与发布分别使用固定 64 KiB 缓冲，发布先刷新缓冲、同步文件，再原子替换完整日志。Linux 使用 Unix 权限和目录同步，Windows 使用本机 ACL 和写穿透替换。普通重登先核对日志绑定，再更新程序会话。完整接入和故障恢复规则见 [MCP 合同](mcp.md)。
+`session.rs` 在一个上下文串行协调所有工具，运行时执行只读限制及未确认禁写。`writes.rs` 在指定版本展开一次 patch 或准备明确的冲突决定。`state.rs` 保留模型、持久化操作日志与一致性验证，在发送前原子持久保存完整原请求与固定世代，按原格式 1 的字段顺序流式计算 SHA-256（不复制整份状态或建立完整 JSON 缓冲），恢复原内存 integrity 字段；保存失败继续由 Session 停止后续操作。`private_fs.rs` 与 `private_fs/{unix,windows}.rs` 提供两端的私有文件校验、启动和日志互斥及状态发布；摘要与发布分别使用固定 64 KiB 缓冲，发布先刷新缓冲、同步文件，再原子替换完整日志。Linux 使用 Unix 权限和目录同步，Windows 使用本机 ACL 和写穿透替换。普通重登先核对日志绑定，再更新程序会话。完整接入和故障恢复规则见 [MCP 合同](mcp.md)。
 
-baseline.rs 组装 baseline/{validation,links,apply,pull}.rs，分别负责快照验证、最终关联、单页应用准备和拉取／落盘／确认，覆盖全部十种同步类型、五种记账 kind、五种邮件 kind 和三种资料 kind。apply 只暂存本页对象的覆盖表，同一页重复更新按前一版本连续核对；整页验证成功后一次应用，不再复制完整状态，无效页不改原缓存。密码库完整网络快照验证后只保存身份、版本及头关联元数据，其他类型保存完整快照，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](history/24-mcp-delivery.md)。
+`baseline.rs` 负责快照验证、关联核对、单页应用准备与拉取／落盘／确认，覆盖全部十种同步类型、五种记账 kind、五种邮件 kind 和三种资料 kind。单页应用只暂存本页对象的覆盖表，同一页重复更新按前一版本连续核对；整页验证成功后一次应用，不再复制完整状态，无效页不改原缓存。密码库完整网络快照验证后只保存身份、版本及头关联元数据，其他类型保存完整快照，应用连续 sequence 后逐页确认磁盘已保存的 cursor。直到最后一页、关联核对和服务端基线全部完成才开放业务写入。各类型复用正式领域的快照/精确金额校验；finance::Snapshot::valid_public 只是复用现有 Data::validate 的公共 JSON 形状检查，不执行 SQL、不改变写入/备份重放算法。MCP 规范日期版本与领域同步协议独立。工具、授权、配置及错误合同只在 [MCP 使用](mcp.md)维护，证据见[阶段 24](history/24-mcp-delivery.md)。
 
 ## 数据权威和依赖方向
 
-系统只有一个所有者，各端共享同一份逻辑数据。identity/http.rs 管理登录标记、Origin、Cookie 和 HTTP 响应，login.rs 校验访问密钥并签发会话，context.rs 复用客户端证明的校验与注册。credentials.rs 和 transaction.rs 在正式请求内验证会话和选定的同步上下文。本机 owner 命令负责初始化、旧库转换、轮换和撤销。devices 承载各客户端的游标与幂等身份。安全属性、期限和部署边界见[认证合同](26-owner-access-sync-design.md)。
+系统只有一个所有者，各端共享同一份逻辑数据。`identity/http.rs` 管理登录标记、Origin、Cookie 和 HTTP 响应，`identity/auth.rs` 校验访问密钥、会话、客户端证明与认证事务，`identity/mod.rs` 维护上下文、范围与期限规则，`identity/owner.rs` 承载本机 owner 命令负责初始化、旧库转换、轮换和撤销。devices 承载各客户端的游标与幂等身份。安全属性、期限和部署边界见[认证合同](26-owner-access-sync-design.md)。
 
-sync/conflicts.rs 在正式领域产生持久 409 时保存共同基准、本地候选和冲突时远端。运行时与 schema 13 起的备份校验共用候选标识、历史投影和决定校验。决定保存查看版本，apply 再次核对后调用领域内有限的 sync.rs 适配，在传入事务内执行正式规则。第三次修改、永久删除、基准缺失和未知结果的路径见[冲突合同](26-owner-access-sync-design.md)。
+`sync/conflicts/`（`mod.rs` 与 `decisions.rs`）在正式领域产生持久 409 时保存共同基准、本地候选和冲突时远端。运行时与 schema 13 起的备份校验共用候选标识、历史投影和决定校验。决定保存查看版本，apply 再次核对后调用领域内有限的 sync 适配，在传入事务内执行正式规则。第三次修改、永久删除、基准缺失和未知结果的路径见[冲突合同](26-owner-access-sync-design.md)。
 
 todos、events 分别保持原待办和单次事件权威；新增 calendar_series 保存整个重复聚合的当前权威。一个系列包含默认事件、规则和按原位置排序的独立 Exception 记录。实例键为（系列 ID，零基 position）；显示 ID 为 s:<系列 ID>:<position>。未修改实例按规则重建；单次修改/取消必须保存权威例外，查询投影本身不能写入或同步成另一套权威。
 
@@ -137,7 +126,7 @@ todos、events 分别保持原待办和单次事件权威；新增 calendar_seri
 
 app 只组装。日程 HTTP 进入公共认证事务和世代/协议门禁，再调用领域规则、查询或写入。rules 不执行 SQL，commands 不新开事务。calendar.rs 在同一认证事务中组合各日程权威的只读投影，events 负责单次事件权威。schedule 负责直接日期算术、时区和窗口定位，queries 负责行解码、展开及投影。
 
-公共身份、配置、HTTP 和存储连接不读取日程业务模型。core/sync/snapshots.rs 与 core/backup/validation/{todos,events,recurrence}.rs 是显式的有限适配：复用领域快照、校验与状态转换，不复制规则。旧 /sync/push 仍只写 sync_records。
+公共身份、配置、HTTP 和存储连接不读取业务模型。`core/sync/mod.rs`、`core/search/mod.rs` 与 `core/backup/mod.rs` 只定义编译期静态适配描述（`EntityAdapter`、`SearchSource`、`BackupDomain`），各领域的同步行解码、冲突候选、搜索投影与历史备份校验留在各自领域模块内，并在 `modules/mod.rs` 统一汇总；旧 `/sync/push` 仍只写 `sync_records`。
 
 项目／时期保存在 time_projects，任务关系保存在 todos.relations；两个具体父子图不构成通用实体平台。任务关系与标题、计划、截止和完成共用 todo version；不推导或继承其他对象字段。新增请求保存执行前 reference_sequence，备份按全局历史的当时引用状态复用关系检查，旧收据不改写。完整模型、删除约束和迁移 15 边界见[日程关系合同](time-projects.md)。
 
@@ -167,7 +156,7 @@ app 只组装。日程 HTTP 进入公共认证事务和世代/协议门禁，再
 
 SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准备、NOREPLACE 发布和新路径恢复保持。恢复生成新世代并撤销全部旧设备；新全量身份从零确认全类型基线，新模块身份只确认自己的范围；正常重启不换世代。
 
-迁移 22 为 `devices` 增加不可变 `sync_scope` 与固定 `baseline_target`，旧端默认 `all`；对统一历史增加按模块映射与序号的表达式索引，避免各 App 为翻页读取其他模块的正文。`identity/scope.rs` 定义有限范围，领域 HTTP／正式命令及冲突应用在服务器检查，`/references` 仅保留显式跨域摘要。`sync/module_changes.rs` 使用独立 `/sync/modules/{scope}/changes`、`ack`；迁移 22 时为模块合同 1 和全量协议 14，当前显式演进为模块合同 2、全量协议 15，模块缺号与全量连续序号的边界保持。
+迁移 22 为 `devices` 增加不可变 `sync_scope` 与固定 `baseline_target`，旧端默认 `all`；对统一历史增加按模块映射与序号的表达式索引，避免各 App 为翻页读取其他模块的正文。`identity/mod.rs` 定义有限范围，领域 HTTP／正式命令及冲突应用在服务器检查，`/references` 仅保留显式跨域摘要。`sync/changes.rs` 使用独立 `/sync/modules/{scope}/changes`、`ack`；迁移 22 时为模块合同 1 和全量协议 14，当前显式演进为模块合同 2、全量协议 15，模块缺号与全量连续序号的边界保持。
 
 模块流允许全局序号缺号，每个安装身份一次只有一个待确认页面区间。`baseline_seen_cursor=-1` 在模块身份中表示无待确认页，非负值是冻结的投递终点（包括空页）；ACK 后清空，仅接受投递终点或旧 ACK 重试，旧全量字段语义不变。初始目标固定在注册水位，最后一页可跨过其他模块的序号；本模块基线落盘并确认后才解锁写入。正常重登保留范围、页边界、业务请求和游标，换范围需新上下文。备份严格核对范围、投递／确认／基线关系及相应历史，不改写旧请求与收据。
 
@@ -179,7 +168,7 @@ SQLite 一致读事务及 Backup API 包含已提交 WAL；0700/0600、私有准
 
 ## 页面模块与状态所有权
 
-`/assets/calendar.js`、`/assets/finance.js` 仅启动所属领域的 page.js。各 page 通过工厂和显式接口组装功能，不把功能状态放到全局对象。五领域各自的 Rust page.rs 维护一份 `ASSETS`，首页资源在 app/home.rs，公共资源在 core/http/shared_assets.rs。app/assets.rs 合并这七份清单，同时供路由注册和 offline.rs 的 manifest 使用，URL 与内嵌源码无需登记两次。HTML/CSS 留在领域目录，所有资源复用 core/http/assets.rs 的安全响应和 no-store；原页面及兼容 CSS／脚本 URL 保持。
+`/assets/calendar.js`、`/assets/finance.js` 仅启动所属领域的 page.js。各 page 通过工厂和显式接口组装功能，不把功能状态放到全局对象。五领域各自的 Rust `page.rs` 维护一份 `ASSETS`，首页资源在 `app/assets.rs`，公共资源在 `core/http/assets.rs`。`app/assets.rs` 合并这七份清单并同时供路由注册和 Service Worker 离线 manifest 使用，URL 与内嵌源码无需登记两次。HTML/CSS 留在领域目录，所有资源复用 `core/http/assets.rs` 的安全响应和 no-store；原页面及兼容 CSS／脚本 URL 保持。
 
 日程页面的 calendar.js 拥有视图、范围数据、筛选和刷新；events.js、todos.js、projects.js、series.js 分别持有自己的编辑/歧义选择或分页/选中状态。dates.js 保留 ICU 格式化器复用和每次 render 清空的展示缓存；原 UTC 端点只在实际输入改变时失效。time/session.js 唯一持有连接、写入队列和 busy/preparing/loading、连接/加载/编辑票据；所有功能共用其 commit/sendPending，锁定通过各功能的 lock 接口组合。
 
@@ -199,7 +188,7 @@ shared/access.js 管理 Cookie、IndexedDB 独立上下文与 Web Locks。shared
 
 首页 `web/home/dashboard.js` 读取现有 `/todos` 今日截止／计划查询，并显示相关未物化重复实例；最近记录来自首页已验证同步快照中的记账流水，按更新时间取最近五笔，复用记账金额格式化并显示原币种。工作台只组合已有权威的展示，不持久化第二份统计源，也不执行完成待办、生成交易或发送邮件。快捷新建在目标领域会话就绪后打开原编辑入口，提交仍需明确操作；全局搜索继续使用原 `/search` 与具体对象深链。
 
-共享 CSS／JS 登记在 `core/http/shared_assets.rs`，新增首页资源登记在 `app/home.rs`，领域资源登记在对应 Rust `page.rs`。`app/assets.rs` 的同一资源集合同时生成路由与 Service Worker 清单；`app/offline.rs` 将文件路径、内容、Worker 源码及安全响应头纳入构建哈希。资源变化会自动产生新的离线壳版本，不需要手改缓存版本号，也不能只添加 HTML 引用而漏登资源表。升级仍按完整静态清单核验和用户确认流程执行；不改变 IndexedDB、认证、同步或业务持久格式。
+共享 CSS／JS 登记在 `core/http/assets.rs`，新增首页资源登记在 `app/assets.rs`，领域资源登记在对应 Rust `page.rs`。`app/assets.rs` 的同一资源集合同时生成路由与 Service Worker 清单，并将文件路径、内容、Worker 源码及安全响应头纳入构建哈希。资源变化会自动产生新的离线壳版本，不需要手改缓存版本号，也不能只添加 HTML 引用而漏登资源表。升级仍按完整静态清单核验和用户确认流程执行；不改变 IndexedDB、认证、同步或业务持久格式。
 
 ## 页面、验收与后续入口
 
@@ -238,13 +227,13 @@ POST /event-series/{id}/instances/{position}/restore 走原 mutate 和 series_re
 
 finance_entries 是记账的有限五种聚合：account、transaction、budget、bill_plan、bill_period；每个 ID 的种类固定。账户、交易、预算和计划删除使用永久 tombstone；处理事实 version=1 永久保留，不开放删除或重开。父账户的币种配置随同一账户版本保存；交易引用币种端点 ID；一笔转账只有一份双端快照。finance_endpoints 是永不重分配的身份注册，finance_postings 是可从交易重建的索引投影，均在同一写事务更新，不是第二份可任意修改的余额权威。当前余额始终由开账与有效交易派生。
 
-finance/{money,model,rules} 持有定点金额、明确模型及纯业务约束。storage/codec 仅负责精确持久 JSON 编解码，storage/book 负责行解码和 SQL Book 读取适配；commands、只读 queries 和历史 validation 直接复用这一层，commands 继续使用传入的认证事务。queries/accounts 组合账户及余额，transactions 持有唯一筛选/流式完整聚合与分类读取，summary 复用该聚合组合月预算，reference 只提供读取基准和金额响应形状。validation 复用相同存储编解码和纯规则重放历史。Book 仅是记账 SQL 视图与历史重放之间的有限读取接口，不是通用实体平台。重放的日末余额用持久前缀极值树，在公历 1–9999 年固定范围内每次改动 O(log 3652059)，临时候选复用旧树，不逐条重新扫描历史日期。SQL 正常写入按受影响端点读取有序分录，精确按日累计，验证最终及每日日末余额。
+`finance/{money,mod,rules}.rs` 持有定点金额、明确模型及纯业务约束。`finance/storage.rs` 负责精确持久 JSON 编解码、行解码和 SQL Book 读取适配；`commands`、只读 `queries.rs` 和历史 `validation.rs` 直接复用这一层，命令继续使用传入的认证事务。`finance/queries.rs` 统一提供账户与余额、交易筛选／流式完整聚合与分类、月预算汇总，以及读取基准与金额响应形状。`validation.rs` 复用相同存储编解码和纯规则重放历史。Book 仅是记账 SQL 视图与历史重放之间的有限读取接口，不是通用实体平台。重放的日末余额用持久前缀极值树，在公历 1–9999 年固定范围内每次改动 O(log 3652059)，临时候选复用旧树，不逐条重新扫描历史日期。SQL 正常写入按受影响端点读取有序分录，精确按日累计，验证最终及每日日末余额。
 
 迁移 11 新增记账当前表、永久端点、分录投影和收据，原子重建 sync_changes，追加 finance_id/finance_data 并保留旧行、序号与收据原文。金额的当前及历史持久 JSON 用 i64 整数单位，API 是精确十进制字符串。该阶段同步协议升至 7。现有普通记账命令仍至多影响一个记账权威，派生表、版本、完整快照、全局 sequence 和收据一起提交。零差额新调整仅保存 sequence=null 的成功收据，记录 reference_sequence 与 as_of，覆盖校验不把它当成历史写入。
 
 格式 1/schema 11 起按 reference_sequence 重放全局时序里的记账状态，成功/冲突/无变更请求均重新应用同一规则，检查当时账户设置、永久身份、起始日期、记账参考日期和余额，再对照历史/current/投影/收据。schema 4–10 的旧结构及操作边界继续严格，schema 11 不接受账单命令或新 kind。
 
-迁移 12 扩展有限 kind 与账期/关联唯一索引，原子重建记账及其引用表，旧数据、全局序号、原请求和收据原文保留。bill_plan 保存规则段，bill_period 仅保存跳过/确认的事实；未处理期按稳定月份键只读推导，不使用日程模块的重复系列作记账权威。bills/{model,schedule,rules,queries,http} 分别负责模型验证、直接月份定位、命令效果和只读页面适配。
+迁移 12 扩展有限 kind 与账期/关联唯一索引，原子重建记账及其引用表，旧数据、全局序号、原请求和收据原文保留。bill_plan 保存规则段，bill_period 仅保存跳过/确认的事实；未处理期按稳定月份键只读推导，不使用日程模块的重复系列作记账权威。`bills/{mod,http}.rs` 负责模型验证、直接月份定位、命令效果和只读页面适配。
 
 手动确认返回两个有序完整快照（交易、账期），在传入的公共认证事务内提交两个连续全局序号；不在领域内另开事务。新账单成功收据增加 changes 数组，统一覆盖逐个序号核对，旧单快照与 null sequence 收据形状不改。严格重放重新求出全部效果，再逐项验证历史；处理事实含原规则信息和首次实际交易，关联交易后续修改/删除不重开账期。新协议 8、两页记账校验和共享模拟终端理解所有五种记账 kind；正常升级保留世代和设备。格式 1 严格支持 schema 4–23，恢复仍为新世代及完整十类型基线。完整业务合同只维护在[记账合同](finance.md)，实测见[周期账单报告](history/22-recurring-bills-delivery.md)。
 
@@ -262,7 +251,7 @@ Graph v1.0、Gmail v1 和 cloud-mail 通过 reqwest 的固定 origin/path 适配
 
 `mail_blobs` 保存 SHA-256 定址的实际字节，每项最多 32 MiB；快照引用完整原始 JSON、MIME、正文和附件。备份验证全部 BLOB 长度／摘要和引用，按 reference_sequence 合并重放用户请求与外部效果，核对连续历史、原收据及当前状态，并验证来源映射、游标、草稿链接和发送声明。凭据与授权私有状态是 AES-256-GCM 信封；独立 32 字节服务器密钥只来自受限文件，不进入数据库、同步或备份。无密钥可检验信封结构及关联，不能验证 AEAD 标签或解密凭据；恢复原连接须另行提供对应密钥。
 
-邮件只读查询由 queries.rs 组装；queries/list.rs 的账户、文件夹、草稿及操作仍按稳定 Hub ID 的 BINARY 顺序 seek。来源邮件由 queries/messages.rs 对完整筛选结果选择精确时间最新的一页，只保留至多 limit + 1 个排序键，再载入返回摘要；本人发件优先已发时间，其余优先收件时间，缺主时间回退另一值，同时间按 ID、无时间置尾。分页游标绑定世代、筛选和读取水位，后续消息或账户变化时拒绝拼接旧页，网页和 MCP 均从首页重读。条数与 1 MiB 目标响应预算保持，单个合法超预算对象独占一页；正文 BLOB 仍只由 queries/content.rs 按需加载。方向判定和别名限制见[邮件合同](mail.md)。
+邮件只读查询统一由 `queries.rs` 承担：账户、文件夹、草稿及操作仍按稳定 Hub ID 的 BINARY 顺序 seek；来源邮件对完整筛选结果选择精确时间最新的一页，只保留至多 limit + 1 个排序键再载入返回摘要（本人发件优先已发时间，其余优先收件时间，缺主时间回退另一值，同时间按 ID、无时间置尾）。分页游标绑定世代、筛选和读取水位，后续消息或账户变化时拒绝拼接旧页，网页和 MCP 均从首页重读。条数与 1 MiB 目标响应预算保持，单个合法超预算对象独占一页；正文 BLOB 仍按需加载。方向判定和别名限制见[邮件合同](mail.md)。
 
 网页共用认证、版本、独立草稿和完整基线，列表与正文使用独立请求票据，刷新列表不作废正在加载的正文；详情切换、身份变化、重置和已知新版本仍使旧结果失效。已读正文按精确版本缓存最近 20 封、合计 8 MiB；离线不能授权、上传附件或发起远端操作。MCP 提供 14 个邮件工具，只通过正式 HTTP，基线保存快照与 BLOB 引用，不下载二进制内容或凭据。配置、能力差异、限制及状态规则以[邮件合同](mail.md)为准。
 

@@ -1,7 +1,7 @@
 import { $, node } from "/assets/shared/dom.js";
 import { objects, current, kinds, validateMaterial, fileSize, validId } from "./snapshot.js";
 import { on, show, status } from "./session.js";
-import { createReferenceList } from "/assets/shared/references.js";
+import { createReferenceList } from "/assets/domains.js";
 const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const lower = (value) => value.replace(/[A-Z]/g, (character) => character.toLowerCase());
 export function createMaterialList({ io, edit }) {

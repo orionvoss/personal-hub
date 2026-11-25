@@ -2,16 +2,14 @@
 //! request resumes the same account/password and replays the recorded receipt.
 use super::{
     config::Config,
-    effects,
-    model::*,
-    oauth,
+    effects, oauth,
     providers::hosted::{Credentials, Hosted},
     secrets::Secrets,
-    storage,
+    storage, *,
 };
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{self, Credential, Device},
+    identity::{self, Credential, Device, Scope},
     storage::Database,
     sync,
 };
@@ -37,7 +35,7 @@ pub(crate) struct Authorize {
 }
 fn gate(headers: &HeaderMap, device: &Device) -> Result<(), ApiError> {
     sync::check_generation(headers, device)?;
-    device.sync_scope.check_entity("mail")?;
+    device.sync_scope.check(Scope::Mail)?;
     if device.baseline_required {
         return Err(ApiError::conflict("baseline_required"));
     }

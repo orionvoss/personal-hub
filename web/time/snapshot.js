@@ -1,4 +1,6 @@
 // Domain shape validation stays independent of either page's lifecycle and error UI.
+import { validVersionReceipt } from "/assets/shared/requests.js";
+
 export function validateTodo(todo, safeInteger, failure) {
   safeInteger(todo.version);
   if ((todo.skipped !== undefined && typeof todo.skipped !== "boolean") ||
@@ -68,3 +70,103 @@ export function validateProject(p,safe,failure) {
       || [p.data.start_date,p.data.end_date].some(d=>d!==null && (typeof d!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(d)))
       || (p.data.parent_id!==null && !/^[A-Za-z0-9_-]{1,64}$/.test(p.data.parent_id)))throw failure("invalid_baseline");
 }
+
+function validateDataObject(snapshot, _safe, fail) {
+  if (snapshot.deleted ? snapshot.data !== null : !snapshot.data || typeof snapshot.data !== "object" || Array.isArray(snapshot.data))
+    throw fail("invalid_baseline");
+}
+export const validateEvent = validateDataObject;
+export const validateSeries = validateDataObject;
+
+export function validateTimeLinks(state) {
+  const active = (kind, id) => {
+    const s = state.get(kind + ":" + id);
+    if (!s || s.deleted) throw new Error("恢复基线的项目／子任务关系不完整。");
+    return s;
+  };
+  for (const [key, s] of state) {
+    if (key.startsWith("todo:") && s.source) {
+      const series = state.get("todo_series:" + s.source.series_id);
+      if (!series || series.version < s.source.series_version) throw new Error("恢复基线的重复待办来源不完整。");
+    }
+    if (s.deleted) continue;
+    const kind = key.split(":")[0];
+    if (kind === "todo_series") {
+      const r = s.data.relations;
+      for (const id of [r?.primary_project_id, ...(r?.project_ids || [])].filter(Boolean)) active("project", id);
+      if (r?.parent_id) active("todo", r.parent_id);
+      continue;
+    }
+    if (kind !== "todo" && kind !== "project") continue;
+    if (kind === "todo") for (const id of [s.relations?.primary_project_id, ...(s.relations?.project_ids || [])].filter(Boolean)) active("project", id);
+    const seen = new Set([s.id]);
+    let parent = kind === "todo" ? s.relations?.parent_id : s.data.parent_id;
+    while (parent) {
+      if (seen.has(parent)) throw new Error("恢复基线含循环层次。");
+      seen.add(parent);
+      const p = active(kind, parent);
+      parent = kind === "todo" ? p.relations?.parent_id : p.data.parent_id;
+    }
+  }
+}
+
+export const timeSync = {
+  entities: {
+    todo: validateTodo,
+    event: validateEvent,
+    series: validateSeries,
+    project: validateProject,
+    todo_series: validateTodoSeries,
+  },
+  linkValidators: [validateTimeLinks],
+};
+
+export const timeOffline = {
+  isCacheable(url, method = "GET") {
+    if (method === "POST") return url.pathname === "/calendar/resolve-time" && !url.search;
+    return method === "GET" && /^\/(?:todos(?:\/[\w-]+)?|projects(?:\/[\w-]+)?|events(?:\/[\w-]+)?|event-series(?:\/[\w-]+(?:\/exceptions|\/instances\/\d+)?)?|todo-series(?:\/(?:occurrences|[\w-]+))?)$/.test(url.pathname);
+  },
+  readSnapshot(own, url, deletedSnapshot) {
+    const match = /^\/(todos|projects|events|event-series|todo-series)\/([\w-]+)$/.exec(url.pathname);
+    if (match) {
+      const type = { todos: "todo", projects: "project", events: "event", "event-series": "series", "todo-series": "todo_series" }[match[1]];
+      const snapshot = own.state.get(type + ":" + match[2]);
+      if (!snapshot) return null;
+      if (snapshot.deleted) return deletedSnapshot;
+      const response = { [type]: structuredClone(snapshot) };
+      if (type === "todo_series") response.rule_locked = !!snapshot.data.ended_on ||
+        [...own.state.values()].some((item) => item.source?.series_id === snapshot.id);
+      return response;
+    }
+    if (url.pathname === "/projects") return { projects: [...own.state.entries()].filter(([key, value]) => key.startsWith("project:") && !value.deleted).map(([, value]) => structuredClone(value)) };
+    if (url.pathname === "/todos") return { todos: [...own.state.entries()].filter(([key, value]) => key.startsWith("todo:") && !value.deleted).map(([, value]) => structuredClone(value)) };
+    return null;
+  },
+};
+
+export async function validTimeReceipt(item, data) {
+  const [, area, target, part3, date] = item.path.split("/");
+  const body = item.body;
+  if (area === "todo-series" && part3 === "occurrences" && item.path.endsWith("/materialize")) {
+    const todo = data.todo;
+    const input = new TextEncoder().encode("personal-hub:todo-occurrence:v1\0" + target + "\0" + date);
+    const id = [...new Uint8Array(await crypto.subtle.digest("SHA-256", input))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    return todo !== null && typeof todo === "object" && !Array.isArray(todo)
+      && todo.id === id
+      && todo.source?.series_id === target && todo.source?.nominal_date === date
+      && Number.isSafeInteger(todo.version) && todo.version > 0
+      && (data.existing === true ? body.action === "open" && data.sequence === null
+        : todo.version === 1 && todo.source.series_version === body.series_version && !todo.deleted
+          && todo.completed === (body.action === "complete") && Boolean(todo.skipped) === (body.action === "skip")
+          && (body.action !== "complete" || typeof todo.completed_at === "string" && Date.parse(todo.completed_at) === Date.parse(body.completed_at))
+          && Number.isSafeInteger(data.sequence) && data.sequence > 0);
+  }
+  const field = { projects: "project", todos: "todo", events: "event", "event-series": "series", "todo-series": "todo_series" }[area];
+  return !!field && validVersionReceipt(data, field, body.id ?? target, body.base_version);
+}
+
+export const timeReferences = [
+  { kind: "todo", label: "日程任务", href: (id) => "/calendar?" + new URLSearchParams({ open: "todo", id }), cachedTitle: (s) => (s.data || s).title },
+  { kind: "project", label: "项目／时期", href: (id) => "/calendar?" + new URLSearchParams({ open: "project", id }), cachedTitle: (s) => (s.data || s).title },
+  { kind: "event", label: "事件", href: (id) => "/calendar?" + new URLSearchParams({ open: "event", id }), cachedTitle: (s) => (s.data || s).title },
+];

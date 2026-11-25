@@ -1,5 +1,5 @@
 import { $, node } from "/assets/shared/dom.js";
-import { referenceHref } from "/assets/shared/references.js";
+import { referenceHref } from "/assets/domains.js";
 import { formatAmount, labels } from "/assets/finance/presentation.js";
 
 const zone = "Asia/Hong_Kong";

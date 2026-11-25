@@ -2,7 +2,7 @@ import { node } from "/assets/shared/dom.js";
 import { revealPanel } from "/assets/shared/shell.js";
 
 // Local form drafts are never a command queue. Only a domain's explicit submit sends a mutation.
-export function createDraftManager({ io, area, show = () => {} }) {
+export function createDraftManager({ io, area, show = () => {}, pendingNote = "" }) {
   const adapters = new Map(), baselines = new Map(), writes = new Set();
   let restoring = false, renderSerial = 0, currentKind = null;
   const panel = node("section", undefined, "offline-panel"); panel.id = "offline-drafts-" + area;
@@ -140,7 +140,7 @@ export function createDraftManager({ io, area, show = () => {} }) {
       ? "正在查看离线副本 · 当前登录尚未验证"
       : "已连接 · 保存到服务器须以确认回执为准";
     requests.textContent = !own ? "" : io.pending
-      ? "尚待核对：有 1 个提交未取得确认回执，可能已经保存到服务器。请使用原请求核对入口，不要重复新建。" + (area === "mail" ? "邮件的外部发送结果另见操作记录。" : "")
+      ? "尚待核对：有 1 个提交未取得确认回执，可能已经保存到服务器。请使用原请求核对入口，不要重复新建。" + pendingNote
       : "没有尚待核对的提交请求；本机草稿仍须单独打开并保存。";
     requests.classList.toggle("error", !!io.pending);
     if (io.pending) message.textContent = "";

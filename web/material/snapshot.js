@@ -1,3 +1,5 @@
+import { validVersionReceipt } from "/assets/shared/requests.js";
+
 const bytes = (s) => new TextEncoder().encode(s).length;
 const object = (s) => s !== null && typeof s === "object" && !Array.isArray(s);
 const exact = (s, keys) =>
@@ -115,3 +117,27 @@ export const fileSize = (bytes) =>
     : bytes < 1048576
       ? (bytes / 1024).toFixed(1) + " KiB"
       : (bytes / 1048576).toFixed(1) + " MiB";
+
+export const materialSync = {
+  entities: { material: validateMaterial },
+  linkValidators: [validateMaterialLinks],
+};
+
+export function validMaterialReceipt(item, data) {
+  return validVersionReceipt(data, "material", item.body.material_id, item.body.base_version);
+}
+
+export const materialReferences = [
+  {
+    kind: "material",
+    label: "资料",
+    href: (id) => "/materials?" + new URLSearchParams({ open: "entry", id }),
+    cachedTitle: (snapshot) => (snapshot.data || snapshot).title,
+  },
+];
+
+export const materialConflictRedirect = {
+  href: "/materials#conflicts",
+  linkText: "前往资料比较完整候选",
+  description: "资料的正文、分类、标签和文件引用在专用页面逐字段核对。",
+};

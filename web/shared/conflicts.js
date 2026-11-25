@@ -1,111 +1,105 @@
 // Compare the saved candidates and send explicit decisions through the page's write coordinator.
 import { node } from "/assets/shared/dom.js";
-import * as timeConflict from "/assets/time/conflict-data.js";
-import * as financeConflict from "/assets/finance/conflict-data.js";
 
-const labels = {
-  ...timeConflict.labels,
-  ...financeConflict.labels,
+const commonLabels = {
   content: "内容", kind: "类型", operation: "操作", type: "方式", data: "内容", deleted: "已永久删除",
 };
 const commonEntityKeys = { record: "record_id" };
 
-// Both domains remain available from either page's shared conflict panel.
-function domain(kind) {
-  if (kind === "finance") return financeConflict;
-  if (["todo", "event", "series", "todo_series", "project"].includes(kind)) return timeConflict;
-  return null;
-}
-function describe(value, level = 0) {
-  if (value === null || value === undefined) return "无";
-  if (typeof value === "boolean") return value ? "是" : "否";
-  if (typeof value !== "object") return String(value);
-  return Object.entries(value)
-    .filter(([key]) => !["id", "version", "created_at", "updated_at", "candidate_kind"].includes(key))
-    .map(([key, val]) => {
-      const text = val && typeof val === "object" ? "\n" + describe(val, level + 1) : describe(val);
-      return "  ".repeat(level) + (labels[key] || key) + "：" + text;
-    })
-    .join("\n");
-}
+export function mountConflicts(io, { adapters = [], redirects = {}, openTodo } = {}) {
+  const labels = Object.assign({}, ...adapters.map((adapter) => adapter.labels || {}), commonLabels);
+  const domain = (kind) => adapters.find((adapter) => adapter.entityTypes?.includes(kind)) || null;
 
-function canRecreate(conflict) {
-  return !conflict.local.deleted && !conflict.local.candidate_kind
-    && (domain(conflict.entity_type)?.canRecreate(conflict) ?? true);
-}
-
-// Keep decision/request identity allocation in the shared protocol coordinator.
-function candidateCommand(conflict, action) {
-  const kind = conflict.entity_type;
-  const command = structuredClone(conflict.command);
-  const newId = action === "recreate" ? crypto.randomUUID() : null;
-  const adapter = domain(kind);
-  if (adapter) return adapter.candidateCommand(command, conflict, action, newId);
-  if (action === "recreate") command[commonEntityKeys[kind]] = newId;
-  return command;
-}
-function manualChoice(conflict) {
-  const { entity_type: kind, local, current } = conflict;
-  if (!current || !local || current.deleted || local.deleted || local.candidate_kind) return null;
-  const adapter = domain(kind);
-  const fields = adapter?.manualFields(conflict);
-  if (!fields) return null;
-  const { groups, left, right } = fields;
-  const section = node("div");
-  section.append(node("h4", "逐项手动决定"), node("p", "每个不同部分都需要你明确选择。本页不会替你组合并发修改。"));
-  const choices = [];
-  for (const [title, keys] of groups) {
-    const values = (snapshot) => Object.fromEntries(keys.map((key) => [key, snapshot[key]]));
-    if (JSON.stringify(values(left)) === JSON.stringify(values(right))) continue;
-    const label = node("label", title + " ");
-    const select = node("select");
-    select.setAttribute("aria-label", title + "采用哪一端");
-    select.append(new Option("请选择", ""), new Option("本地候选", "local"), new Option("现在服务端值", "remote"));
-    label.append(select);
-    section.append(label);
-    choices.push({ keys, select });
+  function describe(value, level = 0) {
+    if (value === null || value === undefined) return "无";
+    if (typeof value === "boolean") return value ? "是" : "否";
+    if (typeof value !== "object") return String(value);
+    return Object.entries(value)
+      .filter(([key]) => !["id", "version", "created_at", "updated_at", "candidate_kind"].includes(key))
+      .map(([key, val]) => {
+        const text = val && typeof val === "object" ? "\n" + describe(val, level + 1) : describe(val);
+        return "  ".repeat(level) + (labels[key] || key) + "：" + text;
+      })
+      .join("\n");
   }
-  if (!choices.length) return null;
-  return {
-    section,
-    command() {
-      if (choices.some(({ select }) => !select.value)) throw new Error("请为每个不同部分作出选择。");
-      const data = structuredClone(right);
-      for (const { keys, select } of choices) {
-        const source = select.value === "local" ? left : right;
-        for (const key of keys) {
-          if (source[key] === undefined) delete data[key];
-          else data[key] = structuredClone(source[key]);
+
+  function canRecreate(conflict) {
+    return !conflict.local.deleted && !conflict.local.candidate_kind
+      && (domain(conflict.entity_type)?.canRecreate?.(conflict) ?? true);
+  }
+
+  // Keep decision/request identity allocation in the shared protocol coordinator.
+  function candidateCommand(conflict, action) {
+    const kind = conflict.entity_type;
+    const command = structuredClone(conflict.command);
+    const newId = action === "recreate" ? crypto.randomUUID() : null;
+    const adapter = domain(kind);
+    if (adapter) return adapter.candidateCommand(command, conflict, action, newId);
+    if (action === "recreate") command[commonEntityKeys[kind]] = newId;
+    return command;
+  }
+
+  function manualChoice(conflict) {
+    const { entity_type: kind, local, current } = conflict;
+    if (!current || !local || current.deleted || local.deleted || local.candidate_kind) return null;
+    const adapter = domain(kind);
+    const fields = adapter?.manualFields?.(conflict);
+    if (!fields) return null;
+    const { groups, left, right } = fields;
+    const section = node("div");
+    section.append(node("h4", "逐项手动决定"), node("p", "每个不同部分都需要你明确选择。本页不会替你组合并发修改。"));
+    const choices = [];
+    for (const [title, keys] of groups) {
+      const values = (snapshot) => Object.fromEntries(keys.map((key) => [key, snapshot[key]]));
+      if (JSON.stringify(values(left)) === JSON.stringify(values(right))) continue;
+      const label = node("label", title + " ");
+      const select = node("select");
+      select.setAttribute("aria-label", title + "采用哪一端");
+      select.append(new Option("请选择", ""), new Option("本地候选", "local"), new Option("现在服务端值", "remote"));
+      label.append(select);
+      section.append(label);
+      choices.push({ keys, select });
+    }
+    if (!choices.length) return null;
+    return {
+      section,
+      command() {
+        if (choices.some(({ select }) => !select.value)) throw new Error("请为每个不同部分作出选择。");
+        const data = structuredClone(right);
+        for (const { keys, select } of choices) {
+          const source = select.value === "local" ? left : right;
+          for (const key of keys) {
+            if (source[key] === undefined) delete data[key];
+            else data[key] = structuredClone(source[key]);
+          }
         }
-      }
-      const command = structuredClone(conflict.command);
-      command.operation = adapter.mergedOperation(data, kind);
-      return command;
-    },
-  };
-}
-
-function comparison(conflict) {
-  const table = node("table", undefined, "conflict-table");
-  const thead = node("thead"), tbody = node("tbody"), head = node("tr"), row = node("tr");
-  const columns = [
-    ["共同旧值", conflict.base], ["本地候选", conflict.local],
-    ["冲突时服务端值", conflict.remote], ["现在服务端值", conflict.current],
-  ];
-  for (const [title, value] of columns) {
-    head.append(node("th", title));
-    const cell = node("td");
-    cell.dataset.label = title;
-    cell.append(node("pre", describe(value)));
-    row.append(cell);
+        const command = structuredClone(conflict.command);
+        command.operation = adapter.mergedOperation(data, kind);
+        return command;
+      },
+    };
   }
-  thead.append(head);
-  tbody.append(row);
-  table.append(thead, tbody);
-  return table;
-}
 
-export function mountConflicts(io, { openTodo } = {}) {
+  function comparison(conflict) {
+    const table = node("table", undefined, "conflict-table");
+    const thead = node("thead"), tbody = node("tbody"), head = node("tr"), row = node("tr");
+    const columns = [
+      ["共同旧值", conflict.base], ["本地候选", conflict.local],
+      ["冲突时服务端值", conflict.remote], ["现在服务端值", conflict.current],
+    ];
+    for (const [title, value] of columns) {
+      head.append(node("th", title));
+      const cell = node("td");
+      cell.dataset.label = title;
+      cell.append(node("pre", describe(value)));
+      row.append(cell);
+    }
+    thead.append(head);
+    tbody.append(row);
+    table.append(thead, tbody);
+    return table;
+  }
+
   const panel = node("section", undefined, "conflict-panel");
   panel.setAttribute("aria-label", "并发修改待确认");
   const message = node("p"), list = node("div"), detail = node("div");
@@ -148,24 +142,18 @@ export function mountConflicts(io, { openTodo } = {}) {
     const sameGeneration = conflict.generation === own.generation;
     const canDecide = sameGeneration && !conflict.resolved && Number.isSafeInteger(version);
     detail.replaceChildren(node("h3", kind + " · " + conflict.entity_id));
-    if (kind === "material") {
-      const link = node("a", "前往资料比较完整候选");
-      link.href = "/materials#conflicts";
-      detail.append(node("p", "资料的正文、分类、标签和文件引用在专用页面逐字段核对。"), link);
+    const redirect = redirects[kind];
+    if (redirect) {
+      const link = node("a", redirect.linkText);
+      link.href = redirect.href;
+      detail.append(node("p", redirect.description), link);
       return;
     }
-    if (kind === "mail") {
-      const link = node("a", "前往邮件核对草稿与本地整理");
-      link.href = "/mail#conflicts";
-      detail.append(node("p", "邮件来源状态和本地编辑分别处理；外部发送结果请在邮件任务中核对。"), link);
+    if (conflict.browser_required) {
+      detail.append(node("p", "此对象须在专用网页中核对；此处仅显示对象身份和版本。"));
       return;
     }
-    if (kind === "vault" || conflict.browser_required) {
-      const link = node("a", "前往密码库解锁并处理");
-      link.href = "/vault#conflicts";
-      detail.append(node("p", "密码库候选须在专用网页本地解密；此处仅显示对象身份和版本。"), link);
-      return;
-    }
+    const adapter = domain(kind);
     if (!conflict.base_available) detail.append(node("p", "共同基准不可用。请恢复完整基线后重新编辑；本地候选仍保留。"));
     if (!sameGeneration) detail.append(node("p", "这是另一数据世代的候选，仅供核对。"));
     if (!Number.isSafeInteger(version)) detail.append(node("p", "版本超出网页的精确整数范围，请使用 MCP 核对。"));
@@ -175,18 +163,9 @@ export function mountConflicts(io, { openTodo } = {}) {
       comparison(conflict),
       original,
       node("p", "此次查看的服务端版本：" + version + "。提交前会再次校验，其他端的新修改会阻止本次提交。"),
-      node("p", "待办按完整候选提交。系列、计划、调整与账期仍按原操作处理关联。需要组合内容时，请逐项明确选择或通过正式编辑另作决定。"),
+      node("p", adapter?.note || "需要组合内容时，请逐项明确选择或通过正式编辑另作决定。"),
     );
-    if (Object.hasOwn(conflict, "occurrence_local")) {
-      detail.append(node("h4", "这一次待办的候选与实际记录"),
-        node("p", "下表对比拟建立的任务、冲突时已有的任务和现在的任务。系列操作不会覆盖实际任务；请先核对，再打开实际任务按其版本处理。"),
-        comparison({base:null,local:conflict.occurrence_local,remote:conflict.occurrence_remote,current:conflict.occurrence_current}));
-      if (conflict.occurrence_current && !conflict.occurrence_current.deleted && openTodo) {
-        const open = node("button", "打开这次实际任务");
-        open.onclick = () => run(() => openTodo(conflict.occurrence_current.id));
-        detail.append(open);
-      }
-    }
+    adapter?.extraComparison?.(conflict, { openTodo, comparison, run, detail, node });
 
     async function apply(decisionId) {
       const applied = await io.commit(path + "/apply", "POST", { decision_id: decisionId }, async () => {
@@ -234,7 +213,7 @@ export function mountConflicts(io, { openTodo } = {}) {
     local.onclick = () => run(() => decide(recreate ? "recreate" : "submit"));
     detail.append(keep, local);
     if (unsupported) {
-      detail.append(node("p", "重复待办来源、已结束系列、系列例外、账户身份或复杂操作须按正常业务入口另建并逐项核对。原候选仍可查看。"));
+      detail.append(node("p", adapter?.recreateNote || "此类型记录须按正常业务入口另建并逐项核对。原候选仍可查看。"));
     }
     const manual = manualChoice(conflict);
     if (manual) {

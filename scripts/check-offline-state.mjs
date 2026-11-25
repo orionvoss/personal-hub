@@ -71,8 +71,7 @@ async function localRuntime(seed = initial(), options = {}) {
     } } }, BroadcastChannel: options.BroadcastChannel };
   env.fetch = async () => { throw new Error("offline"); };
   const offline = await module("offline", ["cacheableView", "cachedView", "rememberView", "isNetworkFailure", "offlineChanged"], env);
-  const mail = await module("../mail/snapshot", ["validateMail"]);
-  const requests = await module("requests", ["requestJSON", "createSyncApi", "createPendingWrites"], { ...env, ...offline, ...mail,
+  const requests = await module("requests", ["requestJSON", "createPendingWrites", "validVersionReceipt"], { ...env, ...offline,
     fetch: (...args) => env.fetch(...args) });
   const accessModule = await module("access", ["createAccess"], { ...env, ...offline, ...requests, registerOfflineShell() {} });
   const access = accessModule.createAccess(area); await access.load();
@@ -86,6 +85,11 @@ async function localRuntime(seed = initial(), options = {}) {
 export async function checkOfflineState() {
   // Whole-state read/modify/write calls must compose, even before the first transaction completes.
   const serial = await localRuntime();
+  const receiptHelpers = { validVersionReceipt: serial.requests.validVersionReceipt };
+  const { timeOffline, timeSync, validTimeReceipt } = await module("../time/snapshot",
+    ["timeOffline", "timeSync", "validTimeReceipt"], receiptHelpers);
+  const { validMailReceipt } = await module("../mail/snapshot", ["validMailReceipt"], receiptHelpers);
+  const { financeOffline } = await module("../finance/snapshot", ["financeOffline"], receiptHelpers);
   await Promise.all([
     serial.access.save({ cursor: 1, snapshots: [["todo:t", { id: "t", version: 1 }]] }, client.id),
     serial.access.updateState((saved) => ({ ...saved, drafts: [...saved.drafts, { id: "kept" }] }), client.id),
@@ -135,7 +139,8 @@ export async function checkOfflineState() {
   pio.api = async () => { throw failure("network"); };
   pio.sync = () => new Promise((resolve) => { synchronized = resolve; });
   Object.assign(pio, pending.requests.createPendingWrites(pio, pending.access, {
-    failure, canCommit: () => true, confirmed: async () => { assert.equal(pio.busy, false); confirmed++; },
+    failure, validReceipt: validTimeReceipt, canCommit: () => true,
+    confirmed: async () => { assert.equal(pio.busy, false); confirmed++; },
     rejected() {}, show() {}, disconnect() {},
   }));
   const body = { id: "todo-p", base_version: 3, request_id: "request-p", title: "original" };
@@ -148,7 +153,9 @@ export async function checkOfflineState() {
     assert.deepEqual(plain(sent), plain(frozen)); return { todo: { id: "todo-p", version: 4 }, sequence: 1 };
   };
   const retry = pio.sendPending();
-  while (!synchronized) await tick();
+  const syncDeadline = performance.now() + 2_000;
+  while (!synchronized && performance.now() < syncDeadline) await tick();
+  assert.equal(typeof synchronized, "function", "Pending write retry did not reach confirmation sync");
   assert.equal(pio.busy, true, "Editor remains locked while confirmation sync runs");
   synchronized(); await retry;
   assert.equal(confirmed, 1); assert.equal((await pending.access.load()).pending, null);
@@ -170,7 +177,7 @@ export async function checkOfflineState() {
   mio.api = async () => ({ sequence: 7, mail: { ...account, data: {} } });
   mio.sync = async () => { mailSynced++; };
   Object.assign(mio, mailPending.requests.createPendingWrites(mio, mailPending.access, {
-    failure, canCommit: () => true, confirmed: async () => { mailConfirmed++; },
+    failure, validReceipt: validMailReceipt, canCommit: () => true, confirmed: async () => { mailConfirmed++; },
     rejected() { throw new Error("An invalid success is not a definitive rejection"); }, show() {}, disconnect() {},
   }));
   await mio.commit("/mail/accounts/mail-account/hosted/provision", "POST", mailBody, undefined,
@@ -206,7 +213,8 @@ export async function checkOfflineState() {
   rio.api = async () => { throw Object.assign(failure("mail_hosted_address_in_use", 409),
     { data: { error: "mail_hosted_address_in_use" } }); };
   Object.assign(rio, rejectedMail.requests.createPendingWrites(rio, rejectedMail.access, {
-    failure, canCommit: () => true, confirmed() { throw new Error("Rejected write cannot confirm"); },
+    failure, validReceipt: validMailReceipt, canCommit: () => true,
+    confirmed() { throw new Error("Rejected write cannot confirm"); },
     rejected() { rejectedCount++; }, show() {}, disconnect() {},
   }));
   await rio.commit("/mail/accounts/mail-account/hosted/provision", "POST", mailBody);
@@ -223,29 +231,35 @@ export async function checkOfflineState() {
     if (path === "/sync/ack") return { acknowledged_cursor: 0 };
     throw new Error("unexpected endpoint");
   };
-  const syncModule = await module("sync", ["rebuildBaseline"], { ...syncing.env, ...syncing.offline,
-    validateFinance() {}, validateTodo() {}, validateProject() {}, validateTodoSeries() {},
-    validateMail() {}, validateMailLinks() {}, validateMaterial() {}, validateMaterialLinks() {} });
-  const firstSync = syncModule.rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure);
-  const secondSync = syncModule.rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure);
+  const { applyChanges, rebuildBaseline } = await module("sync", ["applyChanges", "rebuildBaseline"],
+    { ...syncing.env, ...syncing.offline });
+  for (const type of ["constructor", ["todo"]]) {
+    const change = { entity_type: type, sequence: 1, [type]: { id: "shape", version: 1, deleted: false } };
+    assert.throws(() => applyChanges({ changes: [change], has_more: false }, new Map(), () => {}, failure, undefined, timeSync),
+      (error) => error.code === "sync_protocol_upgrade_required");
+  }
+  const firstSync = rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure, timeSync);
+  const secondSync = rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure, timeSync);
   assert.equal(firstSync, secondSync); await Promise.all([firstSync, secondSync]);
   assert.equal(pulls, 1); assert.equal(syncing.io.session.syncing, false);
   syncing.io.session.state.set("todo:never-opened", { id: "never-opened", version: 1, deleted: false, title: "synced" });
   syncing.io.api = async () => { throw failure("network"); };
-  await assert.rejects(syncModule.rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure),
+  await assert.rejects(rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure, timeSync),
     (error) => error.code === "network");
   assert.equal(syncing.io.session.syncIncomplete, false);
   const firstOfflineDetail = await syncing.offline.cachedView(syncing.access, syncing.io.session,
-    "/todos/never-opened", "GET", undefined, failure);
+    "/todos/never-opened", "GET", undefined, failure, timeOffline);
   assert.equal(firstOfflineDetail.todo.title, "synced", "Failed refresh preserves the last complete snapshot, including unopened details");
 
   // Read cache is explicit and context-bound, and never treats an HTTP auth rejection as disconnection.
   const cached = await localRuntime();
-  assert(!cached.offline.cacheableView("/auth/session")); assert(!cached.offline.cacheableView("/sync/changes"));
-  assert(!cached.offline.cacheableView("/finance/commands", "POST"));
-  assert(cached.offline.cacheableView("/calendar/resolve-time", "POST"));
+  assert(!cached.offline.cacheableView("/auth/session", "GET", timeOffline));
+  assert(!cached.offline.cacheableView("/sync/changes", "GET", timeOffline));
+  assert(!cached.offline.cacheableView("/finance/commands", "POST", financeOffline));
+  assert(cached.offline.cacheableView("/calendar/resolve-time", "POST", timeOffline));
   cached.io.session.state.set("finance:f", { id: "f", kind: "account", version: 2, deleted: false });
-  const detail = await cached.offline.cachedView(cached.access, cached.io.session, "/finance/entries/f", "GET", undefined, failure);
+  const detail = await cached.offline.cachedView(cached.access, cached.io.session,
+    "/finance/entries/f", "GET", undefined, failure, financeOffline);
   assert.equal(detail.finance.version, 2); assert.equal(detail.balances, undefined);
   cached.env.fetch = async () => new Response("not JSON", { status: 401 });
   await assert.rejects(cached.requests.requestJSON("/auth/session", { method: "GET" }, failure),

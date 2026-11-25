@@ -1,6 +1,7 @@
-//! Configuration has no password or manually managed credential-file path.
-use super::private_fs;
+//! Configuration and login flow (no password or manually managed credential-file path).
+use super::{private_fs, state::Journal};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
@@ -133,4 +134,96 @@ impl Config {
         let a = self.login_state()?;
         Ok((self.http(Some(&a.session_token))?, a.binding()))
     }
+}
+
+pub(super) async fn login(path: &Path, stdin: bool) -> Result<(), String> {
+    let config = Config::load(path)?;
+    private_fs::create_directory(&config.state_dir)?;
+    let in_use = "stop_mcp_before_login";
+    let directory = private_fs::lock_directory(&config.state_dir, in_use)?;
+    let previous = if private_fs::exists(&config.state_dir.join("login.json"))? {
+        Some(config.login_state()?)
+    } else {
+        None
+    };
+    let mut journal = if private_fs::exists(&config.state_dir.join("adapter.lock"))?
+        || private_fs::exists(&config.state_dir.join("state.json"))?
+    {
+        let binding = previous.as_ref().ok_or("login_required")?.binding();
+        Some(Journal::open(
+            &config.state_dir,
+            binding,
+            &directory,
+            in_use,
+        )?)
+    } else {
+        None
+    };
+    let access_key = crate::core::identity::read_access_key(stdin)?;
+    let mut body = json!({"access_key":access_key,"program":true});
+    if let Some(a) = &previous {
+        body["client"] = json!({"id":a.client_id,"secret":a.client_secret});
+    }
+    let mut url = config.origin()?;
+    url.set_path("/auth/login");
+    let mut request = config
+        .http(None)?
+        .post(url.clone())
+        .header("X-Personal-Hub-Login", "1");
+    if url.scheme() == "https" {
+        request = request.header(reqwest::header::ORIGIN, url.origin().ascii_serialization());
+    }
+    let response = request
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| "login_service_unavailable")?;
+    if !response.status().is_success() {
+        return Err("login_rejected".into());
+    }
+    let data: Value = response
+        .json()
+        .await
+        .map_err(|_| "invalid_login_response")?;
+    let a = LoginState {
+        format: 1,
+        service_url: config.service_url.clone(),
+        client_id: data["client"]["id"]
+            .as_str()
+            .ok_or("invalid_login_response")?
+            .into(),
+        client_secret: data["client"]["secret"]
+            .as_str()
+            .ok_or("invalid_login_response")?
+            .into(),
+        session_token: data["session_token"]
+            .as_str()
+            .ok_or("invalid_login_response")?
+            .into(),
+    };
+    a.validate(&config.service_url)
+        .map_err(|_| "invalid_login_response")?;
+    if previous
+        .as_ref()
+        .is_some_and(|old| old.client_id != a.client_id || old.client_secret != a.client_secret)
+    {
+        return Err("login_client_identity_changed".into());
+    }
+    private_fs::publish(
+        &config.state_dir,
+        "login.json",
+        &a,
+        "login_state_unavailable",
+    )?;
+    // A new login may clear only access expiry, never a generation/state failure.
+    if let Some(journal) = &mut journal
+        && journal.state.stopped.as_deref() == Some("unauthorized")
+    {
+        journal.state.stopped = None;
+        journal.save()?;
+    }
+    eprintln!(
+        "Login saved. MCP will use this client's existing progress and original pending operations."
+    );
+    Ok(())
 }
