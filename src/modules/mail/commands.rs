@@ -35,12 +35,7 @@ pub(crate) fn mutate(
         }
         return Reply::from_cached(status, &body);
     }
-    if let Operation::CreateAccount {
-        provider,
-        config_id,
-        ..
-    } = &request.operation
-    {
+    if let Operation::CreateAccount { provider, .. } = &request.operation {
         let config = super::config::Config::load().map_err(super::oauth::provider_error)?;
         match provider {
             Provider::Graph => {
@@ -56,10 +51,26 @@ pub(crate) fn mutate(
                     return Err(ApiError::bad_request("mail_hosted_not_configured"));
                 }
             }
-            Provider::CloudMail => {
-                super::providers::cloud::Cloud::new(&config, config_id)
-                    .map_err(super::oauth::provider_error)?;
-            }
+            Provider::CloudMail => return Err(ApiError::bad_request("mail_provider_unavailable")),
+        }
+    }
+    if matches!(
+        request.operation,
+        Operation::CreateDraft { .. } | Operation::ReplaceDraft { .. } | Operation::DeleteDraft {}
+    ) {
+        return Err(ApiError::bad_request("mail_source_read_only"));
+    }
+    if matches!(&request.operation, Operation::Resolve { resolution } if resolution != "cancel") {
+        return Err(ApiError::bad_request("mail_source_read_only"));
+    }
+    if let Operation::Queue { account_id, action } = &request.operation {
+        if !matches!(action, Action::Sync {}) {
+            return Err(ApiError::bad_request("mail_source_read_only"));
+        }
+        if storage::load(tx, account_id)?.is_some_and(|account| {
+            matches!(account.data, Some(Data::Account(data)) if data.provider == Provider::CloudMail)
+        }) {
+            return Err(ApiError::bad_request("mail_provider_unavailable"));
         }
     }
     let current = storage::load(tx, &request.mail_object_id)?;
@@ -86,25 +97,6 @@ pub(crate) fn mutate(
                 )?;
             }
             let sequence = storage::store(tx, &device.device_id, &next)?;
-            if let Some(Data::Operation(op)) = &next.data
-                && let Action::Send {
-                    draft_id,
-                    draft_version,
-                    retry_of,
-                    ..
-                } = &op.action
-                && matches!(request.operation, Operation::Queue { .. })
-            {
-                tx.execute(
-                    "INSERT INTO mail_send_claims(draft_id,draft_version,attempt_key,operation_id) VALUES(?1,?2,?3,?4)",
-                    (
-                        draft_id,
-                        draft_version,
-                        retry_of.as_deref().unwrap_or("initial"),
-                        &next.id,
-                    ),
-                )?;
-            }
             Reply::ok(json!({"mail":next,"sequence":sequence}))
         }
         Err("mail_attachment_unavailable") => {

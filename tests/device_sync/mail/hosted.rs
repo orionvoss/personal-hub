@@ -24,10 +24,6 @@ pub(super) fn configure(command: &mut Command, peer: &MailProvider) {
     let path = runtime();
     peer.configure(command);
     command
-        .env(
-            "PERSONAL_HUB_MAIL_HOSTED_WEBAPI_BASE",
-            "http://127.0.0.1:1080/webapi/v0/",
-        )
         .env("PERSONAL_HUB_MAIL_HOSTED_IMAP_HOST", "127.0.0.1")
         .env("PERSONAL_HUB_MAIL_HOSTED_IMAP_PORT", "1143")
         .env("PERSONAL_HUB_MAIL_HOSTED_IMAP_TLS", "0")
@@ -117,6 +113,11 @@ pub(super) fn incoming(address: &str) -> Vec<u8> {
         )
         .write_to_vec()
         .unwrap();
+    receive_mime(address, &mime);
+    mime
+}
+
+pub(super) fn receive_mime(address: &str, mime: &[u8]) {
     let socket = TcpStream::connect("127.0.0.1:1025").unwrap();
     socket
         .set_read_timeout(Some(Duration::from_secs(30)))
@@ -124,8 +125,10 @@ pub(super) fn incoming(address: &str) -> Vec<u8> {
     let mut input = BufReader::new(socket);
     smtp_reply(&mut input, 220);
     for (command, expected) in [
-        ("EHLO smtp.sender-fixture.test\r\n".to_owned(), 250),
-        ("MAIL FROM:<sender@sender-fixture.test>\r\n".to_owned(), 250),
+        ("EHLO [127.0.0.1]\r\n".to_owned(), 250),
+        // An empty envelope sender exercises real inbound SMTP on the private
+        // network without relying on public MX lookup for a synthetic domain.
+        ("MAIL FROM:<>\r\n".to_owned(), 250),
         (format!("RCPT TO:<{address}>\r\n"), 250),
         ("DATA\r\n".to_owned(), 354),
     ] {
@@ -142,7 +145,6 @@ pub(super) fn incoming(address: &str) -> Vec<u8> {
     smtp_reply(&mut input, 250);
     input.get_mut().write_all(b"QUIT\r\n").unwrap();
     smtp_reply(&mut input, 221);
-    mime
 }
 
 pub(super) fn sync(f: &Fixture, s: &Server, h: &Path, account: &str, id: &str) {
@@ -224,192 +226,9 @@ fn seed(f: &Fixture, s: &Server, h: &Path, id: &str, address: &str) -> Value {
     source
 }
 
-fn received_message(subject: &str) {
-    let directory =
-        PathBuf::from(std::env::var("PHUB_TEST_SMTP_STATE").expect("synthetic receiver state"))
-            .canonicalize()
-            .unwrap();
-    assert!(
-        directory
-            .to_str()
-            .unwrap()
-            .starts_with("/root/Project/target/mail-hosted/")
-    );
-    let records = fs::read_to_string(directory.join("delivered.jsonl")).unwrap();
-    let mut recipients = std::collections::BTreeSet::new();
-    for line in records.lines() {
-        let record: Value = serde_json::from_str(line).unwrap();
-        let digest = record["sha256"].as_str().unwrap();
-        assert_eq!(digest.len(), 64);
-        assert!(digest.bytes().all(|b| b.is_ascii_hexdigit()));
-        let bytes = fs::read(directory.join(format!("{digest}.eml"))).unwrap();
-        let parsed = mail_parser::MessageParser::default().parse(&bytes).unwrap();
-        if parsed.subject() != Some(subject) {
-            continue;
-        }
-        assert!(parsed.bcc().is_none(), "Bcc header must not leave Mox");
-        assert!(parsed.cc().unwrap().contains("copy@mx-fixture.test"));
-        assert!(
-            parsed
-                .in_reply_to()
-                .unwrap()
-                .iter()
-                .any(|id| id == "hub-fixture-source@sender-fixture.test")
-        );
-        assert_eq!(
-            parsed.attachments().next().unwrap().decoded().as_ref(),
-            ATTACHMENT
-        );
-        for address in record["recipients"].as_array().unwrap() {
-            recipients.insert(address.as_str().unwrap().to_owned());
-        }
-    }
-    assert_eq!(
-        recipients,
-        [
-            "ok@mx-fixture.test",
-            "copy@mx-fixture.test",
-            "private@mx-fixture.test"
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-    );
-}
-
-fn policy(path: &Path, value: &[u8]) {
-    let mut temp = NamedTempFile::new_in(path.parent().unwrap()).unwrap();
-    temp.write_all(value).unwrap();
-    temp.as_file().sync_all().unwrap();
-    temp.persist(path).unwrap();
-}
-
-struct RestorePolicy {
-    path: PathBuf,
-    original: Vec<u8>,
-}
-
-impl Drop for RestorePolicy {
-    fn drop(&mut self) {
-        policy(&self.path, &self.original);
-    }
-}
-
-/// Real per-recipient queue effects. Never resubmits the original Send.
-fn partial_delivery(f: &Fixture, s: &Server, h: &Path, account: &str) {
-    let directory = PathBuf::from(std::env::var("PHUB_TEST_SMTP_STATE").unwrap())
-        .canonicalize()
-        .unwrap();
-    assert!(
-        directory
-            .to_str()
-            .unwrap()
-            .starts_with("/root/Project/target/mail-hosted/")
-    );
-    let path = directory.join("policy.json");
-    let original = fs::read(&path).unwrap();
-    let _restore = RestorePolicy {
-        path: path.clone(),
-        original: original.clone(),
-    };
-    let mut settings: Value = serde_json::from_slice(&original).unwrap();
-    settings["release_deferred"] = json!(false);
-    policy(&path, &serde_json::to_vec(&settings).unwrap());
-    let subject = format!("Hosted mixed recipients {account}");
-    let mut data = draft_data(account, &subject);
-    data["to"] = json!([{"name":"Accepted","address":"ok@mx-fixture.test"}]);
-    data["cc"] = json!([{"name":"Deferred","address":"defer@mx-fixture.test"}]);
-    data["bcc"] = json!([{"name":"Permanent failure","address":"permanent@mx-fixture.test"}]);
-    draft(f, s, h, "mixed-draft", data);
-    let accepted = operation(
-        f,
-        s,
-        h,
-        "mixed-send",
-        account,
-        json!({"type":"send","draft_id":"mixed-draft","draft_version":1,"retry_of":null,"duplicate_warning_ack":false}),
-    );
-    assert_eq!(accepted["data"]["state"], "accepted", "{accepted}");
-    let ids = accepted["data"]["remote_ids"].as_array().unwrap().clone();
-    assert_eq!(ids.len(), 3);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    for n in 0..100 {
-        sync(f, s, h, account, &format!("mixed-pending-{n}"));
-        let current = object(f, s, h, "operations", "mixed-send");
-        assert_eq!(current["data"]["remote_ids"], json!(ids));
-        if current["data"]["phase"] == "smtp_partial_failure" {
-            assert_eq!(current["data"]["state"], "accepted");
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "not observed partial failure: {current}"
-        );
-        thread::sleep(Duration::from_millis(100));
-    }
-    assert_eq!(
-        object(f, s, h, "operations", "mixed-send")["data"]["phase"],
-        "smtp_partial_failure"
-    );
-    assert!(
-        messages(f, s, h, account).iter().any(|v| {
-            let Some(hash) = v["data"]["mime"]["hash"].as_str() else {
-                return false;
-            };
-            let raw = bytes(f, hash);
-            let raw = String::from_utf8_lossy(&raw);
-            raw.contains("multipart/report")
-                && raw.contains(&subject)
-                && raw.contains("permanent@mx-fixture.test")
-        }),
-        "real permanent-failure DSN must be saved through IMAP"
-    );
-    settings["release_deferred"] = json!(true);
-    policy(&path, &serde_json::to_vec(&settings).unwrap());
-    let config = runtime();
-    for id in &ids {
-        let id = id.as_str().unwrap().strip_prefix("queue:").unwrap();
-        let mut command = Command::new(config.parent().unwrap().join("mox"));
-        let result = command
-            .arg("-config")
-            .arg(&config)
-            .args(["queue", "retired", "print", id])
-            .output()
-            .unwrap();
-        if !result.status.success() {
-            let result = Command::new(config.parent().unwrap().join("mox"))
-                .arg("-config")
-                .arg(&config)
-                .args(["queue", "schedule", "-ids", id, "-now", "0"])
-                .output()
-                .unwrap();
-            assert!(
-                result.status.success(),
-                "schedule same synthetic queue item"
-            );
-        }
-    }
-    let deadline = Instant::now() + Duration::from_secs(30);
-    for n in 0..100 {
-        sync(f, s, h, account, &format!("mixed-complete-{n}"));
-        let current = object(f, s, h, "operations", "mixed-send");
-        assert_eq!(current["data"]["remote_ids"], json!(ids));
-        if current["data"]["phase"] == "smtp_failed" {
-            assert_eq!(current["data"]["state"], "failed");
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "not observed final partial failure: {current}"
-        );
-        thread::sleep(Duration::from_millis(100));
-    }
-    panic!("mixed delivery remained pending");
-}
-
 #[test]
 #[ignore = "explicit PHUB_TEST_MOX=1 and private normal Mox/SMTP fixture required"]
-fn mail_hosted_actual_provision_imap_send_delivery_and_backup() {
+fn mail_hosted_actual_provision_receive_reconnect_and_backup() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let peer = MailProvider::start();
@@ -423,126 +242,34 @@ fn mail_hosted_actual_provision_imap_send_delivery_and_backup() {
     let attachment = source["data"]["attachments"][0].clone();
     let mime_hash = source["data"]["mime"]["hash"].as_str().unwrap().to_owned();
     let original_mime = bytes(&f, &mime_hash);
-    let read = operation(
+    reject_remote_action(
         &f,
         &s,
         &h,
-        "hosted-read",
         &id,
         json!({"type":"set_read","message_id":source["id"],"source_version":source["version"],"is_read":true}),
     );
-    assert_eq!(read["data"]["state"], "confirmed", "{read}");
-    let source = active_source(&f, &s, &h, &id);
-    assert_eq!(source["data"]["is_read"], true);
-    assert_eq!(bytes(&f, &mime_hash), original_mime);
-
-    for mode in ["reply", "reply_all", "forward"] {
-        let draft_id = format!("hosted-{mode}");
-        let subject = format!("Hosted {id} {mode} actual loopback");
-        let mut data = draft_data(&id, &subject);
-        data["mode"] = json!(mode);
-        data["source_message_id"] = source["id"].clone();
-        data["to"] = json!([{"name":"Recipient","address":"ok@mx-fixture.test"}]);
-        data["cc"] = json!([{"name":"Copy","address":"copy@mx-fixture.test"}]);
-        data["bcc"] = json!([{"name":"Private","address":"private@mx-fixture.test"}]);
-        data["attachments"] = json!([{"hash":attachment["blob"],"name":"outgoing.bin","content_type":"application/octet-stream","bytes":ATTACHMENT.len()}]);
-        draft(&f, &s, &h, &draft_id, data);
-        let send_id = format!("send-{draft_id}");
-        let sent = operation(
+    let local = json!({"tags":["收件"],"archived":true,"links":[]});
+    annotate(&f, &s, &h, &source, local.clone());
+    sync(&f, &s, &h, &id, "hosted-after-reconnect");
+    let received = active_source(&f, &s, &h, &id);
+    assert_eq!(received["data"]["is_read"], false);
+    assert_eq!(received["data"]["local"], local);
+    assert_eq!(received["data"]["mime"]["hash"], mime_hash);
+    assert_eq!(messages(&f, &s, &h, &id).len(), 1);
+    assert_eq!(
+        call(
             &f,
             &s,
             &h,
-            &send_id,
-            &id,
-            json!({"type":"send","draft_id":draft_id,"draft_version":1,"retry_of":null,"duplicate_warning_ack":false}),
-        );
-        assert_eq!(sent["data"]["state"], "accepted", "{sent}");
-        assert_eq!(sent["data"]["phase"], "smtp_queued", "{sent}");
-        assert_eq!(sent["data"]["remote_ids"].as_array().unwrap().len(), 3);
-        let deadline = Instant::now() + Duration::from_secs(30);
-        for attempt in 0..100 {
-            sync(&f, &s, &h, &id, &format!("observe-{mode}-{attempt}"));
-            let observed = object(&f, &s, &h, "operations", &send_id);
-            if observed["data"]["state"] == "confirmed" {
-                assert_eq!(observed["data"]["phase"], "smtp_delivered");
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "SMTP delivery did not complete: {observed}"
-            );
-            thread::sleep(Duration::from_millis(200));
-        }
-        assert_eq!(
-            object(&f, &s, &h, "operations", &send_id)["data"]["state"],
-            "confirmed"
-        );
-        received_message(&subject);
-        let sent_copy = messages(&f, &s, &h, &id)
-            .into_iter()
-            .find(|v| v["data"]["subject"] == subject)
-            .unwrap();
-        assert_eq!(
-            sent_copy["data"]["bcc"][0]["address"],
-            "private@mx-fixture.test"
-        );
-    }
-    let folder = call(
-        &f,
-        &s,
-        &h,
-        "GET",
-        &format!("/mail/folders?account_id={id}&limit=100"),
-        None,
+            "GET",
+            &format!("/mail/blobs/{}", attachment["blob"].as_str().unwrap()),
+            None
+        )
+        .bytes,
+        ATTACHMENT
     );
-    let archive = folder.body["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["data"]["display_name"] == "Archive")
-        .unwrap();
-    let moved = operation(
-        &f,
-        &s,
-        &h,
-        "hosted-move",
-        &id,
-        json!({"type":"move","message_id":source["id"],"source_version":source["version"],"folder_id":archive["id"]}),
-    );
-    assert_eq!(moved["data"]["state"], "confirmed", "{moved}");
-    let old = object(&f, &s, &h, "messages", source["id"].as_str().unwrap());
-    assert_eq!(old["data"]["remote_missing"], true);
-    let moved_source = active_source(&f, &s, &h, &id);
-    assert_ne!(
-        moved_source["id"], source["id"],
-        "IMAP MOVE uses new folder UID identity"
-    );
-    assert_eq!(moved_source["data"]["mime"]["hash"], mime_hash);
-    let deleted = operation(
-        &f,
-        &s,
-        &h,
-        "hosted-trash",
-        &id,
-        json!({"type":"delete","message_id":moved_source["id"],"source_version":moved_source["version"]}),
-    );
-    assert_eq!(deleted["data"]["state"], "confirmed", "{deleted}");
-    assert_eq!(bytes(&f, &mime_hash), original_mime);
-    let current = active_source(&f, &s, &h, &id);
-    let trash = folder.body["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["data"]["display_name"] == "Trash")
-        .unwrap();
-    assert!(
-        current["data"]["folder_ids"]
-            .as_array()
-            .unwrap()
-            .contains(&trash["id"])
-    );
-    assert!(f.count("SELECT count(*) FROM mail_effect_receipts WHERE json_extract(observation_json,'$.kind')='delivery'")>=3);
-    partial_delivery(&f, &s, &h, &id);
+    s.stop();
     let before = mail_rows(&f);
     let backup = f.directory.path().join("hosted-backup");
     backup_ok(&f, "create", &f.db, Some(&backup));
@@ -554,7 +281,6 @@ fn mail_hosted_actual_provision_imap_send_delivery_and_backup() {
         f.rows("SELECT encrypted_json FROM mail_hosted_provisions ORDER BY account_id"),
         restored.rows("SELECT encrypted_json FROM mail_hosted_provisions ORDER BY account_id")
     );
-    s.stop();
     peer.assert_clean();
 }
 
@@ -593,9 +319,6 @@ fn mail_hosted_browser_fixture() {
     create_account(&f, &s, &h, "preview-gmail", "gmail", "gmail");
     super::gmail::connect(&f, &s, &h, &peer, "preview-gmail", false);
     sync(&f, &s, &h, "preview-gmail", "hosted-preview-gmail-sync");
-    let mut data = draft_data(&id, "自建邮箱未发送草稿（隔离）");
-    data["to"] = json!([{"name":"Loopback recipient","address":"ok@mx-fixture.test"}]);
-    draft(&f, &s, &h, "hosted-preview-draft", data);
     println!("HOSTED_UI_URL=http://127.0.0.1:{port}");
     println!(
         "HOSTED_UI_KEY_FILE={}",
@@ -605,7 +328,7 @@ fn mail_hosted_browser_fixture() {
     println!("HOSTED_UI_PROVIDER_ORIGIN={}", peer.origin());
     println!("HOSTED_UI_ACCOUNT={id}");
     println!("HOSTED_UI_ADDRESS={address}");
-    println!("HOSTED_UI_READY=1; only synthetic loopback recipients at mx-fixture.test");
+    println!("HOSTED_UI_READY=1; synthetic messages from isolated loopback providers");
     while !stop.exists() {
         thread::sleep(Duration::from_millis(200));
     }

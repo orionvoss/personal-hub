@@ -250,57 +250,8 @@ impl Hosted {
         })
         .await
     }
-
-    pub(crate) async fn set_read(&self, token: &str, id: &str, read: bool) -> Result<()> {
-        let c = Self::credentials(token)?;
-        let own = self.clone();
-        let (v, u, n) = split_id(id)?;
-        blocking(move || {
-            let mut s = own.session(&c)?;
-            if s.select(&n).map_err(unavailable)?.uid_validity != Some(v) {
-                return Err(ProviderError::new("mail_remote_not_found"));
-            }
-            s.uid_store(
-                u.to_string(),
-                if read {
-                    "+FLAGS.SILENT (\\Seen)"
-                } else {
-                    "-FLAGS.SILENT (\\Seen)"
-                },
-            )
-            .map_err(|e| unavailable(e).uncertain())?;
-            let _ = s.logout();
-            Ok(())
-        })
-        .await
-    }
-
-    pub(crate) async fn move_message(&self, token: &str, id: &str, folder: &str) -> Result<()> {
-        let c = Self::credentials(token)?;
-        let own = self.clone();
-        let (v, u, n) = split_id(id)?;
-        let target = folder_name(folder)?;
-        blocking(move || {
-            let mut s = own.session(&c)?;
-            if s.select(&n).map_err(unavailable)?.uid_validity != Some(v) {
-                return Err(ProviderError::new("mail_remote_not_found"));
-            }
-            s.uid_mv(u.to_string(), &target)
-                .map_err(|e| unavailable(e).uncertain())?;
-            let _ = s.logout();
-            Ok(())
-        })
-        .await
-    }
-
-    pub(crate) async fn delete(&self, token: &str, id: &str) -> Result<()> {
-        self.move_message(token, id, &URL_SAFE_NO_PAD.encode("Trash"))
-            .await
-    }
 }
 
-// Bound the entire TLS/IMAP exchange, not each individual socket read. A peer
-// that keeps sending small fragments must not hold a worker/account indefinitely.
 #[derive(Debug)]
 struct DeadlineSocket {
     socket: TcpStream,

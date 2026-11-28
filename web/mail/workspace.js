@@ -55,7 +55,7 @@ export function renderMailOperationNotice(operations) {
     ["unknown", "conflict", "failed"].includes(item.data.state));
   $("mail-operation-alert").hidden = !attention.length;
   $("mail-operation-note").textContent = attention.length
-    ? attention.length + " 项操作需要核对。结果未知的邮件不会自动重发。" : "";
+    ? attention.length + " 项同步需要核对。" : "";
 }
 
 export function mountMailWorkspace() {

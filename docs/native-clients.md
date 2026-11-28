@@ -35,7 +35,7 @@
 
 模块身份首次接入及备份恢复后的新接入均须完成本模块基线，期间允许读取，正式命令、上传及邮件授权保持锁定；不能仅凭读取了一个列表绕过门禁。旧 `all` 身份的规则不变：普通未恢复库不额外强制初始基线，恢复库仍要求全量基线。
 
-邮件授权接受 Cookie 与程序 Bearer 会话。Graph/Gmail 的 `oauth/start` 返回 `authorization_url`；原生 App 传 `{"return_to":"android_mail"}` 并用系统浏览器打开。服务器回调消费一次性 state，重新检查会话／客户端／世代／账户版本后，只能跳转固定的 `dev.personalhub.mail://oauth/complete?authorization=complete|failed`；网页默认仍回到 `/mail?authorization=...`。App 收到回跳后通过原 Bearer 会话读取账户状态，不信任 URI 自报成功。URI 不含令牌、密码、state 或用户邮箱，客户端不能指定任意回调 URL。Hosted 开户使用持久冻结的 `request_id/base_version/address`；已有账户授权凭据仅作临时输入。cloud-mail 的选择票据保持原会话绑定，MCP 不读取邮箱凭据。配置与失效恢复见[OAuth说明](mail-oauth.md)和[自建邮箱](selfhost-mail.md)。
+邮件授权接受 Cookie 与程序 Bearer 会话。Graph 和 Gmail 的 `oauth/start` 返回 `authorization_url`。原生 App 传 `{"return_to":"android_mail"}` 并用系统浏览器打开。服务器核对一次性状态、会话、客户端、世代和账户版本后跳到固定的 `dev.personalhub.mail://oauth/complete`。网页、服务端和 MCP 已收敛为收信和本地整理，旧 Android 邮件客户端的写信与 cloud-mail UI 等待后续对齐。
 
 上述范围是已认证所有者为单个安装实例选择的复制与操作边界：领域读写、历史及冲突受范围限制，越界返回 `409 sync_scope_mismatch`；`/search` 也只返回本域。只有显式 `/references` 保留跨模块有限摘要读取。持有所有者访问密钥的人仍可另外建立其他范围或全量身份，因此这不是多用户权限或第三方委托系统。
 

@@ -314,7 +314,7 @@ fn sigterm_bounds_an_admitted_partial_upload_without_writing_blob_data() {
         .unwrap();
     let mut stream = TcpStream::connect(&server.address).unwrap();
     write!(stream,
-        "POST /mail/blobs HTTP/1.1\r\nHost: {}\r\n{}X-Personal-Hub-Sync-Protocol: {SYNC_PROTOCOL}\r\nX-Personal-Hub-Generation: {}\r\nContent-Type: application/octet-stream\r\nContent-Length: 4\r\nConnection: close\r\n\r\nte",
+        "POST /materials/blobs HTTP/1.1\r\nHost: {}\r\n{}X-Personal-Hub-Sync-Protocol: {SYNC_PROTOCOL}\r\nX-Personal-Hub-Generation: {}\r\nContent-Type: application/octet-stream\r\nContent-Length: 4\r\nConnection: close\r\n\r\nte",
         server.address, fs::read_to_string(&actor).unwrap().replace('\n', "\r\n"), f.generation()
     ).unwrap();
     stream.flush().unwrap();
@@ -356,7 +356,7 @@ fn sigterm_bounds_an_admitted_partial_upload_without_writing_blob_data() {
     );
     assert!(status.unwrap().success());
     server.child.take();
-    assert_eq!(f.count("SELECT count(*) FROM mail_blobs"), 0);
+    assert_eq!(f.count("SELECT count(*) FROM material_blobs"), 0);
     let log = fs::read_to_string(&server.log).unwrap();
     assert!(log.contains("Personal Hub stopped"));
 }
@@ -432,48 +432,43 @@ fn unauthenticated_and_revoked_blob_uploads_are_rejected_before_and_after_admiss
         .execute("UPDATE owner_sessions SET revoked=1", [])
         .unwrap();
     let mut server = Server::start(&f);
-    for path in ["/materials/blobs", "/mail/blobs"] {
-        for header in [String::new(), fs::read_to_string(&actor).unwrap()] {
-            let mut stream = upload_headers(&server, path, &header, 1048576);
-            assert_unauthorized(&mut stream);
-        }
+    for header in [String::new(), fs::read_to_string(&actor).unwrap()] {
+        let mut stream = upload_headers(&server, "/materials/blobs", &header, 1048576);
+        assert_unauthorized(&mut stream);
     }
     let generation = f.generation();
     let headers = format!(
         "{}X-Personal-Hub-Sync-Protocol: {SYNC_PROTOCOL}\nX-Personal-Hub-Generation: {generation}\n",
         fs::read_to_string(&actor).unwrap()
     );
-    for path in ["/materials/blobs", "/mail/blobs"] {
-        let prior = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64
-            - 5;
-        f.connection()
-            .execute(
-                "UPDATE owner_sessions SET revoked=0,created_at=?1,last_seen=?1",
-                [prior],
-            )
-            .unwrap();
-        let mut stream = upload_headers(&server, path, &headers, 4);
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while f.count("SELECT last_seen FROM owner_sessions") == prior {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "upload header authentication did not complete"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        // Admission is committed while the request still awaits its body.
-        f.connection()
-            .execute("UPDATE owner_sessions SET revoked=1", [])
-            .unwrap();
-        stream.write_all(b"test").unwrap();
-        stream.flush().unwrap();
-        assert_unauthorized(&mut stream);
+    let prior = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+        - 5;
+    f.connection()
+        .execute(
+            "UPDATE owner_sessions SET revoked=0,created_at=?1,last_seen=?1",
+            [prior],
+        )
+        .unwrap();
+    let mut stream = upload_headers(&server, "/materials/blobs", &headers, 4);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while f.count("SELECT last_seen FROM owner_sessions") == prior {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "upload header authentication did not complete"
+        );
+        std::thread::sleep(Duration::from_millis(5));
     }
+    // Admission is committed while the request still awaits its body.
+    f.connection()
+        .execute("UPDATE owner_sessions SET revoked=1", [])
+        .unwrap();
+    stream.write_all(b"test").unwrap();
+    stream.flush().unwrap();
+    assert_unauthorized(&mut stream);
     assert_eq!(f.count("SELECT count(*) FROM material_blobs"), 0);
-    assert_eq!(f.count("SELECT count(*) FROM mail_blobs"), 0);
     server.stop();
 }
 

@@ -45,7 +45,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 | core/reconciliation.rs | 两个持久模拟端离线和在线独立增量、五类型/五记账 kind、同对象手动候选、文本及删除竞争、决定重启与第三次修改、SQL 整体回滚、备份中的候选及决定损坏拒绝 |
 | core/backup_{baselines,io}.rs | 恢复身份/完整基线、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
 | core/{startup,assets}.rs | 默认/显式配置、路径与退出、真实迁移、停机排空及上传准入；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
-| mail/{mod,providers,gmail,hosted,hosted_resources}.rs | Graph/cloud-mail/Gmail/Hosted 正式协议、OAuth/PKCE、按时间倒序分页与 MCP 游标一致性、未知发送重启及隔离 Mox 资源/投递夹具 |
+| mail/{mod,providers,gmail,hosted,hosted_resources}.rs | Graph/Gmail 只读协议、OAuth/PKCE、分页、退役入口拒绝和隔离 Mox 收件及恢复 |
 | vault.rs | 密文头/条目、AES-GCM 密文与主密码重包历史和密文备份恢复；仅模拟秘密 |
 | time/projects.rs、time/todo_series.rs | 项目/时期与子任务日期/归属/循环/冲突/schema 15 与备份恢复；重复待办生命周期、物化/跳过/结束及历史恢复 |
 | time/todos/{mod,recovery,execution,deadlines,planning}.rs | 待办权威、严格门禁、版本/幂等/删除、多执行时段、截止/计划筛选与冲突、SQL 回滚、10×8 keep-alive 排空、新进程、schema 4 与恢复 |
@@ -106,13 +106,12 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PH
 ~~~sh
 PHUB_TEST_MOX=1 \
 PHUB_TEST_MOX_CONFIG=/tmp/personal-hub-hosted.XXXXXX/mox.conf \
-PHUB_TEST_SMTP_STATE=/root/Project/target/mail-hosted/smtp-proof \
 cargo test --locked mail_hosted_actual_provision_imap_send_delivery_and_backup -- --ignored --nocapture
 
 scripts/mail-hosted-hub-fixture.sh /tmp/personal-hub-hosted.XXXXXX/mox.conf
 ~~~
 
-邮件自动化回归依托 `tests/support/mail_provider/` 的独立 TCP 协议对端（覆盖 Graph v1.0、Gmail v1、cloud-mail 与 `mcp/domains.rs`），真实 Hosted 集成通过上述隔离 Mox 入口验证，方法见[自建邮箱](selfhost-mail.md)与[邮件合同](mail.md)。若需单独驱动模拟邮箱或全功能浏览器回归，可分别使用忽略入口 `mail_provider_browser_fixture` 或：
+邮件自动化回归依托 `tests/support/mail_provider/` 的独立 TCP 协议对端（覆盖 Graph v1.0、Gmail v1 与 `mcp/domains.rs`），真实 Hosted 集成通过上述隔离 Mox 入口验证，方法见[自建邮箱](selfhost-mail.md)与[邮件合同](mail.md)。若需单独驱动模拟邮箱或全功能浏览器回归，可分别使用忽略入口 `mail_provider_browser_fixture` 或：
 
 ~~~powershell
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PHUB_BROWSER_PORT=3307 /root/Project/scripts/calendar-browser-fixture.sh

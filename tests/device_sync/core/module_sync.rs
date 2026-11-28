@@ -93,8 +93,8 @@ fn seed_domains(f: &Fixture, s: &Server, h: &Path) {
         f,
         s,
         h,
-        "/mail/drafts",
-        json!({"request_id":"draft","id":"draft","base_version":0,"data":{"account_id":"mailbox","mode":"new","source_message_id":null,"to":[],"cc":[],"bcc":[],"subject":"mail-private-subject","body_text":"mail-private-body","attachments":[],"tags":[],"links":[]}}),
+        "/mail/accounts",
+        json!({"request_id":"second-mailbox","id":"second-mailbox","base_version":0,"provider":"gmail","config_id":"gmail","label":"mail-private-second-account"}),
     );
     post(
         f,

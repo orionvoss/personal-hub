@@ -3,8 +3,7 @@ import { createDraftManager } from "/assets/shared/drafts.js";
 import { createMailSession, status } from "./session.js";
 import { createAccounts } from "./accounts.js";
 import { createMessages } from "./messages.js";
-import { createCompose } from "./compose.js";
-import { createOutbox } from "./outbox.js";
+import { createSyncJobs } from "./sync-jobs.js";
 import { createMailConflicts } from "./conflicts.js";
 import { createMailReference } from "./reference.js";
 import { mountMailWorkspace } from "./workspace.js";
@@ -23,8 +22,7 @@ if (authorizationNotice) {
 }
 let accounts,
   messages,
-  compose,
-  outbox,
+  syncJobs,
   conflicts,
   features = [];
 const targetPanel = node("section"),
@@ -39,8 +37,7 @@ const io = createMailSession({
   async refreshed() {
     accounts.render();
     messages.renderAccounts();
-    compose.render(messages.accountId);
-    outbox.render(messages.accountId);
+    syncJobs.render();
     await messages.load();
     if (!io.session?.offline) await accounts.loadConfig();
   },
@@ -50,46 +47,17 @@ const io = createMailSession({
     authorizationNotice = null;
     return true;
   },
-  confirmed: (result, item) => compose.confirmed(result, item),
   rejected: (error) => status(error.message, true),
 });
-outbox = createOutbox({
-  io,
-  accountLabel: (id) => accounts.label(id),
-  openIndependentDraft: (operation) => compose.openIndependentDraft(operation),
-});
-accounts = createAccounts({
-  io,
-  queue: outbox.queue,
-  select: async (id) => {
-    await messages.select(id);
-    compose.render(id);
-    outbox.render(id);
-  },
-});
-messages = createMessages({
-  io,
-  accountLabel: accounts.label,
-  queue: outbox.queue,
-  compose: (mode, detail) => compose.open(mode, detail),
-});
-compose = createCompose({
-  io,
-  queue: outbox.queue,
-  accountLabel: accounts.label,
-  getAccount: () => messages.accountId,
-});
+syncJobs = createSyncJobs({ io, accountLabel: (id) => accounts.label(id) });
+accounts = createAccounts({ io, queue: syncJobs.queue, select: (id) => messages.select(id) });
+messages = createMessages({ io, accountLabel: accounts.label });
 conflicts = createMailConflicts({ io });
-features = [accounts, messages, compose, outbox, conflicts];
+features = [accounts, messages, syncJobs, conflicts];
 const reference = createMailReference({ io, accounts, messages, targetPanel, targetLinks });
 features.push(reference);
-createDraftManager({ io, area: "mail", show: status, pendingNote: "邮件的外部发送结果另见操作记录。" });
+createDraftManager({ io, area: "mail", show: status });
 messages.mountDrafts();
-compose.mountDrafts();
-$("filter-account").addEventListener("change", () => {
-  compose.render($("filter-account").value);
-  outbox.render($("filter-account").value);
-});
 reference.mount();
 mountMailWorkspace();
 io.lock();

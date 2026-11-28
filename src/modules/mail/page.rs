@@ -56,16 +56,8 @@ pub(crate) const ASSETS: &[StaticAsset] = &[
         include_str!("../../../web/mail/local-editor.js"),
     ),
     (
-        "/assets/mail/compose.js",
-        include_str!("../../../web/mail/compose.js"),
-    ),
-    (
-        "/assets/mail/compose-data.js",
-        include_str!("../../../web/mail/compose-data.js"),
-    ),
-    (
-        "/assets/mail/outbox.js",
-        include_str!("../../../web/mail/outbox.js"),
+        "/assets/mail/sync-jobs.js",
+        include_str!("../../../web/mail/sync-jobs.js"),
     ),
     (
         "/assets/mail/conflicts.js",

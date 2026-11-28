@@ -43,7 +43,7 @@ export function createMailReference({ io, accounts, messages, targetPanel, targe
           lines.push(
             d.label,
             d.address || "尚未绑定邮箱地址",
-            "来源：" + (d.provider === "graph" ? "Outlook" : "cloud-mail"),
+            "来源：" + ({ graph: "Outlook", gmail: "Gmail", hosted: "自建域名邮箱", cloud_mail: "旧来源" }[d.provider]),
             "连接状态：" +
               ({
                 ready: "已授权",

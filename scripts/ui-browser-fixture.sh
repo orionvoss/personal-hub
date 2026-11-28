@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Isolated UI acceptance with a normal server and a local Graph/cloud-mail peer.
+# Isolated UI acceptance with a normal server and a local Graph/Gmail peer.
 # No external service, production data, Python, Node or persistent helper service.
 set -euo pipefail
 if (( $# != 0 )); then printf 'Usage: %s\n' "$0" >&2; exit 64; fi

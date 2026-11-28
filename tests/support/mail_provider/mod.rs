@@ -1,12 +1,9 @@
-//! One isolated HTTP peer for the pinned Graph/cloud-mail protocol paths.
+//! One isolated HTTP peer for the pinned Graph and Gmail read-only protocol paths.
 //! Compiled only into tests; all accounts, credentials and messages are synthetic.
 mod providers;
 
-pub(crate) use providers::{CLOUD_PASSWORD, GMAIL_ATTACHMENT, GRAPH_ATTACHMENT, GRAPH_MIME};
-
-use providers::{
-    GmailState, cloud_dispatch, cloud_message, gmail_dispatch, graph_dispatch, graph_message,
-};
+pub(crate) use providers::{GMAIL_ATTACHMENT, GRAPH_ATTACHMENT, GRAPH_MIME};
+use providers::{GmailState, gmail_dispatch, graph_dispatch, graph_message};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -208,16 +205,13 @@ fn dispatch(origin: &str, state: &mut State, request: Request) -> Option<Respons
         .query_pairs()
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();
-    let body: Value = serde_json::from_slice(&request.bytes).unwrap_or(Value::Null);
     if path == "/common/oauth2/v2.0/authorize"
         || (path == "/common/oauth2/v2.0/token" && request.method == "POST")
         || path.starts_with("/v1.0/")
     {
-        graph_dispatch(origin, state, request, path, query, body)
+        graph_dispatch(origin, state, request, path, query)
     } else if path.starts_with("/gmail/v1/") || path == "/o/oauth2/v2/auth" || path == "/token" {
-        gmail_dispatch(state, request, path, query, body)
-    } else if path.starts_with("/api/") {
-        cloud_dispatch(state, request, path, query, body)
+        gmail_dispatch(state, request, path, query)
     } else {
         fail(state, "unexpected provider path")
     }
@@ -230,12 +224,8 @@ struct State {
     graph_expire_message: bool,
     graph: BTreeMap<String, Value>,
     attachments: BTreeMap<String, Vec<(Value, Vec<u8>)>>,
-    cloud: BTreeMap<(i64, i64), Vec<Value>>,
     epoch: u64,
-    next_draft: u64,
-    send_count: usize,
     refresh_count: usize,
-    drop_next_send: bool,
     challenge: Option<String>,
     errors: Vec<String>,
 }
@@ -269,12 +259,6 @@ impl MailProvider {
         let attachment = json!({"@odata.type":"#microsoft.graph.fileAttachment","id":"ga1","name":"source.bin","contentType":"application/octet-stream","size":GRAPH_ATTACHMENT.len(),"isInline":false});
         let attachments =
             BTreeMap::from([("g1".into(), vec![(attachment, GRAPH_ATTACHMENT.to_vec())])]);
-        let mut cloud = BTreeMap::new();
-        cloud.insert(
-            (11, 0),
-            (1..=51).rev().map(|n| cloud_message(11, n, 0)).collect(),
-        );
-        cloud.insert((22, 0), vec![cloud_message(22, 1, 0)]);
         let state = Arc::new(Mutex::new(State {
             gmail: GmailState::new(),
             graph_revoked: false,
@@ -282,12 +266,8 @@ impl MailProvider {
             graph_expire_message: false,
             graph,
             attachments,
-            cloud,
             epoch: 1,
-            next_draft: 1,
-            send_count: 0,
             refresh_count: 0,
-            drop_next_send: false,
             challenge: None,
             errors: Vec::new(),
         }));
@@ -370,22 +350,14 @@ impl MailProvider {
                 "PERSONAL_HUB_MAIL_GMAIL_REDIRECT_URI",
                 "http://127.0.0.1:5555/mail/oauth/callback",
             )
-            .env_remove("PERSONAL_HUB_MAIL_HOSTED_WEBAPI_BASE")
-            .env("PERSONAL_HUB_MAIL_CLOUD_ORIGINS", &self.origin)
-            .env_remove("PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_BASE")
-            .env_remove("PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_ORIGINS");
-    }
-
-    pub(crate) fn drop_next_send(&self) {
-        self.state.lock().unwrap().drop_next_send = true;
+            .env_remove("PERSONAL_HUB_MAIL_HOSTED_IMAP_HOST")
+            .env_remove("PERSONAL_HUB_MAIL_HOSTED_DOMAINS")
+            .env_remove("PERSONAL_HUB_MAIL_HOSTED_BINARY")
+            .env_remove("PERSONAL_HUB_MAIL_HOSTED_CONFIG_FILE");
     }
 
     pub(crate) fn gmail_history_response(&self, response: Value) {
         self.state.lock().unwrap().gmail.history_response = Some(response);
-    }
-
-    pub(crate) fn send_count(&self) -> usize {
-        self.state.lock().unwrap().send_count
     }
 
     pub(crate) fn refresh_count(&self) -> usize {
@@ -457,10 +429,6 @@ impl MailProvider {
         let mut state = self.state.lock().unwrap();
         state.gmail.messages.get_mut(id).unwrap()["labelIds"] = json!(labels);
         state.gmail.change(id);
-    }
-
-    pub(crate) fn gmail_last_sent(&self) -> Vec<u8> {
-        self.state.lock().unwrap().gmail.last_sent.clone().unwrap()
     }
 
     pub(crate) fn assert_clean(&self) {

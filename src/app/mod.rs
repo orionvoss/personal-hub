@@ -82,7 +82,6 @@ async fn upload_admission(
     next: Next,
 ) -> Response {
     let scope = match (request.method(), request.uri().path()) {
-        (&Method::POST, "/mail/blobs") => identity::Scope::Mail,
         (&Method::POST, "/materials/blobs") => identity::Scope::Material,
         _ => return next.run(request).await,
     };

@@ -1,7 +1,7 @@
 //! Formal mail routes and shared authenticated mutation handling.
 use super::{
-    Action, DraftData, Kind, Local, Mutation, Operation, Provider, commands, config::Config,
-    driver, hosted_auth, oauth, queries, rules, secrets::Secrets, storage,
+    Action, Kind, Local, Mutation, Operation, Provider, commands, config::Config, driver,
+    hosted_auth, oauth, queries, rules, secrets::Secrets, storage,
 };
 use crate::core::{
     http::{ApiError, Reply},
@@ -11,7 +11,6 @@ use crate::core::{
 };
 use axum::{
     Json, Router,
-    body::Bytes,
     extract::{
         DefaultBodyLimit, Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
@@ -35,11 +34,6 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         .route("/mail/messages/{id}", get(read))
         .route("/mail/messages/{id}/local", axum::routing::put(annotate))
         .route("/mail/messages/{id}/content", get(content))
-        .route("/mail/drafts", get(drafts).post(create_draft))
-        .route(
-            "/mail/drafts/{id}",
-            get(read).put(replace_draft).delete(delete_draft),
-        )
         .route("/mail/operations", get(operations).post(queue))
         .route("/mail/operations/{id}", get(read))
         .route("/mail/operations/{id}/execute", post(execute))
@@ -47,8 +41,6 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         .route("/mail/commands", post(command))
         .route("/mail/accounts/{id}/oauth/start", post(oauth_start))
         .route("/mail/oauth/callback", get(oauth_callback))
-        .route("/mail/accounts/{id}/cloud/authorize", post(cloud_authorize))
-        .route("/mail/accounts/{id}/cloud/select", post(cloud_select))
         .route(
             "/mail/accounts/{id}/hosted/provision",
             post(hosted_provision),
@@ -59,11 +51,6 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         )
         .route("/mail/blobs/{hash}", get(download))
         .layer(DefaultBodyLimit::max(128 * 1024))
-        .merge(
-            Router::new()
-                .route("/mail/blobs", post(upload))
-                .layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
-        )
 }
 
 type Body<T> = Result<Json<T>, JsonRejection>;
@@ -136,7 +123,6 @@ macro_rules! list {
 list!(accounts, Account);
 list!(folders, Folder);
 list!(messages, Message);
-list!(drafts, Draft);
 list!(operations, Operation);
 
 #[derive(Deserialize)]
@@ -157,30 +143,6 @@ struct AccountUpdate {
     base_version: i64,
     label: String,
     enabled: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NewDraft {
-    request_id: String,
-    id: String,
-    base_version: i64,
-    data: DraftData,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DraftUpdate {
-    request_id: String,
-    base_version: i64,
-    data: DraftData,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Version {
-    request_id: String,
-    base_version: i64,
 }
 
 #[derive(Deserialize)]
@@ -230,62 +192,6 @@ async fn update_account(
                 label: r.label,
                 enabled: r.enabled,
             },
-        }),
-    )
-    .await
-}
-
-async fn create_draft(
-    State(db): State<Arc<Database>>,
-    headers: HeaderMap,
-    b: Body<NewDraft>,
-) -> Result<Reply, ApiError> {
-    change(
-        db,
-        headers,
-        body(b).map(|r| Mutation {
-            request_id: r.request_id,
-            mail_object_id: r.id,
-            base_version: r.base_version,
-            operation: Operation::CreateDraft { data: r.data },
-        }),
-    )
-    .await
-}
-
-async fn replace_draft(
-    State(db): State<Arc<Database>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    b: Body<DraftUpdate>,
-) -> Result<Reply, ApiError> {
-    change(
-        db,
-        headers,
-        body(b).map(|r| Mutation {
-            request_id: r.request_id,
-            mail_object_id: id,
-            base_version: r.base_version,
-            operation: Operation::ReplaceDraft { data: r.data },
-        }),
-    )
-    .await
-}
-
-async fn delete_draft(
-    State(db): State<Arc<Database>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    b: Body<Version>,
-) -> Result<Reply, ApiError> {
-    change(
-        db,
-        headers,
-        body(b).map(|r| Mutation {
-            request_id: r.request_id,
-            mail_object_id: id,
-            base_version: r.base_version,
-            operation: Operation::DeleteDraft {},
         }),
     )
     .await
@@ -466,8 +372,7 @@ async fn config(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<R
             "gmail": c.gmail.is_some(),
             "hosted": c.hosted.is_some(),
             "hosted_domains": c.hosted.as_ref().map(|h| h.domains.clone()).unwrap_or_default(),
-            "hosted_provisioning": c.hosted.as_ref().is_some_and(|h| h.binary.is_file() && h.config_file.is_file()),
-            "cloud_origins": c.cloud_origins.iter().map(|u| u.origin().ascii_serialization()).collect::<Vec<_>>(),
+            "hosted_provisioning": c.hosted.as_ref().and_then(|h| h.control.as_ref()).is_some_and(|c| c.binary.is_file() && c.config_file.is_file()),
             "credentials_ready": Secrets::load(&c).is_ok()
         })))
     })
@@ -493,53 +398,6 @@ async fn oauth_callback(
         Err(_) => Err(ApiError::bad_request("invalid_query")),
     };
     Redirect::to(result.unwrap_or("/mail?authorization=failed"))
-}
-
-async fn cloud_authorize(
-    State(db): State<Arc<Database>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    b: Body<oauth::CloudLogin>,
-) -> Result<Reply, ApiError> {
-    Credential::from_headers(&headers)?;
-    oauth::cloud_authorize(db, headers, id, body(b)?).await
-}
-
-async fn cloud_select(
-    State(db): State<Arc<Database>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    b: Body<oauth::CloudSelect>,
-) -> Result<Reply, ApiError> {
-    Credential::from_headers(&headers)?;
-    oauth::cloud_select(db, headers, id, body(b)?).await
-}
-
-async fn upload(
-    State(db): State<Arc<Database>>,
-    headers: HeaderMap,
-    bytes: Bytes,
-) -> Result<Reply, ApiError> {
-    let cred = Credential::from_headers(&headers)?;
-    identity::authorized(db, cred, move |tx, device| {
-        sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Mail)?;
-        if headers
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            != Some("application/octet-stream")
-        {
-            return Err(ApiError::bad_request("mail_blob_content_type"));
-        }
-        if device.sync_scope.as_str() != "all" && device.baseline_required {
-            return Err(ApiError::conflict("baseline_required"));
-        }
-        Ok(Reply::ok(
-            serde_json::to_value(storage::put_blob(tx, &bytes)?)
-                .map_err(|_| ApiError::internal())?,
-        ))
-    })
-    .await
 }
 
 async fn download(

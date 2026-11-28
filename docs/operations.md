@@ -73,7 +73,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 
 ## 配置与健康
 
-邮件的 `/mail` 网页、正式 API 与适配器已实现，已通过必要隔离验收，尚未连接真实邮箱。配置为可选项；未设置邮件密钥不妨碍其他模块启动，`GET /mail/config` 返回 `graph`、`gmail`、`hosted`、`hosted_domains`、`hosted_provisioning`、`cloud_origins`、`credentials_ready`，未就绪时拒绝新授权和需要凭据的远端调用。
+邮件的 `/mail` 网页、正式 API 与适配器已实现，已通过必要隔离验收，尚未连接真实邮箱。配置为可选项；未设置邮件密钥不妨碍其他模块启动，`GET /mail/config` 返回 `graph`、`gmail`、`hosted`、`hosted_domains`、`hosted_provisioning`、`credentials_ready`，未就绪时拒绝新授权和需要凭据的远端调用。
 
 | 配置/行为 | 当前语义 |
 |---|---|
@@ -96,14 +96,9 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 | `PERSONAL_HUB_MAIL_GRAPH_CLIENT_ID`、`PERSONAL_HUB_MAIL_GRAPH_CLIENT_SECRET` | 已注册 Microsoft 应用的服务端配置；不要放入前端或命令日志 |
 | `PERSONAL_HUB_MAIL_GRAPH_TENANT` | 默认为 `common` |
 | `PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI` | 注册的 HTTPS 回调，路径必须为 `/mail/oauth/callback`，无查询或片段 |
-| `PERSONAL_HUB_MAIL_CLOUD_ORIGINS` | 逗号分隔的已批准 HTTPS 邮箱 origin；网页只能选择这里的服务 |
-| `PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_ORIGINS` | 可选的额外附件 origin 白名单 |
-| `PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_BASE` | 可选附件 URL 前缀，origin 必须获准；默认使用邮件服务正式 `/api/oss/{key}` 路由，无猜测回退 |
 | `PERSONAL_HUB_MAIL_ALLOW_LOOPBACK_HTTP=1` | 仅开发显式允许带端口的数字回环 HTTP。Graph 的 `PERSONAL_HUB_MAIL_GRAPH_BASE`、`PERSONAL_HUB_MAIL_GRAPH_AUTH_ORIGIN` 覆盖也只能在此模式指向回环；生产固定官方来源 |
 
-先配置密钥和提供方，再从 `/mail` 创建账户。Graph 点击授权后走 code＋PKCE，浏览器回调到固定路径并返回 `/mail?authorization=complete` 或 `failed`；cloud-mail 登录后选择远端账户，密码不持久保存。页面不接触客户端密钥、刷新令牌或服务器加密密钥。完整权限、API 形状和限制见[邮件合同](mail.md)。
-
-同步、保存远端草稿、已读／移动／删除和发送都经明确的操作队列；保存 Hub 草稿不发送邮件。发送正文最多 64 KiB，最多 10 个、每个 2 MiB 附件。Graph/Gmail 支持远端草稿复用；Gmail 保留多标签，归档只移除 INBOX，添加用户标签不清空其他标签。Hosted 草稿保存在 Hub，原件/附件与已读/移动操作由 Mox 支持；cloud-mail 不提供远端草稿、移动、未读及原始 MIME、抄送／密送。接受仅表示服务接受；unknown 必须核对，重启不自动重发。离线仅编辑本地草稿／整理、阅读已缓存的精确版本正文；附件下载、上传和授权需要联网。最近 20 封正文缓存合计 8 MiB，不是完整备份。
+先配置邮件密钥与提供方，再从 `/mail` 增加邮箱。Gmail 与 Outlook 使用独立只读 OAuth，自建 Mox 使用 CLI 开户或连接既有账号。显式同步读取来源并更新 Hub 邮件及游标。网页可整理本地标签、归档和关联、查看纯文本及下载已接收附件。详见[邮件合同](mail.md)。
 
 自定义实例：
 
@@ -124,7 +119,7 @@ Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设�
 
 Gmail 使用 `PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID`、`_CLIENT_SECRET`、`_REDIRECT_URI`，服务器完成 Google Web OAuth；Outlook/Gmail 的 scope、Testing 限制和最少配置步骤见[OAuth 配置](mail-oauth.md)。App 只接受固定 `return_to:"android_mail"`，回跳不包含 token/state/code，并从正式接口重新核对账户状态。断开仅删除 Hub 连接凭据和授权状态，不撤销提供方账户里整个应用的授权。
 
-Hosted 连接使用固定 `PERSONAL_HUB_MAIL_HOSTED_*` 管理员配置，部署、回环 IMAP/WebAPI、DNS/TLS 模板、开户重连及两份权威备份见[自建邮箱运行](selfhost-mail.md)。Mox 拥有 SMTP 原件与持久投递队列；Hub 的 `accepted/smtp_queued` 表示邮件已交给队列，`smtp_deferred` 是暂时失败，`confirmed/smtp_delivered` 仅表示下一跳接受，`smtp_failed` 可包含部分收件人已收到的情况。Sent 副本不能证明投递；Hub unknown 不自动重新提交 Send，已在 Mox 的同一队列项仍按 SMTP 重试。
+自建 Mox 连接使用管理员配置的回环 IMAP 与 CLI。入站、开户、重连、DNS、TLS 和独立备份见[自建邮箱运行](selfhost-mail.md)。
 
 ## 正式业务与同步
 
