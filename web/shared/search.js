@@ -24,7 +24,9 @@ async function searchCached(io, own, { kind, q, limit = 20 }) {
   if (io.session !== own || own.controller.signal.aborted || saved.client?.id !== own.clientId
       || saved.generation !== own.generation || saved.localAccess === false) throw new Error("当前本机副本已失效。");
   if (own.syncIncomplete) throw new Error("本机同步副本尚未完整，请联网后刷新。");
-  const bodies = new Map((saved.mailDetails || [])
+  const cachedBodies = !kind || kind === "mail" ? await io.access.loadCache("mailDetails", own) : [];
+  if (io.session !== own || own.controller.signal.aborted) throw new Error("当前本机副本已失效。");
+  const bodies = new Map(cachedBodies
     .filter((body) => body.generation === own.generation).map((body) => [body.id, body]));
   const items = [], needle = q.toLowerCase();
   for (const [key, snapshot] of own.state) {

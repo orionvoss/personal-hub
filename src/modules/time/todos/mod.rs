@@ -464,31 +464,16 @@ fn mutate(
         [],
         |r| r.get(0),
     )?;
-    let effect = request.apply(current.as_ref());
-    let effect = match effect {
-        Ok(todo) if request.organized() || matches!(request.operation, Operation::Delete {}) => {
-            let completion_only =
-                matches!(request.operation, Operation::SetScheduledDetails { .. })
-                    && current.as_ref().is_some_and(|previous| {
-                        todo.completed != previous.completed
-                            && todo.title == previous.title
-                            && todo.deadline == previous.deadline
-                            && todo.plan == previous.plan
-                            && todo.extra_plans == previous.extra_plans
-                            && todo.relations == previous.relations
-                            && todo.source == previous.source
-                            && todo.skipped == previous.skipped
-                    });
-            if completion_only {
-                Ok(todo)
-            } else {
-                super::relations::Graph::load(transaction)?
-                    .check_todo(&todo)
-                    .map(|()| todo)
-            }
-        }
-        outcome => outcome,
-    };
+    let mut effect = request.apply(current.as_ref());
+    if let Ok(todo) = &effect
+        && (todo.deleted
+            || current.as_ref().is_none_or(|previous| {
+                todo.relations != previous.relations || todo.source != previous.source
+            }))
+        && let Some(code) = super::relations::live_todo_error(transaction, todo)?
+    {
+        effect = Err(code);
+    }
     let reply = match effect {
         Ok(todo) => {
             let sequence = store(transaction, &device.device_id, &todo)?;

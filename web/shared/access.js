@@ -33,6 +33,7 @@ export function createAccess(area) {
   let csrf = null, state = null, release = null, held = false, loading = null, closing = false, writing = 0;
   let blocked = false, blockedHandler = null;
   let updates = Promise.resolve();
+  let splitMailBodies = null;
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("personal-hub-access") : null;
   function notifyBlocked() {
     blocked = true; csrf = null; blockedHandler?.();
@@ -177,38 +178,52 @@ export function createAccess(area) {
     return enqueueWrite(async () => {
       const saved = await load();
       if (clientId !== undefined && saved.client?.id !== clientId) throw authFailure("cancelled");
-      const next = typeof change === "function" ? change(saved) : { ...saved, ...change };
+      let next = typeof change === "function" ? change(saved) : { ...saved, ...change };
+      const retireLegacyBodies = splitMailBodies && next.mailDetails === splitMailBodies.legacy
+        && next.client?.id === splitMailBodies.clientId && next.generation === splitMailBodies.generation;
+      if (retireLegacyBodies) {
+        next = { ...next };
+        delete next.mailDetails;
+      }
       await transaction("readwrite", (store) => { store.put(next, area); });
       state = next;
+      if (retireLegacyBodies) splitMailBodies = null;
       return state;
     });
   }
 
-  const viewKey = area + ":view-cache";
-  function checkViewOwner(saved, own) {
+  const cacheKeys = { views: area + ":view-cache", mailDetails: area + ":mail-body-cache" };
+  function checkCacheOwner(saved, own) {
     if (closing || blocked || own.controller.signal.aborted || saved.client?.id !== own.clientId
         || saved.generation !== own.generation || saved.localAccess === false) throw authFailure("cancelled");
   }
-  async function loadViews(own) {
+  async function loadCache(kind, own) {
+    if (kind === "mailDetails" && area !== "mail") return [];
     const saved = await load();
-    checkViewOwner(saved, own);
+    checkCacheOwner(saved, own);
     const record = await transaction("readonly", (store) => {
-      const request = store.get(viewKey);
+      const request = store.get(cacheKeys[kind]);
       return () => request.result;
     }, own.controller.signal);
-    checkViewOwner(state, own);
-    return record?.clientId === own.clientId && record.generation === own.generation && Array.isArray(record.views)
-      ? record.views : saved.views;
+    checkCacheOwner(state, own);
+    if (record?.clientId === own.clientId && record.generation === own.generation && Array.isArray(record[kind]))
+      return record[kind];
+    // The previous build kept mail bodies and view entries in the context.
+    return Array.isArray(saved[kind]) ? saved[kind] : [];
   }
-  function updateViews(own, isCurrent, change) {
+  function updateCache(kind, own, isCurrent, change) {
     return enqueueWrite(async () => {
       if (!isCurrent()) return;
-      const views = await loadViews(own), next = change(views);
-      checkViewOwner(state, own);
-      if (!isCurrent() || next === views) return;
+      const entries = await loadCache(kind, own), next = change(entries);
+      checkCacheOwner(state, own);
+      if (!isCurrent() || next === entries) return;
       await transaction("readwrite", (store) => {
-        store.put({ clientId: own.clientId, generation: own.generation, views: next }, viewKey);
+        store.put({ clientId: own.clientId, generation: own.generation, [kind]: next }, cacheKeys[kind]);
       }, own.controller.signal);
+      // Retire an embedded legacy copy on the next durable write that was
+      // already needed. The independent cache is committed before this flag.
+      if (kind === "mailDetails" && Array.isArray(state.mailDetails))
+        splitMailBodies = { clientId: own.clientId, generation: own.generation, legacy: state.mailDetails };
     }, true);
   }
 
@@ -321,6 +336,7 @@ export function createAccess(area) {
           store.put(fresh, area);
         });
         state = fresh;
+        splitMailBodies = null;
       });
       return restoreUnlocked({ sessionVerified: true });
     });
@@ -342,7 +358,7 @@ export function createAccess(area) {
   }
 
   window.addEventListener("focus", () => { readGate().then((gate) => { if (gate.blocked) notifyBlocked(); }).catch(() => {}); });
-  return { restore, login, save, updateState, load, loadViews, updateViews, headers, logout, invalidateLocal, reconnect, exportRetained,
+  return { restore, login, save, updateState, load, loadCache, updateCache, headers, logout, invalidateLocal, reconnect, exportRetained,
     assertAccess, onBlocked: (handler) => { blockedHandler = handler; } };
 }
 

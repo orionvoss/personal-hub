@@ -316,6 +316,19 @@ export async function checkOfflineState() {
   await cacheWrite;
   assert.equal(cached.env.values.get("test:view-cache").views.length, 1);
   assert.equal(cached.env.values.get("test").views.length, 0, "View caching leaves the snapshot record alone");
+  const legacyBody = { id: "old-body", generation, version: 1, content: { text: "retained", html: "" }, bytes: 30 };
+  const mailCache = await localRuntime({ ...initial(), mailDetails: [legacyBody] }, { area: "mail" });
+  const ownMail = mailCache.io.session;
+  const inline = mailCache.env.values.get("mail");
+  assert.equal((await mailCache.access.loadCache("mailDetails", ownMail))[0].id, legacyBody.id);
+  await mailCache.access.updateCache("mailDetails", ownMail, () => true, (entries) => [
+    ...entries, { ...legacyBody, id: "new-body" },
+  ]);
+  assert.equal(mailCache.env.values.get("mail"), inline, "Body cache write leaves the snapshot record alone");
+  assert.equal(mailCache.env.values.get("mail:mail-body-cache").mailDetails.length, 2);
+  await mailCache.access.save({ syncedAt: "2026-11-29T00:00:00.000Z" }, client.id);
+  assert.equal(Object.hasOwn(mailCache.env.values.get("mail"), "mailDetails"), false);
+  assert.equal((await mailCache.access.loadCache("mailDetails", ownMail))[0].content.text, "retained");
   cached.io.session.state.set("finance:f", { id: "f", kind: "account", version: 2, deleted: false });
   const detail = await cached.offline.cachedView(cached.access, cached.io.session,
     "/finance/entries/f", "GET", undefined, failure, financeOffline);

@@ -7,7 +7,7 @@ use crate::{
         storage::Database,
         sync,
     },
-    modules::time::{Search, dates, relations::Graph, todos::Todo},
+    modules::time::{Search, dates, relations, todos::Todo},
 };
 use axum::{
     Json, Router,
@@ -307,18 +307,16 @@ pub(super) fn mutate(
         [],
         |r| r.get(0),
     )?;
-    let graph = Graph::load(tx)?;
     let reply = if let Operation::Materialize { date, .. } = &request.operation {
         let id = occurrence_id(&request.todo_series_id, date);
         let existing=tx.query_row("SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at,source,skipped FROM todos WHERE id=?1",[&id],Todo::from_row).optional()?;
-        match request
-            .materialize(current.as_ref(), existing.as_ref())
-            .and_then(|(todo, exists)| {
-                if !exists {
-                    graph.check_todo(&todo)?;
-                }
-                Ok((todo, exists))
-            }) {
+        let mut outcome = request.materialize(current.as_ref(), existing.as_ref());
+        if let Ok((todo, false)) = &outcome
+            && let Some(code) = relations::live_todo_error(tx, todo)?
+        {
+            outcome = Err(code);
+        }
+        match outcome {
             Ok((todo, true)) => Reply::ok(json!({"todo":todo,"sequence":null,"existing":true})),
             Ok((todo, false)) => {
                 let sequence = super::super::todos::store(tx, &device.device_id, &todo)?;
@@ -331,16 +329,17 @@ pub(super) fn mutate(
         }
     } else {
         let has_instances: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM todos WHERE json_extract(source,'$.series_id')=?1)",
+            "SELECT EXISTS(SELECT 1 FROM todos WHERE source IS NOT NULL AND json_extract(source,'$.series_id')=?1)",
             [&request.todo_series_id],
             |r| r.get(0),
         )?;
-        match request
-            .apply(current.as_ref(), has_instances)
-            .and_then(|series| {
-                graph.check_todo_series(&series)?;
-                Ok(series)
-            }) {
+        let mut outcome = request.apply(current.as_ref(), has_instances);
+        if let Ok(series) = &outcome
+            && let Some(code) = relations::live_series_error(tx, series)?
+        {
+            outcome = Err(code);
+        }
+        match outcome {
             Ok(series) => {
                 let encoded = series
                     .data

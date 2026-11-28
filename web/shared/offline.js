@@ -29,7 +29,7 @@ export async function rememberView(access, own, path, method, body, data, policy
   const entry = { key: viewKey(path, method, body), clientId: own.clientId, generation: own.generation,
     savedAt: new Date().toISOString(), bytes, data: structuredClone(data) };
   try {
-    await access.updateViews(own, isCurrent, (previous) => {
+    await access.updateCache("views", own, isCurrent, (previous) => {
       const current = previous.find((view) => view.key === entry.key && view.clientId === own.clientId && view.generation === own.generation);
       if (current?.bytes === bytes && JSON.stringify(current.data) === encoded) return previous;
       const views = [...previous.filter((view) => view.key !== entry.key && view.clientId === own.clientId && view.generation === own.generation), entry];
@@ -49,7 +49,7 @@ export async function cachedView(access, own, path, method, body, failure, polic
   if (saved.client?.id !== own.clientId || saved.generation !== own.generation) throw failure("sync_generation_mismatch");
   if (saved.localAccess === false) throw failure(saved.invalidReason || "unauthorized",
     saved.invalidReason?.startsWith("sync_") ? 0 : 401);
-  const view = (await access.loadViews(own)).find((item) => item.key === viewKey(path, method, body)
+  const view = (await access.loadCache("views", own)).find((item) => item.key === viewKey(path, method, body)
     && item.clientId === own.clientId && item.generation === own.generation);
   const snapshot = method === "GET" && !own.syncIncomplete && !url.search && policy?.readSnapshot
     ? policy.readSnapshot(own, url, deletedSnapshot)

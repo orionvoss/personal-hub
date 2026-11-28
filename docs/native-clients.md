@@ -1,8 +1,8 @@
 # 五个 Android App 的服务端接入边界
 
-> schema 24 服务端要求全量协议 16 与模块协议 3。现有五个 APK 共用协议 15／2 的严格检查，都会拒绝开启新版本同步。下面记录的是这些客户端的既有合同。新版 App 源码和 APK 尚待后续适配，旧 App 的本机数据及冻结请求保留。详见[数据切换](mail-schema-24-cutover.md)。
+> 本文记录 schema 24 服务端接入合同，全量协议 16、模块协议 3。现有五个 APK 校验的是旧合同 15／2，都会拒绝开启新服务的同步。新版 App 源码和 APK 尚待适配，原本机数据及冻结请求由旧 App 保管。[数据切换](mail-schema-24-cutover.md)
 
-2026-11-11 用户明确：**日程、记账、资料、邮件、密码库分别对应五个 Android App，本地数据各自独立，只有网页聚合展示。** 服务端继续一个 Rust 主服务及 SQLite；自行托管邮箱另由 Mox 保存原件和投递队列，Hub 保存同步副本与明确操作，不复制五套业务后端。当前 schema 23、全量同步协议 15、模块同步合同 2。旧模块合同的交付事实见[模块客户端同步交付](history/33-module-client-sync.md)，本轮演进见[邮件下一阶段](history/35-mail-next-stage.md)。
+**日程、记账、资料、邮件、密码库分别对应五个 Android App，本地数据各自独立，只有网页聚合展示。** 服务端保持一个 Rust 主服务和 SQLite。Mox 接收入站邮件并保存原件，Hub 从回环 IMAP 拉取副本。旧 APK 对应的验证记录见[模块客户端同步交付](history/33-module-client-sync.md)。
 
 ## 已有业务入口
 
@@ -13,7 +13,7 @@
 | 日程 | `/todos`、`/events`、`/event-series`、`/projects`、`/todo-series`、`/calendar/resolve-time`；完成、计划、截止、关系和重复发生项使用原正式命令，`/calendar` 只是网页入口 | [项目与子任务](time-projects.md)、[执行时段](time-execution.md)、[重复待办](time-recurring-todos.md) |
 | 记账 | `/finance` 下的账户、流水、汇总、账期和 `/finance/commands`；金额使用精确十进制字符串，不能先转浮点；转账两端同事务 | [记账](finance.md) |
 | 资料 | `/materials/entries`、`/materials/commands` 与 `/materials/blobs`；文件内容与元数据分开，元数据必须明确保存 | [资料](material.md) |
-| 邮件 | `/mail` 下的账户、授权、消息、内容、Hub 草稿、操作队列；排队、执行和 unknown 核对边界保持 | [邮件](mail.md) |
+| 邮件 | `/mail` 下的账户、授权、消息、正文、附件和 Hub 本地整理，收信通过账户同步入口显式触发 | [邮件](mail.md) |
 | 密码库 | `/vault` 的密文头、条目和专用冲突接口；格式 1 的 KDF、AEAD、AAD、编码及随机数规则必须跨端一致 | [密码库](vault.md)、[密码学合同](vault-security.md) |
 
 偏好、快捷新增、“再记一笔”、焦点和键盘操作由各 App 在本机实现。它们只能准备可核对的编辑状态，不能绕过服务端正式命令、自动入账或自动发信；服务端不增加网页专用的快捷写入通道。
@@ -30,7 +30,7 @@
 
 1. `POST /auth/login` 使用 `program:true`、`access_key`、本 App 固定的 `sync_scope` 和 `X-Personal-Hub-Login: 1`。范围只取 `time/finance/material/mail/vault`；省略范围的旧端仍是 `all`，网页与 MCP 保持全量上下文。生产 HTTPS 登录的 Host／Origin 必须与配置的服务入口一致；不为原生 App 放宽 CORS 或网页 CSRF。
 2. 服务返回 `session_token` 与 `client:{id,secret}`。后续用 `Authorization: Bearer …`，不混用网页 Cookie、CSRF 或网页 client-proof 请求头。程序会话绝对 90 天、闲置 30 天；客户端使用平台安全存储保存会话和恢复证明，避免写入日志、URL和普通备份。
-3. 普通重登带回原 `client` 和同一 `sync_scope`，保留本地游标和原请求；令牌到期不等于新设备。同身份更换范围会被拒绝。读取 `/devices/me` 获取世代、游标、基线门禁及同步协议；模块身份另返回 `sync_scope` 和 `module_sync_protocol:2`。业务请求携带 `X-Personal-Hub-Sync-Protocol: 15` 与 `X-Personal-Hub-Generation: <返回的世代>`，不自行生成或猜测世代。
+3. 普通重登带回原 `client` 和同一 `sync_scope`，保留本地游标和原请求。同身份更换范围会被拒绝。读取 `/devices/me` 获取世代、游标、基线门禁及同步协议，模块身份另返回 `sync_scope` 和 `module_sync_protocol:3`。业务请求携带 `X-Personal-Hub-Sync-Protocol: 16` 与 `X-Personal-Hub-Generation: <返回的世代>`。
 4. 写入前持久保存实体 ID、`request_id`、原版本、世代、路径和完整请求正文。成功以完整有效回执为准；断网、超时、取消、500 或缺失回执都是尚待核对，原身份、原键和原正文重试，不能新建请求碰碰运气。
 5. 同一对象竞争保存候选，由用户明确决定；不自动合并同对象不同字段。密码库使用 `/vault/conflicts/...` 专用密文接口；普通详情中的历史字段名 `browser_required` 表示须有本地解密与专用通道能力，并非原生程序被禁止使用该专用 API。
 6. 整库恢复是运维行为，会更换世代并撤销所有旧端；各 App 保留原草稿及未知请求供核对，不能在新世代自动重放旧请求。密码库主密码与站点访问密钥独立。
@@ -41,9 +41,9 @@
 
 上述范围是已认证所有者为单个安装实例选择的复制与操作边界：领域读写、历史及冲突受范围限制，越界返回 `409 sync_scope_mismatch`；`/search` 也只返回本域。只有显式 `/references` 保留跨模块有限摘要读取。持有所有者访问密钥的人仍可另外建立其他范围或全量身份，因此这不是多用户权限或第三方委托系统。
 
-## 模块同步合同 2
+## 模块同步合同 3
 
-模块身份使用以下接口，另加 `X-Personal-Hub-Module-Sync-Protocol: 2`。合同 2 要求理解 Gmail/Hosted、可选线程和实际来源 Bcc、SMTP 投递阶段；合同 1 和全量协议 14 端明确要求升级，不忽略新对象后 ACK。路径范围须与身份一致，`all` 不使用这些接口；模块身份不能调用 `/sync/changes`、`/sync/ack` 或历史通用 `/sync/push`。
+模块身份使用以下接口，另加 `X-Personal-Hub-Module-Sync-Protocol: 3`。合同 3 的邮件同步对象为 account、folder、message，保留 Hub 本地已读、整理和附件可用性。路径范围须与身份一致，`all` 使用全量接口。模块身份调用全量拉取、ACK 或通用写入时会被拒绝。
 
 | 接口 | 请求与结果 |
 |---|---|
@@ -66,10 +66,10 @@
 
 初始基线在注册时固定目标水位，分页期间的新写入不会不断抬高目标；读完并确认该目标后才解锁写入，之后再拉新增量。客户端在宣告基线完整前，还须核对本模块内部关联（例如任务关系、账户交易、密码库头与条目）；不得用半页数据覆盖本地未提交草稿。跨模块引用仍由服务器校验，App 只保存已有引用 ID 和按需显示的摘要。
 
-冲突列表先按身份范围过滤再分页，详情、历史、保存决定及应用也检查同一范围；密码库继续走专用密文通道。未知写入的冻结请求、精确金额、邮件外部 unknown、明确动账和显式发送合同保持。
+冲突列表先按身份范围过滤再分页，详情、历史、保存决定及应用也检查同一范围。密码库继续走专用密文通道。未知写入使用原冻结请求核对。收信请求先返回受理回执，再从账户同步状态查询执行结果。
 
-迁移 22 的固定范围、基线目标和模块索引保持，迁移 23 显式扩展邮件规则 3、Gmail OAuth 状态和加密开户声明；旧身份、请求、回执和对象字节不重编码。备份格式 1 支持 schema 4–23，旧备份按原版本严格校验，再升级私有副本。整库恢复继续撤销所有旧端并换世代，各 App 保留原草稿／未知请求，明确重新接入后只重建自己的模块基线。历史消息缺少 `thread_id/bcc` 时仍以原 JSON 验证，不能补空字段破坏历史回执。
+schema 24 使用新库和新世代，当前格式 1 只接受 schema 24。旧库和旧备份由对应旧版本检查和读取。整库恢复撤销旧会话及客户端并更换世代，各 App 保留原草稿和未知请求供核对，明确重新接入后重建自己的模块基线。[数据切换](mail-schema-24-cutover.md)
 
 ## 客户端交付时的合同验证
 
-五个 App 分别用隔离身份验证登录恢复、完整分页、本域正式写入、未知请求原样重试、版本冲突及换世代；密码库另外用相同测试向量验证 Web 与 Android 双向加解密，邮件另外验证系统浏览器授权及明确发送。只建立共享协议实现所需的有限代码，不要求五个 App 共享 UI、聚合安装包、常驻守护进程或数据库。五个 Kotlin/Compose 原生应用源码在 [android/](../android/README.md)，模块矩阵、构建与实际设备验收状态见[Android 阶段记录](history/34-android-implementation.md)。未修改 AccountingApp 或 cloud-mail，未接入真实数据。
+适配新版时，五个 App 分别用隔离身份核对登录恢复、分页、本域写入、未知请求重试、冲突和世代切换。密码库另核对与 Web 的双向加解密，邮件另核对系统浏览器授权、收信触发与本地整理。既有 Kotlin/Compose 源码和设备验收记录仍对应旧合同。[Android 源码](../android/README.md) · [Android 阶段记录](history/34-android-implementation.md)

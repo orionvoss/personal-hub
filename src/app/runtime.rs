@@ -9,7 +9,7 @@ use std::{
     process::ExitCode,
     sync::Arc,
     task::{Context, Poll},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use tokio::{
@@ -102,7 +102,7 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
         crate::modules::mail::shutdown(Arc::clone(&database)).await?;
         result
     };
-    close_database(database).await?;
+    database.close().await?;
     result
 }
 
@@ -235,31 +235,6 @@ impl AsyncWrite for DrainIo {
         self.check(cx)?;
         Pin::new(&mut self.stream).poll_shutdown(cx)
     }
-}
-
-// Axum 0.8 signals its final connection watcher before dropping the connection
-// future and router state. Await those final owners after HTTP has drained.
-// Never close a shared connection or turn a real leaked owner into success.
-async fn close_database(database: Arc<storage::Database>) -> Result<(), String> {
-    let database = tokio::task::spawn_blocking(move || {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let mut owner = database;
-        loop {
-            match Arc::try_unwrap(owner) {
-                Ok(database) => return Ok(database),
-                Err(shared) => {
-                    owner = shared;
-                    if Instant::now() >= deadline {
-                        return Err("database still in use after shutdown deadline".to_owned());
-                    }
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-            }
-        }
-    })
-    .await
-    .map_err(|_| "database shutdown worker failed".to_owned())??;
-    database.close().await
 }
 
 #[cfg(test)]

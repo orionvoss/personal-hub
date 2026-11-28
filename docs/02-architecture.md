@@ -67,8 +67,7 @@ web/
   material/                # 资料三类型编辑、文件上传下载、草稿与手动候选
   home/                    # 实际工作台、五模块入口与有限全局搜索
     dashboard.js           # 现有待办查询与记账同步快照的只读展示
-  mail/                    # 账户/阅读/写信、离线草稿、正文缓存和显式操作队列
-    compose-data.js        # 地址表示、收件摘要与回复/转发数据构造；compose.js 管理编辑状态
+  mail/                    # 连接、收信记录、阅读、本地整理和正文缓存
   shared/                  # DOM、全站访问门、持久上下文、冻结请求、基线与静态壳（无领域硬编码）
     basecoat-1.1.0.min.css # 锁定版本的预编译组件样式，本地内置；许可在 licenses/
     workspace.css          # 共享设计变量、控件、侧栏、顶部工具区和明暗主题
@@ -88,7 +87,7 @@ tests/support/             # mod、backup、http、mcp、process、replica、ui_
 examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具、HTTP、样本与统计分离
 ~~~
 
-`mod.rs` 主要声明模块、必要导出和简短组装，具体规则留在职责明确的子文件。没有多 package workspace、通用实体平台、trait 注册表、空业务模块或插件运行时。自建域名邮箱额外运行 Mox，持有 SMTP、IMAP、原件与投递队列；Hub 仍是唯一业务服务。
+`mod.rs` 主要声明模块、必要导出和简短组装，具体规则留在职责明确的子文件。没有多 package workspace、通用实体平台、trait 注册表、空业务模块或插件运行时。自建 Mox 负责 SMTP 入站、回环 IMAP 与原件保存，Hub 持有业务权威。
 
 ## 文件组织与阅读顺序
 
@@ -100,9 +99,9 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 ## MCP 适配边界
 
-`main.rs` 在 Linux 服务配置之前将 MCP 命令交给 `mcp/mod.rs`；Windows 可构建同一 Cargo package 的本机适配器，服务端运行在 Linux。`mcp/mod.rs` 处理 SDK 生命周期和能力，`schema/mod.rs` 与 `schema/{time,finance,mail,material}.rs` 组装 87 个任务工具（只读配置发现 37 个，含输出 Schema 校验）。`writes.rs` 与 `session.rs` 串行协调所有工具、运行时只读门禁、写前基准检查及有限冲突决定。`client.rs` 固定配置好的 HTTPS origin 或开发回环 HTTP 地址，禁用代理、重定向和自动重试。
+`main.rs` 在 Linux 服务配置之前将 MCP 命令交给 `mcp/mod.rs`；Windows 可构建同一 Cargo package 的本机适配器，服务端运行在 Linux。`mcp/mod.rs` 处理 SDK 生命周期和能力，`schema/mod.rs` 与 `schema/{time,finance,mail,material}.rs` 组装 81 个工具，只读配置发现 36 个。`writes.rs` 与 `session.rs` 串行协调工具、只读门禁、写前基准检查及冲突决定。`client.rs` 固定配置好的 HTTPS origin 或开发回环 HTTP 地址，禁用代理、重定向和自动重试。
 
-`state.rs` 在发送前原子持久保存冻结请求与固定世代，按固定字段顺序以 64 KiB 缓冲流式计算 SHA-256（不复制整份状态），恢复原内存 `integrity` 字段；`private_fs.rs` 及 `private_fs/{unix,windows}.rs` 分别以 Unix 权限/目录同步和 Windows ACL/写穿透替换保障私有状态互斥发布。`baseline.rs` 按十种同步类型、五种记账 kind、五种邮件 kind 和三种资料 kind 逐页校验快照、应用后提交已落盘 cursor；密码库完整网络快照验证后只持久化七字段身份与头元数据，不缓存密文。完整合同见 [MCP 使用](mcp.md)。
+`state.rs` 在发送前原子持久保存冻结请求与固定世代，按固定字段顺序以 64 KiB 缓冲流式计算 SHA-256（不复制整份状态），恢复原内存 `integrity` 字段；`private_fs.rs` 及 `private_fs/{unix,windows}.rs` 分别以 Unix 权限/目录同步和 Windows ACL/写穿透替换保障私有状态互斥发布。`baseline.rs` 按十种同步类型、五种记账 kind、三种邮件 kind 和三种资料 kind 逐页校验快照，应用后确认已落盘游标。密码库网络快照验证后只持久化七字段身份与头元数据。[MCP 使用](mcp.md)
 
 ## 数据权威和依赖方向
 
@@ -130,14 +129,14 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 系列与单次操作共用系列 `version` 与 `series_requests` 命名空间。待办、事件、项目、重复待办、记账、资料、邮件、密码库各自拥有独立的版本与幂等请求表，保留各演进期请求格式与旧收据字节形状（如 Todo 缺省计划/截止以省略字段表达，不重序列化为 `null`）。
 
-全量流协议 15 覆盖 `record`/`todo`/`event`/`series`/`finance`/`project`/`todo_series`/`vault`/`mail`/`material` 十种快照与删除标记（含 `finance` 五种 kind 与 `mail` 五种 kind），共用全局 `sequence`、游标、确认和恢复基线；协议 14 及更早请求明确拒绝。`series` 快照包含完整规则与全部例外；`mail` 快照只引用不可变 BLOB，同步流不含凭据或二进制内容。类别/关键词/窗口仅用于查询，绝不限制统一同步。
+全量流协议 16 覆盖 `record`／`todo`／`event`／`series`／`finance`／`project`／`todo_series`／`vault`／`mail`／`material` 十种快照与删除标记，共用全局序号、游标、确认和恢复基线。协议 15 及更早请求需要升级。`finance` 有五种 kind，`mail` 有 account、folder、message 三种 kind。`series` 快照包含规则与例外，`mail` 快照通过摘要引用不可变 BLOB。
 
 ## 迁移、备份与恢复
 
 - **原子迁移与不可变历史**：`migrations/0001`–`0023` 与 `user_version` 在单一立即事务内全体提交或回滚，旧迁移、已提交全局历史、原始请求和成功/冲突收据字节保持不变。
-- **严格历史重放**：备份格式 1 支持 schema 4–23，使用 SQLite 一致读事务和 Backup API 包含已提交 WAL，在私有 0700/0600 目录校验后以 `NOREPLACE` 原子发布。校验逐阶段核对结构、外键、历史序号、业务约束和各版本规则（如 schema 7–9 拒绝 `restore_instance`、邮件规则 1/2/3 分代校验、记账按 `reference_sequence` 重放、密码库校验密文外壳不解密），并用一次 `UNION ALL` / `GROUP BY` / `EXCEPT` 检查全局成功收据覆盖。
+- **严格历史重放**。当前格式 1 只接纳 schema 24。SQLite Backup API 读取一致副本，校验后在私有 0700／0600 目录以 `NOREPLACE` 原子发布。校验覆盖结构、外键、历史序号、业务约束、BLOB 和收据。旧库及旧备份由对应旧版读取。[数据切换](mail-schema-24-cutover.md)
 - **恢复与世代隔离**：恢复仅生成到新路径，生成新的 `sync_generation` 并撤销全部旧会话与客户端；全量身份从零确认十类型基线，模块身份仅确认本域基线；正常重启不换世代。
-- **模块流与密钥边界**：`devices` 绑定不可变 `sync_scope` 与固定 `baseline_target`，`sync_changes` 建有按模块与序号的表达式索引。模块同步（`/sync/modules/{scope}/changes` 与 `ack`）允许全局序号缺号，每次冻结一页区间（`baseline_seen_cursor=-1` 表示无待确认页），落盘并确认本域基线后解锁写入。所有者密钥转换/轮换推进 `epoch` 并撤销会话与登录限速窗口；Hosted 邮件原件、IMAP 状态和 SMTP 队列归 Mox，Hub 保留副本、草稿、冻结请求及观察回执。
+- **模块流与密钥边界**。`devices` 绑定不可变 `sync_scope` 与固定 `baseline_target`，`sync_changes` 建有按模块与序号的索引。模块同步合同 3 允许全局序号缺号，每次冻结一页区间，落盘并确认本域基线后解锁写入。所有者密钥轮换推进 `epoch` 并撤销会话。Mox 保存邮件原件，Hub 保存已取得的副本、收信状态和本地整理。
 
 ## 页面模块、统一工作区与优雅停机
 
@@ -147,7 +146,7 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 工作区 UI 以本地 `web/shared/basecoat-1.1.0.min.css`（许可在 `licenses/basecoat-1.1.0.txt`）、`workspace.css` 与 `shell.js` 为基础，原生 `<dialog>`、`<details>` 和 `data-workspace-tabs`/`revealPanel()` 承担交互，零运行时 CDN 或前端构建。顶部状态详情区分本机草稿、服务器同步副本与尚待核对提交；`shared/preferences.js` 仅保存容错的界面/有效对象偏好，绝不入账或存凭据；`web/home/dashboard.js` 只读组合今日待办与最近记账流水。离线边界见[网页离线](web-offline.md)，操作见[运行指南](operations.md)与[开发指南](development.md)。
 
-服务端优雅停机由 `src/app/runtime.rs` 协调：收到 `SIGINT` 或 `SIGTERM` 后停止接入，允许活跃 HTTP 连接最多 10 秒传输收尾（已排空立即继续），随后用阻塞工作线程有界等待最后 `Arc` 所有者释放（最多 5 秒）后再正常关闭 SQLite；超时仍失败，不强行切断共享连接。
+服务端收到 `SIGINT` 或 `SIGTERM` 后停止接入，允许活跃 HTTP 连接最多 10 秒收尾。SQLite 关闭前异步等待最后一个数据库所有者释放，最多 5 秒。收到释放通知后等待已开始的数据库工作完成，再关闭连接。所有者释放超时会返回错误。
 
 ## 日程查询与范围合同
 
@@ -165,7 +164,7 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 ## 邮件架构边界
 
-`mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。成功结算时在同一事务提交游标、账户状态和任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，Mox 用回环 IMAP 拉取。Hub 使用独立本地标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件，网页缓存精确版本正文。详见[邮件合同](mail.md)、[OAuth 说明](mail-oauth.md)和[自建邮箱](selfhost-mail.md)。
+`mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。成功结算时在同一事务提交游标、账户状态和任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，Mox 用回环 IMAP 拉取。Hub 使用独立本地已读、标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件。网页正文缓存使用绑定客户端和世代的独立 IndexedDB 记录。[邮件合同](mail.md) · [OAuth 说明](mail-oauth.md) · [自建邮箱](selfhost-mail.md)
 
 ## Android 工程
 

@@ -11,10 +11,14 @@ use rusqlite::{Connection, OpenFlags};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
-use tokio::{sync::Semaphore, task::spawn_blocking};
+use tokio::{
+    sync::{Semaphore, oneshot},
+    task::spawn_blocking,
+    time::timeout,
+};
 
 /// One local connection. Admission waits asynchronously; SQL runs on blocking workers.
 /// This is a connection boundary, not a domain repository or an HTTP CRUD API.
@@ -22,6 +26,8 @@ pub(crate) struct Database {
     connection: Arc<Mutex<Connection>>,
     admission: Arc<Semaphore>,
     path: PathBuf,
+    // Dropped after the other fields when the last database owner goes away.
+    release: OnceLock<oneshot::Sender<()>>,
 }
 
 impl Database {
@@ -34,6 +40,7 @@ impl Database {
             connection: Arc::new(Mutex::new(connection)),
             admission: Arc::new(Semaphore::new(1)),
             path,
+            release: OnceLock::new(),
         })
     }
 
@@ -72,16 +79,28 @@ impl Database {
         })
     }
 
-    pub(crate) async fn close(self) -> Result<(), String> {
-        let permit = self
-            .admission
+    pub(crate) async fn close(self: Arc<Self>) -> Result<(), String> {
+        let (release, last_owner) = oneshot::channel();
+        self.release
+            .set(release)
+            .map_err(|_| "database shutdown already started".to_owned())?;
+        let connection = Arc::clone(&self.connection);
+        let admission = Arc::clone(&self.admission);
+        let path = self.path.clone();
+        drop(self);
+
+        // Axum can still be dropping router state after HTTP drain. The
+        // channel closes when those owners are gone; workers hold admission separately.
+        let _ = timeout(Duration::from_secs(5), last_owner)
+            .await
+            .map_err(|_| "database still in use after shutdown deadline".to_owned())?;
+        let permit = admission
             .acquire_owned()
             .await
             .expect("database admission is never closed");
-        let path = self.path;
         let result = spawn_blocking(move || {
             let _permit = permit;
-            let connection = Arc::try_unwrap(self.connection)
+            let connection = Arc::try_unwrap(connection)
                 .map_err(|_| "connection is still in use".to_owned())?
                 .into_inner()
                 .map_err(|_| "connection lock is poisoned".to_owned())?;
@@ -267,12 +286,7 @@ mod concurrency {
             assert_eq!(occupied_threads, initial_threads);
             assert_eq!(executed.load(Ordering::SeqCst), 0);
             assert_eq!(count, 1);
-            Arc::try_unwrap(database)
-                .ok()
-                .unwrap()
-                .close()
-                .await
-                .unwrap();
+            database.close().await.unwrap();
         });
     }
 
@@ -283,8 +297,14 @@ mod concurrency {
         active.abort();
         assert!(active.await.unwrap_err().is_cancelled());
         assert_eq!(database.admission.available_permits(), 0);
-        let database = Arc::try_unwrap(database).ok().unwrap();
+        let router_owner = Arc::clone(&database);
         let mut closing = tokio::spawn(database.close());
+        assert!(
+            timeout(Duration::from_millis(25), &mut closing)
+                .await
+                .is_err()
+        );
+        drop(router_owner);
         assert!(
             timeout(Duration::from_millis(25), &mut closing)
                 .await
@@ -336,13 +356,10 @@ mod concurrency {
             error,
             format!("{prefix}: cannot after panic: connection lock is poisoned")
         );
-        let error = timeout(
-            Duration::from_secs(2),
-            Arc::try_unwrap(database).ok().unwrap().close(),
-        )
-        .await
-        .unwrap()
-        .unwrap_err();
+        let error = timeout(Duration::from_secs(2), database.close())
+            .await
+            .unwrap()
+            .unwrap_err();
         assert_eq!(
             error,
             format!("{prefix}: cannot close: connection lock is poisoned")

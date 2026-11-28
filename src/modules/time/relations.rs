@@ -1,5 +1,5 @@
-//! Finite project and todo graphs, shared by writes and historical replay.
-use super::{projects::Project, todos::Todo};
+//! Live relation checks and the graph used to validate historical versions.
+use super::{projects::Project, todo_series::TodoSeries, todos::Todo};
 use crate::core::identity::valid_id;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,119 @@ impl Relations {
         self.primary_project_id.as_deref() == Some(id) || self.project_ids.iter().any(|p| p == id)
     }
 }
+
+fn projects_exist(c: &Connection, relations: &Relations) -> rusqlite::Result<bool> {
+    if relations.primary_project_id.is_none() && relations.project_ids.is_empty() {
+        return Ok(true);
+    }
+    let mut exists =
+        c.prepare_cached("SELECT EXISTS(SELECT 1 FROM time_projects WHERE id=?1 AND deleted=0)")?;
+    for id in relations
+        .primary_project_id
+        .iter()
+        .chain(&relations.project_ids)
+    {
+        if !exists.query_row([id], |row| row.get::<_, bool>(0))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(crate) fn live_todo_error(
+    c: &Connection,
+    todo: &Todo,
+) -> rusqlite::Result<Option<&'static str>> {
+    if let Some(source) = &todo.source {
+        // An old instance still refers to its series after that series is deleted.
+        let exists = c
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM todo_series WHERE id=?1)")?
+            .query_row([&source.series_id], |row| row.get::<_, bool>(0))?;
+        if !exists {
+            return Ok(Some("todo_series_not_found"));
+        }
+    }
+    if todo.deleted {
+        let (children, series): (bool, bool) = c
+            .prepare_cached(
+                "SELECT
+                    EXISTS(SELECT 1 FROM todos
+                       WHERE deleted=0 AND json_extract(relations,'$.parent_id')=?1),
+                    EXISTS(SELECT 1 FROM todo_series
+                       WHERE deleted=0 AND json_extract(data,'$.relations.parent_id')=?1)",
+            )?
+            .query_row([&todo.id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        return Ok(if children {
+            Some("todo_has_children")
+        } else if series {
+            Some("todo_has_series")
+        } else {
+            None
+        });
+    }
+    let Some(relations) = &todo.relations else {
+        return Ok(None);
+    };
+    if !projects_exist(c, relations)? {
+        return Ok(Some("project_not_found"));
+    }
+    let Some(parent) = &relations.parent_id else {
+        return Ok(None);
+    };
+    // The PK gives one possible successor. UNION terminates on an old loop;
+    // a valid chain must end at a live node with no parent.
+    let (self_link, missing, rooted): (bool, bool, bool) = c
+        .prepare_cached(
+            "WITH RECURSIVE ancestors(id) AS (
+               SELECT ?2
+               UNION
+               SELECT json_extract(t.relations,'$.parent_id')
+               FROM ancestors a JOIN todos t ON t.id=a.id AND t.deleted=0
+               WHERE a.id<>?1 AND json_extract(t.relations,'$.parent_id') IS NOT NULL
+             )
+             SELECT max(a.id=?1), max(t.id IS NULL),
+                    max(t.id IS NOT NULL AND json_extract(t.relations,'$.parent_id') IS NULL)
+             FROM ancestors a LEFT JOIN todos t ON t.id=a.id AND t.deleted=0",
+        )?
+        .query_row([&todo.id, parent], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+    Ok(if self_link {
+        Some("todo_cycle")
+    } else if missing {
+        Some("todo_parent_not_found")
+    } else if !rooted {
+        Some("todo_cycle")
+    } else {
+        None
+    })
+}
+
+pub(crate) fn live_series_error(
+    c: &Connection,
+    series: &TodoSeries,
+) -> rusqlite::Result<Option<&'static str>> {
+    let Some(relations) = series
+        .data
+        .as_ref()
+        .and_then(|data| data.relations.as_ref())
+    else {
+        return Ok(None);
+    };
+    if !projects_exist(c, relations)? {
+        return Ok(Some("project_not_found"));
+    }
+    if let Some(parent) = &relations.parent_id {
+        let exists = c
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM todos WHERE id=?1 AND deleted=0)")?
+            .query_row([parent], |row| row.get::<_, bool>(0))?;
+        if !exists {
+            return Ok(Some("todo_parent_not_found"));
+        }
+    }
+    Ok(None)
+}
+
 #[derive(Default)]
 pub(crate) struct Graph {
     pub(crate) projects: BTreeMap<String, Option<String>>,

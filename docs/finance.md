@@ -33,7 +33,7 @@ AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通
 
 ## HTTP
 
-沿用[所有者访问密钥和独立客户端上下文](operations.md)，要求固定世代和同步协议 14。正文上限仍为 32 KiB。统一使用 POST /finance/commands 写入。
+记账请求使用所有者会话和独立同步上下文，声明当前世代与全量协议 16。正文上限为 32 KiB，写入使用 `POST /finance/commands`。[运行指南](operations.md)
 
 ~~~json
 {"request_id":"unique-key","id":"stable-id","base_version":0,"operation":{"type":"put","data":{"type":"account","name":"示例账户","currencies":[{"id":"cny-endpoint","currency":"CNY","initial":"0","start_date":"2026-10-01"}]}}}
@@ -75,7 +75,7 @@ offset 页使用第一次响应的 reference_sequence 作为 at_sequence；后�
 
 日程和记账共享所有者登录，各有独立同步上下文。记账编辑器与冲突面板共用页面的持久请求协调器，网络中断、500、超时或回执无法核对时保留原请求。账户币种配置、交易经济字段成组选择，结果仍由正式记账规则校验。登录、续接和手动决定见[认证与冲突合同](26-owner-access-sync-design.md)。
 
-恢复后页面按协议 14 应用并确认 record/todo/event/series/finance/project/todo_series/vault/mail/material 十种完整快照。finance 的 kind 为 account/transaction/budget/bill_plan/bill_period，转账两端同一快照。正常密钥转换保留世代、原客户端进度与业务收据。备份格式 1 当前严格支持 schema 4–22，schema 4–10 私有升级后记账为空，schema 11 的周期账单为空。备份按全局序号和每笔收据参考序号重放记账规则，对照当前权威、端点及 postings。当前态扫描同时复用原始 JSON 核对规范编码，不逐对象重新查询，也不只比较解析后的数值。schema 13 起核对冲突候选和决定。恢复产生新世代并撤销旧客户端和会话，新登录与独立上下文完成完整基线后才开放写入。
+恢复后网页使用全量协议 16 应用并确认十种同步快照。记账包含 account、transaction、budget、bill_plan、bill_period 五种 kind，转账两端在同一快照。格式 1 当前仅接纳 schema 24。备份检查按全局序号和收据的参考序号重放记账规则，核对权威、端点、postings、冲突记录和规范编码。恢复产生新世代并撤销旧客户端和会话，重新接入后完成基线才开放写入。[数据切换](mail-schema-24-cutover.md)
 
 ## 周期账单：已确认的首期范围
 
@@ -122,9 +122,9 @@ terms 严格包含 name、day（整数 1–31）、kind（expense/income）、cu
 
 全部规则判断、两个权威、分录投影、关联、版本、历史、finance_requests 收据及 sqlite_sequence 在同一认证事务内提交或回滚。不同请求键/设备竞争同一期仍只能首次处理；同键同规范内容重放首次响应，同键异义拒绝。业务冲突持久保存 current、error、reference_sequence；SQL/500 不保存失败收据，原请求可重试。
 
-同步 entity_type 仍为 finance，不新增独立流或游标。客户端按各 changes.sequence 应用每个完整快照；单期可能在下一同步页，不能用响应最后序号跳过前一个快照，不能在完整基线结束前宣称关联齐全。两页和共享模拟终端识别五种记账 kind。当前协议 9 阻止旧客户端忽略项目或任务关系后确认完整流；记账五种 kind 的既有语义保持。
+周期账单使用既有 `finance` 类型。客户端按 `changes.sequence` 顺序应用完整快照，单期事实可能在下一同步页，关联在完整基线结束时核对。五种记账 kind 同时用于全量协议 16 与模块协议 3。
 
-格式 1/schema 12 重放每个命令的完整效果，逐项比较连续历史、来源设备、全部快照、当前权威、原始关联交易及所有成功/冲突/无变更收据；统一收据覆盖按 changes 中的每个序号计数，拒绝遗漏、重复或伪造覆盖。schema 4–11 继续使用各自精确结构和旧操作边界，schema 11 不接受任何新账单命令，即使只有冲突收据。迁移 12 原子重建有限 kind 约束及相关表/索引，逐行保留旧全局序号、请求、收据和记账数据；正常升级不换世代或撤销设备。
+周期账单在 schema 12 引入。当前备份校验重放命令的完整效果，比较连续历史、来源设备、快照、权威、关联交易及成功、冲突、无变更收据。按全局序号核对收据覆盖，拒绝遗漏或重复。旧版备份按对应旧版的规则读取。
 
 ## 周期查询与页面
 

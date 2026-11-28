@@ -75,7 +75,7 @@ async fn initializes_an_empty_file_database_and_parent_directories() {
         })
         .await
         .unwrap();
-    database.close().await.unwrap();
+    Arc::new(database).close().await.unwrap();
 }
 
 #[test]
@@ -160,7 +160,7 @@ async fn sql_runs_on_a_blocking_worker_and_connection_can_be_closed() {
         .await
         .unwrap();
     assert_ne!(runtime_thread, sql_thread);
-    database.close().await.unwrap();
+    Arc::new(database).close().await.unwrap();
 }
 
 #[test]
