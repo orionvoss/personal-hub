@@ -3,6 +3,7 @@ import { $ } from "/assets/shared/dom.js";
 import { requestJSON } from "/assets/shared/requests.js";
 import { isNetworkFailure } from "/assets/shared/offline.js";
 import { registerOfflineShell } from "/assets/shared/service-worker.js";
+import { connectWorkspaceSearch } from "/assets/shared/search.js";
 
 const gateKey = "shared:access-gate";
 const areaInvalid = (saved) => saved.localAccess === false
@@ -347,8 +348,20 @@ export function createAccess(area) {
 
 export function bindAccessControls(io, access, activate, on, show) {
   io.access = access;
+  connectWorkspaceSearch(io);
   const originalLock = io.lock, originalDisconnect = io.disconnect;
-  io.lock = (...args) => { const result = originalLock(...args); io.drafts?.refresh(); return result; };
+  let publishedMode, publishedPending;
+  io.lock = (...args) => {
+    const result = originalLock(...args), own = io.session, pending = !!io.pending;
+    const mode = own?.offline ? "offline" : io.accessing || own?.syncing ? "connecting"
+      : own?.baseline ? "baseline" : own ? "online" : "signed-out";
+    if (mode !== publishedMode || pending !== publishedPending) {
+      publishedMode = mode; publishedPending = pending;
+      document.dispatchEvent(new CustomEvent("personal-hub-access-state", { detail: { mode, pending } }));
+    }
+    io.drafts?.refresh();
+    return result;
+  };
   io.disconnect = (...args) => { const result = originalDisconnect(...args); io.drafts?.refresh(); return result; };
   access.onBlocked(() => { io.beforeLogout?.(); io.drafts?.autoSave(); io.disconnect(); });
   async function run(action, { connecting = false, silentUnauthorized = false } = {}) {

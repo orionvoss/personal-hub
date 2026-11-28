@@ -52,7 +52,7 @@
           <label>精确标签<input id="filter-tag" maxlength="64"></label>
         </div></details>
       </form>
-      <details class="mail-filter-details"><summary>最新优先 · 时间规则</summary><p class="meta">发件地址与所属邮箱地址相同时按已发时间，其余按收件时间；主时间缺失时使用另一时间。相同时间按固定邮件 ID 排序，两种时间都缺失时排在末尾。别名未能识别时按收件规则。显示香港时间。</p></details>
+      <details class="mail-filter-details"><summary>最新优先 · 时间规则</summary><p class="meta">发件地址与所属邮箱地址相同时按已发时间，其余按收件时间。主时间缺失时用另一时间，两种时间都缺失时排在末尾。同一时点按邮件 ID 排序。</p></details>
       <p id="list-status" class="meta" role="status"></p>
       <ul id="messages" class="messages"></ul>
       <button id="more-messages" hidden>下一页邮件</button>

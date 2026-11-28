@@ -2,6 +2,7 @@ import { $, node } from "/assets/shared/dom.js";
 import { objects, current } from "./snapshot.js";
 import { on, show, status } from "./session.js";
 import { createHosted } from "./hosted.js";
+import { mailTimestamp } from "./workspace.js";
 const names = { graph: "Outlook", gmail: "Gmail", hosted: "自建域名邮箱" },
   states = {
     authorization_required: "等待授权",
@@ -79,7 +80,7 @@ export function createAccounts({ io, queue, select }) {
         node(
           "small",
           d.last_sync_at
-            ? "最后完整同步 " + new Date(d.last_sync_at).toLocaleString()
+            ? "最后完整同步 " + mailTimestamp(d.last_sync_at)
             : "尚无完整同步",
         ),
       );

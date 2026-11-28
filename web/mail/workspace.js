@@ -1,10 +1,16 @@
 import { $, node } from "/assets/shared/dom.js";
 import { revealPanel } from "/assets/shared/shell.js";
+import { readDisplayZone } from "/assets/shared/preferences.js";
 
-const mailTime = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Hong_Kong", month: "2-digit", day: "2-digit",
+const formatter = (timeZone) => new Intl.DateTimeFormat("zh-CN", {
+  timeZone, month: "2-digit", day: "2-digit",
   hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
+let displayZone = readDisplayZone(), mailTime = formatter(displayZone);
+window.addEventListener("personal-hub-display-zone", ({ detail }) => {
+  displayZone = detail.zone; mailTime = formatter(displayZone);
+});
+export const mailDisplayZone = () => displayZone;
 export function mailTimestamp(value) {
   const date = value ? new Date(value) : null;
   return date && Number.isFinite(date.getTime()) ? mailTime.format(date) : "时间未知";

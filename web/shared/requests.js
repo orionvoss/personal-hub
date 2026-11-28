@@ -47,6 +47,17 @@ export async function requestJSON(path, { method, headers, body, signal }, failu
   return data;
 }
 
+async function syncFailure(io, access, own, disconnect, error) {
+  if (["unauthorized", "sync_generation_mismatch", "sync_protocol_upgrade_required", "module_sync_protocol_upgrade_required", "client_context_unavailable"].includes(error.code)) {
+    io.beforeLogout?.();
+    try { await access.invalidateLocal(error.code); }
+    finally { if (own === io.session) disconnect(error); }
+  } else if (error.code === "baseline_required") {
+    own.baseline = true;
+    io.lock();
+  }
+}
+
 export function createSyncApi(io, access, failure, disconnect, { offline } = {}) {
   return async (path, method = "GET", body, own = io.session, discovery = false) => {
     if (!own || own !== io.session) throw failure("cancelled");
@@ -71,14 +82,72 @@ export function createSyncApi(io, access, failure, disconnect, { offline } = {})
         try { return await cachedView(access, own, path, method, body, failure, offline); }
         catch (cachedError) { error = cachedError; }
       }
-      if (["unauthorized", "sync_generation_mismatch", "sync_protocol_upgrade_required", "module_sync_protocol_upgrade_required", "client_context_unavailable"].includes(error.code)) {
-        io.beforeLogout?.();
-        try { await access.invalidateLocal(error.code); }
-        finally { disconnect(error); }
-      } else if (error.code === "baseline_required") {
-        own.baseline = true;
-        io.lock();
+      await syncFailure(io, access, own, disconnect, error);
+      throw error;
+    }
+  };
+}
+
+// XHR is used for uploads because the browser reports bytes sent by that API.
+function uploadWithProgress(url, { headers, body, signal, progress }, failure) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest(), abort = () => xhr.abort();
+    function finish(callback, value) {
+      signal.removeEventListener("abort", abort);
+      callback(value);
+    }
+    xhr.open("POST", url.href);
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = ({ loaded, total, lengthComputable }) => {
+      if (!signal.aborted && lengthComputable) progress(loaded, total);
+    };
+    xhr.onload = () => {
+      if (xhr.responseURL !== url.href || !xhr.status) return finish(reject, failure("network"));
+      finish(resolve, new Response(xhr.responseText || null, { status: xhr.status }));
+    };
+    xhr.onabort = () => finish(reject, failure("cancelled"));
+    xhr.onerror = () => finish(reject, failure("network"));
+    if (signal.aborted) return finish(reject, failure("cancelled"));
+    signal.addEventListener("abort", abort, { once: true });
+    try { xhr.send(body); } catch (_) { finish(reject, failure("network")); }
+  });
+}
+
+export function createBinaryApi(io, access, failure, disconnect, fallback) {
+  return async (path, { method = "GET", body, progress } = {}) => {
+    const own = io.session;
+    if (!own || own.offline) throw failure("offline_unavailable");
+    if (own.baseline || own.syncIncomplete) throw failure("baseline_required");
+    const url = new URL(path, location.origin), signal = own.controller.signal;
+    if (url.origin !== location.origin || url.username || url.password) throw failure("invalid_binary_path");
+    try {
+      await access.assertAccess();
+      if (own !== io.session || signal.aborted) throw failure("cancelled");
+      const headers = {
+        ...access.headers(own.clientId),
+        "X-Personal-Hub-Generation": own.generation,
+        "X-Personal-Hub-Sync-Protocol": "16",
+      };
+      if (body !== undefined) headers["Content-Type"] = "application/octet-stream";
+      const options = { method, headers, body, signal, credentials: "same-origin",
+        redirect: "error", mode: "same-origin", cache: "no-store" };
+      let response;
+      try {
+        response = progress && method === "POST"
+          ? await uploadWithProgress(url, { ...options, progress }, failure) : await fetch(url, options);
+      } catch (_) {
+        throw failure(signal.aborted ? "cancelled" : "network");
       }
+      if (own !== io.session || signal.aborted) throw failure("cancelled");
+      if (response.status === 401) throw failure("unauthorized", 401);
+      if (!response.ok) {
+        const value = await response.json().catch(() => null);
+        throw failure(typeof value?.error === "string" ? value.error : fallback, response.status);
+      }
+      return response;
+    } catch (error) {
+      if (own !== io.session || signal.aborted) throw failure("cancelled");
+      await syncFailure(io, access, own, disconnect, error);
       throw error;
     }
   };

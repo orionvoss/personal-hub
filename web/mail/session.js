@@ -1,7 +1,7 @@
 import { $, bindErrors } from "/assets/shared/dom.js";
 import { createAccess, bindAccessControls } from "/assets/shared/access.js";
 import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
-import { createSyncApi, createPendingWrites } from "/assets/shared/requests.js";
+import { createBinaryApi, createSyncApi, createPendingWrites } from "/assets/shared/requests.js";
 import { syncSchema } from "/assets/domains.js";
 import { validMailReceipt } from "./snapshot.js";
 export const status = (text, error = false) => {
@@ -13,6 +13,8 @@ export const on = bindErrors(show);
 const words = {
   network: "连接失败，Hub 未确认请求仍保留。同步结果请查看同步记录。",
   unauthorized: "请重新登录。",
+  sync_generation_mismatch: "服务器已切换数据库世代。请重新接入后再下载。",
+  baseline_required: "请重建同步基线后再下载。",
   version_conflict: "保存有并发修改，请查看邮件冲突，候选均已保留。",
   mail_account_not_ready: "邮箱尚未授权或已停用。",
   mail_source_changed: "原邮箱副本已变化，请刷新后重新核对。",
@@ -128,41 +130,7 @@ export function createMailSession(callbacks) {
       undefined,
       draft,
     );
-  io.binary = async (path, { method = "GET", body } = {}) => {
-    const own = io.session;
-    if (!own || own.offline) throw failure("offline_unavailable");
-    await access.assertAccess();
-    if (own !== io.session) throw failure("cancelled");
-    const headers = {
-      ...access.headers(own.clientId),
-      "X-Personal-Hub-Generation": own.generation,
-      "X-Personal-Hub-Sync-Protocol": "16",
-    };
-    if (body) headers["Content-Type"] = "application/octet-stream";
-    let r;
-    try {
-      r = await fetch(path, {
-        method,
-        headers,
-        body,
-        credentials: "same-origin",
-        mode: "same-origin",
-        redirect: "error",
-        cache: "no-store",
-        signal: own.controller.signal,
-      });
-    } catch (_) {
-      throw failure("network");
-    }
-    if (own !== io.session) throw failure("cancelled");
-    if (r.status === 401) {
-      await access.invalidateLocal("unauthorized");
-      disconnect();
-      throw failure("unauthorized", 401);
-    }
-    if (!r.ok) throw failure("mail_file_unavailable", r.status);
-    return r;
-  };
+  io.binary = createBinaryApi(io, access, failure, disconnect, "mail_file_unavailable");
   on("refresh", "click", refresh);
   on("retry", "click", io.sendPending);
   on("reconnect-online", "click", () => io.reconnectOnline());

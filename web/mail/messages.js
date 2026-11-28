@@ -6,7 +6,7 @@ import { createReferenceList } from "/assets/domains.js";
 import { createMessageContent, htmlText, saveFile } from "./content.js";
 import { createMailLocalEditor } from "./local-editor.js";
 import { createMailReading } from "./reading.js";
-import { showMailPane, selectMailRow, renderMailFolders, mailTimestamp } from "./workspace.js";
+import { showMailPane, selectMailRow, renderMailFolders, mailDisplayZone, mailTimestamp } from "./workspace.js";
 import { messageTime, orderMessages } from "./message-order.js";
 export { htmlText } from "./content.js";
 export { tags, links } from "./fields.js";
@@ -251,7 +251,7 @@ export function createMessages({ io, accountLabel }) {
         { timestamp, label, fallback } = messageTime(d, current(io, d.account_id)?.data),
         time = node("time", timestamp ? label + " · " + mailTimestamp(timestamp) : "无时间", "mail-row-time");
       sender.title = d.from?.address || "未知发件人";
-      time.title = timestamp ? label + " " + timestamp + " · 香港时间" + (fallback ? " · 主时间缺失，使用备用时间" : "") : "收件与已发时间都缺失，排在列表末尾";
+      time.title = timestamp ? label + " " + timestamp + " · " + mailDisplayZone() + (fallback ? " · 主时间缺失，使用备用时间" : "") : "收件与已发时间都缺失，排在列表末尾";
       if (timestamp) time.dateTime = timestamp;
       metadata.append(sender, time);
       row.append(
@@ -350,7 +350,7 @@ export function createMessages({ io, accountLabel }) {
       (d.cc.length ? "\n抄送：" + d.cc.map((a) => a.address).join(", ") : "") +
       (d.bcc?.length ? "\n密送：" + d.bcc.map((a) => a.address).join(", ") : "") +
       "\n收件时间：" + mailTimestamp(d.received_at) +
-      "\n已发时间：" + mailTimestamp(d.sent_at) + "（香港时间）";
+      "\n已发时间：" + mailTimestamp(d.sent_at) + "（" + mailDisplayZone() + "）";
     reading.render(detail);
     $("message-completeness").textContent =
       (d.content_complete
@@ -419,6 +419,7 @@ export function createMessages({ io, accountLabel }) {
     reset,
     controls,
     renderAccounts,
+    renderDetail,
     load,
     select,
     open,

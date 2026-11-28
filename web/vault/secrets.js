@@ -1,13 +1,15 @@
 import { unlockVault, decryptItem } from "./crypto.js";
 import { vaultState } from "./snapshot.js";
 // This object is never passed to access.save/updateState or a network request.
-export function createSecrets(io, { cleared, changed }) {
+export function createSecrets(io, { cleared, changed, hiddenGrace, show }) {
   let epoch = 0,
     key = null,
     header = null,
     owner = null,
     deadline = 0,
-    loadSerial = 0;
+    loadSerial = 0,
+    hiddenUntil = 0,
+    hiddenTimer = null;
   let entries = new Map();
   function lock(reason = "密码库已锁定；已加密保存的草稿仍保留。") {
     epoch++;
@@ -16,12 +18,17 @@ export function createSecrets(io, { cleared, changed }) {
     header = null;
     owner = null;
     deadline = 0;
+    hiddenUntil = 0;
+    clearTimeout(hiddenTimer);
+    hiddenTimer = null;
     entries.clear();
     entries = new Map();
     cleared(reason);
   }
   function check() {
-    if (key && (document.hidden || Date.now() >= deadline || owner !== io.session))
+    if (key) snapshotsChanged(io.session);
+    if (key && document.hidden && !hiddenUntil) beginHidden();
+    if (key && (Date.now() >= deadline || hiddenUntil && Date.now() >= hiddenUntil))
       lock("密码库已自动锁定；请重新输入主密码。");
     return !!key;
   }
@@ -48,26 +55,32 @@ export function createSecrets(io, { cleared, changed }) {
     if (!valid(token)) throw new Error("操作已因锁定或会话变化而取消。");
   }
   async function reload() {
-    if (!check()) return;
+    if (!check() || document.hidden) return;
     const token = ticket(),
       serial = ++loadSerial,
       local = new Map(),
       source = vaultState(io.session);
+    let altered = false;
     for (const snapshot of source.items) {
       if (snapshot.deleted) continue;
-      assert(token);
+      if (!valid(token) || serial !== loadSerial) return;
+      const previous = entries.get(snapshot.id);
+      if (previous?.snapshot.version === snapshot.version) {
+        local.set(snapshot.id, previous);
+        continue;
+      }
+      altered = true;
       try {
         const plain = await decryptItem(key, header.data, snapshot.id, snapshot.data);
-        assert(token);
+        if (!valid(token) || serial !== loadSerial) return;
         local.set(snapshot.id, { snapshot, plain });
-      } catch (error) {
-        assert(token);
+      } catch (_) {
+        if (!valid(token) || serial !== loadSerial) return;
         local.set(snapshot.id, { snapshot, error: true });
       }
-      if (serial !== loadSerial) return;
     }
-    assert(token);
-    if (serial !== loadSerial) return;
+    if (!valid(token) || serial !== loadSerial) return;
+    if (!altered && entries.size === local.size) return;
     entries = local;
     changed();
   }
@@ -88,8 +101,18 @@ export function createSecrets(io, { cleared, changed }) {
     await reload();
   }
   function snapshotsChanged(own) {
-    if (key && (own !== owner || own.state.get("vault:vault-header")?.version !== header?.version))
+    if (key && (own !== owner || own?.state.get("vault:vault-header")?.version !== header?.version))
       lock("加密头已变化，密码库立即锁定。请用当前主密码重新解锁。");
+  }
+  function beginHidden() {
+    if (hiddenUntil) return;
+    const seconds = hiddenGrace();
+    if (!key || !seconds) { lock("页面已隐藏，密码库已锁定。"); return; }
+    // A brief grace retains the key. Work begun before hiding is cancelled.
+    epoch++;
+    loadSerial++;
+    hiddenUntil = Date.now() + seconds * 1000;
+    hiddenTimer = setTimeout(check, seconds * 1000);
   }
   const touch = () => {
     if (check()) deadline = Date.now() + 300000;
@@ -97,8 +120,13 @@ export function createSecrets(io, { cleared, changed }) {
   window.addEventListener("pointerdown", touch, { passive: true });
   window.addEventListener("keydown", touch);
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) lock("页面已隐藏，密码库已锁定。");
-    else check();
+    if (document.hidden) beginHidden();
+    else if (check()) {
+      hiddenUntil = 0;
+      clearTimeout(hiddenTimer);
+      hiddenTimer = null;
+      void reload().catch(show);
+    }
   });
   window.addEventListener("pagehide", () => lock("页面已关闭，密码库已锁定。"));
   setInterval(check, 1000);

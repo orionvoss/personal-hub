@@ -33,6 +33,7 @@ export function createMaterialEditor({ io }) {
     for (const name of fields) $("editor-" + name).value = "";
     references.reset();
     $("editor-upload").value = "";
+    $("editor-upload-progress").hidden = true;
     $("editor-meta").textContent = "";
     $("editor-file-status").textContent = "";
     if ($("editor-dialog").open) $("editor-dialog").close();
@@ -182,11 +183,23 @@ export function createMaterialEditor({ io }) {
       throw new Error("文件名须为有效名称，最多 255 字节，不能包含路径或控制字符。");
     const own = io.session,
       item = editing,
-      ticket = serial;
+      ticket = serial,
+      progress = $("editor-upload-progress");
     io.preparing = true;
     io.lock();
+    progress.value = 0;
+    progress.hidden = false;
+    $("editor-file-status").textContent = "正在上传文件…";
     try {
-      const response = await io.binary("/materials/blobs", { method: "POST", body: selected }),
+      const response = await io.binary("/materials/blobs", {
+        method: "POST", body: selected,
+        progress(loaded, total) {
+          if (own !== io.session || item !== editing || ticket !== serial) return;
+          progress.value = total ? Math.min(100, Math.floor(100 * loaded / total)) : 100;
+          $("editor-file-status").textContent = progress.value === 100 ? "已发送，正在校验保存…"
+            : "已上传 " + progress.value + "%";
+        },
+      }),
         value = await response.json();
       if (own !== io.session || item !== editing || ticket !== serial) return;
       if (!/^[a-f0-9]{64}$/.test(value.hash) || value.bytes !== selected.size)
@@ -200,8 +213,12 @@ export function createMaterialEditor({ io }) {
       await io.drafts.flush();
       if (own === io.session && item === editing)
         status("文件内容已上传。核对元数据后明确保存资料。");
+    } catch (error) {
+      if (own === io.session && item === editing && ticket === serial) renderFile();
+      throw error;
     } finally {
       if (own === io.session) {
+        progress.hidden = true;
         io.preparing = false;
         io.lock();
       }

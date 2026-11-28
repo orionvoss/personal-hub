@@ -12,3 +12,31 @@ export function writePreference(key, value) {
   try { localStorage.setItem(prefix + key, JSON.stringify(value)); }
   catch (_) { /* Blocked/full storage must not prevent editing or saving business data. */ }
 }
+
+let activeDisplayZone;
+function normalizedZone(value) {
+  if (typeof value !== "string" || !value || value.length > 100) return null;
+  try {
+    const zone = new Intl.DateTimeFormat("en", { timeZone: value }).resolvedOptions().timeZone;
+    return zone === "UTC" || /^[a-z_]+(?:\/[a-z_+\d-]+)+$/i.test(zone) ? zone : null;
+  } catch { return null; }
+}
+
+export function readDisplayZone() {
+  return activeDisplayZone ?? normalizedZone(readPreference("display-zone")) ?? "Asia/Hong_Kong";
+}
+
+export function saveDisplayZone(value) {
+  const zone = normalizedZone(value.trim());
+  if (!zone) return false;
+  activeDisplayZone = zone;
+  writePreference("display-zone", zone);
+  window.dispatchEvent(new CustomEvent("personal-hub-display-zone", { detail: { zone } }));
+  return true;
+}
+
+if (typeof window !== "undefined") window.addEventListener("storage", (event) => {
+  if (event.key !== prefix + "display-zone") return;
+  activeDisplayZone = undefined;
+  window.dispatchEvent(new CustomEvent("personal-hub-display-zone", { detail: { zone: readDisplayZone() } }));
+});

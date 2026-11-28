@@ -60,6 +60,7 @@
     <label id="editor-url-row">书签网址<input id="editor-url" type="url" maxlength="4096" placeholder="输入完整网址"></label>
     <div id="editor-file-row">
       <label>选择文件或替换内容<input id="editor-upload" type="file"></label>
+      <progress id="editor-upload-progress" max="100" aria-label="上传进度" hidden></progress>
       <p id="editor-file-status" class="meta"></p>
       <p class="meta">选取后上传文件，保存资料后建立引用；单文件最多 32 MiB。</p>
       <details><summary>文件信息</summary><label>下载文件名<input id="editor-filename" maxlength="255"></label><label>文件类型说明<input id="editor-content-type" maxlength="255" placeholder="application/octet-stream"></label></details>

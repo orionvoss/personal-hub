@@ -1,6 +1,6 @@
 import { $, node } from "/assets/shared/dom.js";
 import { createDraftManager } from "/assets/shared/drafts.js";
-import { createMailSession, status } from "./session.js";
+import { createMailSession, show, status } from "./session.js";
 import { createAccounts } from "./accounts.js";
 import { createMessages } from "./messages.js";
 import { createSyncJobs } from "./sync-jobs.js";
@@ -59,4 +59,8 @@ createDraftManager({ io, area: "mail", show: status });
 messages.mountDrafts();
 reference.mount();
 mountMailWorkspace();
+window.addEventListener("personal-hub-display-zone", () => {
+  messages.renderDetail();
+  void io.refresh({ sync: false }).catch(show);
+});
 io.lock();

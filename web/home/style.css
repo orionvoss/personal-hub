@@ -28,12 +28,6 @@
 .record-row > div { min-width: 0; overflow-wrap: anywhere; }
 .record-amount { display: grid; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; gap: 4px; }
 .record-amount span { white-space: nowrap; }
-.search { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
-.search label { display: grid; gap: 5px; }
-.search .query { flex: 1; min-width: 180px; }
-.search select { min-width: 150px; }
-.home-search #search-state { margin: 12px 0; }
-.search-note { margin: 16px 0 0; }
 #search-query { scroll-margin-top: 90px; }
 @media(max-width:1100px) { .home-columns { gap: 16px; } .home-panel { padding: 18px; } .quick-actions { gap: 10px; } .quick-actions small { display: none; } }
 @media(max-width:900px) { .home-columns { grid-template-columns: 1fr; } }
@@ -43,5 +37,4 @@
   .quick-arrow { display: none; } .quick-symbol { width: 28px; height: 28px; font-size: 18px; }
   .home-panel { padding: 16px; } .home-columns > .home-panel { min-height: 220px; }
   .record-row { flex-wrap: wrap; } .record-amount { text-align: left; }
-  .search label,.search .query { flex: 1 1 100%; } .search button { width: 100%; }
 }

@@ -72,21 +72,42 @@ assert.throws(()=>vault.base64ToBytes("AB==",1));
 assert.equal(vault.generatePassword().length,24);assert.match(vault.generatePassword(128,"ab"),/^[ab]{128}$/);
 await checkLateCipherPersistence(vault,header);
 const oldDocument=globalThis.document,oldWindow=globalThis.window,oldInterval=globalThis.setInterval;
-globalThis.document={hidden:false,addEventListener(){}};globalThis.window={addEventListener(){}};globalThis.setInterval=()=>0;
+const documentEvents=new Map(),originalNow=Date.now;let now=originalNow();
+globalThis.document={hidden:false,addEventListener(name,listener){documentEvents.set(name,listener);}};
+globalThis.window={addEventListener(){}};globalThis.setInterval=()=>0;Date.now=()=>now;
 try{
   const {createSecrets}=await import(new URL("../web/vault/secrets.js",import.meta.url));
   const snapshot={id:"vault-header",kind:"header",version:1,deleted:false,data:header};
   const io={session:{state:new Map([["vault:vault-header",snapshot]])}};
-  let cleared=0;const secrets=createSecrets(io,{cleared(){cleared++;},changed(){}});
+  let cleared=0,grace=0;
+  const secrets=createSecrets(io,{cleared(){cleared++;},changed(){},hiddenGrace:()=>grace,show(error){throw error;}});
   const pendingUnlock=secrets.unlock("独立模拟主密码 1");secrets.lock();
   await assert.rejects(()=>pendingUnlock);assert.equal(secrets.unlocked,false);assert.equal(secrets.key,null);
   const changedHeadUnlock=secrets.unlock("独立模拟主密码 1");
   io.session.state.set("vault:vault-header",{...snapshot,version:2});
   await assert.rejects(()=>changedHeadUnlock);assert.equal(secrets.unlocked,false);
+  io.session.state.set("vault:mock-entry",{kind:"item",id:"mock-entry",version:1,deleted:false,data:cipher});
   await secrets.unlock("独立模拟主密码 1");assert.equal(secrets.unlocked,true);
+  const decrypted=secrets.entries.get("mock-entry").plain;
+  await secrets.reload();assert.equal(secrets.entries.get("mock-entry").plain,decrypted);
+  io.session.state.set("vault:mock-entry",{kind:"item",id:"mock-entry",version:2,deleted:false,data:future});
+  await secrets.reload();assert.equal(secrets.entries.get("mock-entry").plain.note,"新修订");
+  io.session.state.set("vault:mock-entry",{kind:"item",id:"mock-entry",version:3,deleted:true,data:null});
+  await secrets.reload();assert.equal(secrets.entries.size,0);
+
+  const visibility=documentEvents.get("visibilitychange");
+  document.hidden=true;visibility();assert.equal(secrets.unlocked,false);
+  document.hidden=false;visibility();
+  grace=15;await secrets.unlock("独立模拟主密码 1");
+  const token=secrets.ticket();
+  document.hidden=true;visibility();assert.equal(secrets.unlocked,true);assert.equal(secrets.valid(token),false);
+  now+=5000;document.hidden=false;visibility();assert.equal(secrets.unlocked,true);
   io.session.state.set("vault:vault-header",{...snapshot,version:3});secrets.snapshotsChanged(io.session);
   assert.equal(secrets.key,null);assert.ok(cleared>=2);
-}finally{globalThis.document=oldDocument;globalThis.window=oldWindow;globalThis.setInterval=oldInterval;}
+  await secrets.unlock("独立模拟主密码 1");
+  document.hidden=true;visibility();now+=16000;
+  document.hidden=false;visibility();assert.equal(secrets.unlocked,false);
+}finally{globalThis.document=oldDocument;globalThis.window=oldWindow;globalThis.setInterval=oldInterval;Date.now=originalNow;}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   await checkVaultCrypto();console.log("vault-crypto=passed; wrong keys, tampering, AAD, envelope rewrap, plaintext schema, generator and late-unlock guards");

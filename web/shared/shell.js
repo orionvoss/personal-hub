@@ -1,5 +1,6 @@
 import { node } from "/assets/shared/dom.js";
-import { readPreference, writePreference } from "/assets/shared/preferences.js";
+import { readDisplayZone, readPreference, saveDisplayZone, writePreference } from "/assets/shared/preferences.js";
+import { mountSearchDialog } from "/assets/shared/search.js";
 
 const sections = [
   ["/", "工作台", "home"], ["/calendar", "日程", "calendar"],
@@ -104,7 +105,9 @@ function mountShell() {
   const crumb = node("div", undefined, "hub-breadcrumb");
   crumb.append(node("span", "工作空间"), node("span", "/"), node("strong", current[1]));
   const actions = node("div", undefined, "hub-top-actions");
-  const search = node("a", undefined, "hub-search btn-outline"); search.href = "/#search-query";
+  const openSearch = mountSearchDialog();
+  const search = node("button", undefined, "hub-search btn-outline"); search.type = "button";
+  search.onclick = openSearch;
   search.setAttribute("aria-label", "全局搜索");
   search.append(icon("search"), node("span", "搜索"));
   const theme = node("button", undefined, "btn-icon-outline"); theme.type = "button";
@@ -137,21 +140,21 @@ function mountShell() {
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }
-    if ((event.ctrlKey || event.metaKey) && event.key === "k" && !document.querySelector("dialog[open]")) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !document.querySelector("dialog[open]")) {
       event.preventDefault();
       if (document.body.classList.contains("nav-open")) toggleNav(false);
-      location.href = "/#search-query";
+      openSearch();
     }
   });
   document.body.prepend(skip, sidebar, shade, top);
-  mountStatus(main, actions);
+  mountStatus(main, actions, current[2]);
   setupTabs();
   window.addEventListener("hashchange", () => revealPanel(hashTarget()));
   document.addEventListener("invalid", (event) => revealPanel(event.target), true);
 }
 
-function mountStatus(main, actions) {
-  let explicitlyOffline = !navigator.onLine;
+function mountStatus(main, actions, module) {
+  let connection = { mode: "connecting", pending: false };
   const details = node("details", undefined, "workspace-state"); details.id = "workspace-state";
   const summary = node("summary", "状态与本机草稿");
   const content = node("div", undefined, "workspace-state-content"); details.append(summary, content);
@@ -166,6 +169,7 @@ function mountStatus(main, actions) {
   const access = document.querySelector(".access, .auth-panel, .access-panel");
   if (access) content.append(access);
   if (status) content.prepend(status);
+  if (["home", "mail"].includes(module)) content.append(displayZoneForm());
   const refresh = document.getElementById("refresh"); if (refresh) { refresh.classList.add("hub-refresh", "btn-outline"); actions.insertBefore(refresh, badge); }
   const mobileRefresh = node("button", "刷新当前页面数据"); mobileRefresh.type = "button"; mobileRefresh.className = "hub-mobile-refresh";
   mobileRefresh.onclick = () => refresh?.click();
@@ -177,16 +181,17 @@ function mountStatus(main, actions) {
   function update() {
     const text = status?.textContent.trim() || "";
     const error = status?.classList.contains("error") || status?.classList.contains("error-status");
-    const pending = ["pending", "retry-panel"].some((id) => { const panel = document.getElementById(id); return panel && !panel.hidden; });
-    const attention = error || pending;
-    const offline = explicitlyOffline || /离线|网络暂不可用/.test(text);
-    const loggedOut = form && !form.hidden;
-    login.hidden = !loggedOut;
-    const label = attention ? "需要处理" : offline ? "离线副本" : loggedOut ? "未登录" : "已连接";
+    const attention = error || connection.pending;
+    const offline = connection.mode === "offline" || connection.mode === "online" && !navigator.onLine;
+    login.hidden = !!form?.hidden;
+    const label = attention ? "需要处理" : offline ? "离线副本" : {
+      connecting: "正在接入", baseline: "待重建基线", "signed-out": "未登录", online: "已连接",
+    }[connection.mode];
     if (badge.textContent !== label) badge.textContent = label;
     badge.classList.toggle("needs-attention", !!attention); badge.setAttribute("aria-expanded", String(details.open));
-    alert.hidden = !attention && !offline;
-    const notice = offline && !/离线/.test(text) ? "网络已断开 · 可继续保存本机草稿，恢复连接后核对。" : text;
+    alert.hidden = !attention && !offline && connection.mode !== "baseline";
+    const notice = attention ? text : offline ? "当前显示离线副本，恢复联网后可核对会话。"
+      : connection.mode === "baseline" ? "请先重建同步基线。" : text;
     if (alert.textContent !== notice) alert.textContent = notice;
     alert.classList.toggle("error", !!attention);
     // Keep exceptional retry controls visible in main, never behind a disclosure.
@@ -197,12 +202,33 @@ function mountStatus(main, actions) {
   new MutationObserver(collect).observe(main, { childList: true });
   new MutationObserver(collect).observe(document.body, { childList: true });
   details.addEventListener("toggle", update);
-  for (const id of ["pending", "retry-panel"]) {
-    const panel = document.getElementById(id);
-    if (panel) new MutationObserver(update).observe(panel, { attributes: true, attributeFilter: ["hidden"] });
-  }
-  window.addEventListener("offline", () => { explicitlyOffline = true; update(); });
-  window.addEventListener("personal-hub-offline-change", (event) => { if (typeof event.detail?.offline === "boolean") explicitlyOffline = event.detail.offline; update(); });
+  document.addEventListener("personal-hub-access-state", (event) => { connection = event.detail; update(); });
+  window.addEventListener("offline", update);
+  window.addEventListener("online", update);
+}
+
+function displayZoneForm() {
+  const form = node("form", undefined, "hub-zone-form"), label = node("label", "首页与邮件显示时区"),
+    input = node("input"), names = node("datalist"), save = node("button", "应用时区");
+  names.id = "display-zone-suggestions";
+  const choices = new Set(["Asia/Hong_Kong", "UTC", Intl.DateTimeFormat().resolvedOptions().timeZone]);
+  for (const zone of choices) names.append(new Option(zone, zone));
+  input.setAttribute("list", names.id);
+  input.maxLength = 100; input.required = true; input.value = readDisplayZone();
+  input.oninput = () => input.setCustomValidity("");
+  window.addEventListener("personal-hub-display-zone", (event) => {
+    input.setCustomValidity("");
+    input.value = event.detail.zone;
+  });
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    if (!saveDisplayZone(input.value)) {
+      input.setCustomValidity("请输入有效的时区名称，例如 Asia/Hong_Kong。");
+      input.reportValidity();
+    }
+  };
+  label.append(input); form.append(label, names, save);
+  return form;
 }
 
 mountShell();

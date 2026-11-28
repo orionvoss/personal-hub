@@ -71,7 +71,7 @@ async function localRuntime(seed = initial(), options = {}) {
     } } }, BroadcastChannel: options.BroadcastChannel };
   env.fetch = async () => { throw new Error("offline"); };
   const offline = await module("offline", ["cacheableView", "cachedView", "rememberView", "isNetworkFailure", "offlineChanged"], env);
-  const requests = await module("requests", ["requestJSON", "createPendingWrites", "validVersionReceipt"], { ...env, ...offline,
+  const requests = await module("requests", ["requestJSON", "createBinaryApi", "createPendingWrites", "validVersionReceipt"], { ...env, ...offline,
     fetch: (...args) => env.fetch(...args) });
   const accessModule = await module("access", ["createAccess"], { ...env, ...offline, ...requests, registerOfflineShell() {} });
   const access = accessModule.createAccess(area); await access.load();
@@ -287,6 +287,20 @@ export async function checkOfflineState() {
     assert.equal(attempts, receivedAck ? 1 : 2, "Only an unreceived ACK needs resending");
     assert.equal(retrying.env.values.get("test"), durable, "Retry reuses the durable snapshot");
   }
+
+  const binary = await localRuntime();
+  let invalidated, disconnected = false;
+  const download = binary.requests.createBinaryApi(binary.io, {
+    assertAccess: async () => {}, headers: () => ({}),
+    invalidateLocal: async (reason) => { invalidated = reason; },
+  }, failure, () => { disconnected = true; }, "missing");
+  binary.env.fetch = async () => Response.json({ error: "baseline_required" }, { status: 409 });
+  await assert.rejects(download("/mail/blobs/fixture"), (error) => error.code === "baseline_required");
+  assert(binary.io.session.baseline);
+  binary.io.session.baseline = false;
+  binary.env.fetch = async () => Response.json({ error: "sync_generation_mismatch" }, { status: 409 });
+  await assert.rejects(download("/materials/blobs/fixture"), (error) => error.code === "sync_generation_mismatch");
+  assert.equal(invalidated, "sync_generation_mismatch"); assert(disconnected);
 
   // Read cache is explicit and context-bound, and never treats an HTTP auth rejection as disconnection.
   const cached = await localRuntime();

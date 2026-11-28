@@ -33,7 +33,7 @@
     <span class="vault-gate-label">已锁定</span><h2>解锁密码库</h2>
     <p>输入主密码，查看与编辑已保存的条目。</p>
     <form id="unlock-form" class="compact-form"><label>主密码<input id="master-password" type="password" autocomplete="off" required></label><button id="unlock" type="submit" class="primary">在本机解锁</button></form>
-    <p class="meta">页面隐藏、退出或五分钟无操作会自动锁定。离线可解锁缓存密文，登录状态需联网核对。</p>
+    <p class="meta">离线可解锁缓存密文，登录状态需联网核对。</p>
   </section>
   <section id="vault-unlocked" hidden>
     <div class="section-title"><div><h2>密码条目</h2><p class="meta">搜索在本机进行。选择标题查看与编辑。</p></div><button id="new-entry" type="button" class="primary">新建条目</button></div>
@@ -48,6 +48,9 @@
   <section id="conflicts" class="conflict-panel" aria-label="密码库并发修改"><div class="section-title"><h2>并发修改</h2><button id="load-conflicts" type="button">查看密码库冲突</button></div><p class="meta">解锁比较同一条目的候选后明确决定，秘密只在本机解密。</p><div id="conflict-list" class="actions"></div><div id="conflict-detail"></div></section>
   <details class="vault-secondary boundaries">
     <summary>安全设置与恢复说明</summary>
+    <div class="vault-settings-row"><label for="vault-hidden-grace">页面隐藏后锁定</label>
+      <select id="vault-hidden-grace"><option value="0">立即锁定（默认）</option><option value="15">15 秒后</option><option value="30">30 秒后</option></select>
+    </div>
     <div class="vault-settings-row"><div><h3>主密码</h3><p class="meta">修改主密码需要联网，并核对当前主密码。</p></div><button id="change-master" type="button">修改主密码</button></div>
     <p>主密码仅用于包装随机数据密钥。修改主密码会重新包装同一个数据密钥，不是数据密钥轮换，不能撤销曾持有旧主密码和旧包装密钥的人对未来密文的解密能力，也不能撤销已解锁设备。</p>
     <p>备份包含加密头与密文，恢复时需要它当时对应的主密码。访问密钥重置不能解密密码库；没有恢复码、服务端托管密钥或管理员解密后门。</p>

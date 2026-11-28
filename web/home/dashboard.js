@@ -1,10 +1,8 @@
 import { $, node } from "/assets/shared/dom.js";
 import { referenceHref } from "/assets/domains.js";
 import { formatAmount, labels } from "/assets/finance/presentation.js";
+import { readDisplayZone } from "/assets/shared/preferences.js";
 
-const zone = "Asia/Hong_Kong";
-const dateFormat = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
-const clockFormat = new Intl.DateTimeFormat("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const nextDay = (day) => new Date(Date.parse(day + "T12:00:00Z") + 86400000).toISOString().slice(0, 10);
 
 export function createDashboard(io) {
@@ -44,6 +42,9 @@ export function createDashboard(io) {
   async function load() {
     const own = io.session, ticket = ++serial;
     if (!own) return;
+    const zone = readDisplayZone();
+    const dateFormat = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
+    const clockFormat = new Intl.DateTimeFormat("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     recent(own);
     $("today-state").textContent = "正在读取今日安排…";
     try {
@@ -86,7 +87,7 @@ export function createDashboard(io) {
       }
       if (!tasks.size) $("today-tasks").append(node("li", "今天没有待处理的计划或截止任务。", "empty"));
       $("today-count").textContent = String(tasks.size);
-      $("today-label").textContent = due.reference.today + " · 今天的安排，从这里开始。";
+      $("today-label").textContent = due.reference.today + " · " + zone;
       $("today-state").textContent = (own.offline ? "离线副本 · 分类依据 " + due.reference.today + " · " : "") + "今日计划或到期的未完成任务" + (tasks.size > 8 ? " · 显示前 8 项" : "");
     } catch (error) {
       if (ticket !== serial || own !== io.session) return;

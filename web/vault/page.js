@@ -6,6 +6,7 @@ import { createSecrets } from "./secrets.js";
 import { createCipherDrafts } from "./drafts.js";
 import { createEntries } from "./entries.js";
 import { createVaultConflicts } from "./conflicts.js";
+import { readPreference, writePreference } from "/assets/shared/preferences.js";
 let secrets,
   entries,
   conflicts,
@@ -18,6 +19,14 @@ const passwordFields = [
   "next-password",
   "next-repeat",
 ];
+const hiddenGraceChoices = [0, 15, 30];
+let hiddenGrace = readPreference("vault-hidden-grace", 0);
+if (!hiddenGraceChoices.includes(hiddenGrace)) hiddenGrace = 0;
+$("vault-hidden-grace").value = String(hiddenGrace);
+function showUnlocked() {
+  $("lock-status").textContent = "已解锁 · 5 分钟无操作会锁定 · " +
+    (hiddenGrace ? "隐藏 " + hiddenGrace + " 秒后锁定" : "隐藏时立即锁定");
+}
 const io = createVaultSession({
   controls,
   clearSecrets: (reason) => secrets?.lock(reason),
@@ -60,6 +69,8 @@ const io = createVaultSession({
   },
 });
 secrets = createSecrets(io, {
+  hiddenGrace: () => hiddenGrace,
+  show,
   cleared(reason) {
     entries?.reset();
     conflicts?.clearSecrets();
@@ -73,7 +84,7 @@ secrets = createSecrets(io, {
   },
   changed() {
     entries?.render();
-    $("lock-status").textContent = "已解锁，仅此页面持有解密密钥；隐藏页面或 5 分钟无操作会锁定。";
+    showUnlocked();
     controls();
   },
 });
@@ -165,6 +176,13 @@ on("unlock-form", "submit", async (event) => {
   });
 });
 on("lock-now", "click", () => secrets.lock());
+on("vault-hidden-grace", "change", () => {
+  const selected = Number($("vault-hidden-grace").value);
+  if (!hiddenGraceChoices.includes(selected)) return;
+  hiddenGrace = selected;
+  writePreference("vault-hidden-grace", hiddenGrace);
+  if (secrets.unlocked) showUnlocked();
+});
 function beginRewrap(conflict = null) {
   if (!io.session || io.session.offline || io.pending || io.busy || io.accessing || io.preparing)
     return;

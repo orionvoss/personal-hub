@@ -1,7 +1,7 @@
 import { $, bindErrors } from "/assets/shared/dom.js";
 import { createAccess, bindAccessControls } from "/assets/shared/access.js";
 import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
-import { createSyncApi, createPendingWrites } from "/assets/shared/requests.js";
+import { createBinaryApi, createSyncApi, createPendingWrites } from "/assets/shared/requests.js";
 import { syncSchema } from "/assets/domains.js";
 import { validMaterialReceipt } from "./snapshot.js";
 export const status = (text, error = false) => {
@@ -13,6 +13,8 @@ export const on = bindErrors(show);
 const words = {
   network: "连接失败。结果未知的请求已保留，请原样重试；本机草稿不会自动提交。",
   unauthorized: "请重新登录。",
+  sync_generation_mismatch: "服务器已切换数据库世代。请重新接入后再下载。",
+  baseline_required: "请重建同步基线后再上传或下载。",
   version_conflict: "资料已有并发修改，请查看资料冲突并核对完整候选。",
   offline_unavailable: "文件上传下载需要联网，文字和元数据可保存为本机草稿。",
   material_blob_not_found: "文件内容不可用，请重新上传或恢复包含文件的备份。",
@@ -124,47 +126,7 @@ export function createMaterialSession(callbacks) {
       undefined,
       draft,
     );
-  io.binary = async (path, { method = "GET", body } = {}) => {
-    const own = io.session;
-    if (!own || own.offline) throw failure("offline_unavailable");
-    await access.assertAccess();
-    if (own !== io.session) throw failure("cancelled");
-    const headers = {
-      ...access.headers(own.clientId),
-      "X-Personal-Hub-Generation": own.generation,
-      "X-Personal-Hub-Sync-Protocol": "16",
-    };
-    if (body) headers["Content-Type"] = "application/octet-stream";
-    let response;
-    try {
-      response = await fetch(path, {
-        method,
-        headers,
-        body,
-        credentials: "same-origin",
-        mode: "same-origin",
-        redirect: "error",
-        cache: "no-store",
-        signal: own.controller.signal,
-      });
-    } catch (_) {
-      throw failure(own.controller.signal.aborted ? "cancelled" : "network");
-    }
-    if (own !== io.session) throw failure("cancelled");
-    if (response.status === 401) {
-      await access.invalidateLocal("unauthorized");
-      disconnect();
-      throw failure("unauthorized", 401);
-    }
-    if (!response.ok) {
-      let code = "material_file_unavailable";
-      try {
-        code = (await response.json()).error || code;
-      } catch (_) {}
-      throw failure(code, response.status);
-    }
-    return response;
-  };
+  io.binary = createBinaryApi(io, access, failure, disconnect, "material_file_unavailable");
   on("refresh", "click", refresh);
   on("retry", "click", io.sendPending);
   on("reconnect-online", "click", () => io.reconnectOnline());
