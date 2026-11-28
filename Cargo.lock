@@ -1474,6 +1474,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "windows-sys",
+ "zeroize",
 ]
 
 [[package]]

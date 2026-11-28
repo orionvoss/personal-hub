@@ -9,6 +9,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::Mutex,
 };
+use zeroize::Zeroizing;
 
 const MAX_BITMAP: usize = 768 * 1024;
 const MAX_INLINE_HTML: usize = 3 * 1024 * 1024;
@@ -143,8 +144,8 @@ fn absolute_url(value: &str, image: bool) -> Option<String> {
 }
 
 pub(super) fn document(source: Source, external_images: bool) -> String {
-    let images = source.mime.as_ref().map_or_else(HashMap::new, |mime| {
-        inline_images(mime, &source.attachments)
+    let images = source.mime.map_or_else(HashMap::new, |mime| {
+        inline_images(&Zeroizing::new(mime), &source.attachments)
     });
     let inline_budget = Mutex::new(MAX_INLINE_HTML);
     let mut builder = Builder::new();
@@ -263,7 +264,7 @@ pub(super) fn document(source: Source, external_images: bool) -> String {
                 _ => Some(Cow::Borrowed(value)),
             },
         );
-    let body = builder.clean(&source.html);
+    let body = builder.clean(&Zeroizing::new(source.html));
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <title>邮件 HTML 预览</title><style>body{{margin:12px;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}}\

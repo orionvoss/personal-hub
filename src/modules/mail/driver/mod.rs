@@ -222,7 +222,10 @@ async fn run(db: Arc<Database>, job: SyncJob, account: AccountData) {
     let result = perform(db.clone(), &job, &account).await;
     let (state, cursors, error) = match result {
         Ok(cursors) => ("complete", cursors, None),
-        Err(error) => ("failed", vec![], Some(error.code)),
+        Err(error) => {
+            tracing::warn!(code = error.code, "mail receive sync failed");
+            ("failed", vec![], Some(error.code))
+        }
     };
     let actor = job.actor_id.clone();
     let request = job.request_id.clone();
@@ -230,6 +233,10 @@ async fn run(db: Arc<Database>, job: SyncJob, account: AccountData) {
         .await
         .is_err()
     {
+        tracing::warn!(
+            code = "mail_local_operation_failed",
+            "mail receive sync result could not be saved"
+        );
         // If publishing fails, keep the original cursor. A process restart
         // can still mark the durable running row as interrupted.
         let _ = storage::internal(db, move |tx| {

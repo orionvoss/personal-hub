@@ -11,6 +11,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{fs::OpenOptions, io::Read};
+use zeroize::Zeroizing;
 pub(crate) struct Secrets {
     cipher: Aes256Gcm,
 }
@@ -55,12 +56,11 @@ impl Secrets {
         {
             return Err(ProviderError::new("mail_linux_key_required"));
         }
-        let mut key = [0; 32];
-        file.read_exact(&mut key)
+        let mut key = Zeroizing::new([0; 32]);
+        file.read_exact(key.as_mut())
             .map_err(|_| ProviderError::new("mail_key_unavailable"))?;
-        let cipher = Aes256Gcm::new_from_slice(&key)
+        let cipher = Aes256Gcm::new_from_slice(key.as_ref())
             .map_err(|_| ProviderError::new("mail_invalid_key_file"))?;
-        key.fill(0);
         Ok(Self { cipher })
     }
     fn aad(account: &str, provider: &str) -> Result<Vec<u8>> {
@@ -78,23 +78,25 @@ impl Secrets {
         .map_err(|_| ProviderError::new("mail_secret_encoding"))
     }
     pub(crate) fn seal(&self, account: &str, provider: &str, value: &Value) -> Result<String> {
-        let mut plaintext =
-            serde_json::to_vec(value).map_err(|_| ProviderError::new("mail_secret_encoding"))?;
+        let plaintext = Zeroizing::new(
+            serde_json::to_vec(value).map_err(|_| ProviderError::new("mail_secret_encoding"))?,
+        );
         if plaintext.len() > 64 * 1024 {
             return Err(ProviderError::new("mail_secret_too_large"));
         }
         let aad = Self::aad(account, provider)?;
         let mut iv = [0; 12];
         getrandom::fill(&mut iv).map_err(|_| ProviderError::new("mail_random_unavailable"))?;
-        let result = self.cipher.encrypt(
-            Nonce::from_slice(&iv),
-            Payload {
-                msg: &plaintext,
-                aad: &aad,
-            },
-        );
-        plaintext.fill(0);
-        let ciphertext = result.map_err(|_| ProviderError::new("mail_secret_encryption"))?;
+        let ciphertext = self
+            .cipher
+            .encrypt(
+                Nonce::from_slice(&iv),
+                Payload {
+                    msg: &plaintext,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| ProviderError::new("mail_secret_encryption"))?;
         serde_json::to_string(&Envelope {
             format: 1,
             iv: STANDARD.encode(iv),
@@ -123,20 +125,18 @@ impl Secrets {
             return Err(ProviderError::new("mail_invalid_secret"));
         }
         let aad = Self::aad(account, provider)?;
-        let mut plaintext = self
-            .cipher
-            .decrypt(
-                Nonce::from_slice(&iv),
-                Payload {
-                    msg: &ciphertext,
-                    aad: &aad,
-                },
-            )
-            .map_err(|_| ProviderError::new("mail_secret_key_mismatch"))?;
-        let result = serde_json::from_slice(&plaintext)
-            .map_err(|_| ProviderError::new("mail_invalid_secret"));
-        plaintext.fill(0);
-        result
+        let plaintext = Zeroizing::new(
+            self.cipher
+                .decrypt(
+                    Nonce::from_slice(&iv),
+                    Payload {
+                        msg: &ciphertext,
+                        aad: &aad,
+                    },
+                )
+                .map_err(|_| ProviderError::new("mail_secret_key_mismatch"))?,
+        );
+        serde_json::from_slice(&plaintext).map_err(|_| ProviderError::new("mail_invalid_secret"))
     }
 }
 

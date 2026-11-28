@@ -1,5 +1,8 @@
 # Replace this DNS name and configure the same PERSONAL_HUB_PUBLIC_ORIGIN.
 hub.example.invalid {
+    @shell path / /calendar /finance /materials /mail /vault /service-worker.js /assets/*
+    encode @shell zstd gzip
+
     # 32 MiB raw file uploads; app-specific JSON/attachment limits still apply.
     request_body {
         max_size 33554432
@@ -9,6 +12,6 @@ hub.example.invalid {
         # Do not retry business mutations or OAuth callbacks.
         lb_retries 0
     }
-    # No access log directive: query strings can contain OAuth code/state.
+    # OAuth and mail preview capabilities may be present in query strings.
     # Do not add a CDN/cache rule for authenticated responses.
 }
