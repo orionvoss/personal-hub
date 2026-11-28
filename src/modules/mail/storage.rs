@@ -2,7 +2,6 @@ use super::*;
 use crate::core::http::ApiError;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 pub(crate) async fn internal<T, F>(
     db: std::sync::Arc<crate::core::storage::Database>,
     work: F,
@@ -83,19 +82,6 @@ pub(crate) fn store(tx: &Transaction<'_>, actor: &str, s: &Snapshot) -> Result<i
             let search = search_text(d, &body);
             tx.execute("INSERT INTO mail_message_search(object_id,text) VALUES(?1,?2) ON CONFLICT(object_id) DO UPDATE SET text=excluded.text",(&s.id,search))?;
         }
-        Some(Data::Operation(op))
-            if matches!(
-                op.state,
-                OperationState::Accepted | OperationState::Confirmed
-            ) =>
-        {
-            if let Action::Send { draft_id, .. } = &op.action {
-                tx.execute(
-                    "DELETE FROM mail_draft_links WHERE draft_id=?1 AND remote_id=?2",
-                    (draft_id, &op.remote_draft_id),
-                )?;
-            }
-        }
         _ => {}
     }
     Ok(sequence)
@@ -149,121 +135,4 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
-}
-pub(crate) fn context(
-    c: &Connection,
-    request: &Mutation,
-    current: Option<&Snapshot>,
-    actor: &str,
-) -> Result<Context, ApiError> {
-    let mut ctx = Context {
-        actor_id: actor.into(),
-        ..Context::default()
-    };
-    let mut pending = BTreeSet::new();
-    if let Some(s) = current {
-        ctx.objects.insert(s.id.clone(), s.clone());
-    }
-    match &request.operation {
-        Operation::CreateDraft { data } | Operation::ReplaceDraft { data } => {
-            pending.insert(data.account_id.clone());
-            pending.extend(data.source_message_id.iter().cloned());
-        }
-        Operation::Queue { account_id, action } => {
-            pending.insert(account_id.clone());
-            match action {
-                Action::Send {
-                    draft_id, retry_of, ..
-                } => {
-                    pending.insert(draft_id.clone());
-                    pending.extend(retry_of.iter().cloned());
-                }
-                Action::SaveDraft { draft_id, .. } => {
-                    pending.insert(draft_id.clone());
-                }
-                Action::SetRead { message_id, .. } | Action::Delete { message_id, .. } => {
-                    pending.insert(message_id.clone());
-                }
-                Action::Move {
-                    message_id,
-                    folder_id,
-                    ..
-                } => {
-                    pending.insert(message_id.clone());
-                    pending.insert(folder_id.clone());
-                }
-                Action::Sync {} => {}
-            }
-        }
-        _ => {}
-    }
-    loop {
-        for s in ctx.objects.values() {
-            if let Some(id) = s.account_id() {
-                pending.insert(id.into());
-            }
-            if let Some(Data::Draft(d)) = &s.data {
-                pending.extend(d.source_message_id.iter().cloned());
-            }
-            if let Some(Data::Operation(op)) = &s.data
-                && let Some(d) = &op.frozen_draft
-            {
-                pending.extend(d.source_message_id.iter().cloned());
-            }
-        }
-        let missing: Vec<_> = pending
-            .iter()
-            .filter(|id| !ctx.objects.contains_key(*id))
-            .cloned()
-            .collect();
-        if missing.is_empty() {
-            break;
-        }
-        let mut added = false;
-        for id in missing {
-            if let Some(s) = load(c, &id)? {
-                ctx.objects.insert(id, s);
-                added = true;
-            }
-        }
-        if !added {
-            break;
-        }
-    }
-    let mut refs: Vec<_> = ctx.objects.values().flat_map(Snapshot::blob_refs).collect();
-    if let Operation::CreateDraft { data } | Operation::ReplaceDraft { data } = &request.operation {
-        refs.extend(data.attachments.iter().map(|a| BlobRef {
-            hash: a.hash.clone(),
-            bytes: a.bytes,
-        }));
-    }
-    for r in refs {
-        if let Some(length) = c
-            .query_row(
-                "SELECT byte_length FROM mail_blobs WHERE hash=?1",
-                [&r.hash],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?
-        {
-            ctx.blobs.insert(
-                r.hash,
-                u64::try_from(length).map_err(|_| ApiError::internal())?,
-            );
-        }
-    }
-    if let Operation::Queue {
-        action:
-            Action::Send {
-                draft_id,
-                draft_version,
-                retry_of,
-                ..
-            },
-        ..
-    } = &request.operation
-    {
-        ctx.send_claimed=c.query_row("SELECT EXISTS(SELECT 1 FROM mail_send_claims WHERE draft_id=?1 AND draft_version=?2 AND attempt_key=?3)",(draft_id,draft_version,retry_of.as_deref().unwrap_or("initial")),|r|r.get(0))?;
-    }
-    Ok(ctx)
 }

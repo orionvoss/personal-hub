@@ -225,7 +225,7 @@ export async function checkOfflineState() {
   let pulls = 0;
   syncing.io.api = async (path) => {
     await tick();
-    if (path === "/devices/me") return { sync_protocol: 15, device_id: client.id, sync_generation: generation,
+    if (path === "/devices/me") return { sync_protocol: 16, device_id: client.id, sync_generation: generation,
       baseline_required: false, acknowledged_cursor: 0 };
     if (path.startsWith("/sync/changes")) { pulls++; return { changes: [], has_more: false, next_cursor: 0, high_watermark: 0 }; }
     if (path === "/sync/ack") return { acknowledged_cursor: 0 };

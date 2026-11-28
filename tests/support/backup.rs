@@ -176,14 +176,6 @@ pub(crate) fn schema_fifteen_copy(source: &Fixture, target: &Path) {
     schema_prefix_copy(source, target, 15);
 }
 
-pub(crate) fn schema_twenty_one_copy(source: &Fixture, target: &Path) {
-    assert_eq!(
-        source.count("SELECT count(*) FROM devices WHERE sync_scope!='all'"),
-        0
-    );
-    schema_prefix_copy(source, target, 21);
-}
-
 pub(crate) fn schema_prefix_copy(source: &Fixture, target: &Path, version: i32) {
     if version < 15 {
         assert_eq!(source.count("SELECT count(*) FROM time_projects"), 0);

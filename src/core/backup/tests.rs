@@ -19,19 +19,11 @@ fn fixture() -> (TempDir, PathBuf, PathBuf) {
         .tempdir()
         .unwrap();
     let source = directory.path().join("source.sqlite3");
-    let connection = Connection::open(&source).unwrap();
-    for sql in [
-        include_str!("../../../migrations/0001_storage_probe.sql"),
-        include_str!("../../../migrations/0002_probe_revision.sql"),
-        include_str!("../../../migrations/0003_device_sync.sql"),
-        include_str!("../../../migrations/0004_sync_history.sql"),
-    ] {
-        connection.execute_batch(sql).unwrap();
-    }
+    let mut connection = Connection::open(&source).unwrap();
+    crate::core::storage::upgrade(&mut connection).unwrap();
     connection
         .execute_batch(
-            "PRAGMA application_id=1346917698; PRAGMA user_version=4;
-         INSERT INTO _storage_probe (id,value,revision) VALUES (42,'non-sensitive fixture',7);",
+            "INSERT INTO _storage_probe (id,value,revision) VALUES (42,'non-sensitive fixture',7);",
         )
         .unwrap();
     connection.close().unwrap();

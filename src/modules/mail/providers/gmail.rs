@@ -469,6 +469,7 @@ impl Gmail {
             raw,
             mime: None,
             attachments: vec![],
+            content_error: None,
         };
         mime::hydrate(&mime_bytes, &mut message)?;
         if message.byte_length() > MAX_MESSAGE_BYTES {

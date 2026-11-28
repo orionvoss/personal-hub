@@ -27,33 +27,19 @@ fn mail_graph_native_reauthorization_and_delta_reset() {
     create_account(&f, &s, h, "native-graph", "graph", "graph");
     native_connect(&f, &s, h, &peer);
     peer.graph_expire_message();
-    let result = operation(
-        &f,
-        &s,
-        h,
-        "graph-native-first",
-        "native-graph",
-        json!({"type":"sync"}),
-    );
-    assert_eq!(result["data"]["state"], "confirmed", "{result}");
+    let result = operation(&f, &s, h, "graph-native-first", "native-graph");
+    assert_eq!(result["state"], "complete", "{result}");
     assert!(peer.refresh_count() >= 2);
     let id = source_object(&f, "native-graph", "g1");
     let current = object(&f, &s, h, "messages", &id);
     assert_eq!(current["data"]["remote_id"], "g1");
     assert_eq!(current["data"]["is_read"], false);
-    let local = json!({"tags":["native"],"archived":true,"links":[]});
+    let local = json!({"read":false,"tags":["native"],"archived":true,"links":[]});
     annotate(&f, &s, h, &current, local.clone());
     peer.graph_delete("g2");
     peer.graph_expire_delta();
-    let reset = operation(
-        &f,
-        &s,
-        h,
-        "graph-native-reset",
-        "native-graph",
-        json!({"type":"sync"}),
-    );
-    assert_eq!(reset["data"]["state"], "confirmed", "{reset}");
+    let reset = operation(&f, &s, h, "graph-native-reset", "native-graph");
+    assert_eq!(reset["state"], "complete", "{reset}");
     assert_eq!(
         object(
             &f,
@@ -73,15 +59,8 @@ fn mail_graph_native_reauthorization_and_delta_reset() {
     );
     let cursor_before = f.rows("SELECT cursor_json FROM mail_cursors ORDER BY account_id,scope");
     peer.graph_revoke();
-    let revoked = operation(
-        &f,
-        &s,
-        h,
-        "graph-native-revoked",
-        "native-graph",
-        json!({"type":"sync"}),
-    );
-    assert_eq!(revoked["data"]["state"], "failed", "{revoked}");
+    let revoked = operation(&f, &s, h, "graph-native-revoked", "native-graph");
+    assert_eq!(revoked["state"], "failed", "{revoked}");
     assert_eq!(
         f.rows("SELECT cursor_json FROM mail_cursors ORDER BY account_id,scope"),
         cursor_before
@@ -91,15 +70,8 @@ fn mail_graph_native_reauthorization_and_delta_reset() {
         "expired"
     );
     native_connect(&f, &s, h, &peer);
-    let recovered = operation(
-        &f,
-        &s,
-        h,
-        "graph-native-recovered",
-        "native-graph",
-        json!({"type":"sync"}),
-    );
-    assert_eq!(recovered["data"]["state"], "confirmed", "{recovered}");
+    let recovered = operation(&f, &s, h, "graph-native-recovered", "native-graph");
+    assert_eq!(recovered["state"], "complete", "{recovered}");
     let retained = object(&f, &s, h, "messages", &id);
     assert_eq!(retained["data"]["local"], local);
     assert_eq!(retained["data"]["is_read"], current["data"]["is_read"]);
@@ -125,15 +97,8 @@ async fn mail_chronological_pages_and_mcp_cursor_reject_new_mail() {
     create_account(&f, &s, &h, "outlook", "graph", "graph");
     graph_connect(&f, &s, &h, &peer, "outlook", json!({}));
     assert_eq!(
-        operation(
-            &f,
-            &s,
-            &h,
-            "sync-initial",
-            "outlook",
-            json!({"type":"sync"})
-        )["data"]["state"],
-        "confirmed"
+        operation(&f, &s, &h, "sync-initial", "outlook",)["state"],
+        "complete"
     );
 
     let adapter = f.add("mail-order-mcp");
@@ -182,7 +147,7 @@ async fn mail_chronological_pages_and_mcp_cursor_reject_new_mail() {
         "PUT",
         &format!("/mail/messages/{}/local", latest["id"].as_str().unwrap()),
         Some(
-            &json!({"request_id":"tag-latest","base_version":latest["version"],"local":{"tags":["only-latest"],"archived":false,"links":[]}}),
+            &json!({"request_id":"tag-latest","base_version":latest["version"],"local":{"read":false,"tags":["only-latest"],"archived":false,"links":[]}}),
         ),
     );
     assert_eq!(tagged.status, 200, "{}", tagged.body);
@@ -218,8 +183,8 @@ async fn mail_chronological_pages_and_mcp_cursor_reject_new_mail() {
     peer.add_graph_message("arrived", "New mail while paging");
     peer.set_graph_message_times("arrived", Some("2026-11-30T00:00:00Z"), None, false);
     assert_eq!(
-        operation(&f, &s, &h, "sync-new", "outlook", json!({"type":"sync"}))["data"]["state"],
-        "confirmed"
+        operation(&f, &s, &h, "sync-new", "outlook")["state"],
+        "complete"
     );
     let changed = call(
         &f,

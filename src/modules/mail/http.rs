@@ -1,7 +1,7 @@
 //! Formal mail routes and shared authenticated mutation handling.
 use super::{
-    Action, Kind, Local, Mutation, Operation, Provider, commands, config::Config, driver,
-    hosted_auth, oauth, queries, rules, secrets::Secrets, storage,
+    Kind, Local, Mutation, Operation, Provider, commands, config::Config, driver, hosted_auth,
+    oauth, queries, rules, secrets::Secrets, storage,
 };
 use crate::core::{
     http::{ApiError, Reply},
@@ -34,10 +34,11 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         .route("/mail/messages/{id}", get(read))
         .route("/mail/messages/{id}/local", axum::routing::put(annotate))
         .route("/mail/messages/{id}/content", get(content))
-        .route("/mail/operations", get(operations).post(queue))
-        .route("/mail/operations/{id}", get(read))
-        .route("/mail/operations/{id}/execute", post(execute))
-        .route("/mail/operations/{id}/resolve", post(resolve))
+        .route(
+            "/mail/accounts/{id}/sync",
+            get(sync_status).post(trigger_sync),
+        )
+        .route("/mail/syncs", get(sync_statuses))
         .route("/mail/commands", post(command))
         .route("/mail/accounts/{id}/oauth/start", post(oauth_start))
         .route("/mail/oauth/callback", get(oauth_callback))
@@ -123,7 +124,6 @@ macro_rules! list {
 list!(accounts, Account);
 list!(folders, Folder);
 list!(messages, Message);
-list!(operations, Operation);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -221,124 +221,43 @@ async fn command(
     headers: HeaderMap,
     b: Body<Mutation>,
 ) -> Result<Reply, ApiError> {
-    change(
-        db,
-        headers,
-        body(b).and_then(|r| {
-            if matches!(
-                r.operation,
-                Operation::Queue { .. } | Operation::Execute {} | Operation::Resolve { .. }
-            ) {
-                return Err(ApiError::bad_request("mail_explicit_operation_required"));
-            }
-            Ok(r)
-        }),
-    )
-    .await
+    change(db, headers, body(b)).await
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Queue {
+struct SyncRequest {
     request_id: String,
-    id: String,
-    base_version: i64,
-    account_id: String,
-    action: Action,
     confirm: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Execute {
-    request_id: String,
-    base_version: i64,
-    confirm: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Resolve {
-    request_id: String,
-    base_version: i64,
-    resolution: String,
-    confirm: bool,
-}
-
-async fn queue(
-    State(db): State<Arc<Database>>,
-    headers: HeaderMap,
-    b: Body<Queue>,
-) -> Result<Reply, ApiError> {
-    change(
-        db,
-        headers,
-        body(b).and_then(|r| {
-            if !r.confirm {
-                return Err(ApiError::bad_request("mail_confirmation_required"));
-            }
-            Ok(Mutation {
-                request_id: r.request_id,
-                mail_object_id: r.id,
-                base_version: r.base_version,
-                operation: Operation::Queue {
-                    account_id: r.account_id,
-                    action: r.action,
-                },
-            })
-        }),
-    )
-    .await
-}
-
-async fn execute(
+async fn trigger_sync(
     State(db): State<Arc<Database>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    b: Body<Execute>,
+    b: Body<SyncRequest>,
 ) -> Result<Reply, ApiError> {
     Credential::from_headers(&headers)?;
     let r = body(b)?;
     if !r.confirm {
         return Err(ApiError::bad_request("mail_confirmation_required"));
     }
-    driver::execute(
-        db,
-        headers,
-        Mutation {
-            request_id: r.request_id,
-            mail_object_id: id,
-            base_version: r.base_version,
-            operation: Operation::Execute {},
-        },
-    )
-    .await
+    driver::trigger(db, headers, id, r.request_id).await
 }
 
-async fn resolve(
+async fn sync_status(
     State(db): State<Arc<Database>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    b: Body<Resolve>,
 ) -> Result<Reply, ApiError> {
-    change(
-        db,
-        headers,
-        body(b).and_then(|r| {
-            if !r.confirm {
-                return Err(ApiError::bad_request("mail_confirmation_required"));
-            }
-            Ok(Mutation {
-                request_id: r.request_id,
-                mail_object_id: id,
-                base_version: r.base_version,
-                operation: Operation::Resolve {
-                    resolution: r.resolution,
-                },
-            })
-        }),
-    )
-    .await
+    driver::status(db, headers, Some(id)).await
+}
+
+async fn sync_statuses(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+) -> Result<Reply, ApiError> {
+    driver::status(db, headers, None).await
 }
 
 async fn hosted_provision(

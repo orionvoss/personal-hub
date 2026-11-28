@@ -52,7 +52,7 @@ export function renderMailFolders() {
 
 export function renderMailOperationNotice(operations) {
   const attention = operations.filter((item) =>
-    ["unknown", "conflict", "failed"].includes(item.data.state));
+    ["interrupted", "failed"].includes(item.state));
   $("mail-operation-alert").hidden = !attention.length;
   $("mail-operation-note").textContent = attention.length
     ? attention.length + " 项同步需要核对。" : "";

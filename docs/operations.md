@@ -1,6 +1,6 @@
 # 运行、页面与备份
 
-当前合同：schema 23、全量同步协议 15、模块同步合同 2、邮件规则 3、冲突 API 1、备份格式 1。Linux 的安装、启动、升级、备份恢复、诊断及 systemd／Caddy HTTPS 模板统一见[安装与部署](deployment.md)。首页 `/` 提供五模块入口与[统一搜索](search.md)，实际隔离验证记录见[固定清单](history/30-web-product-progress.md)。真实域名、TLS 和邮箱授权需部署时配置。
+当前合同：schema 24、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1。Linux 的安装、启动、升级、备份恢复、诊断及 systemd／Caddy HTTPS 模板统一见[安装与部署](deployment.md)。首页 `/` 提供五模块入口与[统一搜索](search.md)，实际隔离验证记录见[固定清单](history/30-web-product-progress.md)。真实域名、TLS 和邮箱授权需部署时配置。
 
 本文件维护当前操作与 API 入口。产品取舍见[产品范围](01-product-scope.md)，数据权威和持久合同见[架构](02-architecture.md)，开发与隔离验证见[开发指南](development.md)。历史报告中的命令与版本代表当时状态。
 
@@ -41,7 +41,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 | `owner revoke-all` | 撤销全部会话，继续使用同一密钥登录 |
 | `device revoke <client-id>` | 永久撤销指定同步上下文与直接会话，保留历史 |
 
-切换已有账号密码实例前，核对实际监听、PID、可执行文件和精确数据库路径。获得该实例的切换授权后，先对选定库执行下文的 `backup create` 和 `backup check`。确认旧版本进程已停止，再用新版本对同一明确路径执行 `owner convert`。随后以新版本启动，在原浏览器源和 MCP 状态目录用新密钥重新登录。原库转换保留世代、客户端、游标、业务数据和原收据。恢复备份使用下文的独立换世代流程。
+已有旧账号密码实例由适用的旧版本读写。schema 24 选择新库、新世代及独立接入目录。旧库、备份及回退程序须保留，详见[数据库切换](mail-schema-24-cutover.md)。
 
 网页退出撤销当前会话。普通重新登录继续使用 IndexedDB 和 MCP 私有目录中的原上下文、游标及未确认请求。网页会话绝对／闲置期限为 30／7 天，MCP 为 90／30 天。网页「重新接入此页面」用于上下文永久撤销、恢复换世代等需要明确新身份的情况，先归档旧状态供核对。MCP 此时使用新状态目录。两端都保留旧未知结果供核对。
 
@@ -123,14 +123,14 @@ Gmail 使用 `PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID`、`_CLIENT_SECRET`、`_REDIRECT
 
 ## 正式业务与同步
 
-先登录，再 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=15、acknowledged_cursor、baseline_required。所有 /vault/*、/mail/* 业务接口、/materials/*、/todo-series/*、/finance/*、/events、/event-series、/calendar/resolve-time、/todos、/projects、/sync/* 及搜索／引用接口均需认证和两个唯一请求头；邮件 OAuth 回调按一次性 state 核对授权：
+先登录，再 GET /devices/me，取得并固定 sync_generation；响应含 sync_protocol=16、acknowledged_cursor、baseline_required。所有 /vault/*、/mail/* 业务接口、/materials/*、/todo-series/*、/finance/*、/events、/event-series、/calendar/resolve-time、/todos、/projects、/sync/* 及搜索／引用接口均需认证和两个唯一请求头；邮件 OAuth 回调按一次性 state 核对授权：
 
 ~~~text
 X-Personal-Hub-Generation: <已固定世代>
 X-Personal-Hub-Sync-Protocol: 15
 ~~~
 
-认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 14 及更早客户端返回 409 sync_protocol_upgrade_required，不能跳过资料、邮件或密码库密文权威后确认完整流。全部类型共享全局序号、游标和恢复基线。
+认证/撤销先于世代，世代先于协议、解析、版本、游标和缓存。协议 15 及更早客户端返回 409 sync_protocol_upgrade_required，不能跳过资料、邮件或密码库密文权威后确认完整流。全部类型共享全局序号、游标和恢复基线。
 
 | 方法、路径 | 请求 |
 |---|---|
@@ -180,7 +180,7 @@ categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重�
 
 `GET /sync/changes` 的 `limit` 默认 100、范围 1–200，只限制最多条数，不保证固定页长。每页以包含响应外壳和 JSON 转义的 1 MiB 为字节预算；首个历史项单独超过预算时仍完整返回，保证游标可前进。短页仍可能 `has_more:true`，须按返回的 `next_cursor` 继续，直到 `has_more:false`。`baseline_seen_cursor` 只覆盖实际返回项，ACK 只确认已持久应用的内容。密码库 `GET /vault/items` 也使用包含外壳的 1 MiB 预算，须按 `has_more`／`next_after` 翻页，密文不截断。
 
-上述全量端点继续服务网页和 MCP。五个独立 Android App 使用 `sync_scope` 程序身份及 `/sync/modules/{scope}/changes`、`ack`；模块合同 2 允许全局序号缺号，并冻结尚未确认的页面区间，不能用旧全量解析器接入。完整请求头、初始基线、空页与丢 ACK 恢复见[客户端合同](native-clients.md)。备份恢复后每个 App 使用新身份，保留旧草稿／未知请求供核对，只重建本模块基线。
+上述全量端点继续服务网页和 MCP。五个独立 Android App 使用 `sync_scope` 程序身份及 `/sync/modules/{scope}/changes`、`ack`；模块合同 3 允许全局序号缺号，并冻结尚未确认的页面区间，不能用旧全量解析器接入。完整请求头、初始基线、空页与丢 ACK 恢复见[客户端合同](native-clients.md)。备份恢复后每个 App 使用新身份，保留旧草稿／未知请求供核对，只重建本模块基线。
 
 同一对象的不同字段、同字段增补或删除与编辑竞争均持久保留候选，由用户手动选择。网页底部“并发修改待确认”可比较共同旧值、本地、冲突时及当前服务端值，并展开“查看原操作”。决定先保存，提交时校验查看版本。逐项选择支持待办、单次事件、账户、普通交易，关联字段成组选择。API、决定重试和另建条件见[完整合同](26-owner-access-sync-design.md)。
 
@@ -197,27 +197,8 @@ personal-hub backup restore <backup-directory> <new-restore-directory>
 
 | 格式 1 来源 | create / check | restore |
 |---|---|---|
-| schema 4 | 精确旧结构、记录/设备/日志/收据/序号严格检查 | 同一已验证私有副本升级至 23，待办、事件、系列为空 |
-| schema 5 | 再检查待办规则、历史和幂等一致性 | 私有升级至 23，待办保留，事件和系列为空 |
-| schema 6 | 再检查全部单次事件时间/历史/幂等 | 私有升级至 23，旧业务保留，系列为空 |
-| schema 7 | 再检查系列、规则、单次状态和所有转换/收据 | 私有升级至 23，保留无截止的旧待办及其历史 |
-| schema 8 | 再检查截止规范、每次转换、清除/删除和旧详情收据 | 私有升级至 23，保留无计划字段的旧状态与历史 |
-| schema 9 | 再检查计划规范、独立清除、完整转换、当前/历史及新旧收据；禁止新增恢复操作 | 私有升级至 23，旧操作与收据原文保留 |
-| schema 10 | 同布局，允许并严格核对 restore_instance 前态/成功/冲突 | 私有升级至 23，日程权威与历史完整保留，记账为空 |
-| schema 11 | 新增记账整数金额、永久端点、全局时序重放、日末余额、投影、成功/冲突/零差额收据严格校验 | 私有升级至 23，记账保留，周期账单为空 |
-| schema 12 | 再核对月规则、稳定账期、跳过/确认事实、首次与当前交易关联，以及全部多快照和无变更收据 | 恢复日程与五种记账权威，建立新世代 |
-| schema 13 | 再核对旧账号、会话/登录限制、冲突候选、决定及结果与原收据/历史的一致性 | 升级至 23，旧账号须在恢复副本上执行 `owner convert` |
-| schema 14 | 核对密钥验证值、会话 epoch、限速及原业务和冲突状态 | 保留密钥状态，撤销全部会话和客户端，重建完整基线 |
-| schema 15 | 再核对项目、任务关系与全局历史引用水位，重放成功／冲突收据并校验无循环、无悬空和删除约束 | 保留关系，撤销旧会话和客户端，重建当前全部类型完整基线 |
-| schema 16 | 再核对多执行时段与独立完成时间、旧操作及完整候选 | 保留各时段和原精度，旧历史不改写 |
-| schema 17 | 再核对重复待办模板、不可变发生来源、跳过与物化收据 | 旧模板、实例及历史保留，追加空密码库和邮件表 |
-| schema 18 | 再核对密文头／条目外壳、头关联、全局历史、请求收据及专用冲突决定 | 保留实际密文和所有包装历史，使用备份对应主密码解锁；服务端不验证 AEAD 标签；升级至 23 后邮件与资料表为空 |
-| schema 19 | 再核对邮件五种快照、实际 BLOB 的 SHA-256／长度／引用、用户与外部效果收据的历史重放、来源映射／游标／草稿链接／发送声明及凭据信封结构 | 保留实际邮件、MIME、附件及操作历史；凭据保持加密，对应密钥须单独提供；未知发送不会因恢复而重发 |
-| schema 20 | 再核对三种资料对象、不可变文件BLOB摘要／长度、历史引用及原收据重放 | 备份包含实际文件字节，删除墓碑不清除历史文件 |
-| schema 21 | 邮件请求记录保存规则版本；旧收据按原 To 校验，新的 Graph 发送允许 To／Cc／Bcc 任一非空 | 原请求、收据和同步序号保留；恢复生成新世代，撤销旧会话和客户端；按每条记录的规则版本重放；来源阶段为协议 14，当前恢复目标采用全量 15／模块 2 |
-| schema 22 | 客户端范围、固定基线目标及模块历史索引；严格核对模块身份的已投递页、ACK与跨域历史 | 来源阶段使用全量协议 14／模块合同 1；当前恢复目标采用 15／2 并撤销旧端，新的各模块身份只建立自己的基线，原业务／请求／收据不改写 |
-| schema 23 | 规则 3、新提供方、可选线程/Bcc、Hosted 开户恢复封套与来源游标严格核对；旧规则 1/2 按原版重放 | 全量协议 15、模块合同 2；保留原回执和实际内容；Hosted 还须单独恢复 Mox 原件/队列及原 mail key |
-| 其他/未知 | 拒绝 | 拒绝 |
+| schema 24 | 核对业务数据、BLOB 与引用、全量记录、请求及效果回执、收信状态和开户记录 | 恢复到独立目录并分配新世代，旧会话及客户端作废 |
+
 
 SQLite Backup API 包含已提交 WAL 状态；快照时点是首笔成功读取。固定快照之后的写入不在备份内。目录 0700、快照/清单 0600；私有准备、拒绝覆盖的安全发布。check 不迁移或修改原件，restore 使用实际校验的同一份私有内容。
 

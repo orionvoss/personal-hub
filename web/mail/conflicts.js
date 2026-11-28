@@ -2,6 +2,7 @@ import { $, node } from "/assets/shared/dom.js";
 import { on, show, status } from "./session.js";
 const groups = {
   message: [
+    ["Hub 已读", ["read"]],
     ["标签", ["tags"]],
     ["Hub 归档", ["archived"]],
     ["关联", ["links"]],

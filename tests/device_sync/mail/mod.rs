@@ -90,50 +90,49 @@ fn object(f: &Fixture, s: &Server, h: &Path, kind: &str, id: &str) -> Value {
     r.body["mail"].clone()
 }
 
-pub(super) fn operation(
-    f: &Fixture,
-    s: &Server,
-    h: &Path,
-    id: &str,
-    account: &str,
-    action: Value,
-) -> Value {
-    let queued = call(
+pub(super) fn trigger(f: &Fixture, s: &Server, h: &Path, request: &str, account: &str) -> Value {
+    let response = call(
         f,
         s,
         h,
         "POST",
-        "/mail/operations",
-        Some(
-            &json!({"request_id":format!("queue-{id}"),"id":id,"base_version":0,"account_id":account,"action":action,"confirm":true}),
-        ),
+        &format!("/mail/accounts/{account}/sync"),
+        Some(&json!({"request_id":request,"confirm":true})),
     );
-    assert_eq!(queued.status, 200, "{}", queued.body);
-    let started = call(
+    assert_eq!(response.status, 200, "{}", response.body);
+    assert_eq!(response.body["sync"]["request_id"], request);
+    response.body
+}
+
+pub(super) fn sync_status(f: &Fixture, s: &Server, h: &Path, account: &str) -> Value {
+    let result = call(
         f,
         s,
         h,
-        "POST",
-        &format!("/mail/operations/{id}/execute"),
-        Some(&json!({"request_id":format!("execute-{id}"),"base_version":1,"confirm":true})),
+        "GET",
+        &format!("/mail/accounts/{account}/sync"),
+        None,
     );
-    assert_eq!(started.status, 200, "{}", started.body);
-    let deadline = Instant::now() + Duration::from_secs(20);
+    assert_eq!(result.status, 200, "{}", result.body);
+    result.body["sync"].clone()
+}
+
+fn wait_sync(f: &Fixture, s: &Server, h: &Path, request: &str, account: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        let result = object(f, s, h, "operations", id);
-        if !matches!(
-            result["data"]["state"].as_str(),
-            Some("queued" | "in_flight")
-        ) {
+        let result = sync_status(f, s, h, account);
+        assert_eq!(result["request_id"], request);
+        if result["state"] != "running" {
             return result;
         }
-        assert!(Instant::now() < deadline, "mail operation timed out: {id}");
+        assert!(Instant::now() < deadline, "mail sync timed out: {request}");
         thread::sleep(Duration::from_millis(30));
     }
 }
 
-fn draft_data(account: &str, subject: &str) -> Value {
-    json!({"account_id":account,"mode":"new","source_message_id":null,"to":[{"name":"Synthetic recipient","address":"recipient@example.test"}],"cc":[],"bcc":[],"subject":subject,"body_text":"Explicit synthetic outgoing message","attachments":[],"tags":[],"links":[]})
+pub(super) fn operation(f: &Fixture, s: &Server, h: &Path, id: &str, account: &str) -> Value {
+    trigger(f, s, h, id, account);
+    wait_sync(f, s, h, id, account)
 }
 
 fn annotate(f: &Fixture, s: &Server, h: &Path, message: &Value, local: Value) -> Value {
@@ -153,22 +152,6 @@ fn annotate(f: &Fixture, s: &Server, h: &Path, message: &Value, local: Value) ->
     result.body["mail"].clone()
 }
 
-fn reject_remote_action(f: &Fixture, s: &Server, h: &Path, account: &str, action: Value) {
-    let id = format!("retired-{}", action["type"].as_str().unwrap());
-    let result = call(
-        f,
-        s,
-        h,
-        "POST",
-        "/mail/operations",
-        Some(
-            &json!({"request_id":id,"id":id,"base_version":0,"account_id":account,"action":action,"confirm":true}),
-        ),
-    );
-    assert_eq!(result.status, 400, "{}", result.body);
-    assert_eq!(result.body["error"], "mail_source_read_only");
-}
-
 pub(super) fn source_object(f: &Fixture, account: &str, remote: &str) -> String {
     f.connection().query_row("SELECT object_id FROM mail_remote_ids WHERE account_id=?1 AND kind='message' AND remote_id=?2",(account,remote),|r|r.get(0)).unwrap()
 }
@@ -184,8 +167,9 @@ fn bytes(f: &Fixture, hash: &str) -> Vec<u8> {
 fn mail_rows(f: &Fixture) -> Vec<Vec<String>> {
     ["SELECT json_array(id,kind,version,deleted,data) FROM mail_objects ORDER BY id",
      "SELECT json_array(sequence,device_id,mail_id,version,deleted,mail_data) FROM sync_changes WHERE entity_type='mail' ORDER BY sequence",
-     "SELECT json_array(device_id,request_id,request_json,response_status,response_json,reference_sequence,rule_version) FROM mail_requests ORDER BY device_id,request_id",
+     "SELECT json_array(device_id,request_id,request_json,response_status,response_json,reference_sequence) FROM mail_requests ORDER BY device_id,request_id",
      "SELECT json_array(id,observation_json,response_json,reference_sequence) FROM mail_effect_receipts ORDER BY id",
+     "SELECT json_array(actor_id,request_id,account_id,generation,started_at,finished_at,state,error) FROM mail_sync_runs ORDER BY actor_id,request_id",
      "SELECT json_array(hash,byte_length,hex(bytes)) FROM mail_blobs ORDER BY hash"].map(|sql|f.rows(sql)).to_vec()
 }
 
@@ -210,8 +194,8 @@ fn mail_graph_formal_oauth_delta_content_and_backup_after_restart() {
             .headers
             .contains("location: /mail?authorization=failed")
     );
-    let synced = operation(&f, &s, &h, "graph-sync", "outlook", json!({"type":"sync"}));
-    assert_eq!(synced["data"]["state"], "confirmed", "{synced}");
+    let synced = operation(&f, &s, &h, "graph-sync", "outlook");
+    assert_eq!(synced["state"], "complete", "{synced}");
     assert_eq!(peer.refresh_count(), 1);
     assert_eq!(
         f.count("SELECT count(*) FROM mail_objects WHERE kind='folder'"),
@@ -258,15 +242,8 @@ fn mail_graph_formal_oauth_delta_content_and_backup_after_restart() {
             .contains("Graph complete body")
     );
     peer.add_graph_message("g4", "External new message");
-    let synced = operation(
-        &f,
-        &s,
-        &h,
-        "graph-incremental",
-        "outlook",
-        json!({"type":"sync"}),
-    );
-    assert_eq!(synced["data"]["state"], "confirmed");
+    let synced = operation(&f, &s, &h, "graph-incremental", "outlook");
+    assert_eq!(synced["state"], "complete");
     assert_eq!(
         f.count("SELECT count(*) FROM mail_objects WHERE kind='message'"),
         4
@@ -274,10 +251,7 @@ fn mail_graph_formal_oauth_delta_content_and_backup_after_restart() {
 
     s.stop();
     let mut restarted = start(&f, &peer);
-    assert_eq!(
-        object(&f, &restarted, &h, "operations", "graph-incremental"),
-        synced
-    );
+    assert_eq!(sync_status(&f, &restarted, &h, "outlook"), synced);
     let encrypted = f
         .rows("SELECT encrypted_json FROM mail_credentials")
         .join("");
@@ -327,6 +301,8 @@ fn mail_retired_routes_and_mutations_are_rejected_without_provider_calls() {
         ("PUT", "/mail/drafts/old"),
         ("DELETE", "/mail/drafts/old"),
         ("POST", "/mail/blobs"),
+        ("POST", "/mail/operations"),
+        ("POST", "/mail/operations/frozen-send/execute"),
         ("POST", "/mail/accounts/old/cloud/authorize"),
         ("POST", "/mail/accounts/old/cloud/select"),
     ] {
@@ -347,58 +323,29 @@ fn mail_retired_routes_and_mutations_are_rejected_without_provider_calls() {
         ),
     );
     assert_eq!(old_account.status, 400);
-    assert_eq!(old_account.body["error"], "mail_provider_unavailable");
-    for op in [
-        json!({"type":"create_draft","data":draft_data("outlook", "First")}),
-        json!({"type":"replace_draft","data":draft_data("outlook", "Second")}),
-        json!({"type":"delete_draft"}),
-    ] {
-        let result = call(
-            &f,
-            &s,
-            &h,
-            "POST",
-            "/mail/commands",
-            Some(
-                &json!({"request_id":"draft-command","mail_object_id":"draft","base_version":0,"operation":op}),
-            ),
-        );
-        assert_eq!(result.status, 400, "{}", result.body);
-        assert_eq!(result.body["error"], "mail_source_read_only");
-    }
-    for action in [
-        json!({"type":"save_draft","draft_id":"draft","draft_version":1}),
-        json!({"type":"send","draft_id":"draft","draft_version":1,"retry_of":null,"duplicate_warning_ack":false}),
-        json!({"type":"set_read","message_id":"message","source_version":1,"is_read":true}),
-        json!({"type":"move","message_id":"message","source_version":1,"folder_id":"folder"}),
-        json!({"type":"delete","message_id":"message","source_version":1}),
-    ] {
-        reject_remote_action(&f, &s, &h, "outlook", action);
-    }
-
-    // A pre-existing queued job must also be blocked at execution. This row is
-    // a routing fixture only. Historical receipt validation runs separately.
-    let device = f.rows("SELECT device_id FROM mail_requests WHERE request_id='create-outlook'");
-    let data = json!({"account_id":"outlook","action":{"type":"send","draft_id":"draft","draft_version":1,"retry_of":null,"duplicate_warning_ack":false},
-        "actor_id":device[0],"state":"queued","phase":"initial","frozen_draft":draft_data("outlook", "Frozen"),
-        "base_message":null,"remote_draft_id":null,"remote_ids":[],"error":null});
-    f.connection().execute(
-        "INSERT INTO mail_objects(id,kind,version,deleted,data) VALUES('frozen-send','operation',1,0,?1)", [data.to_string()],
-    ).unwrap();
-    let result = call(
+    let retired = call(
         &f,
         &s,
         &h,
         "POST",
-        "/mail/operations/frozen-send/execute",
-        Some(&json!({"request_id":"execute-old","base_version":1,"confirm":true})),
+        "/mail/commands",
+        Some(
+            &json!({"request_id":"old-command","mail_object_id":"draft","base_version":0,
+            "operation":{"type":"create_draft","data":{}}}),
+        ),
     );
-    assert_eq!(result.status, 400, "{}", result.body);
-    assert_eq!(result.body["error"], "mail_source_read_only");
-    assert_eq!(
-        object(&f, &s, &h, "operations", "frozen-send")["data"]["state"],
-        "queued"
+    assert_eq!(retired.status, 400);
+    let unconfirmed = call(
+        &f,
+        &s,
+        &h,
+        "POST",
+        "/mail/accounts/outlook/sync",
+        Some(&json!({"request_id":"not-confirmed","confirm":false})),
     );
+    assert_eq!(unconfirmed.status, 400);
+    assert_eq!(unconfirmed.body["error"], "mail_confirmation_required");
+    assert_eq!(f.count("SELECT count(*) FROM mail_sync_runs"), 0);
     assert_eq!(f.count("SELECT count(*) FROM mail_requests"), 1);
     assert_eq!(f.count("SELECT count(*) FROM mail_blobs"), 0);
     assert_eq!(f.count("SELECT count(*) FROM mail_cursors"), 0);
@@ -483,26 +430,12 @@ fn mail_workspace_browser_fixture() {
     );
     assert_eq!(created.status, 200, "{}", created.body);
     graph_connect(&f, &s, &h, &peer, "preview-outlook", json!({}));
-    let synced = operation(
-        &f,
-        &s,
-        &h,
-        "preview-mail-sync",
-        "preview-outlook",
-        json!({"type":"sync"}),
-    );
-    assert_eq!(synced["data"]["state"], "confirmed", "{synced}");
+    let synced = operation(&f, &s, &h, "preview-mail-sync", "preview-outlook");
+    assert_eq!(synced["state"], "complete", "{synced}");
     create_account(&f, &s, &h, "preview-gmail", "gmail", "gmail");
     gmail::connect(&f, &s, &h, &peer, "preview-gmail", false);
-    let gmail_synced = operation(
-        &f,
-        &s,
-        &h,
-        "preview-gmail-sync",
-        "preview-gmail",
-        json!({"type":"sync"}),
-    );
-    assert_eq!(gmail_synced["data"]["state"], "confirmed", "{gmail_synced}");
+    let gmail_synced = operation(&f, &s, &h, "preview-gmail-sync", "preview-gmail");
+    assert_eq!(gmail_synced["state"], "complete", "{gmail_synced}");
     crate::support::ui_browser_seed::seed(&f, &s, &h);
     println!("UI_BROWSER_URL=http://127.0.0.1:{port}");
     println!("UI_BROWSER_DIRECTORY={}", f.directory.path().display());

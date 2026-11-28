@@ -57,7 +57,7 @@ export function createSyncApi(io, access, failure, disconnect, { offline } = {})
       const headers = access.headers(own.clientId);
       if (!discovery) {
         headers["X-Personal-Hub-Generation"] = own.generation;
-        headers["X-Personal-Hub-Sync-Protocol"] = "15";
+        headers["X-Personal-Hub-Sync-Protocol"] = "16";
       }
       if (body !== undefined) headers["Content-Type"] = "application/json";
       const data = await requestJSON(path, { method, headers, body, signal: own.controller.signal }, failure);

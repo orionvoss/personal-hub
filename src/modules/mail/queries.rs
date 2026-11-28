@@ -14,11 +14,11 @@ const LIST_RESPONSE_BYTES: usize = 1024 * 1024;
 // Includes an ASCII ID cursor, i64 sequence and the remaining envelope fields.
 const LIST_ENVELOPE_BYTES: usize = 256;
 
-pub(crate) const LIST_SQL: &str = "SELECT o.id,o.kind,o.version,o.deleted,o.data FROM mail_objects o LEFT JOIN mail_message_search s ON s.object_id=o.id WHERE o.kind=?1 AND o.deleted=0 AND (o.kind!='folder' OR json_extract(o.data,'$.remote_missing')=0) AND (?2 IS NULL OR json_extract(o.data,'$.account_id')=?2 OR(o.kind='account' AND o.id=?2)) AND o.id>?3 COLLATE BINARY AND (?4 IS NULL OR EXISTS(SELECT 1 FROM json_each(o.data,'$.folder_ids') WHERE value=?4)) AND (?5='' OR instr(coalesce(s.text,lower(coalesce(json_extract(o.data,'$.subject'),'')||' '||coalesce(json_extract(o.data,'$.body_text'),''))),?5)>0) AND (?6 IS NULL OR EXISTS(SELECT 1 FROM json_each(o.data,'$.local.tags') WHERE value=?6)) AND (?7 IS NULL OR json_extract(o.data,'$.local.archived')=?7) AND (?8 IS NULL OR json_extract(o.data,'$.is_read')=?8) ORDER BY o.id COLLATE BINARY LIMIT ?9";
+pub(crate) const LIST_SQL: &str = "SELECT o.id,o.kind,o.version,o.deleted,o.data FROM mail_objects o LEFT JOIN mail_message_search s ON s.object_id=o.id WHERE o.kind=?1 AND o.deleted=0 AND (o.kind!='folder' OR json_extract(o.data,'$.remote_missing')=0) AND (?2 IS NULL OR json_extract(o.data,'$.account_id')=?2 OR(o.kind='account' AND o.id=?2)) AND o.id>?3 COLLATE BINARY AND (?4 IS NULL OR EXISTS(SELECT 1 FROM json_each(o.data,'$.folder_ids') WHERE value=?4)) AND (?5='' OR instr(coalesce(s.text,lower(coalesce(json_extract(o.data,'$.subject'),''))),?5)>0) AND (?6 IS NULL OR EXISTS(SELECT 1 FROM json_each(o.data,'$.local.tags') WHERE value=?6)) AND (?7 IS NULL OR json_extract(o.data,'$.local.archived')=?7) AND (?8 IS NULL OR json_extract(o.data,'$.local.read')=?8) ORDER BY o.id COLLATE BINARY LIMIT ?9";
 
 // Read only IDs and ordering fields while selecting a page; complete summaries
 // and attachment metadata are loaded for at most limit + 1 candidates afterward.
-const MESSAGE_LIST_SQL: &str = "SELECT o.id,json_extract(o.data,'$.received_at'),json_extract(o.data,'$.sent_at'),coalesce(lower(json_extract(o.data,'$.from.address'))=lower(json_extract(a.data,'$.address')),0) FROM mail_objects o LEFT JOIN mail_objects a ON a.id=json_extract(o.data,'$.account_id') AND a.kind='account' AND a.deleted=0 LEFT JOIN mail_message_search s ON s.object_id=o.id WHERE o.kind='message' AND o.deleted=0 AND (?1 IS NULL OR json_extract(o.data,'$.account_id')=?1) AND (?2 IS NULL OR EXISTS(SELECT 1 FROM json_each(o.data,'$.folder_ids') WHERE value=?2)) AND (?3='' OR instr(coalesce(s.text,lower(coalesce(json_extract(o.data,'$.subject'),''))),?3)>0) AND (?4 IS NULL OR EXISTS(SELECT 1 FROM json_each(o.data,'$.local.tags') WHERE value=?4)) AND (?5 IS NULL OR json_extract(o.data,'$.local.archived')=?5) AND (?6 IS NULL OR json_extract(o.data,'$.is_read')=?6)";
+const MESSAGE_LIST_SQL: &str = "SELECT o.id,json_extract(o.data,'$.received_at'),json_extract(o.data,'$.sent_at'),coalesce(lower(json_extract(o.data,'$.from.address'))=lower(json_extract(a.data,'$.address')),0) FROM mail_objects o LEFT JOIN mail_objects a ON a.id=json_extract(o.data,'$.account_id') AND a.kind='account' AND a.deleted=0 LEFT JOIN mail_message_search s ON s.object_id=o.id WHERE o.kind='message' AND o.deleted=0 AND (?1 IS NULL OR json_extract(o.data,'$.account_id')=?1) AND (?2 IS NULL OR EXISTS(SELECT 1 FROM json_each(o.data,'$.folder_ids') WHERE value=?2)) AND (?3='' OR instr(coalesce(s.text,lower(coalesce(json_extract(o.data,'$.subject'),''))),?3)>0) AND (?4 IS NULL OR EXISTS(SELECT 1 FROM json_each(o.data,'$.local.tags') WHERE value=?4)) AND (?5 IS NULL OR json_extract(o.data,'$.local.archived')=?5) AND (?6 IS NULL OR json_extract(o.data,'$.local.read')=?6)";
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -296,7 +296,7 @@ pub(super) fn search_label(
     kind: &str,
     d: &Value,
 ) -> Result<(String, String), ApiError> {
-    use crate::core::search::{excerpt, join, text};
+    use crate::core::search::{join, text};
     let account = if let Some(id) = d["account_id"].as_str() {
         c.query_row(
             "SELECT json_extract(data,'$.label') FROM mail_objects WHERE id=?1 AND kind='account' AND deleted=0",
@@ -330,31 +330,6 @@ pub(super) fn search_label(
                 } else {
                     "邮件"
                 },
-            ]),
-        ),
-        "draft" => (
-            if text(d, "subject").is_empty() {
-                "(未命名草稿)"
-            } else {
-                text(d, "subject")
-            }
-            .into(),
-            join(&[&account, "Hub 草稿", &excerpt(text(d, "body_text"))]),
-        ),
-        "operation" => (
-            match text(&d["action"], "type") {
-                "sync" => "同步邮箱",
-                "save_draft" => "保存原邮箱草稿",
-                "send" => "发送邮件",
-                "set_read" => "更新已读状态",
-                "move" => "移动邮件",
-                _ => "删除原邮箱邮件",
-            }
-            .into(),
-            join(&[
-                &account,
-                text(d, "state"),
-                text(&d["frozen_draft"], "subject"),
             ]),
         ),
         _ => return Err(ApiError::internal()),
@@ -402,55 +377,15 @@ mod tests {
     }
 
     #[test]
-    fn mail_pages_bound_escaped_drafts_and_advance_past_oversized_metadata() {
+    fn mail_pages_advance_past_oversized_metadata() {
         let mut c = Connection::open_in_memory().unwrap();
         crate::core::storage::upgrade(&mut c).unwrap();
-        let content = "\u{1}".repeat(64 * 1024);
-        for n in 0..5 {
-            save(
-                &c,
-                &json!({"id":format!("draft-{n}"),"kind":"draft","version":1,"deleted":false,
-                "data":{"account_id":"account","mode":"new","source_message_id":null,
-                    "to":[],"cc":[],"bcc":[],"subject":"Synthetic draft","body_text":content,
-                    "attachments":[],"tags":[],"links":[]}}),
-            );
-        }
-        let mut after = None;
-        let mut found = Vec::new();
-        let mut pages = 0;
-        loop {
-            let result = page(&c, Kind::Draft, after.as_deref());
-            assert!(serde_json::to_vec(&result).unwrap().len() <= PAGE_BYTES);
-            let items = result["items"].as_array().unwrap();
-            assert_eq!(items.len(), if pages < 2 { 2 } else { 1 });
-            for item in items {
-                assert!(
-                    item["data"]["body_text"] == content,
-                    "large draft was truncated"
-                );
-                found.push(item["id"].as_str().unwrap().to_owned());
-            }
-            pages += 1;
-            assert_eq!(result["sequence"], 0);
-            if result["has_more"] == false {
-                assert!(result["next_after"].is_null());
-                break;
-            }
-            after = Some(result["next_after"].as_str().unwrap().to_owned());
-            assert_eq!(after.as_ref(), found.last());
-            assert!(pages < 3);
-        }
-        assert_eq!(
-            found,
-            (0..5).map(|n| format!("draft-{n}")).collect::<Vec<_>>()
-        );
-
         let mut message = json!({"id":"message-a","kind":"message","version":1,"deleted":false,
             "data":{"account_id":"account","remote_id":"remote","folder_ids":[],"remote_revision":null,
                 "subject":"Synthetic source","from":null,"to":[],"cc":[],"reply_to":[],
                 "received_at":null,"sent_at":null,"is_read":false,"is_draft":false,"remote_missing":false,
                 "body":null,"raw":null,"mime":null,"attachments":[],"content_complete":false,
-                "content_error":null,"local":{"tags":[],"archived":false,"links":[]}}});
+                "content_error":null,"local":{"read":false,"tags":[],"archived":false,"links":[]}}});
         save(&c, &message);
         message["id"] = json!("message-c");
         save(&c, &message);
@@ -458,7 +393,7 @@ mod tests {
         message["data"]["attachments"] = Value::Array((0..100).map(|n| json!({
             "remote_id":format!("{n:03}{}","r".repeat(4093)),"name":"n".repeat(1024),
             "content_type":"c".repeat(255),"byte_length":0,"blob":null,
-            "reference_url":format!("https://example.invalid/{}","r".repeat(6000)),"complete":false
+            "reference_url":format!("https://example.invalid/{}","r".repeat(6000)),"availability":"reference"
         })).collect());
         assert!(serde_json::to_vec(&message).unwrap().len() > PAGE_BYTES);
         save(&c, &message);
@@ -502,7 +437,7 @@ mod tests {
                 "subject":"Synthetic ordering","from":{"name":"Synthetic","address":if outgoing {"OWNER@example.test"} else {"sender@example.test"}},"to":[],"cc":[],"reply_to":[],
                 "received_at":received,"sent_at":sent,"is_read":false,"is_draft":false,"remote_missing":false,
                 "body":null,"raw":null,"mime":null,"attachments":[],"content_complete":false,
-                "content_error":null,"local":{"tags":["order"],"archived":false,"links":[]}}})
+                "content_error":null,"local":{"read":false,"tags":["order"],"archived":false,"links":[]}}})
     }
 
     #[test]

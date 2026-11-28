@@ -1,5 +1,6 @@
 //! Shared RFC 5322/MIME handling for Gmail and the local mailbox service.
 use super::*;
+use crate::modules::mail::AttachmentAvailability::{Missing, Stored, TooLarge};
 use mail_parser::{AddressList, MessageParser};
 use serde_json::json;
 
@@ -45,17 +46,29 @@ pub(crate) fn hydrate(bytes: &[u8], output: &mut RemoteMessage) -> Result<()> {
     let mut attachments = Vec::new();
     let mut total = bytes.len();
     for (index, part) in message.attachments().enumerate() {
-        if index >= MAX_REMOTE_ATTACHMENTS || part.decoded_len() > MAX_ATTACHMENT_BYTES {
-            return Err(ProviderError::new("mail_remote_attachment_limit"));
+        if index >= MAX_REMOTE_ATTACHMENTS {
+            output.content_error = Some("mail_remote_attachment_limit");
+            break;
         }
-        let (decoded, problems) = part.decoded_checked();
-        if !problems.is_empty() {
-            return Err(ProviderError::new("mail_invalid_attachment_encoding"));
-        }
-        total = total.saturating_add(decoded.len());
-        if total > MAX_MESSAGE_BYTES {
-            return Err(ProviderError::new("mail_remote_message_too_large"));
-        }
+        let estimated = part.decoded_len();
+        let (bytes, byte_length, availability) = if estimated > MAX_ATTACHMENT_BYTES
+            || total.saturating_add(estimated) > MAX_MESSAGE_BYTES
+        {
+            (None, estimated as u64, TooLarge)
+        } else {
+            let (decoded, problems) = part.decoded_checked();
+            let length = decoded.len();
+            if !problems.is_empty() {
+                (None, length as u64, Missing)
+            } else if length > MAX_ATTACHMENT_BYTES
+                || total.saturating_add(length) > MAX_MESSAGE_BYTES
+            {
+                (None, length as u64, TooLarge)
+            } else {
+                total += length;
+                (Some(decoded.into_owned()), length as u64, Stored)
+            }
+        };
         let content_type = part
             .content_type()
             .map(|c| match c.subtype() {
@@ -71,9 +84,9 @@ pub(crate) fn hydrate(bytes: &[u8], output: &mut RemoteMessage) -> Result<()> {
             remote_id: format!("mime-part-{}", part.id()),
             name: name.clone(),
             content_type: content_type.clone(),
-            byte_length: decoded.len() as u64,
-            bytes: Some(decoded.into_owned()),
-            complete: true,
+            byte_length,
+            bytes,
+            availability,
             reference_url: None,
             raw: json!({"mime_part":part.id(),"name":name,"content_type":content_type}),
         });

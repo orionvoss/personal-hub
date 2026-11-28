@@ -1,5 +1,6 @@
 //! Microsoft Graph transport; authorization, reading and writes retain distinct boundaries.
 use super::*;
+use crate::modules::mail::AttachmentAvailability::{Missing, Reference, Stored, TooLarge};
 use crate::modules::mail::config::{Config, GraphConfig};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, Method, Url};
@@ -109,12 +110,23 @@ fn parse_message(raw: Value, folder: Option<&str>) -> Result<RemoteMessage> {
         raw,
         mime: None,
         attachments: Vec::new(),
+        content_error: None,
     })
 }
 
 fn parse_attachment(mut raw: Value) -> Result<RemoteAttachment> {
     let remote_id = remote_id(&raw, "id")?;
-    let reference_url = raw["sourceUrl"].as_str().map(str::to_owned);
+    let reference_url = raw["sourceUrl"]
+        .as_str()
+        .filter(|url| {
+            Url::parse(url).is_ok_and(|u| {
+                matches!(u.scheme(), "http" | "https")
+                    && u.host_str().is_some()
+                    && u.username().is_empty()
+                    && u.password().is_none()
+            })
+        })
+        .map(str::to_owned);
     // contentBytes is duplicated binary transport, not metadata; actual bytes are fetched using $value.
     if let Some(object) = raw.as_object_mut() {
         object.remove("contentBytes");
@@ -125,7 +137,7 @@ fn parse_attachment(mut raw: Value) -> Result<RemoteAttachment> {
         content_type: text(&raw, "contentType"),
         byte_length: raw["size"].as_u64().unwrap_or(0),
         bytes: None,
-        complete: false,
+        availability: Missing,
         reference_url,
         raw,
     })
@@ -429,19 +441,28 @@ impl Graph {
         if message.id != id {
             return Err(ProviderError::new("mail_remote_identity_mismatch"));
         }
-        message.mime = Some(
-            http_send(
-                &self.client,
-                Method::GET,
-                self.url(&["me", "messages", id, "$value"])?,
-                Some((token, true)),
-                None,
-                MAX_MIME_BYTES,
-                true,
-            )
-            .await?
-            .bytes,
-        );
+        match http_send(
+            &self.client,
+            Method::GET,
+            self.url(&["me", "messages", id, "$value"])?,
+            Some((token, true)),
+            None,
+            MAX_MIME_BYTES,
+            true,
+        )
+        .await
+        {
+            Ok(response) => message.mime = Some(response.bytes),
+            Err(error)
+                if matches!(
+                    error.code,
+                    "mail_remote_not_found" | "mail_remote_content_too_large"
+                ) =>
+            {
+                message.content_error = Some(error.code);
+            }
+            Err(error) => return Err(error),
+        }
         let expected = self.url(&["me", "messages", id, "attachments"])?;
         let mut url = expected.clone();
         // Graph embeds file contentBytes in attachment JSON. One attachment per page
@@ -466,42 +487,57 @@ impl Graph {
             .json(false)?;
             for value in array(&raw)? {
                 let mut attachment = parse_attachment(value.clone())?;
-                if !seen.insert(attachment.remote_id.clone()) || seen.len() > MAX_REMOTE_ATTACHMENTS
-                {
-                    return Err(ProviderError::new("mail_remote_attachment_limit"));
+                if !seen.insert(attachment.remote_id.clone()) {
+                    return Err(ProviderError::new("mail_invalid_remote_response"));
+                }
+                if seen.len() > MAX_REMOTE_ATTACHMENTS {
+                    message.content_error = Some("mail_remote_attachment_limit");
+                    return Ok(message);
                 }
                 match value["@odata.type"].as_str() {
                     Some("#microsoft.graph.fileAttachment" | "#microsoft.graph.itemAttachment") => {
-                        let bytes = http_send(
-                            &self.client,
-                            Method::GET,
-                            self.url(&[
-                                "me",
-                                "messages",
-                                id,
-                                "attachments",
-                                &attachment.remote_id,
-                                "$value",
-                            ])?,
-                            Some((token, true)),
-                            None,
-                            MAX_ATTACHMENT_BYTES,
-                            true,
-                        )
-                        .await?
-                        .bytes;
-                        // Graph size includes metadata for itemAttachment; actual stored length is the downloaded blob.
-                        attachment.byte_length = bytes.len() as u64;
-                        attachment.bytes = Some(bytes);
-                        attachment.complete = true;
+                        let remaining = MAX_MESSAGE_BYTES.saturating_sub(message.byte_length());
+                        let limit = remaining.min(MAX_ATTACHMENT_BYTES);
+                        if limit == 0 || attachment.byte_length > MAX_ATTACHMENT_BYTES as u64 {
+                            attachment.availability = TooLarge;
+                        } else {
+                            match http_send(
+                                &self.client,
+                                Method::GET,
+                                self.url(&[
+                                    "me",
+                                    "messages",
+                                    id,
+                                    "attachments",
+                                    &attachment.remote_id,
+                                    "$value",
+                                ])?,
+                                Some((token, true)),
+                                None,
+                                limit,
+                                true,
+                            )
+                            .await
+                            {
+                                Ok(response) => {
+                                    attachment.byte_length = response.bytes.len() as u64;
+                                    attachment.bytes = Some(response.bytes);
+                                    attachment.availability = Stored;
+                                }
+                                Err(error) if error.code == "mail_remote_content_too_large" => {
+                                    attachment.availability = TooLarge
+                                }
+                                Err(error) if error.code == "mail_remote_not_found" => {}
+                                Err(error) => return Err(error),
+                            }
+                        }
                     }
-                    Some("#microsoft.graph.referenceAttachment") => {}
-                    _ => return Err(ProviderError::new("mail_unsupported_attachment")),
+                    Some("#microsoft.graph.referenceAttachment") => {
+                        attachment.availability = Reference
+                    }
+                    _ => {}
                 }
                 message.attachments.push(attachment);
-                if message.byte_length() > MAX_MESSAGE_BYTES {
-                    return Err(ProviderError::new("mail_remote_message_too_large"));
-                }
             }
             match raw["@odata.nextLink"].as_str() {
                 Some(next) => url = next_url(&self.config.base, next, &expected)?,

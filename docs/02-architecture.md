@@ -4,7 +4,7 @@
 
 客户端形态：网页聚合五模块，五个原生 Android App 分别对应日程、记账、资料、邮件、密码库，本地数据独立。各端直接复用领域 HTTP 权威和公共认证／恢复合同，不依赖网页 DOM 或 MCP；模块同步合同与操作边界见[客户端合同](native-clients.md)。
 
-Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体，沿用 Axum/Tokio、Serde/tracing、`rusqlite` bundled SQLite/Backup API 和 `spawn_blocking`。当前合同为 **schema 23、全量同步协议 15、模块同步合同 2、冲突 API 1、备份格式 1**。同一二进制提供 MCP stdio 命令模式，作为已运行服务的受限 HTTP 客户端（`rmcp 3.8.0`、`reqwest 0.13.5`、`jsonschema 0.60.2`）；所有者访问密钥使用 `getrandom` 和 SHA-256，MCP 隐藏输入使用 `rpassword 7.5.4`。邮件凭据使用 `aes-gcm 0.10.3` 加密，从 Graph、Gmail 和自建 Mox 只读收信，运行时用 `mail-parser` 处理 MIME。
+Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体，沿用 Axum/Tokio、Serde/tracing、`rusqlite` bundled SQLite/Backup API 和 `spawn_blocking`。当前合同为 **schema 24、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1**。同一二进制提供 MCP stdio 命令模式，作为已运行服务的受限 HTTP 客户端（`rmcp 3.8.0`、`reqwest 0.13.5`、`jsonschema 0.60.2`）；所有者访问密钥使用 `getrandom` 和 SHA-256，MCP 隐藏输入使用 `rpassword 7.5.4`。邮件凭据使用 `aes-gcm 0.10.3` 加密，从 Graph、Gmail 和自建 Mox 只读收信，运行时用 `mail-parser` 处理 MIME。
 
 产品模块名称为 **日程、记账、资料、邮件、密码库**。源码目录、路由和持久标识沿用 `time`、`finance`、`material`、`mail`、`vault` 技术名称。日程模块包含独立计划／截止／完成时间的待办、单次及基础重复事件、项目／时期、层次结构、任务主要归属／多关联和子任务（见[日程关系](time-projects.md)、[执行时段](time-execution.md)、[重复待办与提醒](time-recurring-todos.md)）。产品完成边界维护在[产品范围](01-product-scope.md)，历史演进索引见[阶段交付索引](06-phase-one.md)。
 
@@ -165,7 +165,7 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 ## 邮件架构边界
 
-`mail_objects` 保存账户、文件夹、邮件和同步任务，同时承载 schema 23 的历史草稿与操作。Gmail 和 Graph 用受控 OAuth 只读 API，Mox 用回环 IMAP 拉取。Hub 使用独立本地标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件，网页缓存精确版本正文。详见[邮件合同](mail.md)、[OAuth 说明](mail-oauth.md)和[自建邮箱](selfhost-mail.md)。
+`mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。成功结算时在同一事务提交游标、账户状态和任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，Mox 用回环 IMAP 拉取。Hub 使用独立本地标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件，网页缓存精确版本正文。详见[邮件合同](mail.md)、[OAuth 说明](mail-oauth.md)和[自建邮箱](selfhost-mail.md)。
 
 ## Android 工程
 

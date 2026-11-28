@@ -206,12 +206,11 @@ fn owner_key_initialization_cookie_csrf_independent_contexts_logout_and_expiry()
 }
 
 #[test]
-fn schema_thirteen_local_conversion_preserves_conflicts_progress_and_exact_receipts() {
+fn schema_thirteen_conversion_refuses_to_modify_the_previous_generation() {
     let mut f = Fixture::new();
     let key = owner_key(&f, "init");
     let mut old = Server::start(&f);
     let session = key_login(&f, &old, &key, None, true);
-    let client = session.body["client"].clone();
     let header = program_header(&f, &session);
     let body = put("applied", "entry", 0, "retained data");
     let receipt = push(&f, &old, &header, &body);
@@ -258,91 +257,15 @@ fn schema_thirteen_local_conversion_preserves_conflicts_progress_and_exact_recei
         f.rows("SELECT json_array(id,request_json,local_json,remote_json) FROM sync_conflicts");
     assert_eq!(candidates.len(), 1);
 
-    let artifact = f.directory.path().join("schema-13");
-    backup_ok(&f, "create", &f.db, Some(&artifact));
-    let original = artifact_bytes(&artifact);
-    backup_ok(&f, "check", &artifact, None);
-    let damaged = f.directory.path().join("bad-old-owner");
-    corrupt_and_rehash(
-        &artifact,
-        &damaged,
-        "UPDATE owner_account SET username=' invalid '",
-    );
-    assert!(
-        !backup_command(&f, "check", &damaged, None)
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-
-    let converted = owner_key(&f, "convert");
+    let original = fs::read(&f.db).unwrap();
     assert!(!owner_terminal(&f, "convert").status.success());
-    assert_eq!(f.count("PRAGMA user_version"), SCHEMA_VERSION);
-    assert_eq!(f.count("SELECT epoch FROM owner_access"), 2);
-    assert_eq!(
-        f.count("SELECT count(*) FROM owner_sessions WHERE revoked=0"),
-        0
-    );
+    assert_eq!(f.count("PRAGMA user_version"), 13);
+    assert_eq!(fs::read(&f.db).unwrap(), original);
     assert_eq!(f.snapshot(), retained);
     assert_eq!(
         f.rows("SELECT json_array(id,request_json,local_json,remote_json) FROM sync_conflicts"),
         candidates
     );
-    let mut s = Server::start(&f);
-    assert_eq!(push(&f, &s, &header, &body).status, 401);
-    let legacy = f.header("legacy-login.headers", "X-Personal-Hub-Login: 1\n");
-    assert_eq!(
-        call(&f, &s, &legacy, "POST", "/auth/login",
-            Some(&json!({"username":"old-owner","password":"test-only-legacy-password","program":true})),
-        ).status,
-        400
-    );
-    let resumed = key_login(&f, &s, &converted, Some(client.clone()), true);
-    assert_eq!(resumed.body["client"], client);
-    let resumed = program_header(&f, &resumed);
-    assert_eq!(
-        call(&f, &s, &resumed, "GET", "/devices/me", None).body["acknowledged_cursor"],
-        1
-    );
-    assert_eq!(push(&f, &s, &resumed, &body).body, receipt.body);
-    assert_eq!(push(&f, &s, &resumed, &competing).body, conflict.body);
-    assert_eq!(f.snapshot(), retained);
-    let upgraded = f.directory.path().join("schema-14");
-    backup_ok(&f, "create", &f.db, Some(&upgraded));
-    backup_ok(&f, "check", &upgraded, None);
-    s.stop();
-
-    let restored = restore_fixture(&artifact, "restored-schema-13");
-    assert_eq!(artifact_bytes(&artifact), original);
-    assert_ne!(restored.generation(), f.generation());
-    assert_eq!(
-        restored.count("SELECT verifier IS NULL FROM owner_access"),
-        1
-    );
-    assert_eq!(
-        restored.count("SELECT count(*) FROM owner_sessions WHERE revoked=0"),
-        0
-    );
-    assert_eq!(
-        restored
-            .rows("SELECT json_array(id,request_json,local_json,remote_json) FROM sync_conflicts"),
-        candidates
-    );
-    assert!(!owner_terminal(&restored, "init").status.success());
-    let restored_key = owner_key(&restored, "convert");
-    let mut rs = Server::start(&restored);
-    assert_eq!(
-        key_login(&restored, &rs, &restored_key, Some(client), true).status,
-        409
-    );
-    let login = key_login(&restored, &rs, &restored_key, None, true);
-    let new = program_header(&restored, &login);
-    assert_eq!(
-        call(&restored, &rs, &new, "GET", "/devices/me", None).body["baseline_required"],
-        true
-    );
-    rs.stop();
 }
 
 #[test]

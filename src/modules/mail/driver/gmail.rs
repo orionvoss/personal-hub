@@ -1,4 +1,4 @@
-use super::{access_token, local, sync::mark_missing_folders};
+use super::{Cursors, SyncJob, access_token, local, sync::mark_missing_folders};
 use crate::core::storage::Database;
 use crate::modules::mail::{
     providers::{self, ProviderError, gmail::Gmail},
@@ -10,10 +10,10 @@ use std::sync::Arc;
 
 pub(super) async fn sync(
     db: Arc<Database>,
-    op: &OperationData,
+    op: &SyncJob,
     gmail: &Gmail,
     token: &str,
-) -> providers::Result<()> {
+) -> providers::Result<Cursors> {
     let mut access = token.to_owned();
     let folders = match gmail.folders(&access).await {
         Err(e) if e.code == "mail_authorization_required" => {
@@ -121,18 +121,15 @@ pub(super) async fn sync(
             }
         }
     }
-    let account = op.account_id.clone();
-    let cursor = json!({"format":1,"history_id":changes.cursor}).to_string();
-    storage::internal(db.clone(),move|tx|{
-        tx.execute("INSERT INTO mail_cursors(account_id,scope,cursor_json) VALUES(?1,'gmail',?2) ON CONFLICT(account_id,scope) DO UPDATE SET cursor_json=excluded.cursor_json",(account,cursor))?;
-        Ok(())
-    }).await.map_err(local)?;
-    Ok(())
+    Ok(vec![(
+        "gmail".into(),
+        json!({"format":1,"history_id":changes.cursor}).to_string(),
+    )])
 }
 
 async fn read_message(
     db: Arc<Database>,
-    op: &OperationData,
+    op: &SyncJob,
     gmail: &Gmail,
     access: &mut String,
     id: &str,

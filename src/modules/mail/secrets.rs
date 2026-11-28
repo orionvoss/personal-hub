@@ -65,7 +65,7 @@ impl Secrets {
     }
     fn aad(account: &str, provider: &str) -> Result<Vec<u8>> {
         if !crate::core::identity::valid_id(account)
-            || !matches!(provider, "graph" | "gmail" | "hosted" | "cloud_mail")
+            || !matches!(provider, "graph" | "gmail" | "hosted")
         {
             return Err(ProviderError::new("mail_invalid_credential_binding"));
         }

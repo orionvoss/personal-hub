@@ -39,7 +39,8 @@ export function validLinks(s) {
 }
 export function validLocal(s) {
   return (
-    exact(s, "tags archived links") &&
+    exact(s, "read tags archived links") &&
+    typeof s.read === "boolean" &&
     validTags(s.tags) &&
     typeof s.archived === "boolean" &&
     validLinks(s.links)
@@ -55,49 +56,21 @@ const url = (s) => {
 };
 const blob = (s) => exact(s, "hash bytes") && hash(s.hash) && size(s.bytes, 33554432);
 const attachment = (s) =>
-  exact(s, "remote_id name content_type byte_length blob reference_url complete") &&
+  exact(s, "remote_id name content_type byte_length blob reference_url availability") &&
   remote(s.remote_id) &&
   line(s.name, 1024) &&
   line(s.content_type, 255) &&
   size(s.byte_length) &&
   optional(s.blob, hash) &&
   optional(s.reference_url, url) &&
-  typeof s.complete === "boolean" &&
-  (!s.complete || !!s.blob || !!s.reference_url);
-const draftAttachment = (s) =>
-  exact(s, "hash name content_type bytes") &&
-  hash(s.hash) &&
-  !!s.name &&
-  line(s.name, 255) &&
-  line(s.content_type, 255) &&
-  size(s.bytes, 2097152);
-export function validDraft(s) {
-  return (
-    exact(
-      s,
-      "account_id mode source_message_id to cc bcc subject body_text attachments tags links",
-    ) &&
-    validId(s.account_id) &&
-    ["new", "reply", "reply_all", "forward"].includes(s.mode) &&
-    (s.mode === "new") === (s.source_message_id === null) &&
-    optional(s.source_message_id, validId) &&
-    addresses(s.to) &&
-    addresses(s.cc) &&
-    addresses(s.bcc) &&
-    s.to.length + s.cc.length + s.bcc.length <= 100 &&
-    line(s.subject, 1024) &&
-    text(s.body_text, 65536) &&
-    list(s.attachments, 10, draftAttachment) &&
-    validTags(s.tags) &&
-    validLinks(s.links)
-  );
-}
+  ["stored", "reference", "missing", "too_large"].includes(s.availability) &&
+  (s.availability === "stored") === !!s.blob;
 function validAccount(s) {
   return (
     exact(s, "provider config_id label enabled remote_id address status error last_sync_at") &&
-    ["graph", "gmail", "hosted", "cloud_mail"].includes(s.provider) &&
+    ["graph", "gmail", "hosted"].includes(s.provider) &&
     line(s.config_id, 2048) &&
-    (s.provider === "cloud_mail" ? url(s.config_id) : s.config_id === s.provider) &&
+    s.config_id === s.provider &&
     !!s.label &&
     line(s.label, 256) &&
     typeof s.enabled === "boolean" &&
@@ -145,93 +118,7 @@ function validMessage(s) {
     list(s.attachments, 100, attachment) &&
     err(s.content_error) &&
     validLocal(s.local) &&
-    (!s.content_complete || (!!s.body && !!s.raw && s.attachments.every((v) => v.complete)))
-  );
-}
-function validAction(s) {
-  if (!obj(s)) return false;
-  switch (s.type) {
-    case "sync":
-      return exact(s, "type");
-    case "save_draft":
-      return (
-        exact(s, "type draft_id draft_version") &&
-        validId(s.draft_id) &&
-        size(s.draft_version) &&
-        s.draft_version > 0
-      );
-    case "send":
-      return (
-        exact(s, "type draft_id draft_version retry_of duplicate_warning_ack") &&
-        validId(s.draft_id) &&
-        size(s.draft_version) &&
-        s.draft_version > 0 &&
-        optional(s.retry_of, validId) &&
-        typeof s.duplicate_warning_ack === "boolean" &&
-        (s.retry_of !== null || !s.duplicate_warning_ack)
-      );
-    case "set_read":
-      return (
-        exact(s, "type message_id source_version is_read") &&
-        validId(s.message_id) &&
-        size(s.source_version) &&
-        s.source_version > 0 &&
-        typeof s.is_read === "boolean"
-      );
-    case "move":
-      return (
-        exact(s, "type message_id source_version folder_id") &&
-        validId(s.message_id) &&
-        size(s.source_version) &&
-        s.source_version > 0 &&
-        validId(s.folder_id)
-      );
-    case "delete":
-      return (
-        exact(s, "type message_id source_version") &&
-        validId(s.message_id) &&
-        size(s.source_version) &&
-        s.source_version > 0
-      );
-    default:
-      return false;
-  }
-}
-function validOperation(s) {
-  return (
-    exact(
-      s,
-      "account_id action state phase actor_id frozen_draft base_message remote_draft_id remote_ids error",
-    ) &&
-    validId(s.account_id) &&
-    validId(s.actor_id) &&
-    validAction(s.action) &&
-    [
-      "queued",
-      "in_flight",
-      "accepted",
-      "confirmed",
-      "failed",
-      "unknown",
-      "conflict",
-      "cancelled",
-    ].includes(s.state) &&
-    [
-      "initial",
-      "preparing",
-      "remote_draft",
-      "attachments",
-      "dispatch",
-      "accepted",
-      "done",
-      "smtp_queued", "smtp_deferred", "smtp_partial_failure", "smtp_delivered", "smtp_failed", "smtp_unobserved",
-    ].includes(s.phase) &&
-    optional(s.frozen_draft, (v) => validDraft(v) && v.account_id === s.account_id) &&
-    optional(s.base_message, (v) => validMessage(v) && v.account_id === s.account_id) &&
-    ["send", "save_draft"].includes(s.action.type) === (s.frozen_draft !== null) &&
-    optional(s.remote_draft_id, remote) &&
-    list(s.remote_ids, 100, remote) &&
-    err(s.error)
+    (!s.content_complete || (!!s.body && !!s.raw && s.attachments.every((v) => v.availability === "stored")))
   );
 }
 export function validateMail(snapshot, safe, fail) {
@@ -250,8 +137,6 @@ export function validateMail(snapshot, safe, fail) {
     account: validAccount,
     folder: validFolder,
     message: validMessage,
-    draft: validDraft,
-    operation: validOperation,
   }[snapshot.kind];
   if (!validator || (snapshot.deleted ? snapshot.data !== null : !validator(snapshot.data)))
     invalid();
@@ -263,11 +148,6 @@ export function validateMailLinks(state) {
     if (!key.startsWith("mail:") || s.deleted || s.kind === "account") continue;
     const account = state.get("mail:" + s.data.account_id);
     if (account?.kind !== "account" || account.deleted) throw new Error("邮件来源账户缺失。");
-    if (s.kind === "draft" && s.data.source_message_id) {
-      const source = state.get("mail:" + s.data.source_message_id);
-      if (source?.kind !== "message" || source.data?.account_id !== s.data.account_id)
-        throw new Error("邮件草稿原始来源不一致。");
-    }
     if (s.kind === "message")
       for (const id of s.data.folder_ids) {
         const f = state.get("mail:" + id);
@@ -291,6 +171,13 @@ export const mailSync = {
 };
 
 export function validMailReceipt(item, data) {
+  const sync = /^\/mail\/accounts\/([\w-]+)\/sync$/.exec(item.path);
+  if (sync) {
+    const saved = data.sync;
+    return exact(saved, "account_id request_id started_at") &&
+      saved.account_id === sync[1] && saved.request_id === item.body.request_id &&
+      size(saved.started_at) && saved.started_at > 0;
+  }
   // A matching envelope alone cannot acknowledge a durable write. Validate the
   // same complete snapshot contract used by baseline and incremental sync.
   try {
@@ -309,13 +196,13 @@ export const mailReferences = [
     href: (id) => "/mail?" + new URLSearchParams({ open: "object", id }),
     cachedTitle(snapshot) {
       const data = snapshot.data || snapshot;
-      return data.subject || data.name || { operation: "邮件操作", folder: "邮件文件夹", account: "邮箱" }[snapshot.kind];
+      return data.subject || data.name || { folder: "邮件文件夹", account: "邮箱" }[snapshot.kind];
     },
   },
 ];
 
 export const mailConflictRedirect = {
   href: "/mail#conflicts",
-  linkText: "前往邮件核对草稿与本地整理",
-  description: "邮件来源状态和本地编辑分别处理；外部发送结果请在邮件任务中核对。",
+  linkText: "前往邮件核对本地整理",
+  description: "查看并核对本地整理的两方版本。",
 };

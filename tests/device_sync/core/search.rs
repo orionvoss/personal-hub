@@ -59,15 +59,8 @@ fn search_and_weak_references_read_six_authorities_without_changing_sequence() {
     );
     graph_connect(&f, &s, &h, &peer, "search-mailbox", json!({}));
     peer.add_graph_message("search-mail", "zircon mail");
-    let synced = operation(
-        &f,
-        &s,
-        &h,
-        "search-mail-sync",
-        "search-mailbox",
-        json!({"type":"sync"}),
-    );
-    assert_eq!(synced["data"]["state"], "confirmed");
+    let synced = operation(&f, &s, &h, "search-mail-sync", "search-mailbox");
+    assert_eq!(synced["state"], "complete");
     let mail_id = source_object(&f, "search-mailbox", "search-mail");
     let material = json!({"title":"zircon material","collection":"Research","tags":[],"links":[{"kind":"todo","id":"search-todo"}],"content":"Retain weak reference after deletion","url":null,"file":null});
     save(

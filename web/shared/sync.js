@@ -39,7 +39,7 @@ export function validateLinks(state, schema = {}) {
 
 async function device(io, own, safe, failure) {
   const me = await io.api("/devices/me", "GET", undefined, own, true);
-  if (me.sync_protocol !== 15) throw failure("sync_protocol_upgrade_required");
+  if (me.sync_protocol !== 16) throw failure("sync_protocol_upgrade_required");
   if (me.device_id !== own.clientId || typeof me.sync_generation !== "string"
       || !/^[0-9a-f]{64}$/.test(me.sync_generation)
       || typeof me.baseline_required !== "boolean") throw failure("invalid_device_response");

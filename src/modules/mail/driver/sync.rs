@@ -1,4 +1,4 @@
-use super::{access_token, local};
+use super::{Cursors, SyncJob, access_token, local};
 use crate::core::{http::ApiError, storage::Database};
 use crate::modules::mail::{
     providers::{self, ProviderError, graph::Graph},
@@ -10,10 +10,10 @@ use std::{collections::BTreeSet, sync::Arc};
 
 pub(super) async fn graph_sync(
     db: Arc<Database>,
-    op: &OperationData,
+    op: &SyncJob,
     graph: &Graph,
     token: &str,
-) -> providers::Result<()> {
+) -> providers::Result<Cursors> {
     let mut access = token.to_owned();
     let folders = match graph.folders(&access).await {
         Err(e) if e.code == "mail_authorization_required" => {
@@ -29,6 +29,7 @@ pub(super) async fn graph_sync(
     mark_missing_folders(db.clone(), op, observed)
         .await
         .map_err(local)?;
+    let mut cursors = Vec::with_capacity(folders.len());
     for folder in folders {
         let folder_id = folder.id.clone();
         effects::folder(
@@ -146,18 +147,15 @@ pub(super) async fn graph_sync(
                 Err(e) => return Err(e),
             }
         }
-        let account = op.account_id.clone();
         let value = json!({"format":1,"folder_id":folder_id,"delta_link":delta.cursor}).to_string();
-        storage::internal(db.clone(), move |tx| {
-            tx.execute("INSERT INTO mail_cursors(account_id,scope,cursor_json) VALUES(?1,?2,?3) ON CONFLICT(account_id,scope) DO UPDATE SET cursor_json=excluded.cursor_json", (account, scope, value))?;
-            Ok(())
-        }).await.map_err(local)?;
+        cursors.push((scope, value));
     }
-    Ok(())
+    Ok(cursors)
 }
+
 async fn graph_message(
     db: Arc<Database>,
-    op: &OperationData,
+    op: &SyncJob,
     graph: &Graph,
     access: &mut String,
     id: &str,
@@ -172,7 +170,7 @@ async fn graph_message(
 }
 async fn graph_delta(
     db: Arc<Database>,
-    op: &OperationData,
+    op: &SyncJob,
     graph: &Graph,
     access: &mut String,
     folder: &str,
@@ -189,7 +187,7 @@ async fn graph_delta(
 
 pub(super) async fn mark_missing_folders(
     db: Arc<Database>,
-    op: &OperationData,
+    op: &SyncJob,
     observed: BTreeSet<String>,
 ) -> Result<(), ApiError> {
     let account = op.account_id.clone();
@@ -206,7 +204,6 @@ pub(super) async fn mark_missing_folders(
                 effects::apply_effect(tx, &actor, Effect {
                     id: effects::random_id()?,
                     account_id: account.clone(),
-                    operation_id: None,
                     kind: "source".into(),
                     updates: vec![s]
                 })?;

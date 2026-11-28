@@ -121,7 +121,7 @@ pub(crate) const RECORD_ENTITY: EntityAdapter = EntityAdapter {
 };
 
 const PROTOCOL_HEADER: &str = "x-personal-hub-sync-protocol";
-pub(crate) const PROTOCOL: u8 = 15;
+pub(crate) const PROTOCOL: u8 = 16;
 const GENERATION_HEADER: &str = "x-personal-hub-generation";
 
 #[derive(Deserialize, Serialize)]

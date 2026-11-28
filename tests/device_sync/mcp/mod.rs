@@ -165,7 +165,7 @@ fn mcp_wire_lifecycle_stdout_purity_and_no_default_database() {
     assert_eq!(raw.receive()["result"], json!({}));
     raw.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
     let list = raw.receive();
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 83);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 81);
     assert!(
         list["result"]["tools"]
             .as_array()

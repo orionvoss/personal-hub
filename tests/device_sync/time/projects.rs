@@ -15,7 +15,7 @@ fn ok(f: &Fixture, s: &Server, h: &Path, method: &str, path: &str, body: Value) 
 }
 
 #[test]
-fn schema_fifteen_tasks_upgrade_without_rewriting_history_or_receipts() {
+fn schema_fifteen_tasks_and_receipts_stay_in_the_old_database() {
     let mut f15 = Fixture::new();
     let a15 = f15.add("A");
     let mut s15 = Server::start(&f15);
@@ -48,30 +48,14 @@ fn schema_fifteen_tasks_upgrade_without_rewriting_history_or_receipts() {
     let old15 = f15.directory.path().join("schema15.sqlite3");
     schema_fifteen_copy(&f15, &old15);
     f15.db = old15;
-    let before15 = f15.rows(
-        "SELECT json_array(request_json,response_json) FROM todo_requests ORDER BY request_id",
-    );
-    let generation15 = f15.generation();
-    let artifact15 = f15.directory.path().join("schema15-backup");
-    backup_ok(&f15, "create", &f15.db, Some(&artifact15));
-    s15 = Server::start(&f15);
-    assert_eq!(f15.count("PRAGMA user_version"), SCHEMA_VERSION);
-    assert_eq!(f15.generation(), generation15);
-    assert_eq!(
-        f15.rows(
-            "SELECT json_array(request_json,response_json) FROM todo_requests ORDER BY request_id"
-        ),
-        before15
-    );
-    assert_eq!(
-        ok(&f15, &s15, &a15, "PUT", "/todos/old/completion", done),
-        receipt15
-    );
+    let before = fs::read(&f15.db).unwrap();
+    let open = f15.command().output().unwrap();
+    assert!(!open.status.success());
+    assert!(String::from_utf8_lossy(&open.stderr).contains("requires the schema 23 release"));
+    assert_eq!(f15.count("PRAGMA user_version"), 15);
+    assert_eq!(fs::read(&f15.db).unwrap(), before);
     assert!(receipt15["todo"].get("completed_at").is_none());
     assert!(receipt15["todo"].get("extra_plans").is_none());
-    let restored15 = restore_fixture(&artifact15, "schema15-restored");
-    assert_eq!(restored15.count("PRAGMA user_version"), SCHEMA_VERSION);
-    s15.stop();
 }
 
 #[test]

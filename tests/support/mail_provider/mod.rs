@@ -1,6 +1,8 @@
 //! One isolated HTTP peer for the pinned Graph and Gmail read-only protocol paths.
 //! Compiled only into tests; all accounts, credentials and messages are synthetic.
+mod mime;
 mod providers;
+pub(crate) use mime::fixture_mime;
 
 pub(crate) use providers::{GMAIL_ATTACHMENT, GRAPH_ATTACHMENT, GRAPH_MIME};
 use providers::{GmailState, gmail_dispatch, graph_dispatch, graph_message};

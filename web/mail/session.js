@@ -136,7 +136,7 @@ export function createMailSession(callbacks) {
     const headers = {
       ...access.headers(own.clientId),
       "X-Personal-Hub-Generation": own.generation,
-      "X-Personal-Hub-Sync-Protocol": "15",
+      "X-Personal-Hub-Sync-Protocol": "16",
     };
     if (body) headers["Content-Type"] = "application/octet-stream";
     let r;

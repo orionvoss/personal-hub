@@ -1,7 +1,7 @@
 //! Opt-in integration with the isolated normal Mox process and loopback SMTP peer.
 //! No credentials or runtime paths from an ordinary development shell are reused.
 use super::*;
-use crate::support::mail_provider::MailProvider;
+use crate::support::mail_provider::{MailProvider, fixture_mime};
 use std::io::{BufRead, BufReader};
 use std::net::TcpStream;
 
@@ -44,7 +44,7 @@ pub(super) fn identity() -> (String, String) {
     (id.clone(), format!("{id}@mailbox-fixture.test"))
 }
 
-pub(super) fn provision(f: &Fixture, s: &Server, h: &Path, id: &str, address: &str) -> Value {
+fn start_provision(f: &Fixture, s: &Server, h: &Path, id: &str, address: &str) -> (String, Value) {
     let created = call(
         f,
         s,
@@ -69,12 +69,17 @@ pub(super) fn provision(f: &Fixture, s: &Server, h: &Path, id: &str, address: &s
     assert_eq!(occupied.status, 409, "{}", occupied.body);
     assert_eq!(occupied.body["error"], "mail_hosted_address_in_use");
     assert_eq!(f.count("SELECT count(*) FROM mail_hosted_provisions"), 0);
-    let body = json!({"request_id":format!("provision-{id}"),"base_version":1,"address":address});
-    let route = format!("/mail/accounts/{id}/hosted/provision");
-    let created = call(f, s, h, "POST", &route, Some(&body));
+    (
+        format!("/mail/accounts/{id}/hosted/provision"),
+        json!({"request_id":format!("provision-{id}"),"base_version":1,"address":address}),
+    )
+}
+
+fn finish_provision(f: &Fixture, s: &Server, h: &Path, route: &str, body: Value) -> Value {
+    let created = call(f, s, h, "POST", route, Some(&body));
     assert_eq!(created.status, 200, "{}", created.body);
     assert_eq!(created.body["mail"]["data"]["status"], "ready");
-    let repeat = call(f, s, h, "POST", &route, Some(&body));
+    let repeat = call(f, s, h, "POST", route, Some(&body));
     assert_eq!(repeat.status, 200, "{}", repeat.body);
     assert_eq!(
         repeat.bytes, created.bytes,
@@ -82,8 +87,13 @@ pub(super) fn provision(f: &Fixture, s: &Server, h: &Path, id: &str, address: &s
     );
     let mut changed = body;
     changed["address"] = json!("different@mailbox-fixture.test");
-    assert_eq!(call(f, s, h, "POST", &route, Some(&changed)).status, 409);
+    assert_eq!(call(f, s, h, "POST", route, Some(&changed)).status, 409);
     created.body["mail"].clone()
+}
+
+pub(super) fn provision(f: &Fixture, s: &Server, h: &Path, id: &str, address: &str) -> Value {
+    let (route, body) = start_provision(f, s, h, id, address);
+    finish_provision(f, s, h, &route, body)
 }
 
 fn smtp_reply(input: &mut BufReader<TcpStream>, expected: u16) {
@@ -100,19 +110,13 @@ fn smtp_reply(input: &mut BufReader<TcpStream>, expected: u16) {
 
 pub(super) fn incoming(address: &str) -> Vec<u8> {
     assert!(address.ends_with("@mailbox-fixture.test"));
-    let mime = mail_builder::MessageBuilder::new()
-        .from(("Synthetic sender", "sender@sender-fixture.test"))
-        .to(address.to_owned())
-        .subject("Hosted 原件与附件（隔离）")
-        .message_id("hub-fixture-source@sender-fixture.test")
-        .text_body("实际 SMTP 接收的正文。\nThis is a synthetic MIME source.")
-        .attachment(
-            "application/octet-stream",
-            "hosted-source.bin",
-            ATTACHMENT.to_vec(),
-        )
-        .write_to_vec()
-        .unwrap();
+    let mime = fixture_mime(
+        address,
+        "Hosted 原件与附件（隔离）",
+        "hub-fixture-source@sender-fixture.test",
+        "实际 SMTP 接收的正文。\nThis is a synthetic MIME source.",
+        &[("hosted-source.bin", ATTACHMENT)],
+    );
     receive_mime(address, &mime);
     mime
 }
@@ -148,8 +152,8 @@ pub(super) fn receive_mime(address: &str, mime: &[u8]) {
 }
 
 pub(super) fn sync(f: &Fixture, s: &Server, h: &Path, account: &str, id: &str) {
-    let result = operation(f, s, h, id, account, json!({"type":"sync"}));
-    assert_eq!(result["data"]["state"], "confirmed", "{result}");
+    let result = operation(f, s, h, id, account);
+    assert_eq!(result["state"], "complete", "{result}");
 }
 
 pub(super) fn messages(f: &Fixture, s: &Server, h: &Path, account: &str) -> Vec<Value> {
@@ -201,8 +205,7 @@ fn reconnect(f: &Fixture, s: &Server, h: &Path, id: &str, address: &str) {
     assert_eq!(result.body["mail"]["data"]["status"], "ready");
 }
 
-fn seed(f: &Fixture, s: &Server, h: &Path, id: &str, address: &str) -> Value {
-    provision(f, s, h, id, address);
+fn receive_source(f: &Fixture, s: &Server, h: &Path, id: &str, address: &str) -> Value {
     incoming(address);
     sync(f, s, h, id, "hosted-initial-sync");
     let source = active_source(f, s, h, id);
@@ -237,19 +240,47 @@ fn mail_hosted_actual_provision_receive_reconnect_and_backup() {
     let mut s = Server::start_command(&f, command);
     let h = browser(&f, &s, &key);
     let (id, address) = identity();
-    let source = seed(&f, &s, &h, &id, &address);
+    let (route, body) = start_provision(&f, &s, &h, &id, &address);
+    f.connection()
+        .execute_batch(
+            "CREATE TRIGGER test_interrupt_provision BEFORE UPDATE ON mail_hosted_provisions
+             WHEN NEW.status = 'complete' BEGIN SELECT RAISE(ABORT, 'fixture interruption'); END;",
+        )
+        .unwrap();
+    assert_eq!(call(&f, &s, &h, "POST", &route, Some(&body)).status, 500);
+    assert_eq!(
+        f.count("SELECT count(*) FROM mail_hosted_provisions WHERE status='pending'"),
+        1
+    );
+    s.stop();
+    f.connection()
+        .execute_batch("DROP TRIGGER test_interrupt_provision;")
+        .unwrap();
+    let mut command = f.command();
+    configure(&mut command, &peer);
+    let mut s = Server::start_command(&f, command);
+    finish_provision(&f, &s, &h, &route, body);
+    let source = receive_source(&f, &s, &h, &id, &address);
     reconnect(&f, &s, &h, &id, &address);
     let attachment = source["data"]["attachments"][0].clone();
     let mime_hash = source["data"]["mime"]["hash"].as_str().unwrap().to_owned();
     let original_mime = bytes(&f, &mime_hash);
-    reject_remote_action(
+    let read = call(
         &f,
         &s,
         &h,
-        &id,
-        json!({"type":"set_read","message_id":source["id"],"source_version":source["version"],"is_read":true}),
+        "POST",
+        "/mail/commands",
+        Some(
+            &json!({"request_id":"hosted-local-read","mail_object_id":source["id"],"base_version":source["version"],
+            "operation":{"type":"set_local_read","read":true}}),
+        ),
     );
-    let local = json!({"tags":["收件"],"archived":true,"links":[]});
+    assert_eq!(read.status, 200, "{}", read.body);
+    assert_eq!(read.body["mail"]["data"]["is_read"], false);
+    assert_eq!(read.body["mail"]["data"]["local"]["read"], true);
+    let source = read.body["mail"].clone();
+    let local = json!({"read":true,"tags":["收件"],"archived":true,"links":[]});
     annotate(&f, &s, &h, &source, local.clone());
     sync(&f, &s, &h, &id, "hosted-after-reconnect");
     let received = active_source(&f, &s, &h, &id);
@@ -311,7 +342,8 @@ fn mail_hosted_browser_fixture() {
     let mut s = Server::start_command(&f, command);
     let h = browser(&f, &s, &key);
     let (id, address) = identity();
-    seed(&f, &s, &h, &id, &address);
+    provision(&f, &s, &h, &id, &address);
+    receive_source(&f, &s, &h, &id, &address);
     create_account(&f, &s, &h, "native-graph", "graph", "graph");
     let state = super::providers::graph_authorization(&f, &s, &h, &peer, "native-graph");
     super::providers::callback(&f, &s, &state, "complete");

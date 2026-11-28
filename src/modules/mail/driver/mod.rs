@@ -1,23 +1,24 @@
-//! Explicit, bounded mail jobs. A stored receipt is never a trigger to resend.
+//! Explicit, idempotent per-account pulling against durable cursors.
 mod gmail;
 mod hosted;
 mod sync;
 
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{self, Credential, Scope},
+    identity::{self, Credential, Scope, valid_id},
     storage::Database,
     sync as core_sync,
 };
 use crate::modules::mail::{
-    AccountData, Action, Data, Effect, Mutation, OperationData, OperationState, Provider, Snapshot,
-    commands,
+    AccountData, Data, Effect, Provider,
     config::Config,
     effects, oauth,
     providers::{self, ProviderError, gmail::Gmail, graph::Graph},
     storage,
 };
 use axum::http::HeaderMap;
+use rusqlite::OptionalExtension;
+use serde_json::json;
 use std::{
     collections::BTreeMap,
     sync::{
@@ -25,11 +26,17 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use sync::graph_sync;
 use tokio::task::AbortHandle;
 
-type Jobs = BTreeMap<String, Option<AbortHandle>>;
+pub(super) type Cursors = Vec<(String, String)>;
+type Jobs = BTreeMap<(String, String), AbortHandle>;
 static STOPPING: AtomicBool = AtomicBool::new(false);
+
+pub(super) struct SyncJob {
+    account_id: String,
+    actor_id: String,
+    request_id: String,
+}
 
 fn jobs() -> &'static Mutex<Jobs> {
     static JOBS: OnceLock<Mutex<Jobs>> = OnceLock::new();
@@ -37,123 +44,138 @@ fn jobs() -> &'static Mutex<Jobs> {
 }
 
 fn local(_: ApiError) -> ProviderError {
-    ProviderError::new("mail_local_operation_failed").uncertain()
+    ProviderError::new("mail_local_operation_failed")
 }
 
-pub(crate) async fn execute(
+pub(crate) async fn trigger(
     db: Arc<Database>,
     headers: HeaderMap,
-    request: Mutation,
-) -> Result<Reply, ApiError> {
-    // A client disconnect must not cancel the commit-to-start handoff or leave
-    // an account reservation without a worker. This task performs no retries.
-    tokio::spawn(execute_owned(db, headers, request))
-        .await
-        .map_err(|_| ApiError::internal())?
-}
-
-async fn execute_owned(
-    db: Arc<Database>,
-    headers: HeaderMap,
-    request: Mutation,
+    account_id: String,
+    request_id: String,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    let reserved = Arc::new(Mutex::new(None::<String>));
-    let track = reserved.clone();
-    let result = identity::authorized(db.clone(), credential, move |tx, device| {
+    // Keep the commit-to-worker handoff alive if the HTTP caller disconnects.
+    tokio::spawn(trigger_owned(
+        db, credential, headers, account_id, request_id,
+    ))
+    .await
+    .map_err(|_| ApiError::internal())?
+}
+
+async fn trigger_owned(
+    db: Arc<Database>,
+    credential: Credential,
+    headers: HeaderMap,
+    account_id: String,
+    request_id: String,
+) -> Result<Reply, ApiError> {
+    let (reply, start) = identity::authorized(db.clone(), credential, move |tx, device| {
         core_sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Mail)?;
-        let cached: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM mail_requests WHERE device_id=?1 AND request_id=?2)",
-            (&device.device_id, &request.request_id),
+        if device.baseline_required {
+            return Err(ApiError::conflict("baseline_required"));
+        }
+        if !valid_id(&account_id) || !valid_id(&request_id) {
+            return Err(ApiError::bad_request("invalid_mail_sync_request"));
+        }
+        let actor_id = device.device_id;
+        let prior = tx.query_row(
+            "SELECT account_id,generation,started_at FROM mail_sync_runs WHERE actor_id=?1 AND request_id=?2",
+            (&actor_id, &request_id),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
+        ).optional()?;
+        if let Some((account, generation, started)) = prior {
+            if account != account_id || generation != device.sync_generation {
+                return Err(ApiError::conflict("idempotency_key_reused"));
+            }
+            return Ok((receipt(&account_id, &request_id, started), None));
+        }
+        if STOPPING.load(Ordering::SeqCst) {
+            return Err(ApiError::conflict("mail_server_stopping"));
+        }
+        let Some(Data::Account(account)) = storage::load(tx, &account_id)?.and_then(|s| s.data) else {
+            return Err(ApiError::not_found("mail_account_not_found"));
+        };
+        if !account.enabled || account.status != "ready" {
+            return Err(ApiError::conflict("mail_account_not_ready"));
+        }
+        let busy: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM mail_sync_runs WHERE account_id=?1 AND state='running')",
+            [&account_id],
             |r| r.get(0),
         )?;
-        if cached {
-            return Ok((commands::mutate(tx, device, request)?, None));
+        if busy {
+            return Err(ApiError::conflict("mail_account_busy"));
         }
-        let snapshot = storage::load(tx, &request.mail_object_id)?
-            .ok_or_else(|| ApiError::not_found("mail_operation_not_found"))?;
-        let Some(Data::Operation(op)) = &snapshot.data else {
-            return Err(ApiError::bad_request("mail_kind_mismatch"));
-        };
-        if !matches!(op.action, Action::Sync {}) {
-            return Err(ApiError::bad_request("mail_source_read_only"));
-        }
-        let account = op.account_id.clone();
-        if storage::load(tx, &account)?.is_some_and(|account| {
-            matches!(account.data, Some(Data::Account(data)) if data.provider == Provider::CloudMail)
-        }) {
-            return Err(ApiError::bad_request("mail_provider_unavailable"));
-        }
-        {
-            let mut all = jobs().lock().map_err(|_| ApiError::internal())?;
-            if STOPPING.load(Ordering::SeqCst) {
-                return Err(ApiError::conflict("mail_server_stopping"));
-            }
-            if all.contains_key(&account) {
-                return Err(ApiError::conflict("mail_account_busy"));
-            }
-            all.insert(account.clone(), None);
-        }
-        *track.lock().map_err(|_| ApiError::internal())? = Some(account.clone());
-        let id = request.mail_object_id.clone();
-        let reply = commands::mutate(tx, device, request)?;
-        let start = reply.status.is_success().then_some((id, account));
-        Ok((reply, start))
-    })
-    .await;
-    match result {
-        Ok((reply, Some((id, account)))) => {
-            let task_db = db.clone();
-            let task_account = account.clone();
-            // Hold the registry lock until the handle is installed, so a very fast job
-            // cannot remove its reservation before insertion.
-            let mut all = jobs().lock().map_err(|_| ApiError::internal())?;
-            if STOPPING.load(Ordering::SeqCst) {
-                all.remove(&account);
-                return Ok(reply);
-            }
+        let started = oauth::now();
+        tx.execute(
+            "INSERT INTO mail_sync_runs(actor_id,request_id,account_id,generation,started_at,state) VALUES(?1,?2,?3,?4,?5,'running')",
+            (&actor_id, &request_id, &account_id, &device.sync_generation, started),
+        )?;
+        let reply = receipt(&account_id, &request_id, started);
+        Ok((reply, Some((SyncJob { account_id, actor_id, request_id }, account))))
+    }).await?;
+
+    if let Some((job, account)) = start {
+        let mut active = jobs().lock().map_err(|_| ApiError::internal())?;
+        if !STOPPING.load(Ordering::SeqCst) {
+            let key = (job.actor_id.clone(), job.request_id.clone());
+            let remove = key.clone();
             let task = tokio::spawn(async move {
-                run(task_db, id).await;
-                if let Ok(mut all) = jobs().lock() {
-                    all.remove(&task_account);
+                run(db, job, account).await;
+                if let Ok(mut active) = jobs().lock() {
+                    active.remove(&remove);
                 }
             });
-            all.insert(account, Some(task.abort_handle()));
-            Ok(reply)
-        }
-        other => {
-            if let Some(account) = reserved.lock().map_err(|_| ApiError::internal())?.take() {
-                jobs()
-                    .lock()
-                    .map_err(|_| ApiError::internal())?
-                    .remove(&account);
-            }
-            other.map(|(reply, _)| reply)
+            active.insert(key, task.abort_handle());
         }
     }
+    Ok(reply)
+}
+
+fn receipt(account: &str, request: &str, started: i64) -> Reply {
+    Reply::ok(json!({"sync":{"account_id":account,"request_id":request,"started_at":started}}))
+}
+
+pub(crate) async fn status(
+    db: Arc<Database>,
+    headers: HeaderMap,
+    account: Option<String>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    identity::authorized(db, credential, move |tx, device| {
+        core_sync::check_generation(&headers, &device)?;
+        device.sync_scope.check(Scope::Mail)?;
+        let mut stmt = tx.prepare(
+            "SELECT account_id,request_id,started_at,finished_at,state,error
+             FROM mail_sync_runs WHERE rowid IN (SELECT max(rowid) FROM mail_sync_runs
+             WHERE ?1 IS NULL OR account_id=?1 GROUP BY account_id)
+             ORDER BY rowid DESC LIMIT 100",
+        )?;
+        let rows = stmt
+            .query_map([&account], |r| {
+                Ok(
+                    json!({"account_id":r.get::<_, String>(0)?,"request_id":r.get::<_, String>(1)?,
+                "started_at":r.get::<_, i64>(2)?,"finished_at":r.get::<_, Option<i64>>(3)?,
+                "state":r.get::<_, String>(4)?,"error":r.get::<_, Option<String>>(5)?}),
+                )
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Reply::ok(if account.is_some() {
+            json!({"sync":rows.first()})
+        } else {
+            json!({"items":rows})
+        }))
+    })
+    .await
 }
 
 pub(crate) async fn recover_inflight(db: Arc<Database>) -> Result<(), String> {
     storage::internal(db, |tx| {
-        let mut stmt = tx.prepare("SELECT id,kind,version,deleted,data FROM mail_objects WHERE kind='operation' AND json_extract(data,'$.state')='in_flight'")?;
-        let rows = stmt.query_map([], Snapshot::from_row)?.collect::<Result<Vec<_>, _>>()?;
-        drop(stmt);
-        for mut s in rows {
-            let Some(Data::Operation(op)) = &mut s.data else { continue; };
-            op.state = OperationState::Unknown;
-            op.error = Some("mail_execution_interrupted".into());
-            let actor = op.actor_id.clone();
-            let account = op.account_id.clone();
-            s.version = s.version.checked_add(1).ok_or_else(ApiError::internal)?;
-            effects::apply_effect(tx, &actor, Effect {
-                id: effects::random_id()?,
-                account_id: account,
-                operation_id: Some(s.id.clone()),
-                kind: "recovery".into(),
-                updates: vec![s]
-            })?;
-        }
+        tx.execute(
+            "UPDATE mail_sync_runs SET state='interrupted',finished_at=max(started_at,?1),error='mail_execution_interrupted' WHERE state='running'",
+            [oauth::now()],
+        )?;
         Ok(())
     }).await.map_err(|_| "mail_recovery_failed".into())
 }
@@ -162,22 +184,16 @@ pub(crate) async fn shutdown(db: Arc<Database>) -> Result<(), String> {
     {
         let mut all = jobs().lock().map_err(|_| "mail_shutdown_failed")?;
         STOPPING.store(true, Ordering::SeqCst);
-        for handle in all.values().flatten() {
+        for handle in all.values() {
             handle.abort();
         }
         all.clear();
     }
-    // Abort stops network futures. Database work already queued completes before this transaction.
-    tokio::task::yield_now().await;
     recover_inflight(db).await
 }
 
 /// Refresh only the authenticated provider credential; callers decide which reads may retry.
-async fn access_token(
-    db: Arc<Database>,
-    op: &OperationData,
-    force: bool,
-) -> providers::Result<String> {
+async fn access_token(db: Arc<Database>, op: &SyncJob, force: bool) -> providers::Result<String> {
     let account_id = op.account_id.clone();
     let account = storage::internal(db.clone(), move |tx| {
         match storage::load(tx, &account_id)?.and_then(|s| s.data) {
@@ -202,170 +218,89 @@ async fn access_token(
         .ok_or_else(|| ProviderError::new("mail_authorization_required"))
 }
 
-async fn operation(
-    db: Arc<Database>,
-    id: String,
-) -> Result<(OperationData, AccountData), ApiError> {
-    storage::internal(db, move |tx| {
-        let s = storage::load(tx, &id)?.ok_or_else(ApiError::internal)?;
-        let Some(Data::Operation(op)) = s.data else {
-            return Err(ApiError::internal());
-        };
-        let Some(Data::Account(a)) = storage::load(tx, &op.account_id)?.and_then(|s| s.data) else {
-            return Err(ApiError::internal());
-        };
-        Ok((*op, a))
-    })
-    .await
+async fn run(db: Arc<Database>, job: SyncJob, account: AccountData) {
+    let result = perform(db.clone(), &job, &account).await;
+    let (state, cursors, error) = match result {
+        Ok(cursors) => ("complete", cursors, None),
+        Err(error) => ("failed", vec![], Some(error.code)),
+    };
+    let actor = job.actor_id.clone();
+    let request = job.request_id.clone();
+    if finish(db.clone(), job, state, cursors, error)
+        .await
+        .is_err()
+    {
+        // If publishing fails, keep the original cursor. A process restart
+        // can still mark the durable running row as interrupted.
+        let _ = storage::internal(db, move |tx| {
+            tx.execute("UPDATE mail_sync_runs SET state='failed',finished_at=max(started_at,?1),error='mail_local_operation_failed' WHERE actor_id=?2 AND request_id=?3 AND state='running'",
+                (oauth::now(), actor, request))?;
+            Ok(())
+        }).await;
+    }
 }
 
-async fn update(
+async fn finish(
     db: Arc<Database>,
-    id: String,
-    state: OperationState,
-    phase: &'static str,
-    remote: Option<String>,
-    ids: Option<Vec<String>>,
+    job: SyncJob,
+    state: &'static str,
+    cursors: Cursors,
     error: Option<&'static str>,
 ) -> Result<(), ApiError> {
     storage::internal(db, move |tx| {
-        let mut s = storage::load(tx, &id)?.ok_or_else(ApiError::internal)?;
-        let Some(Data::Operation(op)) = &mut s.data else {
-            return Err(ApiError::internal());
-        };
-        if !matches!(
-            op.state,
-            OperationState::InFlight | OperationState::Accepted | OperationState::Unknown
-        ) {
+        let now = oauth::now();
+        let updated = tx.execute(
+            "UPDATE mail_sync_runs SET state=?1,finished_at=max(started_at,?2),error=?3 WHERE actor_id=?4 AND request_id=?5 AND state='running'",
+            (state, now, error, &job.actor_id, &job.request_id),
+        )?;
+        if updated == 0 {
             return Ok(());
         }
-        op.state = state;
-        op.phase = phase.into();
-        if remote.is_some() {
-            op.remote_draft_id = remote;
+        for (scope, cursor) in cursors {
+            tx.execute("INSERT INTO mail_cursors(account_id,scope,cursor_json) VALUES(?1,?2,?3) ON CONFLICT(account_id,scope) DO UPDATE SET cursor_json=excluded.cursor_json",
+                (&job.account_id, scope, cursor))?;
         }
-        if let Some(ids) = ids {
-            op.remote_ids = ids;
-        }
-        op.error = error.map(str::to_owned);
-        let actor = op.actor_id.clone();
-        let account = op.account_id.clone();
-        s.version = s.version.checked_add(1).ok_or_else(ApiError::internal)?;
-        effects::apply_effect(
-            tx,
-            &actor,
-            Effect {
-                id: effects::random_id()?,
-                account_id: account,
-                operation_id: Some(id),
-                kind: "execution".into(),
-                updates: vec![s],
-            },
-        )?;
-        Ok(())
-    })
-    .await
-}
-
-async fn account_status(
-    db: Arc<Database>,
-    op: &OperationData,
-    error: Option<&'static str>,
-) -> Result<(), ApiError> {
-    let account = op.account_id.clone();
-    let actor = op.actor_id.clone();
-    storage::internal(db, move |tx| {
-        let mut s = storage::load(tx, &account)?.ok_or_else(ApiError::internal)?;
-        let Some(Data::Account(a)) = &mut s.data else {
+        let mut snapshot = storage::load(tx, &job.account_id)?.ok_or_else(ApiError::internal)?;
+        let Some(Data::Account(account)) = &mut snapshot.data else {
             return Err(ApiError::internal());
         };
-        a.error = error.map(str::to_owned);
-        if matches!(
-            error,
-            Some("mail_authorization_required" | "mail_remote_unauthorized")
-        ) {
-            a.status = "expired".into();
+        account.error = error.map(str::to_owned);
+        if error == Some("mail_authorization_required") {
+            account.status = "expired".into();
         } else if error.is_none() {
-            a.status = "ready".into();
-            a.last_sync_at = Some(
-                chrono::DateTime::from_timestamp(oauth::now(), 0)
-                    .ok_or_else(ApiError::internal)?
-                    .to_rfc3339(),
-            );
+            account.last_sync_at = Some(chrono::DateTime::from_timestamp(now, 0)
+                .ok_or_else(ApiError::internal)?.to_rfc3339());
         }
-        s.version = s.version.checked_add(1).ok_or_else(ApiError::internal)?;
-        effects::apply_effect(
-            tx,
-            &actor,
-            Effect {
-                id: effects::random_id()?,
-                account_id: account,
-                operation_id: None,
-                kind: "source".into(),
-                updates: vec![s],
-            },
-        )?;
+        snapshot.version = snapshot.version.checked_add(1).ok_or_else(ApiError::internal)?;
+        effects::apply_effect(tx, &job.actor_id, Effect {
+            id: effects::random_id()?,
+            account_id: job.account_id,
+            kind: "source".into(),
+            updates: vec![snapshot],
+        })?;
         Ok(())
-    })
-    .await
-}
-
-async fn run(db: Arc<Database>, id: String) {
-    let Ok((op, account)) = operation(db.clone(), id.clone()).await else {
-        return;
-    };
-    let result = perform(db.clone(), &id, &op, &account).await;
-    if let Err(e) = result {
-        let state = if e.code == "mail_source_changed" {
-            OperationState::Conflict
-        } else if e.uncertain {
-            OperationState::Unknown
-        } else {
-            OperationState::Failed
-        };
-        let _ = update(db.clone(), id, state, "done", None, None, Some(e.code)).await;
-        if matches!(op.action, Action::Sync {}) || e.code == "mail_authorization_required" {
-            let _ = account_status(db, &op, Some(e.code)).await;
-        }
-    }
+    }).await
 }
 
 async fn perform(
     db: Arc<Database>,
-    id: &str,
-    op: &OperationData,
+    job: &SyncJob,
     account: &AccountData,
-) -> providers::Result<()> {
-    if account.provider == Provider::CloudMail {
-        return Err(ProviderError::new("mail_provider_unavailable"));
-    }
+) -> providers::Result<Cursors> {
     let config = Config::load()?;
-    let secret = oauth::credentials(db.clone(), op.account_id.clone(), account)
+    let secret = oauth::credentials(db.clone(), job.account_id.clone(), account)
         .await
         .map_err(|_| ProviderError::new("mail_authorization_required"))?;
     if account.provider == Provider::Hosted {
-        return hosted::perform(db, id, op, &config, &secret).await;
+        hosted::perform(db, job, &config, &secret).await?;
+        return Ok(vec![]);
     }
     let token = secret["access_token"]
         .as_str()
         .ok_or_else(|| ProviderError::new("mail_authorization_required"))?;
     match account.provider {
-        Provider::Graph => graph_sync(db.clone(), op, &Graph::new(&config)?, token).await?,
-        Provider::Gmail => gmail::sync(db.clone(), op, &Gmail::new(&config)?, token).await?,
-        Provider::Hosted | Provider::CloudMail => {
-            return Err(ProviderError::new("mail_provider_unavailable"));
-        }
+        Provider::Graph => sync::graph_sync(db, job, &Graph::new(&config)?, token).await,
+        Provider::Gmail => gmail::sync(db, job, &Gmail::new(&config)?, token).await,
+        _ => Err(ProviderError::new("mail_provider_unavailable")),
     }
-    account_status(db.clone(), op, None).await.map_err(local)?;
-    update(
-        db,
-        id.into(),
-        OperationState::Confirmed,
-        "done",
-        None,
-        None,
-        None,
-    )
-    .await
-    .map_err(local)
 }

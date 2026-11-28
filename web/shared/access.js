@@ -61,7 +61,7 @@ export function createAccess(area) {
   window.addEventListener("pageshow", (event) => { if (event.persisted) window.location.reload(); });
 
   const db = new Promise((resolve, reject) => {
-    const request = indexedDB.open("personal-hub-client", 1);
+    const request = indexedDB.open("personal-hub-client-v24", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("contexts");
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(new Error("无法打开本地同步状态；请勿清空待确认操作后重试。"));

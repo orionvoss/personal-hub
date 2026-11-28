@@ -191,109 +191,17 @@ fn startup_configuration_and_unusable_databases_fail_without_fallback_or_file_ch
 }
 
 #[test]
-fn startup_schema_one_upgrade_and_failed_pending_migration_preserve_old_rows() {
-    for fail in [false, true] {
-        let f = Fixture::new();
-        let c = f.connection();
-        c.execute_batch(include_str!("../../../migrations/0001_storage_probe.sql"))
-            .unwrap();
-        c.execute_batch("PRAGMA application_id=1346917698; PRAGMA user_version=1; INSERT INTO _storage_probe(id,value) VALUES(17,'old fixture');").unwrap();
-        if fail {
-            c.execute_batch(
-                "ALTER TABLE _storage_probe ADD COLUMN revision INTEGER NOT NULL DEFAULT 9;",
-            )
-            .unwrap();
-            let queries = [
-                "SELECT json_array(type,name,tbl_name,rootpage,sql) FROM sqlite_schema ORDER BY type,name",
-                "SELECT json_array(id,value,revision) FROM _storage_probe ORDER BY id",
-                "SELECT CAST(user_version AS TEXT) FROM pragma_user_version",
-            ];
-            let before = sql_snapshot(&c, &queries);
-            failure(
-                f.command(),
-                "migration 0002_probe_revision (version 2) failed",
-            );
-            assert!(sql_snapshot(&f.connection(), &queries) == before);
-            assert_eq!(f.count("PRAGMA user_version"), 1);
-        } else {
-            drop(c);
-            let mut s = Server::start(&f);
-            assert_eq!(f.count("PRAGMA user_version"), SCHEMA_VERSION);
-            assert_eq!(
-                f.rows("SELECT id||'|'||value||'|'||revision FROM _storage_probe"),
-                ["17|old fixture|1"]
-            );
-            healthy(&f, &s);
-            s.stop();
-        }
-    }
-    // Verify v2/v3 legacy sync state upgrade and atomic rollback on mid-migration failure.
-    let v3 = Fixture::new();
-    seed_v2(&v3);
-    let c = v3.connection();
-    c.execute_batch(include_str!("../../../migrations/0003_device_sync.sql"))
+fn startup_refuses_legacy_db_without_opening_a_service_or_changing_bytes() {
+    let f = Fixture::new();
+    let c = f.connection();
+    c.execute_batch(include_str!("../../../migrations/0001_storage_probe.sql"))
         .unwrap();
-    c.execute_batch("PRAGMA user_version=3; INSERT INTO devices(id,token_hash,acknowledged_cursor) VALUES('legacy',zeroblob(32),1);
-        INSERT INTO sync_records VALUES('one',1,0,'fixture');
-        INSERT INTO sync_changes(record_id,version,deleted,content,device_id) VALUES('one',1,0,'fixture','legacy');").unwrap();
-    c.execute("INSERT INTO sync_requests VALUES(?1,?2,?3,200,?4)", (
-        "legacy", "legacy-create", put("legacy-create", "one", 0, "fixture").to_string(),
-        json!({"record":{"id":"one","version":1,"deleted":false,"content":"fixture"},"sequence":1}).to_string(),
-    )).unwrap();
-    let before = historical_state(&c);
-    let legacy_hash: Vec<u8> = c
-        .query_row("SELECT token_hash FROM devices", [], |row| row.get(0))
-        .unwrap();
-    c.close().unwrap();
-    let mut first = Server::start(&v3);
-    assert_eq!(v3.count("PRAGMA user_version"), SCHEMA_VERSION);
-    assert!(historical_state(&v3.connection()) == before);
-    assert_eq!(
-        v3.connection()
-            .query_row("SELECT token_hash FROM devices", [], |row| row
-                .get::<_, Vec<u8>>(0))
-            .unwrap(),
-        legacy_hash
-    );
-    assert_eq!(v3.count("SELECT acknowledged_cursor FROM devices"), 1);
-    assert_eq!(v3.count("SELECT baseline_required FROM devices"), 0);
-    let schema_version = v3.count("PRAGMA schema_version");
-    let generation = v3.generation();
-    first.stop();
-    let mut second = Server::start(&v3);
-    assert_eq!(v3.count("PRAGMA schema_version"), schema_version);
-    assert_eq!(v3.generation(), generation);
-    second.stop();
-
-    for (version, pre_sql, expected_err) in [
-        (
-            2,
-            "CREATE TABLE sync_changes (legacy TEXT); INSERT INTO sync_changes VALUES ('keep');",
-            "migration 0003_device_sync (version 3) failed",
-        ),
-        (
-            3,
-            "PRAGMA user_version=3; ALTER TABLE devices ADD COLUMN baseline_required INTEGER;",
-            "migration 0004_sync_history (version 4) failed",
-        ),
-    ] {
-        let failed = Fixture::new();
-        seed_v2(&failed);
-        if version == 3 {
-            failed
-                .connection()
-                .execute_batch(include_str!("../../../migrations/0003_device_sync.sql"))
-                .unwrap();
-        }
-        failed.connection().execute_batch(pre_sql).unwrap();
-        let bytes = fs::read(&failed.db).unwrap();
-        failure(failed.command(), expected_err);
-        assert_eq!(failed.count("PRAGMA user_version"), version);
-        assert!(
-            fs::read(&failed.db).unwrap() == bytes,
-            "failed migration changed the v{version} database"
-        );
-    }
+    c.execute_batch("PRAGMA application_id=1346917698; PRAGMA user_version=1; INSERT INTO _storage_probe(id,value) VALUES(17,'old fixture');").unwrap();
+    drop(c);
+    let original = fs::read(&f.db).unwrap();
+    failure(f.command(), "requires the schema 23 release");
+    assert_eq!(fs::read(&f.db).unwrap(), original);
+    assert_eq!(f.count("PRAGMA user_version"), 1);
 }
 
 #[test]

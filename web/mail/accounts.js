@@ -2,7 +2,7 @@ import { $, node } from "/assets/shared/dom.js";
 import { objects, current } from "./snapshot.js";
 import { on, show, status } from "./session.js";
 import { createHosted } from "./hosted.js";
-const names = { graph: "Outlook", gmail: "Gmail", hosted: "自建域名邮箱", cloud_mail: "已停用的旧来源" },
+const names = { graph: "Outlook", gmail: "Gmail", hosted: "自建域名邮箱" },
   states = {
     authorization_required: "等待授权",
     ready: "可连接",
@@ -84,10 +84,6 @@ export function createAccounts({ io, queue, select }) {
         ),
       );
       if (d.error) card.append(node("p", "连接提示：" + d.error, "error"));
-      if (d.provider === "cloud_mail") {
-        list.append(card);
-        continue;
-      }
       const actions = node("div", undefined, "actions"),
         auth = node("button", d.remote_id ? "重新授权" : "授权连接"),
         sync = node("button", "同步原邮箱"),

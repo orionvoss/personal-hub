@@ -104,7 +104,7 @@ fn open_file(path: &Path) -> Result<Connection, String> {
         Ok(metadata) if !metadata.is_file() => {
             return Err(context("database path is not a regular file".to_owned()));
         }
-        Ok(_) => {}
+        Ok(_) => reject_previous_generation(path).map_err(context)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(context(format!("cannot inspect database file: {error}"))),
     }
@@ -144,6 +144,24 @@ fn open_file(path: &Path) -> Result<Connection, String> {
     }
     migrations::upgrade(&mut connection).map_err(context)?;
     Ok(connection)
+}
+
+fn reject_previous_generation(path: &Path) -> Result<(), String> {
+    use std::io::Read;
+    let mut file =
+        fs::File::open(path).map_err(|error| format!("cannot inspect SQLite header: {error}"))?;
+    let mut header = [0_u8; 100];
+    // The SQLite file header contains big-endian user_version and application_id.
+    // Identify an old Hub before opening a read/write SQLite connection, which
+    // could otherwise recover an old hot journal as a side effect.
+    if file.read_exact(&mut header).is_ok() && &header[..16] == b"SQLite format 3\0" {
+        let version = i32::from_be_bytes(header[60..64].try_into().unwrap());
+        let application = i32::from_be_bytes(header[68..72].try_into().unwrap());
+        if application == schema::APPLICATION_ID && (1..24).contains(&version) {
+            return Err(migrations::old_schema_error(version));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

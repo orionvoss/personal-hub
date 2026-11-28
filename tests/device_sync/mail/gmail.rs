@@ -64,8 +64,8 @@ pub(super) fn connect(
 }
 
 fn sync(f: &Fixture, s: &Server, h: &Path, id: &str) -> Value {
-    let result = operation(f, s, h, id, "gmail", json!({"type":"sync"}));
-    assert_eq!(result["data"]["state"], "confirmed", "{result}");
+    let result = operation(f, s, h, id, "gmail");
+    assert_eq!(result["state"], "complete", "{result}");
     result
 }
 
@@ -119,6 +119,7 @@ fn mail_gmail_oauth_pagination_labels_raw_and_history_recovery() {
     assert!(parsed.body_text(0).unwrap().contains("complete body 1"));
 
     assert_eq!(message["data"]["is_read"], false);
+    assert_eq!(message["data"]["local"]["read"], false);
     assert!(
         message["data"]["folder_ids"]
             .as_array()
@@ -130,7 +131,7 @@ fn mail_gmail_oauth_pagination_labels_raw_and_history_recovery() {
         &s,
         &h,
         &message,
-        json!({"tags":["保留"],"archived":true,"links":[]}),
+        json!({"read":false,"tags":["保留"],"archived":true,"links":[]}),
     );
     peer.gmail_labels("gm1", vec!["INBOX", "Label_work"]);
     peer.gmail_delete("gm2");
@@ -149,7 +150,7 @@ fn mail_gmail_oauth_pagination_labels_raw_and_history_recovery() {
     assert_eq!(current["data"]["is_read"], true);
     assert_eq!(
         current["data"]["local"],
-        json!({"tags":["保留"],"archived":true,"links":[]})
+        json!({"read":false,"tags":["保留"],"archived":true,"links":[]})
     );
     assert_eq!(
         bytes(&f, current["data"]["mime"]["hash"].as_str().unwrap()),
@@ -178,19 +179,12 @@ fn mail_gmail_oauth_pagination_labels_raw_and_history_recovery() {
     .enumerate()
     {
         peer.gmail_history_response(json!({"history":history,"historyId":"999"}));
-        let result = operation(
-            &f,
-            &s,
-            &h,
-            &format!("bad-history-{index}"),
-            "gmail",
-            json!({"type":"sync"}),
-        );
+        let result = operation(&f, &s, &h, &format!("bad-history-{index}"), "gmail");
         assert_eq!(
-            result["data"]["state"], "failed",
+            result["state"], "failed",
             "malformed history was accepted: {result}"
         );
-        assert_eq!(result["data"]["error"], "mail_invalid_remote_response");
+        assert_eq!(result["error"], "mail_invalid_remote_response");
         assert_eq!(
             cursor(),
             initial,
@@ -235,15 +229,8 @@ fn mail_gmail_native_callback_revocation_reauthorization_and_restart() {
     let cursor_before = f.rows("SELECT cursor_json FROM mail_cursors ORDER BY account_id,scope");
     peer.gmail_labels("gm1", vec!["INBOX", "Label_personal"]);
     peer.gmail_revoke_on_message();
-    let failed = operation(
-        &f,
-        &s,
-        &app.header,
-        "gmail-revoked",
-        "gmail",
-        json!({"type":"sync"}),
-    );
-    assert_eq!(failed["data"]["state"], "failed");
+    let failed = operation(&f, &s, &app.header, "gmail-revoked", "gmail");
+    assert_eq!(failed["state"], "failed");
     assert_eq!(
         f.rows("SELECT cursor_json FROM mail_cursors ORDER BY account_id,scope"),
         cursor_before
@@ -257,15 +244,31 @@ fn mail_gmail_native_callback_revocation_reauthorization_and_restart() {
     s.stop();
     let mut restarted = start(&f, &peer);
     app.sync(&f, &restarted, 1);
+    assert_eq!(sync_status(&f, &restarted, &app.header, "gmail"), resumed);
+    let before_restart_pull =
+        f.rows("SELECT cursor_json FROM mail_cursors ORDER BY account_id,scope");
+    let actor = f
+        .rows("SELECT actor_id FROM mail_sync_runs WHERE request_id='gmail-after-reauthorization'");
+    restarted.stop();
+    f.connection().execute("INSERT INTO mail_sync_runs(actor_id,request_id,account_id,generation,started_at,state) VALUES(?1,'interrupted','gmail',?2,unixepoch(),'running')",
+        (&actor[0],f.generation())).unwrap();
+    let mut restarted = start(&f, &peer);
     assert_eq!(
-        object(
-            &f,
-            &restarted,
-            &app.header,
-            "operations",
-            "gmail-after-reauthorization"
-        ),
-        resumed
+        sync_status(&f, &restarted, &app.header, "gmail")["state"],
+        "interrupted"
+    );
+    assert_eq!(
+        f.rows("SELECT cursor_json FROM mail_cursors ORDER BY account_id,scope"),
+        before_restart_pull
+    );
+    let replay = trigger(&f, &restarted, &app.header, "interrupted", "gmail");
+    assert_eq!(
+        trigger(&f, &restarted, &app.header, "interrupted", "gmail"),
+        replay
+    );
+    assert_eq!(
+        sync_status(&f, &restarted, &app.header, "gmail")["state"],
+        "interrupted"
     );
     sync(&f, &restarted, &app.header, "gmail-after-restart");
     assert_eq!(

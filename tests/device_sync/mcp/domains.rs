@@ -220,7 +220,7 @@ async fn mcp_mail_receive_only_catalog_and_explicit_sync_intent() {
     let tools = m.service.as_ref().unwrap().list_all_tools().await.unwrap();
     assert_eq!(
         tools.iter().filter(|t| t.name.starts_with("mail_")).count(),
-        10
+        8
     );
     assert!(!tools.iter().any(|t| matches!(
         t.name.as_ref(),
@@ -238,48 +238,23 @@ async fn mcp_mail_receive_only_catalog_and_explicit_sync_intent() {
         accounts["items"][0]["data"]["status"],
         "authorization_required"
     );
-    let mut queue = json!({"request_id":"sync","id":"sync","base_version":0,"account_id":"graph","action":{"type":"sync"}});
+    let payload = json!({"id":"graph","request_id":"receive"});
     assert_eq!(
-        m.call("mail_queue", queue.clone()).await["error"],
+        m.call("mail_sync", payload).await["error"],
         "invalid_arguments"
     );
-    queue["confirm"] = json!(true);
-    queue["action"] = json!({"type":"send","draft_id":"draft","draft_version":1,"retry_of":null,"duplicate_warning_ack":false});
-    assert_eq!(
-        m.call("mail_queue", queue).await["error"],
-        "invalid_arguments"
-    );
-    assert_eq!(
-        m.call(
-            "mail_execute",
-            json!({"request_id":"execute","id":"sync","base_version":1})
-        )
-        .await["error"],
-        "invalid_arguments"
-    );
-    assert_eq!(
-        f.count("SELECT count(*) FROM mail_objects WHERE kind='operation'"),
-        0
-    );
+    assert_eq!(f.count("SELECT count(*) FROM mail_sync_runs"), 0);
     super::super::mail::graph_connect(&f, &s, &web, &peer, "graph", json!({}));
-    let sync = m
-        .ok(
-            "mail_queue",
-            json!({"request_id":"queue-ok","id":"sync","base_version":0,
-        "account_id":"graph","action":{"type":"sync"},"confirm":true}),
-        )
-        .await;
-    assert_eq!(sync["mail"]["data"]["state"], "queued");
-    let payload = json!({"request_id":"execute-ok","id":"sync","base_version":1,"confirm":true});
-    let accepted = m.ok("mail_execute", payload.clone()).await;
-    assert_eq!(m.ok("mail_execute", payload).await, accepted);
+    let payload = json!({"id":"graph","request_id":"receive","confirm":true});
+    let accepted = m.ok("mail_sync", payload.clone()).await;
+    assert_eq!(m.ok("mail_sync", payload).await, accepted);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let current = m.ok("mail_get", json!({"id":"sync"})).await;
-        if current["mail"]["data"]["state"] == "confirmed" {
+        let result = m.ok("mail_sync_status", json!({"id":"graph"})).await;
+        if result["sync"]["state"] == "complete" {
             break;
         }
-        assert!(Instant::now() < deadline, "{current}");
+        assert!(Instant::now() < deadline, "{result}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let mail = m
@@ -290,7 +265,7 @@ async fn mcp_mail_receive_only_catalog_and_explicit_sync_intent() {
         m.ok(
             "mail_organize",
             json!({"request_id":"organize","id":mail["id"],"base_version":mail["version"],
-        "local":{"tags":["隔离"],"archived":true,"links":[]},"confirm":true})
+        "local":{"read":true,"tags":["隔离"],"archived":true,"links":[]},"confirm":true})
         )
         .await["mail"]["data"]["local"]["archived"],
         true

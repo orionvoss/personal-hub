@@ -10,7 +10,7 @@ Rust 模块化单体的个人自托管管理系统。单个主服务、SQLite �
 - **邮件**：连接 Gmail、Outlook 和自建 Mox 收信，支持正文、附件与 Hub 本地整理。见[邮件合同](docs/mail.md)和[自建邮箱指南](docs/selfhost-mail.md)。
 - **密码库**：浏览器／客户端本机 Web Crypto 与 JCA 加解密，服务端仅存密文外壳，见[密码库](docs/vault.md)与[安全模型](docs/vault-security.md)。
 
-当前运行版本为 **schema 23、全量同步协议 15、模块同步合同 2、邮件规则 3、冲突 API 1、备份格式 1**；资源目标为 **1 核、700 MB 内存**，详见[性能与资源](docs/performance.md)。系统只有一个所有者，网页与本地 MCP 使用访问密钥换取会话，各端保有独立同步身份，并发修改保存共同基准与候选由所有者手动决定，离线草稿边界见[网页离线](docs/web-offline.md)。目前均已通过隔离协议与模拟端验证；**真实外部 OAuth 授权、真实外部 SMTP 收发、API 29 实机与生产部署尚未执行**。
+当前运行版本为 **schema 24、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1**；资源目标为 **1 核、700 MB 内存**，详见[性能与资源](docs/performance.md)。旧库与客户端切换见[邮件数据切换](docs/mail-schema-24-cutover.md)。系统只有一个所有者，网页与本地 MCP 使用访问密钥换取会话，各端保有独立同步身份，并发修改保存共同基准与候选由所有者手动决定，离线草稿边界见[网页离线](docs/web-offline.md)。目前均已通过隔离协议与模拟端验证；**真实外部 OAuth 授权、真实外部 SMTP 收发、API 29 实机与生产部署尚未执行**。
 
 ## 使用与开发
 
@@ -22,7 +22,7 @@ Rust 模块化单体的个人自托管管理系统。单个主服务、SQLite �
 
 - **安装与部署**：Linux 打包、私有目录安装、升级、备份恢复及 systemd/Caddy 模板见[安装与部署](docs/deployment.md)。
 - **日常使用与 API**：密钥初始化/轮换、页面操作、HTTP 接口与本机备份恢复见[运行指南](docs/operations.md)。
-- **本地 AI / MCP**：同一二进制内置 stdio MCP 适配器（87 个工具，只读配置发现 37 个；密码库仅公开非秘密状态），配置与恢复边界见[MCP 使用](docs/mcp.md)。
+- **本地 AI / MCP**：同一二进制内置 stdio MCP 适配器（81 个工具，只读配置发现 36 个；密码库仅公开非秘密状态），配置与恢复边界见[MCP 使用](docs/mcp.md)。
 - **开发与完整门禁**：定向测试、浏览器/Mox 夹具及质量门禁见[开发指南](docs/development.md)，协作遵循 [AGENTS](AGENTS.md) 与 [Git 工作流](docs/10-git-workflow.md)。
 
 Windows PowerShell 中的完整开发验收入口：

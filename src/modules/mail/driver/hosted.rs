@@ -1,4 +1,4 @@
-use super::{account_status, local, update};
+use super::{SyncJob, local};
 use crate::{
     core::{http::ApiError, storage::Database},
     modules::mail::{
@@ -12,8 +12,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 pub(super) async fn perform(
     db: Arc<Database>,
-    id: &str,
-    op: &OperationData,
+    op: &SyncJob,
     config: &Config,
     secret: &Value,
 ) -> providers::Result<()> {
@@ -21,24 +20,12 @@ pub(super) async fn perform(
     let token = secret["token"]
         .as_str()
         .ok_or_else(|| ProviderError::new("mail_invalid_credentials"))?;
-    synchronize(db.clone(), op, &hosted, token).await?;
-    account_status(db.clone(), op, None).await.map_err(local)?;
-    update(
-        db,
-        id.into(),
-        OperationState::Confirmed,
-        "done",
-        None,
-        None,
-        None,
-    )
-    .await
-    .map_err(local)
+    synchronize(db, op, &hosted, token).await
 }
 
 async fn synchronize(
     db: Arc<Database>,
-    op: &OperationData,
+    op: &SyncJob,
     hosted: &Hosted,
     token: &str,
 ) -> providers::Result<()> {
@@ -96,7 +83,7 @@ async fn synchronize(
         for mut s in folders {
             if let Some(Data::Folder(f))=&mut s.data && !observed_folders.contains(&f.remote_id)&&!f.remote_missing {
                 f.remote_missing=true;s.version=s.version.checked_add(1).ok_or_else(ApiError::internal)?;
-                effects::apply_effect(tx,&actor,Effect{id:effects::random_id()?,account_id:account.clone(),operation_id:None,kind:"source".into(),updates:vec![s]})?;
+                effects::apply_effect(tx,&actor,Effect{id:effects::random_id()?,account_id:account.clone(),kind:"source".into(),updates:vec![s]})?;
             }
         }
         Ok(ids.into_iter().filter(|id|!seen.contains(id)).collect::<Vec<_>>())

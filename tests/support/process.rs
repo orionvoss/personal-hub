@@ -93,27 +93,6 @@ impl Fixture {
             )
             .unwrap()
     }
-    pub(crate) fn reauthorize_mock(&self, header: &Path) {
-        // Explicitly simulate a fresh owner login into a retained legacy namespace.
-        // Old bearer authentication is not restored or accepted by production.
-        let raw = fs::read_to_string(header)
-            .unwrap()
-            .replace("phub1.", "phub2.");
-        let token = raw.trim().strip_prefix("Authorization: Bearer ").unwrap();
-        let id = token.split('.').nth(1).unwrap();
-        let c = self.connection();
-        c.execute(
-            "INSERT OR IGNORE INTO owner_access VALUES(1,zeroblob(32),1)",
-            [],
-        )
-        .unwrap();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64;
-        c.execute("INSERT OR IGNORE INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at) SELECT ?1,?2,epoch,1,?3,?4,?4,?5 FROM owner_access WHERE singleton=1",rusqlite::params![Sha256::digest(token.as_bytes()).as_slice(),id,random_hex(),now,now+7776000]).unwrap();
-        fs::write(header, raw).unwrap();
-    }
 
     pub(crate) fn connection(&self) -> Connection {
         let connection = Connection::open(&self.db).unwrap();

@@ -9,7 +9,7 @@ pub(super) struct Migration {
     pub(super) sql: &'static str,
 }
 
-pub(super) const MIGRATIONS: [Migration; 23] = [
+pub(super) const MIGRATIONS: [Migration; 24] = [
     Migration {
         version: 1,
         name: "0001_storage_probe",
@@ -125,10 +125,21 @@ pub(super) const MIGRATIONS: [Migration; 23] = [
         name: "0023_mail_providers",
         sql: include_str!("../../../migrations/0023_mail_providers.sql"),
     },
+    Migration {
+        version: 24,
+        name: "0024_mail_receive",
+        sql: include_str!("../../../migrations/0024_mail_receive.sql"),
+    },
 ];
 
 pub(crate) fn upgrade(connection: &mut Connection) -> Result<(), String> {
     migrate(connection, &MIGRATIONS)
+}
+
+pub(super) fn old_schema_error(version: i32) -> String {
+    format!(
+        "database schema {version} requires the schema 23 release; initialize schema 24 at a new path"
+    )
 }
 
 pub(super) fn migrate(connection: &mut Connection, migrations: &[Migration]) -> Result<(), String> {
@@ -167,6 +178,9 @@ pub(super) fn migrate(connection: &mut Connection, migrations: &[Migration]) -> 
             return Err(format!(
                 "unrecognized database identity/schema (application_id={application}, user_version={version})"
             ));
+        }
+        if latest >= 24 && (1..24).contains(&version) {
+            return Err(old_schema_error(version));
         }
         validate_schema(&transaction, version)?;
         if version < latest {

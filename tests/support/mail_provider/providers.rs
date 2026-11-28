@@ -26,20 +26,13 @@ impl GmailState {
         let mut messages = BTreeMap::new();
         for n in 1..=5 {
             let id = format!("gm{n}");
-            let mime = mail_builder::MessageBuilder::new()
-                .from(("Synthetic sender", "sender@example.test"))
-                .to(("Gmail owner", "gmail@example.test"))
-                .reply_to(("Reply target", "reply@example.test"))
-                .subject(format!("Gmail {n} — 合成邮件"))
-                .message_id(format!("{id}@example.test"))
-                .text_body(format!("Gmail complete body {n}\n真实附件字节验证（模拟）"))
-                .attachment(
-                    "application/octet-stream",
-                    "gmail-source.bin",
-                    GMAIL_ATTACHMENT,
-                )
-                .write_to_vec()
-                .unwrap();
+            let mime = super::fixture_mime(
+                "gmail@example.test",
+                &format!("Gmail {n} — 合成邮件"),
+                &format!("{id}@example.test"),
+                &format!("Gmail complete body {n}\n真实附件字节验证（模拟）"),
+                &[("gmail-source.bin", GMAIL_ATTACHMENT)],
+            );
             messages.insert(
                 id.clone(),
                 gmail_message(&id, &mime, vec!["INBOX", "UNREAD", "Label_work"], 1),

@@ -260,7 +260,6 @@ fn publish(
         Effect {
             id: effects::random_id()?,
             account_id: id.into(),
-            operation_id: None,
             kind: "authorization".into(),
             updates: vec![s.clone()],
         },

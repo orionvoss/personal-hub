@@ -2,9 +2,7 @@
 
 ## 当前范围
 
-当前服务端和网页从 Gmail、Outlook Graph 与自建 Mox 收信。运行合同为 schema 23、全量同步协议 15、模块协议 2、冲突 API 1 和备份格式 1。原库中的草稿、发送回执及 cloud-mail 快照仍按历史合同校验。历史五模块和邮件交付分别存放在[网页产品记录](history/30-web-product-progress.md)及[邮件阶段记录](history/35-mail-next-stage.md)。
-
-现在的网页和 MCP 使用显式收信任务。写信、邮件附件上传、cloud-mail 授权路由与远端邮件写回已退役，暂存的外部写回任务无法再次执行。有效请求回执可由原设备按原请求核对。旧邮箱的单次归档流程见[自建邮箱](selfhost-mail.md#备份与恢复)。
+服务端与网页从 Gmail、Outlook Graph 与自建 Mox 收信。当前为 schema 24、全量同步协议 16、模块协议 3、冲突 API 1 与备份格式 1。新库、新世代及旧备份的处理方式见[邮件数据切换](mail-schema-24-cutover.md)。历史网页与邮件交付分别存放在[网页产品记录](history/30-web-product-progress.md)及[邮件阶段记录](history/35-mail-next-stage.md)。
 
 ## 来源与保存内容
 
@@ -12,8 +10,8 @@
 - Gmail 保存 `format=raw` 的 MIME 字节及实际取得的附件。多标签映射到多个文件夹，单独保存线程 ID。
 - Outlook 保存邮件 JSON、正文、Graph `$value` 返回的 MIME 表示，以及 file/item 附件可取得的字节。Graph MIME 表示的 SMTP 原件字节无从保证。
 - Mox 保存 IMAP 取得的 MIME 和附件，按文件夹、UIDVALIDITY 和 UID 标识来源。自管部署与开户见[自建邮箱](selfhost-mail.md)。
-- 缺失、超限及引用型附件有独立的可用性状态。源提供链接时保留该链接。邮件内容或附件读取失败时记录 `content_complete=false` 和脱敏错误。来源已删除标记 `remote_missing`，已存正文及附件继续可查。
-- Hub 本地标签、归档和跨模块关联写入 `local`，来源同步保留这些值。当前 GET 正文仅用于阅读。页内显示纯文本，并提供 MIME、HTML 和已取得附件的下载。
+- 附件可用性由 `availability` 表示，分别为已保存、外部引用、缺失或超限。源提供链接时保留该链接。邮件内容或附件读取失败时记录 `content_complete=false` 和脱敏错误。来源已删除标记 `remote_missing`，已存正文及附件继续可查。
+- Hub 已读、标签、归档和跨模块关联写入 `local`。初次导入继承来源已读，后续同步保留 Hub 整理。打开正文或点击已读按钮时，网页单独提交 Hub 的已读修改。正文 GET、原件和附件下载仅用于读取。页内显示纯文本，并提供 MIME、HTML 和已取得附件的下载。
 
 ## HTTP 与 MCP
 
@@ -26,10 +24,10 @@
 | 自建 Mox | `POST /mail/accounts/{id}/hosted/provision` 与 `/hosted/authorize` |
 | 阅读 | `GET /mail/folders`、`/mail/messages`、`/mail/messages/{id}/content`、`/mail/blobs/{hash}` |
 | Hub 整理 | `PUT /mail/messages/{id}/local`，通用 `POST /mail/commands` 也支持 annotate |
-| 收信 | `POST /mail/operations` 仅接收 `action.type=sync`，再明确执行 `POST /mail/operations/{id}/execute`。可查询记录或取消尚未执行的任务 |
-| 快照 | `GET /mail/objects/{id}`，用于读取已存邮件对象及历史版本状态 |
+| 收信 | `POST /mail/accounts/{id}/sync` 需要 `request_id` 和 `confirm:true`。原键重试返回原受理结果。`GET /mail/accounts/{id}/sync` 或 `GET /mail/syncs` 读取各账户最近一次状态 |
+| 快照 | `GET /mail/objects/{id}`，读取当前账户、文件夹或邮件快照 |
 
-邮件查询和本地整理工具见 [MCP](mcp.md#邮件工具)。MCP 创建、执行和取消收信任务均需用户明确授权。网页离线可读取同步摘要、查找已缓存字段和打开已缓存的对应版本正文。标签、归档和关联可保存为本机整理草稿，联网后由用户确认提交。附件下载需要联网。
+邮件查询和本地整理工具见 [MCP](mcp.md#邮件工具)。MCP 收信会写入 Hub 邮件和游标，须取得用户明确授权。任务中断保留原游标，下一次明确触发可继续读取。网页离线可读取同步摘要、查找已缓存字段和打开缓存且与当前正文散列相符的内容。标签、归档和关联可保存为本机整理草稿，联网后由用户确认提交。附件下载需要联网。
 
 ### 邮件时间顺序与续页
 

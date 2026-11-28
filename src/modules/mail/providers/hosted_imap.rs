@@ -240,6 +240,7 @@ impl Hosted {
                 raw: json!({"uid_validity":validity,"uid":uid,"mailbox":name,"flags":flags}),
                 mime: None,
                 attachments: vec![],
+                content_error: None,
             };
             mime::hydrate(bytes, &mut remote)?;
             if let Some(parsed) = mail_parser::MessageParser::default().parse(bytes) {

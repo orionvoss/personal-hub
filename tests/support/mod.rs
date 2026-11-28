@@ -17,10 +17,10 @@ pub(crate) use sha2::{Digest, Sha256};
 pub(crate) use tempfile::{NamedTempFile, TempDir};
 
 pub(crate) const BINARY: &str = env!("CARGO_BIN_EXE_personal-hub");
-pub(crate) const SCHEMA_VERSION: i64 = 23;
-pub(crate) const SYNC_PROTOCOL: &str = "15";
+pub(crate) const SCHEMA_VERSION: i64 = 24;
+pub(crate) const SYNC_PROTOCOL: &str = "16";
 #[allow(dead_code)]
-pub(crate) const MODULE_SYNC_PROTOCOL: i64 = 2;
+pub(crate) const MODULE_SYNC_PROTOCOL: i64 = 3;
 
 mod backup;
 mod http;

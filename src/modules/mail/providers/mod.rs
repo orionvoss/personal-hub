@@ -102,7 +102,7 @@ pub(crate) struct RemoteAttachment {
     pub(crate) content_type: String,
     pub(crate) byte_length: u64,
     pub(crate) bytes: Option<Vec<u8>>,
-    pub(crate) complete: bool,
+    pub(crate) availability: super::AttachmentAvailability,
     pub(crate) reference_url: Option<String>,
     pub(crate) raw: Value,
 }
@@ -129,6 +129,7 @@ pub(crate) struct RemoteMessage {
     pub(crate) raw: Value,
     pub(crate) mime: Option<Vec<u8>>,
     pub(crate) attachments: Vec<RemoteAttachment>,
+    pub(crate) content_error: Option<&'static str>,
 }
 
 impl RemoteMessage {

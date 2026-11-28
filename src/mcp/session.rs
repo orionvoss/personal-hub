@@ -311,15 +311,12 @@ impl Session {
                     return Err(Fault::local("invalid_write_receipt"));
                 }
                 let id = request.arguments["id"].as_str().unwrap_or("");
-                schema::envelope(
-                    "confirmed",
-                    &format!(
-                        "已确认 {}：{}；版本、序号及全部实际快照见 data。",
-                        request.tool, id
-                    ),
-                    data,
-                    None,
-                )
+                let summary = if request.tool == "mail_sync" {
+                    format!("邮箱 {id} 的收信请求已受理。用 mail_sync_status 查看结果。")
+                } else {
+                    format!("已确认 {}：{id}，版本、序号及快照见 data。", request.tool)
+                };
+                schema::envelope("confirmed", &summary, data, None)
             }
             Err(fault) => {
                 // A 4xx is a known rejection only while identity/generation remain

@@ -678,49 +678,28 @@ fn scoped_client_backup_preserves_progress_revokes_on_restore_and_rejects_corrup
 }
 
 #[test]
-fn schema_twenty_one_backup_is_verified_before_upgrade_and_restores_as_all_scope() {
-    let (fixture, mut server, _headers) = seeded();
+fn schema_twenty_three_backup_manifest_requires_the_old_release_without_mutation() {
+    let (f, mut server, _) = seeded();
     server.stop();
-    let source = fixture.directory.path().join("schema21.sqlite3");
-    schema_twenty_one_copy(&fixture, &source);
-    let c = Connection::open(&source).unwrap();
-    assert_eq!(
-        c.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))
-            .unwrap(),
-        21
-    );
-    assert!(c.prepare("SELECT sync_scope FROM devices").is_err());
-    let history = historical_state(&c);
-    c.close().unwrap();
-    let bytes = fs::read(&source).unwrap();
-    let artifact = fixture.directory.path().join("schema21-backup");
-    backup_ok(&fixture, "create", &source, Some(&artifact));
-    backup_ok(&fixture, "check", &artifact, None);
-    assert_eq!(fs::read(&source).unwrap(), bytes);
-    let manifest: Value =
-        serde_json::from_slice(&fs::read(artifact.join("manifest.json")).unwrap()).unwrap();
-    assert_eq!(manifest["backup_format_version"], 1);
-    assert_eq!(manifest["schema_version"], 21);
-    let original = artifact_bytes(&artifact);
-    let restored = restore_fixture(&artifact, "from-schema21");
-    assert_eq!(restored.count("PRAGMA user_version"), SCHEMA_VERSION);
-    assert_eq!(historical_state(&restored.connection()), history);
-    assert_eq!(restored.count("SELECT count(*) FROM devices WHERE sync_scope!='all' OR baseline_target!=0 OR revoked!=1 OR acknowledged_cursor!=0 OR baseline_required!=1 OR baseline_seen_cursor!=-1"), 0);
-    assert_eq!(
-        restored.count("SELECT count(*) FROM owner_sessions WHERE revoked!=1"),
-        0
-    );
-    assert_eq!(artifact_bytes(&artifact), original);
-    assert_eq!(fs::read(&source).unwrap(), bytes);
-
-    // A file claiming the old version must still match its old schema exactly.
-    assert_corruptions_rejected(
-        &fixture,
-        &artifact,
-        &[(
-            "schema21-with-new-column",
-            "ALTER TABLE devices ADD COLUMN sync_scope TEXT NOT NULL DEFAULT 'all'",
-        )],
-    );
-    assert_no_pending(&fixture);
+    let artifact = f.directory.path().join("previous-version-artifact");
+    backup_ok(&f, "create", &f.db, Some(&artifact));
+    let manifest = artifact.join("manifest.json");
+    let mut value: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    value["schema_version"] = json!(23);
+    fs::write(&manifest, serde_json::to_vec(&value).unwrap()).unwrap();
+    let bytes = artifact_bytes(&artifact);
+    let destination = f.directory.path().join("must-not-restore");
+    for mut command in [
+        backup_command(&f, "check", &artifact, None),
+        backup_command(&f, "restore", &artifact, Some(&destination)),
+    ] {
+        let result = command.output().unwrap();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("unsupported backup schema version")
+        );
+    }
+    assert_eq!(artifact_bytes(&artifact), bytes);
+    assert!(!destination.exists());
+    assert_no_pending(&f);
 }

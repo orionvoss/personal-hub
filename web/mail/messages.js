@@ -71,6 +71,7 @@ export function createMessages({ io, accountLabel }) {
     });
     const online = io.online?.();
     $("edit-local").disabled = !available || !detail;
+    $("toggle-local-read").disabled = !online || !detail;
     $("attachments")
       .querySelectorAll("button")
       .forEach((b) => (b.disabled = !online));
@@ -149,11 +150,11 @@ export function createMessages({ io, accountLabel }) {
       .filter((s) => !f.folder_id || s.data.folder_ids.includes(f.folder_id))
       .filter((s) => !f.tag || s.data.local.tags.includes(f.tag))
       .filter((s) => f.archived === "" || s.data.local.archived === (f.archived === "true"))
-      .filter((s) => f.is_read === "" || s.data.is_read === (f.is_read === "true"));
+      .filter((s) => f.is_read === "" || s.data.local.read === (f.is_read === "true"));
     if (f.q) {
       const q = f.q.toLocaleLowerCase();
       rows = rows.filter((s) => {
-        const c = cache.find((v) => v.id === s.id && v.version === s.version),
+        const c = cache.find((v) => v.id === s.id && (v.version === s.version || (v.bodyHash && v.bodyHash === s.data.body?.hash))),
           d = s.data;
         return [
           d.subject,
@@ -240,7 +241,7 @@ export function createMessages({ io, accountLabel }) {
         row = node("li"),
         button = node("button", d.subject || "（无主题）");
       row.dataset.messageId = s.id;
-      row.dataset.unread = String(!d.is_read);
+      row.dataset.unread = String(!d.local.read);
       button.onclick = () => open(s).catch(show);
       const metadata = node("div", undefined, "mail-row-meta"),
         sender = node("span", d.from?.name || d.from?.address || "未知发件人", "mail-row-sender"),
@@ -257,7 +258,7 @@ export function createMessages({ io, accountLabel }) {
           "small",
           [
             accountLabel(d.account_id),
-            d.is_read ? "已读" : "未读",
+            d.local.read ? "已读" : "未读",
             d.remote_missing ? "原邮箱已不存在" : "",
             d.content_complete ? "" : "内容不完整",
             d.local.archived ? "Hub 已归档" : "",
@@ -296,6 +297,16 @@ export function createMessages({ io, accountLabel }) {
     detail = result;
     renderDetail();
     showMailPane("reading", true);
+    if (!result.mail.data.local.read && io.online()) await setRead(true);
+  }
+  async function setRead(read) {
+    if (!detail || !io.online()) return;
+    const selected = detail;
+    const result = await io.command(selected.mail.id, selected.mail.version, { type: "set_local_read", read });
+    if (result && detail === selected) {
+      detail = { ...detail, mail: result.mail };
+      renderDetail();
+    }
   }
   function renderDetail() {
     if (!detail) return;
@@ -316,6 +327,7 @@ export function createMessages({ io, accountLabel }) {
     $("mail-reading-empty").hidden = true;
     selectMailRow(detail.mail.id);
     $("message-subject").textContent = d.subject || "（无主题）";
+    $("toggle-local-read").textContent = d.local.read ? "标为未读" : "标为已读";
     $("message-source").textContent =
       accountLabel(d.account_id) +
       " · Hub ID " +
@@ -326,7 +338,6 @@ export function createMessages({ io, accountLabel }) {
       detail.mail.version;
     const labels = d.folder_ids.map((id) => current(io, id)?.data?.display_name).filter(Boolean);
     if (labels.length) $("message-source").textContent += " · " + labels.join(" / ");
-    if (current(io, d.account_id)?.data.provider === "gmail") $("message-source").textContent += "。添加标签保留其他标签；全部邮件用于移除收件箱标签，垃圾箱用于删除。";
     $("message-addresses").textContent =
       "发件人：" +
       (d.from?.address || "未知") +
@@ -342,7 +353,8 @@ export function createMessages({ io, accountLabel }) {
       (d.content_complete
         ? "源 API 可取得内容已保存。"
         : "内容尚不完整：" + (d.content_error || "仍有内容或附件待取得")) +
-      (!d.mime ? " 此来源没有已保存的原始 MIME。" : " 已保存原始 MIME。") +
+      (!d.mime ? " 此来源没有已保存的 MIME。" :
+        current(io, d.account_id)?.data.provider === "graph" ? " 已保存 Outlook 提供的 MIME 表示。" : " 已保存来源 MIME。") +
       (detail.content.html && !detail.content.text
         ? " 正文由原 HTML 转为纯文本，外部资源未加载。"
         : "");
@@ -355,11 +367,7 @@ export function createMessages({ io, accountLabel }) {
           " · " +
           a.byte_length +
           " 字节 · " +
-          (a.complete
-            ? a.reference_url
-              ? "外部引用，未保存文件字节"
-              : "已保存"
-            : "内容未完整保存"),
+          ({ stored: "已保存", reference: "外部引用", missing: "来源内容缺失", too_large: "附件超限" })[a.availability],
       );
       if (a.blob) {
         const b = node("button", "下载附件");
@@ -400,6 +408,7 @@ export function createMessages({ io, accountLabel }) {
     "click",
     () => detail?.mail.data.mime && download(detail.mail.data.mime.hash, "original-message.eml"),
   );
+  on("toggle-local-read", "click", () => setRead(!detail?.mail.data.local.read));
   on("edit-local", "click", () => {
     if (detail && io.available()) local.open(detail.mail);
   });

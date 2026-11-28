@@ -12,7 +12,7 @@ const PAGE_RESPONSE_BYTES: usize = 1024 * 1024;
 // Field names, punctuation, boolean and two i64 cursors fit within this reserve.
 const PAGE_ENVELOPE_BYTES: usize = 256;
 
-pub(crate) const MODULE_PROTOCOL: u8 = 2;
+pub(crate) const MODULE_PROTOCOL: u8 = 3;
 const MODULE_PAGE_BYTES: usize = 1024 * 1024;
 const MODULE_ENVELOPE_BYTES: usize = 384;
 

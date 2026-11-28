@@ -57,6 +57,7 @@ export function createMailLocalEditor({ io }) {
     const editing = localEditor,
       own = io.session;
     const local = {
+      read: editing.snapshot.data.local.read,
       tags: tags($("local-tags").value),
       archived: $("local-archived").checked,
       links: links($("local-links").value),

@@ -63,14 +63,14 @@
         <button id="mail-back-to-list" type="button" class="mail-mobile">返回邮件列表</button>
         <h2 id="message-subject" tabindex="-1"></h2>
         <pre id="message-addresses"></pre>
-        <div class="actions mail-message-actions"><button id="edit-local">整理</button></div>
+        <div class="actions mail-message-actions"><button id="edit-local">整理</button><button id="toggle-local-read" type="button">标为已读</button></div>
         <details class="mail-message-more"><summary>来源与保存详情</summary>
           <p id="message-source" class="meta"></p><p id="message-completeness" class="meta"></p>
         </details>
         <pre id="message-body" class="body-text"></pre>
         <details id="message-thread" class="actions" hidden></details>
         <details class="mail-originals"><summary>附件与原件</summary><ul id="attachments"></ul>
-          <div class="actions"><button id="download-mime">下载原始 MIME</button><button id="download-html">下载原 HTML 文件</button></div>
+          <div class="actions"><button id="download-mime">下载 MIME</button><button id="download-html">下载原 HTML 文件</button></div>
           <p class="meta">正文以纯文本展示，不加载远程图片或追踪资源。外部附件引用不代表已保存文件。</p>
         </details>
       </section>

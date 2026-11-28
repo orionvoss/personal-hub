@@ -30,47 +30,13 @@ fn blob() -> Value {
 }
 fn local() -> Value {
     object(
-        json!({"tags":tags(),"archived":boolean(),"links":links()}),
-        &["tags", "archived", "links"],
+        json!({"read":boolean(),"tags":tags(),"archived":boolean(),"links":links()}),
+        &["read", "tags", "archived", "links"],
     )
-}
-fn attachment() -> Value {
-    object(
-        json!({"hash":string(),"name":string(),"content_type":string(),"bytes":integer(0,2_097_152)}),
-        &["hash", "name", "content_type", "bytes"],
-    )
-}
-fn draft() -> Value {
-    object(
-        json!({"account_id":id(),"mode":choices(&["new","reply","reply_all","forward"]),"source_message_id":nullable(id()),"to":array(address()),"cc":array(address()),"bcc":array(address()),"subject":string(),"body_text":string(),"attachments":{"type":"array","items":attachment(),"maxItems":10},"tags":tags(),"links":links()}),
-        &[
-            "account_id",
-            "mode",
-            "source_message_id",
-            "to",
-            "cc",
-            "bcc",
-            "subject",
-            "body_text",
-            "attachments",
-            "tags",
-            "links",
-        ],
-    )
-}
-fn action() -> Value {
-    json!({"oneOf":[
-        object(json!({"type":{"const":"sync"}}), &["type"]),
-        object(json!({"type":{"const":"save_draft"},"draft_id":id(),"draft_version":integer(1,i64::MAX)}), &["type","draft_id","draft_version"]),
-        object(json!({"type":{"const":"send"},"draft_id":id(),"draft_version":integer(1,i64::MAX),"retry_of":nullable(id()),"duplicate_warning_ack":boolean()}), &["type","draft_id","draft_version","retry_of","duplicate_warning_ack"]),
-        object(json!({"type":{"const":"set_read"},"message_id":id(),"source_version":integer(1,i64::MAX),"is_read":boolean()}), &["type","message_id","source_version","is_read"]),
-        object(json!({"type":{"const":"move"},"message_id":id(),"source_version":integer(1,i64::MAX),"folder_id":id()}), &["type","message_id","source_version","folder_id"]),
-        object(json!({"type":{"const":"delete"},"message_id":id(),"source_version":integer(1,i64::MAX)}), &["type","message_id","source_version"])
-    ]})
 }
 fn account() -> Value {
     object(
-        json!({"provider":choices(&["graph","gmail","hosted","cloud_mail"]),"config_id":string(),"label":string(),"enabled":boolean(),"remote_id":nullable(string()),"address":nullable(string()),"status":choices(&["authorization_required","ready","expired","error","disconnected"]),"error":nullable(string()),"last_sync_at":nullable(string())}),
+        json!({"provider":choices(&["graph","gmail","hosted"]),"config_id":string(),"label":string(),"enabled":boolean(),"remote_id":nullable(string()),"address":nullable(string()),"status":choices(&["authorization_required","ready","expired","error","disconnected"]),"error":nullable(string()),"last_sync_at":nullable(string())}),
         &[
             "provider",
             "config_id",
@@ -103,7 +69,7 @@ fn message() -> Value {
             "subject":string(),"from":nullable(address()),"to":array(address()),"cc":array(address()),"bcc":array(address()),"reply_to":array(address()),
             "received_at":nullable(string()),"sent_at":nullable(string()),"is_read":boolean(),"is_draft":boolean(),"remote_missing":boolean(),
             "body":nullable(blob()),"raw":nullable(blob()),"mime":nullable(blob()),
-            "attachments":array(object(json!({"remote_id":string(),"name":string(),"content_type":string(),"byte_length":integer(0,i64::MAX),"blob":nullable(string()),"reference_url":nullable(string()),"complete":boolean()}), &["remote_id","name","content_type","byte_length","blob","reference_url","complete"])),
+            "attachments":array(object(json!({"remote_id":string(),"name":string(),"content_type":string(),"byte_length":integer(0,i64::MAX),"blob":nullable(string()),"reference_url":nullable(string()),"availability":choices(&["stored","reference","missing","too_large"])}), &["remote_id","name","content_type","byte_length","blob","reference_url","availability"])),
             "content_complete":boolean(),"content_error":nullable(string()),"local":local()
         }),
         &[
@@ -131,31 +97,12 @@ fn message() -> Value {
         ],
     )
 }
-fn operation() -> Value {
-    object(
-        json!({"account_id":id(),"action":action(),"state":choices(&["queued","in_flight","accepted","confirmed","failed","unknown","conflict","cancelled"]),"phase":choices(&["initial","preparing","remote_draft","attachments","dispatch","accepted","done","smtp_queued","smtp_deferred","smtp_partial_failure","smtp_delivered","smtp_failed","smtp_unobserved"]),"actor_id":id(),"frozen_draft":nullable(draft()),"base_message":nullable(message()),"remote_draft_id":nullable(string()),"remote_ids":array(string()),"error":nullable(string())}),
-        &[
-            "account_id",
-            "action",
-            "state",
-            "phase",
-            "actor_id",
-            "frozen_draft",
-            "base_message",
-            "remote_draft_id",
-            "remote_ids",
-            "error",
-        ],
-    )
-}
 pub(super) fn snapshot() -> Value {
     let mut alternatives = Vec::new();
     for (kind, data) in [
         ("account", account()),
         ("folder", folder()),
         ("message", message()),
-        ("draft", draft()),
-        ("operation", operation()),
     ] {
         alternatives.push(object(json!({"id":id(),"kind":{"const":kind},"version":integer(1,i64::MAX),"deleted":boolean(),"data":nullable(data)}), &["id","kind","version","deleted","data"]));
     }
@@ -172,7 +119,6 @@ pub(super) fn add_tools(c: &mut Catalog) {
             "mail_messages",
             "按最新时间分页读取已同步邮件摘要及本地整理。本人发件优先已发时间，其余优先收件时间，缺主时间回退另一值；同时间按ID、无时间置尾。has_more时用原next_after续读；mail_list_changed须丢弃旧分页并从首屏重读。正文另取，来源身份按邮箱隔离。",
         ),
-        ("mail_operations", "读取邮件同步任务及结果。"),
     ] {
         let mut props = json!({"account_id":id(),"after":id(),"limit":integer(1,100)});
         if name == "mail_accounts" {
@@ -195,7 +141,7 @@ pub(super) fn add_tools(c: &mut Catalog) {
     add(
         c,
         "mail_get",
-        "读取邮件账户、文件夹、邮件摘要或同步任务。",
+        "读取邮件账户、文件夹或邮件摘要。",
         false,
         object(json!({"id":id()}), &["id"]),
     );
@@ -209,41 +155,47 @@ pub(super) fn add_tools(c: &mut Catalog) {
     write(
         c,
         "mail_organize",
-        "明确保存邮件本地标签、归档与有限关联；不伪装成原邮箱移动。",
+        "按用户明确指令保存 Hub 已读、标签、归档与关联。",
         json!({"local":local()}),
         &["local"],
         true,
         false,
     );
-    write(
+    add(
         c,
-        "mail_queue",
-        "按用户明确指令创建收信同步任务。先核对账户，再另行调用mail_execute。",
-        json!({"account_id":id(),"action":object(json!({"type":{"const":"sync"}}), &["type"])}),
-        &["account_id", "action"],
-        true,
-        true,
-    );
-    write(
-        c,
-        "mail_execute",
-        "按用户明确授权执行已创建的收信同步任务。先用mail_get核对账户及任务状态。",
-        json!({}),
-        &[],
-        true,
+        "mail_sync_status",
+        "读取指定邮箱最近一次收信的状态。",
         false,
+        object(json!({"id":id()}), &["id"]),
     );
-    write(
+    add(
         c,
-        "mail_resolve",
-        "取消尚未执行的同步任务。",
-        json!({"resolution":{"const":"cancel"}}),
-        &["resolution"],
+        "mail_sync",
+        "仅在用户明确授权当前邮箱收信后触发，并用相同 request_id 核对同一次请求。",
         true,
-        false,
+        object(
+            json!({"id":id(),"request_id":id(),"confirm":{"const":true}}),
+            &["id", "request_id", "confirm"],
+        ),
     );
 }
 pub(super) fn success(name: &str, writes: bool) -> Value {
+    if name == "mail_sync" {
+        return object(
+            json!({"sync":object(json!({"account_id":id(),"request_id":id(),"started_at":integer(1,i64::MAX)}),
+            &["account_id","request_id","started_at"])}),
+            &["sync"],
+        );
+    }
+    if name == "mail_sync_status" {
+        return object(
+            json!({"sync":nullable(object(json!({"account_id":id(),"request_id":id(),
+            "started_at":integer(1,i64::MAX),"finished_at":nullable(integer(1,i64::MAX)),
+            "state":choices(&["running","complete","failed","interrupted"]),"error":nullable(string())}),
+            &["account_id","request_id","started_at","finished_at","state","error"]))}),
+            &["sync"],
+        );
+    }
     if writes || name == "mail_get" {
         return object(
             json!({"mail":snapshot(),"sequence":integer(0,i64::MAX)}),

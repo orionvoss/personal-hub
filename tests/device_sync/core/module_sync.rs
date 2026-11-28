@@ -149,8 +149,8 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
     assert_eq!(same.body["client"], login.body["client"]);
     for (i, suffix) in [
         "",
-        "X-Personal-Hub-Module-Sync-Protocol: 1\n",
-        "X-Personal-Hub-Module-Sync-Protocol: 2\nX-Personal-Hub-Module-Sync-Protocol: 2\n",
+        "X-Personal-Hub-Module-Sync-Protocol: 2\n",
+        "X-Personal-Hub-Module-Sync-Protocol: 3\nX-Personal-Hub-Module-Sync-Protocol: 3\n",
     ]
     .into_iter()
     .enumerate()
@@ -199,7 +199,8 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
     let all = program_header(&f, &key_login(&f, &s, &key, None, true));
     let all_module = f.header(
         "all-module.headers",
-        &(fs::read_to_string(&all).unwrap() + "X-Personal-Hub-Module-Sync-Protocol: 2\n"),
+        &(fs::read_to_string(&all).unwrap()
+            + &format!("X-Personal-Hub-Module-Sync-Protocol: {MODULE_SYNC_PROTOCOL}\n")),
     );
     rejected(
         call(

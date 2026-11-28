@@ -33,9 +33,9 @@ pub(in crate::core::backup) fn database(
     if identity != storage::APPLICATION_ID {
         return Err("snapshot belongs to another application".to_owned());
     }
-    if !(4..=storage::SCHEMA_VERSION).contains(&version) {
+    if !(24..=storage::SCHEMA_VERSION).contains(&version) {
         return Err(format!(
-            "unsupported snapshot schema version; supported versions are 4 through {}",
+            "unsupported snapshot schema version; use schema {} or the matching old release",
             storage::SCHEMA_VERSION,
         ));
     }

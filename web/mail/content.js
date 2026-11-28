@@ -33,7 +33,7 @@ export function saveFile(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// Bodies are cached by owner generation, object ID and exact snapshot version.
+// Cache an immutable body within the owning generation, even across local edits.
 export function createMessageContent({ io }) {
   async function cached() {
     const own = io.session,
@@ -46,7 +46,7 @@ export function createMessageContent({ io }) {
     if (!own) throw failure("cancelled");
     const local = async () => {
       const hit = (await cached()).find(
-        (e) => e.id === snapshot.id && e.version === snapshot.version,
+        (e) => e.id === snapshot.id && (e.version === snapshot.version || (e.bodyHash && e.bodyHash === snapshot.data.body?.hash)),
       );
       if (!hit) throw failure("mail_content_not_cached");
       return { mail: snapshot, content: structuredClone(hit.content) };
@@ -74,18 +74,24 @@ export function createMessageContent({ io }) {
         id: snapshot.id,
         version: result.mail.version,
         generation: own.generation,
+        bodyHash: result.mail.data.body?.hash ?? null,
         content: result.content,
         bytes,
       };
-      await io.access.updateState((saved) => {
-        if (own !== io.session || saved.generation !== own.generation) throw failure("cancelled");
-        const all = (saved.mailDetails || [])
-          .filter((e) => e.id !== snapshot.id && e.generation === own.generation)
-          .concat(value);
-        let total = all.reduce((n, e) => n + e.bytes, 0);
-        while (all.length > 20 || total > 8388608) total -= all.shift().bytes;
-        return { ...saved, mailDetails: all };
-      }, own.clientId);
+      try {
+        await io.access.updateState((saved) => {
+          if (own !== io.session || saved.generation !== own.generation) throw failure("cancelled");
+          const all = (saved.mailDetails || [])
+            .filter((e) => e.id !== snapshot.id && e.generation === own.generation)
+            .concat(value);
+          let total = all.reduce((n, e) => n + e.bytes, 0);
+          while (all.length > 20 || total > 8388608) total -= all.shift().bytes;
+          return { ...saved, mailDetails: all };
+        }, own.clientId);
+      } catch (error) {
+        if (own !== io.session || error.code === "cancelled") throw error;
+        status("已取得正文，本机缓存暂不可用。", true);
+      }
     } else status("此正文超过本机 8 MiB 缓存上限，仅在线展示，未截断服务器内容。", true);
     return result;
   }

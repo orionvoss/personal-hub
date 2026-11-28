@@ -121,7 +121,7 @@ phub_payload() {
         install -m 600 "$source/deploy/mail/$doc" "$dest/deploy/mail/$doc"
     done
     # Current-document allowlist: never package ignored environment reports/data.
-    for doc in 01-product-scope.md 02-architecture.md 26-owner-access-sync-design.md native-clients.md selfhost-mail.md mail-oauth.md operations.md development.md deployment.md performance.md mcp.md mail.md material.md search.md vault.md vault-security.md web-offline.md time-projects.md time-execution.md time-recurring-todos.md finance.md; do
+    for doc in 01-product-scope.md 02-architecture.md 26-owner-access-sync-design.md native-clients.md selfhost-mail.md mail-oauth.md operations.md development.md deployment.md performance.md mcp.md mail.md mail-schema-24-cutover.md material.md search.md vault.md vault-security.md web-offline.md time-projects.md time-execution.md time-recurring-todos.md finance.md; do
         [[ ! -f $source/docs/$doc ]] || install -m 600 "$source/docs/$doc" "$dest/docs/$doc"
     done
     [[ ! -f $source/docs/android/mail-providers.md ]] || install -m 600 "$source/docs/android/mail-providers.md" "$dest/docs/android/mail-providers.md"

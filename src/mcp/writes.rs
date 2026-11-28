@@ -36,6 +36,14 @@ fn conflict(current: Value, tool: &str) -> Fault {
 
 pub(super) fn valid_receipt(request: &Frozen, data: &Value) -> bool {
     let tool = request.tool.as_str();
+    if tool == "mail_sync" {
+        let receipt = &data["sync"];
+        return receipt["account_id"] == request.arguments["id"]
+            && receipt["request_id"] == request.arguments["request_id"]
+            && receipt["started_at"]
+                .as_i64()
+                .is_some_and(|timestamp| timestamp > 0);
+    }
     if tool == "conflict_decide" {
         return data["saved"] == true
             && data["decision_id"] == request.arguments["request_id"]
@@ -219,9 +227,6 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
         if kind == "material" && local["deleted"] != true {
             command["operation"] = json!({"type":"replace","data":local["data"]});
         }
-        if kind == "mail" && command["operation"]["type"] == "create_draft" {
-            command["operation"]["type"] = json!("replace_draft");
-        }
         if local["deleted"] != true && !explicit {
             if kind == "todo" && command["operation"]["type"] != "set_skipped" {
                 command["operation"] = todo_operation(local, "set_scheduled_details");
@@ -238,33 +243,18 @@ fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
 
 fn prepare_mail(tool: &str, a: &Value) -> Result<(String, String, Value), Fault> {
     let id = a["id"].as_str().unwrap();
-    let path = match tool {
-        "mail_queue" => "/mail/operations".to_owned(),
-        "mail_execute" => format!("/mail/operations/{id}/execute"),
-        "mail_resolve" => format!("/mail/operations/{id}/resolve"),
-        _ => "/mail/commands".to_owned(),
+    let (path, body) = match tool {
+        "mail_sync" => (
+            format!("/mail/accounts/{id}/sync"),
+            json!({"request_id":a["request_id"],"confirm":true}),
+        ),
+        "mail_organize" => (
+            "/mail/commands".to_owned(),
+            json!({"request_id":a["request_id"],"base_version":a["base_version"],"mail_object_id":a["id"],
+                "operation":{"type":"annotate","local":a["local"]}}),
+        ),
+        _ => return Err(Fault::local("unknown_tool")),
     };
-    let mut body = json!({"request_id":a["request_id"],"base_version":a["base_version"]});
-    match tool {
-        "mail_queue" => {
-            body["id"] = a["id"].clone();
-            body["account_id"] = a["account_id"].clone();
-            body["action"] = a["action"].clone();
-            body["confirm"] = json!(true);
-        }
-        "mail_execute" => body["confirm"] = json!(true),
-        "mail_resolve" => {
-            body["confirm"] = json!(true);
-            body["resolution"] = a["resolution"].clone();
-        }
-        _ => {
-            body["mail_object_id"] = a["id"].clone();
-            body["operation"] = match tool {
-                "mail_organize" => json!({"type":"annotate","local":a["local"]}),
-                _ => return Err(Fault::local("unknown_tool")),
-            };
-        }
-    }
     Ok(("POST".into(), path, body))
 }
 

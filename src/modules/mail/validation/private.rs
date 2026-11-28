@@ -135,11 +135,44 @@ pub(super) fn validate_private(
         }
         encrypted_envelope(&encoded)?;
     }
-    let version: i32 = c
-        .pragma_query_value(None, "user_version", |r| r.get(0))
-        .context("cannot read mail schema")?;
-    if version >= 23 {
-        validate_provisions(c, objects)?;
+    validate_provisions(c, objects)?;
+    validate_sync_runs(c, objects)?;
+    Ok(())
+}
+
+fn validate_sync_runs(c: &Connection, objects: &BTreeMap<String, Snapshot>) -> Result<(), String> {
+    let mut stmt = c.prepare("SELECT actor_id,request_id,account_id,generation,started_at,finished_at,state,error FROM mail_sync_runs")
+        .context("cannot inspect mail sync runs")?;
+    let mut rows = stmt.query([]).context("cannot read mail sync runs")?;
+    while let Some(row) = rows.next().context("cannot read mail sync run")? {
+        let actor: String = row.get(0).context("invalid mail sync actor")?;
+        let request: String = row.get(1).context("invalid mail sync request")?;
+        let id: String = row.get(2).context("invalid mail sync account")?;
+        let generation: String = row.get(3).context("invalid mail sync generation")?;
+        let started: i64 = row.get(4).context("invalid mail sync start")?;
+        let finished: Option<i64> = row.get(5).context("invalid mail sync finish")?;
+        let state: String = row.get(6).context("invalid mail sync state")?;
+        let error: Option<String> = row.get(7).context("invalid mail sync error")?;
+        account(objects, &id)?;
+        if !valid_id(&actor)
+            || !valid_id(&request)
+            || !hash(&generation)
+            || started <= 0
+            || finished.is_some_and(|end| end < started)
+            || ((state == "running") != finished.is_none())
+            || !matches!(
+                state.as_str(),
+                "running" | "complete" | "failed" | "interrupted"
+            )
+            || (matches!(state.as_str(), "failed" | "interrupted") != error.is_some())
+            || error.is_some_and(|e| {
+                e.is_empty()
+                    || e.len() > 80
+                    || !e.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+            })
+        {
+            return Err("invalid mail sync run".into());
+        }
     }
     Ok(())
 }

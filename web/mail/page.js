@@ -37,8 +37,7 @@ const io = createMailSession({
   async refreshed() {
     accounts.render();
     messages.renderAccounts();
-    syncJobs.render();
-    await messages.load();
+    await Promise.all([messages.load(), syncJobs.load()]);
     if (!io.session?.offline) await accounts.loadConfig();
   },
   activated() {

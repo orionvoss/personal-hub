@@ -128,6 +128,8 @@ impl Write for HashWriter {
     }
 }
 
+pub(super) const CURRENT_FORMAT: u8 = 2;
+
 pub(super) struct Journal {
     directory: PathBuf,
     _lock: File,
@@ -153,7 +155,10 @@ impl Journal {
             let mut state: State =
                 serde_json::from_slice(&private_fs::read(&path, 256 * 1024 * 1024)?)
                     .map_err(|_| "invalid_adapter_state")?;
-            if state.format != 1 || state.binding != binding || state.digest()? != state.integrity {
+            if state.format != CURRENT_FORMAT
+                || state.binding != binding
+                || state.digest()? != state.integrity
+            {
                 return Err("adapter_state_binding_mismatch".into());
             }
             // Verify the original journal before rewriting a legacy full vault
@@ -171,7 +176,7 @@ impl Journal {
         } else {
             (
                 State {
-                    format: 1,
+                    format: CURRENT_FORMAT,
                     binding,
                     ..State::default()
                 },

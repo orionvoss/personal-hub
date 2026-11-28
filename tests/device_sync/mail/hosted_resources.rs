@@ -1,7 +1,7 @@
 //! Explicit, isolated load; run the compiled test and normal Mox in one cgroup.
 use super::hosted::{configure, identity, messages, provision, receive_mime, runtime};
 use super::*;
-use crate::support::mail_provider::MailProvider;
+use crate::support::mail_provider::{MailProvider, fixture_mime};
 
 mod tls {
     //! Actual Caddy with fixture-only certificates, no ACME or system trust changes.
@@ -142,40 +142,6 @@ fn record(samples: &mut Vec<Value>, stage: &str, hub: u32, started: Instant) {
     samples.push(json!({"stage":stage,"elapsed_ms":started.elapsed().as_millis(),"hub":rss(hub),"mox":rss(mox),"memory_current":cgroup_file("memory.current"),"memory_peak":cgroup_file("memory.peak"),"memory_events":cgroup_file("memory.events"),"swap_current":cgroup_file("memory.swap.current"),"cpu_stat":cgroup_file("cpu.stat")}));
 }
 
-fn wait_operation(f: &Fixture, s: &Server, h: &Path, id: &str) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(90);
-    loop {
-        let current = object(f, s, h, "operations", id);
-        if !matches!(
-            current["data"]["state"].as_str(),
-            Some("queued" | "in_flight")
-        ) {
-            return current;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "resource operation timed out: {id}"
-        );
-        thread::sleep(Duration::from_millis(100));
-    }
-}
-
-fn start_operation(f: &Fixture, s: &Server, h: &Path, id: &str, account: &str) {
-    assert_eq!(call(f,s,h,"POST","/mail/operations",Some(&json!({"request_id":format!("queue-{id}"),"id":id,"base_version":0,"account_id":account,"action":{"type":"sync"},"confirm":true}))).status,200);
-    assert_eq!(
-        call(
-            f,
-            s,
-            h,
-            "POST",
-            &format!("/mail/operations/{id}/execute"),
-            Some(&json!({"request_id":format!("execute-{id}"),"base_version":1,"confirm":true}))
-        )
-        .status,
-        200
-    );
-}
-
 #[test]
 #[ignore = "isolated release Mox/Hub combined cgroup resource acceptance"]
 fn mail_hosted_combined_resource_load() {
@@ -205,32 +171,35 @@ fn mail_hosted_combined_resource_load() {
     super::gmail::connect(&f, &s, &h, &peer, "resource-gmail", false);
     record(&mut samples, "three_sources_connected", s.pid, started);
     let subject = format!("Resource 10 x 2MiB {account}");
-    let mut mime = mail_builder::MessageBuilder::new()
-        .from(("Synthetic sender", "sender@sender-fixture.test"))
-        .to(address.clone())
-        .subject(subject.clone())
-        .text_body("Synthetic incoming load");
+    let mut attachments = Vec::new();
     let mut expected = vec![];
     for n in 0..10u8 {
         let bytes: Vec<u8> = (0..2 * 1024 * 1024)
             .map(|i| ((i * 31 + i / 251) % 251) as u8 ^ n)
             .collect();
         expected.push((hash(&bytes), bytes.len()));
-        mime = mime.attachment(
-            "application/octet-stream",
-            format!("resource-{n}.bin"),
-            bytes,
-        );
+        attachments.push((format!("resource-{n}.bin"), bytes));
     }
-    receive_mime(&address, &mime.write_to_vec().unwrap());
+    let parts: Vec<_> = attachments
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    let mime = fixture_mime(
+        &address,
+        &subject,
+        "fixture-large@sender-fixture.test",
+        "Synthetic incoming load",
+        &parts,
+    );
+    receive_mime(&address, &mime);
     record(&mut samples, "20MiB_received_by_mox", s.pid, started);
     // Run three initial pulls concurrently, including the large inbound MIME.
     for provider in [&account, "resource-graph", "resource-gmail"] {
-        start_operation(&f, &s, &h, &format!("parallel-{provider}"), provider);
+        trigger(&f, &s, &h, &format!("parallel-{provider}"), provider);
     }
     for provider in [&account, "resource-graph", "resource-gmail"] {
-        let synced = wait_operation(&f, &s, &h, &format!("parallel-{provider}"));
-        assert_eq!(synced["data"]["state"], "confirmed", "{synced}");
+        let synced = wait_sync(&f, &s, &h, &format!("parallel-{provider}"), provider);
+        assert_eq!(synced["state"], "complete", "{synced}");
     }
     record(&mut samples, "three_parallel_syncs", s.pid, started);
     let received = messages(&f, &s, &h, &account)

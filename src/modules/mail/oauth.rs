@@ -185,7 +185,7 @@ async fn publish(
         if a.provider!=auth.provider||!a.enabled||a.remote_id.as_ref().is_some_and(|id|id!=&remote_id){return Err(ApiError::conflict("mail_account_identity_mismatch"));}
         a.remote_id=Some(remote_id);a.address=Some(address);a.status="ready".into();a.error=None;s.version=s.version.checked_add(1).ok_or_else(ApiError::internal)?;
         tx.execute("INSERT INTO mail_credentials(account_id,revision,encrypted_json) VALUES(?1,1,?2) ON CONFLICT(account_id) DO UPDATE SET revision=mail_credentials.revision+1,encrypted_json=excluded.encrypted_json",(&s.id,encrypted))?;
-        effects::apply_effect(tx,&actor.device_id,Effect{id:effects::random_id()?,account_id:s.id.clone(),operation_id:None,kind:"authorization".into(),updates:vec![s.clone()]})?;
+        effects::apply_effect(tx,&actor.device_id,Effect{id:effects::random_id()?,account_id:s.id.clone(),kind:"authorization".into(),updates:vec![s.clone()]})?;
         Ok(Reply::ok(json!({"mail":s,"sequence":storage::high(tx)?})))
     }).await
 }

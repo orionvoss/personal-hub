@@ -219,7 +219,7 @@ pub(super) fn read_manifest(source: &Path) -> Result<Manifest, String> {
     {
         return Err("backup belongs to another application".to_owned());
     }
-    if !(4..=storage::SCHEMA_VERSION).contains(&manifest.schema_version) {
+    if !(24..=storage::SCHEMA_VERSION).contains(&manifest.schema_version) {
         return Err("unsupported backup schema version".to_owned());
     }
     if !sync::valid_generation(&manifest.backup_id)

@@ -93,13 +93,12 @@ mod tests {
             ("finance_requests", "finance", ",reference_sequence,as_of"),
             ("material_requests", "material", ",reference_sequence"),
             ("vault_requests", "vault", ",reference_sequence"),
-            ("mail_requests", "mail", ",reference_sequence,rule_version"),
+            ("mail_requests", "mail", ",reference_sequence"),
         ] {
             c.execute_batch("SAVEPOINT activity").unwrap();
             let values = match extra {
                 "" => "",
                 ",reference_sequence,as_of" => ",0,'2026-11-11'",
-                ",reference_sequence,rule_version" => ",0,3",
                 _ => ",0",
             };
             c.execute_batch(&format!(

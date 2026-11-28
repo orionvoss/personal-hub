@@ -127,6 +127,7 @@ pub(super) fn read_request(name: &str, a: &Value) -> Result<ReadRequest, Fault> 
     let mut body = None;
     let path = match name {
         "material_get" => format!("/materials/entries/{id}"),
+        "mail_sync_status" => format!("/mail/accounts/{id}/sync"),
         "mail_get" => format!("/mail/objects/{id}"),
         "mail_message_content" => format!("/mail/messages/{id}/content"),
         "vault_status" => "/vault/status".into(),
@@ -155,7 +156,6 @@ pub(super) fn read_request(name: &str, a: &Value) -> Result<ReadRequest, Fault> 
                 "mail_accounts" => "/mail/accounts",
                 "mail_folders" => "/mail/folders",
                 "mail_messages" => "/mail/messages",
-                "mail_operations" => "/mail/operations",
                 "conflict_list" => "/sync/conflicts",
                 "calendar_query" => "/events",
                 "todo_list" => "/todos",

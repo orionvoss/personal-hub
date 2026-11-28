@@ -119,7 +119,7 @@ fn rejects_a_known_version_with_missing_expected_schema() {
     assert!(
         open_file(&path)
             .unwrap_err()
-            .contains("schema does not match database version 2")
+            .contains("requires the schema 23 release")
     );
     assert_eq!(fs::read(&path).unwrap(), before);
 }
@@ -179,35 +179,20 @@ fn rejects_current_version_with_missing_sync_schema_without_repairing_it() {
 }
 
 #[test]
-fn upgrades_real_version_one_and_does_not_repeat_completed_migrations() {
+fn refuses_initialized_old_databases_without_changing_them() {
     let (_directory, path) = fixture();
-    let connection = old_database(&path);
-    assert_eq!(version(&connection), 1);
+    let mut connection = old_database(&path);
+    migrate(&mut connection, &MIGRATIONS[..23]).unwrap();
+    let before = rows(&connection).unwrap();
     connection.close().unwrap();
-
-    let connection = open_file(&path).unwrap();
-    assert_eq!(version(&connection), SCHEMA_VERSION);
-    assert_eq!(
-        rows(&connection).unwrap(),
-        vec![(17, "old fixture".to_owned(), 1)]
+    let bytes = fs::read(&path).unwrap();
+    assert!(
+        open_file(&path)
+            .unwrap_err()
+            .contains("requires the schema 23 release")
     );
-    let sqlite_schema_version: i32 = connection
-        .pragma_query_value(None, "schema_version", |row| row.get(0))
-        .unwrap();
-    connection.close().unwrap();
-
-    let connection = open_file(&path).unwrap();
-    assert_eq!(version(&connection), SCHEMA_VERSION);
-    assert_eq!(
-        rows(&connection).unwrap(),
-        vec![(17, "old fixture".to_owned(), 1)]
-    );
-    assert_eq!(
-        connection
-            .pragma_query_value(None, "schema_version", |row| row.get::<_, i32>(0))
-            .unwrap(),
-        sqlite_schema_version
-    );
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(rows(&Connection::open(&path).unwrap()).unwrap(), before);
 }
 
 const FAILING_MIGRATION: Migration = Migration {
@@ -250,8 +235,11 @@ fn failed_migration_rolls_back_all_pending_versions_and_retains_old_data() {
             .unwrap()
     );
     connection.close().unwrap();
-    // The unmodified production migrations can still upgrade the retained database.
-    assert_eq!(version(&open_file(&path).unwrap()), SCHEMA_VERSION);
+    assert!(
+        open_file(&path)
+            .unwrap_err()
+            .contains("requires the schema 23 release")
+    );
 }
 
 #[test]
@@ -298,13 +286,13 @@ fn deadline_migration_failure_rolls_back_all_pending_four_through_eight() {
     failing[7].sql = Box::leak(
         format!("{}\nCREATE TABLE todos(conflict TEXT);", MIGRATIONS[7].sql).into_boxed_str(),
     );
-    let error = migrate(&mut connection, &failing).unwrap_err();
+    let error = migrate(&mut connection, &failing[..23]).unwrap_err();
     assert!(error.contains("0008_todo_deadlines"));
     assert_eq!(version(&connection), 4);
     assert!(fs::read(&path).unwrap() == before);
     assert_eq!(super::schema::schema_objects(&connection).unwrap(), schema);
-    migrate(&mut connection, &MIGRATIONS).unwrap();
-    assert_eq!(version(&connection), SCHEMA_VERSION);
+    migrate(&mut connection, &MIGRATIONS[..23]).unwrap();
+    assert_eq!(version(&connection), 23);
     assert_eq!(
         connection
             .query_row("SELECT revision FROM _storage_probe WHERE id=17", [], |r| r
@@ -326,15 +314,15 @@ fn planning_migration_failure_rolls_back_every_pending_version_four_through_nine
         format!("{}\nCREATE TABLE todos(conflict TEXT);", MIGRATIONS[8].sql).into_boxed_str(),
     );
     assert!(
-        migrate(&mut connection, &failing)
+        migrate(&mut connection, &failing[..23])
             .unwrap_err()
             .contains("0009_todo_planning")
     );
     assert_eq!(version(&connection), 4);
     assert_eq!(super::schema::schema_objects(&connection).unwrap(), schema);
     assert!(fs::read(&path).unwrap() == before);
-    migrate(&mut connection, &MIGRATIONS).unwrap();
-    assert_eq!(version(&connection), SCHEMA_VERSION);
+    migrate(&mut connection, &MIGRATIONS[..23]).unwrap();
+    assert_eq!(version(&connection), 23);
 }
 
 #[test]
@@ -348,15 +336,15 @@ fn restoration_marker_failure_rolls_back_all_pending_versions_and_preserves_nine
         let mut failing = MIGRATIONS;
         failing[9].sql = "SELECT 1; CREATE TABLE todos(conflict TEXT);";
         assert!(
-            migrate(&mut connection, &failing)
+            migrate(&mut connection, &failing[..23])
                 .unwrap_err()
                 .contains("0010_restore_instance")
         );
         assert_eq!(version(&connection), from as i32);
         assert_eq!(super::schema::schema_objects(&connection).unwrap(), schema);
         assert_eq!(fs::read(&path).unwrap(), before);
-        migrate(&mut connection, &MIGRATIONS).unwrap();
-        assert_eq!(version(&connection), SCHEMA_VERSION);
+        migrate(&mut connection, &MIGRATIONS[..23]).unwrap();
+        assert_eq!(version(&connection), 23);
     }
 }
 
@@ -373,15 +361,15 @@ fn finance_migration_eleven_failure_rolls_back_old_schema_four_through_ten() {
             format!("{}\nCREATE TABLE todos(conflict TEXT);", MIGRATIONS[10].sql).into_boxed_str(),
         );
         assert!(
-            migrate(&mut connection, &failing)
+            migrate(&mut connection, &failing[..23])
                 .unwrap_err()
                 .contains("0011_finance")
         );
         assert_eq!(version(&connection), from as i32);
         assert_eq!(super::schema::schema_objects(&connection).unwrap(), schema);
         assert_eq!(fs::read(&path).unwrap(), before);
-        migrate(&mut connection, &MIGRATIONS).unwrap();
-        assert_eq!(version(&connection), SCHEMA_VERSION);
+        migrate(&mut connection, &MIGRATIONS[..23]).unwrap();
+        assert_eq!(version(&connection), 23);
     }
 }
 
@@ -398,15 +386,15 @@ fn bills_migration_twelve_failure_rolls_back_every_pending_version_four_through_
             format!("{}\nCREATE TABLE todos(conflict TEXT);", MIGRATIONS[11].sql).into_boxed_str(),
         );
         assert!(
-            migrate(&mut c, &failing)
+            migrate(&mut c, &failing[..23])
                 .unwrap_err()
                 .contains("0012_recurring_bills")
         );
         assert_eq!(version(&c), from as i32);
         assert_eq!(super::schema::schema_objects(&c).unwrap(), schema);
         assert_eq!(fs::read(&path).unwrap(), before);
-        migrate(&mut c, &MIGRATIONS).unwrap();
-        assert_eq!(version(&c), SCHEMA_VERSION);
+        migrate(&mut c, &MIGRATIONS[..23]).unwrap();
+        assert_eq!(version(&c), 23);
     }
 }
 
@@ -435,7 +423,7 @@ fn owner_migration_thirteen_failure_is_atomic_and_normal_upgrade_keeps_generatio
             .into_boxed_str(),
         );
         assert!(
-            migrate(&mut c, &failing)
+            migrate(&mut c, &failing[..23])
                 .unwrap_err()
                 .contains("0013_owner_sessions_conflicts")
         );
@@ -490,12 +478,12 @@ fn mail_rule_migration_preserves_receipt_bytes_and_tags_existing_rows_as_one() {
         )
         .into_boxed_str(),
     );
-    assert!(migrate(&mut c, &failing).is_err());
+    assert!(migrate(&mut c, &failing[..23]).is_err());
     assert_eq!(version(&c), 20);
     assert_eq!(schema_objects(&c).unwrap(), schema);
     assert_eq!(receipt(&c), before);
-    migrate(&mut c, &MIGRATIONS).unwrap();
-    assert_eq!(version(&c), SCHEMA_VERSION);
+    migrate(&mut c, &MIGRATIONS[..23]).unwrap();
+    assert_eq!(version(&c), 23);
     assert_eq!(receipt(&c), before);
     assert_eq!(
         c.query_row("SELECT rule_version FROM mail_requests", [], |r| r
@@ -549,7 +537,7 @@ fn mail_provider_migration_preserves_oauth_and_rule_receipts_with_atomic_rollbac
         )
         .into_boxed_str(),
     );
-    assert!(migrate(&mut connection, &failing).is_err());
+    assert!(migrate(&mut connection, &failing[..23]).is_err());
     assert_eq!(version(&connection), 22);
     assert_eq!(schema_objects(&connection).unwrap(), schema);
     assert_eq!(snapshot(&connection), before);
@@ -570,7 +558,7 @@ fn mail_provider_migration_preserves_oauth_and_rule_receipts_with_atomic_rollbac
             .is_err()
     );
 
-    migrate(&mut connection, &MIGRATIONS).unwrap();
+    migrate(&mut connection, &MIGRATIONS[..23]).unwrap();
     assert_eq!(version(&connection), 23);
     assert_eq!(snapshot(&connection), before);
     assert_eq!(
@@ -673,13 +661,13 @@ fn client_scope_migration_preserves_old_progress_receipts_and_sessions_atomicall
         )
         .into_boxed_str(),
     );
-    assert!(migrate(&mut c, &failing).is_err());
+    assert!(migrate(&mut c, &failing[..23]).is_err());
     assert_eq!(version(&c), 21);
     assert_eq!(schema_objects(&c).unwrap(), schema);
     assert_eq!(retained(&c), before);
 
-    migrate(&mut c, &MIGRATIONS).unwrap();
-    assert_eq!(version(&c), SCHEMA_VERSION);
+    migrate(&mut c, &MIGRATIONS[..23]).unwrap();
+    assert_eq!(version(&c), 23);
     assert_eq!(retained(&c), before);
     assert_eq!(
         c.query_row(
