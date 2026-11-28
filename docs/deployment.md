@@ -76,7 +76,7 @@ Hub 同时处理 SIGINT 和 SIGTERM。收到信号后先停止接入，HTTP 连�
 
 `current/deploy/Caddyfile` 是模板，不会自动安装或重载 Caddy。由主机管理员准备真实域名、DNS 和可达的 80／443 端口，将模板域名与 `PERSONAL_HUB_PUBLIC_ORIGIN=https://实际域名` 保持完全一致，再按主机已有流程验证并加载配置。后端保持回环 HTTP，TLS 在 Caddy 终止。Caddy 可自动申请和续期合适域名的证书，实际证书申请需要可用 DNS／网络；本次开发不申请生产证书。[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)
 
-代理保留原 Host 和 Origin，不替换成回环地址，不缓存认证响应；模板不重试请求，不配置访问日志，以免将 OAuth code/state 查询写入访问日志。避免在外层 CDN／代理另加正文或查询日志。该模板允许最多 33,554,432 字节的请求体，满足 32 MiB 原始文件上传；应用自身的 JSON、正文及邮件附件限额仍有效。[反向代理](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)、[请求体限制](https://caddyserver.com/docs/caddyfile/directives/request_body)
+代理保留原 Host 和 Origin。模板只对网页外壳、静态资源和 Service Worker 启用 zstd／gzip，认证响应保持无缓存。代理重试关闭。访问日志和外层代理应避开 OAuth 查询、HTML 预览票据及正文。请求体上限为 32 MiB，应用各入口仍应用自己的限额。[反向代理](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)、[响应压缩](https://caddyserver.com/docs/caddyfile/directives/encode)、[请求体限制](https://caddyserver.com/docs/caddyfile/directives/request_body)
 
 ## 升级
 
@@ -121,3 +121,14 @@ cargo test --locked --test device_sync \
 单个场景位于 `tests/device_sync/core/install.rs`，复用 `Fixture`、真实 HTTP、Serde JSON、rusqlite 和受控命令，Rust 原生 socket 在服务所在 Linux／WSL 网络空间选择端口。只在私有 `TempDir` 内建立安装前缀、模拟访问密钥和合成资料，验证首次安装不建库、诊断不迁移、密钥不覆盖、实际初始化／启动／HTTP 登录、合成记录、一致备份和新路径恢复、运行中升级拒绝、同二进制升级保留配置／密钥／原数据及重启读取。内容／新世代比较读取稳定备份和恢复副本。失败仅报告检查阶段、退出状态及私有夹具路径，不打印密钥、令牌或环境正文；失败或无法确认停机时保留夹具，成功后清理自建目录。不操作 systemd、Caddy 或真实公网部署。
 
 2026-11-11 上述精确 Rust 场景通过，1 项成功、0 失败，耗时 2.86 秒；自建实例已优雅停止并由夹具清理。该次定向结果保存在本地忽略目录 `target/install-acceptance.log`，未重复运行其它场景。它证明当前安装／备份恢复／同二进制升级闭环，不构成跨版本回滚、真实公网 TLS 或长期运行性能的保证。
+
+## 目标环境上线验收
+
+上线时由所有者指定 VPS、域名、真实测试邮箱和操作窗口。先确定新库路径、对应密钥和回退版本，再以新前缀初始化 schema 24。保留旧前缀和旧备份，网页及 MCP 以新世代接入。若需要带入旧非邮件业务数据，按显式导入方案另行核对。[邮件数据切换](mail-schema-24-cutover.md)
+
+1. 核对发布包的源码提交、架构和摘要。验证私有目录权限、Caddy 配置及 HTTPS 后访问首页。确认 Hub 只监听回环，邮件 TCP 25 与 STARTTLS 从 VPS 外部可达，IMAP 1143 只在回环可达。使用实际 Hub 服务用户核对 Mox 控制 socket、开户重试和已有账号连接。[自建邮箱配置](selfhost-mail.md)
+2. 分别用授权的 Gmail 和 Outlook 账号检查只读授权、令牌刷新和人工触发的拉取。查看邮件计数、附件与已存 MIME，核对来源已读未随 Hub 阅读变动。Gmail RAW 和 Outlook Graph 的 MIME 表示按各自合同核对。[授权与权限](mail-oauth.md)
+3. 在独立恢复目录分别恢复 Hub 和 Mox，配对原邮件密钥、Mox 配置与证书文件。核对账户、邮件、附件、资料文件和当前快照，确认恢复后的 Hub 使用新世代并拒绝旧会话。旧客户端冻结请求保留供核对。[恢复流程](#一致备份与新路径恢复)
+4. 在一核、700 MB 目标环境运行实际会使用的日常操作。记录 Hub、Mox、Caddy 的实际内存与总量，记录重开、切页、翻月、勾选、普通保存和各来源同步的结果。把邮件存量、可感知操作时间、实际存储占用和恢复耗时放在同一记录中，供后续决定分页索引、历史检查点及 BLOB 外置。
+
+将隔离验收和真实目标环境的结果按日期记录。公网 MX、外部 SMTP 加密、真实授权、真实迁移和目标 VPS 资源数据需要单独取得。

@@ -60,7 +60,7 @@ Linux 客户端用 `personal-hub mcp login --config /absolute/private/mcp.local.
 
 登录失效、`owner revoke-all` 或密钥轮换后，先停止 MCP，再用原配置执行同一登录命令。重登先校验原目录和日志绑定，再更新程序会话并清除 unauthorized 停止状态，沿用客户端 ID、证明、游标和冻结请求。程序会话绝对 90 天、闲置 30 天。永久撤销同步上下文、恢复换世代或原日志损坏时，保留旧目录供核对，另选新目录登录。旧 `credential_file` 配置会被拒绝，旧业务历史和收据仍可按原合同核对。
 
-allow_writes 缺省 false，发现 37 个查询／基线工具；所有者明确允许 AI 操作后设 true，发现全部 81 个工具（含 14 个邮件工具和 5 个资料工具）。隐藏写工具直接调用也被运行时拒绝。baseline_sync 会保存快照并 ack，因此 readOnlyHint=false，不能把 annotations 当授权规则。每笔动账仍须用户明确指令。
+allow_writes 缺省 false，发现 36 个查询／基线工具。所有者明确允许 AI 操作后设 true，发现全部 81 个工具，含 8 个邮件工具和 5 个资料工具。运行时会拒绝未开放的写工具。baseline_sync 会保存快照并 ACK，readOnlyHint 为 false。每笔动账仍须用户明确指令。
 
 state_dir 中 state.json 保存十类型基线、未发送 drafts、冻结请求、结果和唯一未知槽；密码库仅保存经过完整网络校验后的非秘密元数据，邮件保存完整对象快照及 BLOB 引用，不下载二进制或凭据。发送前原子写完并同步。首次登录、重登和适配器启动互斥，stdio 运行期间持有原日志锁。状态绑定配置中的服务 URL、客户端 ID、恢复证明和固定世代。旧回环地址换成正式域名时，为新 URL 使用新目录，保留旧目录中的请求供核对。已有初始化标记却丢失 state.json 时拒绝启动。已完成操作保留供跨重启重放。状态上限 256 MiB，响应上限 64 MiB。
 
@@ -221,7 +221,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 写工具统一使用 W；三个查询工具不写库。物化的工具 id/base_version 指系列，返回 todo 的身份来自稳定发生日期；existing=true 时 sequence=null，实例来源版本可能早于目前系列版本。详情和后续编辑继续使用 todo_get/todo_update。手动采用完整重复实例候选会同时提交 skipped，不能暗中保留另一端状态；物化冲突另返回拟建立、冲突时实际、当前实际三份任务快照供核对。
 ## 密码库边界（从 schema 18／协议 12 引入）
 
-新增 `vault_status`（无参数），映射 `GET /vault/status`，返回 initialized、item_count、unresolved_conflict_count、sequence 与 lock_state=unknown。当前全部工具总数 87，只读配置发现 37 个。没有主密码、解锁、条目秘密读取／搜索／写入、生成或复制工具。
+`vault_status`（无参数）映射 `GET /vault/status`，返回 initialized、item_count、unresolved_conflict_count、sequence 与 lock_state=unknown。密码库条目、搜索与解锁由专用网页处理。
 
 基线先完整验证密文快照，再仅缓存身份、版本、删除状态及密码库／密钥关联元数据；输出只含计数。既有完整密文缓存读取时先验证原完整性再压缩。`conflict_get` 对密码库只返回元数据和 browser_required；`conflict_decide`／`conflict_apply` 均拒绝密码库，必须在网页本机解密并明确处理。实际安全与恢复边界见[密码库](vault.md)。
 
@@ -256,4 +256,4 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | `material_update` | W；按共同版本完整替换data，保留种类 |
 | `material_delete` | W、C；永久墓碑，保留历史文件，不删除关联目标 |
 
-新增两项只读、三项写入，合计87项／只读37项。MCP不提供任意本地文件、二进制上传下载或网址抓取；网页与正式BLOB API负责文件字节。普通冲突工具支持明确采用本地完整候选或新身份另建；资料命令及冲突决定冻结上限512KiB，实际正文仍限64KiB UTF-8。全类型同步和备份引用不隐藏文件缺失。
+资料工具包含两项只读、三项写入。网页与正式 BLOB API 负责文件字节。普通冲突工具支持明确采用本地完整候选或新身份另建。资料命令及冲突决定冻结上限为 512 KiB，正文上限为 64 KiB UTF-8。全量同步和备份会检查文件引用。

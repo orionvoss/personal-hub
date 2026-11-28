@@ -34,7 +34,22 @@ Routes:
 
 ## 备份与恢复
 
-分别保存 Hub 备份、其邮件密钥，以及 Mox 数据目录、配置和证书密钥。Hub 备份包含已取得的 MIME 和附件以及加密凭据。Mox 的恢复由上游运维流程完成。在隔离环境分别恢复后，核对账户、入站、IMAP 同步、原件与附件字节。旧 cloud-mail 若需要迁入，先另行只读导出，再导入专门的 Mox 归档邮箱。对比条数、时间、附件和摘要，并标明缺原件的迁移副本。
+分别保存 Hub 备份、其邮件密钥，以及 Mox 数据目录、配置和证书密钥。Hub 备份包含已取得的 MIME 和附件以及加密凭据。Mox 按运行版本的上游流程恢复。在隔离环境分别恢复后，核对账户、入站、IMAP 同步、原件与附件字节。[Mox 命令参考](https://www.xmox.nl/commands/)
+
+## 旧 cloud-mail 一次性迁移
+
+用所有者授权的只读入口导出旧邮件。原来已有 MIME 的记录保留其字节。另存私有清单，记录旧 ID、发送与接收时间、可用的原件 SHA-256、附件 SHA-256 和主题摘要。按原件、缺原件、缺附件及失败登记，入库前核对条目数量。
+
+缺少原件时才用已取得的正文、日期和附件构成迁移副本。主题加「迁移副本」标记，并在私有清单中保留来源 ID、缺失字段和生成文件散列。有经核对的来源日期才写入对应时间。原件与迁移副本都保留在导出目录。
+
+将批次整理成 Maildir，使用独立 Mox 归档账号和按批次建立的目标文件夹。导入目录由运行中的 Mox 服务用户读取。先核对一个小批次的时间和原件差异。Mox 对重复导入会再创建邮件，所以上次结果不明确时先对账，确认尚未入库的条目后才继续。[Mox v0.0.17 导入实现](https://www.xmox.nl/xr/v0.0.17/import.go.html)
+
+~~~sh
+/absolute/path/to/mox -config /absolute/path/to/mox.conf \
+  import maildir ARCHIVE_ACCOUNT ARCHIVE_MAILBOX /absolute/private/import/exported-maildir
+~~~
+
+从 Hub 连接归档账号，明确触发收信。对照导出、Mox 与 Hub 的数量、发送与接收时间、主题摘要、附件及原件散列。若 Mox 处理后 MIME 表示发生变化，记录差异并保留导出字节。批次通过后备份 Mox 和 Hub，保留清单供后续核对。
 
 ## 私有夹具复验
 
@@ -52,7 +67,7 @@ PHUB_TEST_MOX=1 PHUB_TEST_MOX_CONFIG=/tmp/personal-hub-hosted.FIXTURE/mox.conf \
   mail_hosted_actual_provision_receive_reconnect_and_backup -- --ignored --nocapture
 ~~~
 
-场景覆盖占用地址拒绝、幂等开户、既有账号重连、实际回环 SMTP 入站、IMAP 原 MIME 和附件、来源已读状态、Hub 本地标签及归档、备份与恢复。独立资源夹具可用同一正常模式 Mox、Caddy 和三来源收信运行。目标 VPS 容量、DNS 和证书部署仍需按上线流程核对。
+场景覆盖占用地址拒绝、幂等开户、开户中断恢复、既有账号重连、实际回环 SMTP 入站、IMAP 原 MIME 和附件、来源已读状态、Hub 本地标签及归档，以及 Hub 备份与恢复。目标 VPS 容量、DNS、证书和 Mox 的正式恢复按[上线流程](deployment.md#目标环境上线验收)核对。
 
 ### 把三个服务实际加入同一 slice
 

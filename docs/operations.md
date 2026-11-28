@@ -4,7 +4,7 @@
 
 本文件维护当前操作与 API 入口。产品取舍见[产品范围](01-product-scope.md)，数据权威和持久合同见[架构](02-architecture.md)，开发与隔离验证见[开发指南](development.md)。历史报告中的命令与版本代表当时状态。
 
-正式模块名称为**日程、记账、资料、邮件、密码库**；日历是日程的视图。五模块的云服务器＋网页主要操作闭环已交付，包括日程项目／时期、子任务、多执行时段和重复待办。完整边界见[产品范围](01-product-scope.md)。`time`、`finance` 目录和既有 URL 保持。
+正式模块名称为**日程、记账、资料、邮件、密码库**。日历是日程的视图。日程已验收日历、待办及项目／子任务等能力，模块整体仍在开发。源码继续使用 `time`、`finance` 等技术标识。[产品范围](01-product-scope.md)
 
 网页的已确认快照、本机多草稿、未知请求及静态外壳分开保存。离线草稿联网后明确打开核对才提交，记账不会自动入账；未缓存范围不可用。使用与边界见[网页本地草稿与离线使用](web-offline.md)。
 
@@ -12,7 +12,7 @@
 
 ## 本地 AI / MCP 接入
 
-本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用访问密钥执行一次 `mcp login`，程序自动保存程序会话。配置、87 个工具（只读配置发现 37 个）、独立状态、只读开关、完整基线及原请求重试见[MCP 合同](mcp.md)。
+本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用访问密钥执行一次 `mcp login`，程序保存程序会话。当前共有 81 个工具，只读配置发现 36 个。[MCP 合同](mcp.md)
 
 ## Windows 本机试用
 
@@ -36,7 +36,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 
 | 命令 | 作用 |
 |---|---|
-| `owner status` | 打开选定库并报告密钥状态。首次打开旧库会应用 schema 迁移 |
+| `owner status` | 打开当前可读数据库并报告密钥状态。schema 24 拒绝既有 schema 23 及更早数据库 |
 | `owner init` | 为尚无所有者的库生成密钥 |
 | `owner convert` | 在旧账号留下待转换标记的库生成首把访问密钥 |
 | `owner rotate` | 更换密钥、撤销全部会话、保留原同步上下文与收据 |
