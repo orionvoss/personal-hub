@@ -9,6 +9,25 @@ use std::collections::BTreeMap;
 pub(crate) const GMAIL_ATTACHMENT: &[u8] = b"gmail attachment actual bytes\0\xff";
 pub(crate) const GRAPH_ATTACHMENT: &[u8] = b"graph attachment: actual isolated bytes\0\xff";
 pub(crate) const GRAPH_MIME: &[u8] = b"From: sender@example.test\r\nTo: outlook@example.test\r\nSubject: Isolated source MIME\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nOriginal MIME bytes.\r\n";
+pub(super) const PREVIEW_PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jG1sAAAAASUVORK5CYII=";
+pub(super) const PREVIEW_HTML: &str = r#"<p style="color: navy; position: fixed">Graph complete body</p>
+<a href="https://mail-preview-fixture.test/article">Fixture article</a>
+<img src="cid:preview%40example.test" alt="Inline fixture">
+<img src="https://mail-preview-fixture.test/remote.png" alt="Opt-in fixture">
+<img src="http://mail-preview-fixture.test/insecure.png" alt="Insecure fixture">
+<script>untrusted()</script><form><p>Hidden form fixture</p></form>"#;
+
+fn preview_mime() -> Vec<u8> {
+    format!(
+        "From: sender@example.test\r\nTo: outlook@example.test\r\nSubject: Preview fixture\r\n\
+         MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=previewfixture\r\n\r\n\
+         --previewfixture\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{PREVIEW_HTML}\r\n\
+         --previewfixture\r\nContent-Type: image/png\r\nContent-Disposition: inline; filename=pixel.png\r\n\
+         Content-ID: <preview@example.test>\r\nContent-Transfer-Encoding: base64\r\n\r\n\
+         {PREVIEW_PNG}\r\n--previewfixture--\r\n"
+    ).into_bytes()
+}
 
 pub(super) struct GmailState {
     pub(super) messages: BTreeMap<String, Value>,
@@ -324,7 +343,12 @@ pub(super) fn graph_dispatch(
                     return Some(json_response(200, state.graph[id].clone()));
                 }
                 ("GET", Some("$value")) => {
-                    return Some(bytes_response("message/rfc822", GRAPH_MIME.to_vec()));
+                    let bytes = if id == "preview-planning" {
+                        preview_mime()
+                    } else {
+                        GRAPH_MIME.to_vec()
+                    };
+                    return Some(bytes_response("message/rfc822", bytes));
                 }
                 ("GET", Some("attachments")) => {
                     let attachment_id = parts.next();

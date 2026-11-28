@@ -4,8 +4,11 @@ mod mime;
 mod providers;
 pub(crate) use mime::fixture_mime;
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 pub(crate) use providers::{GMAIL_ATTACHMENT, GRAPH_ATTACHMENT, GRAPH_MIME};
-use providers::{GmailState, gmail_dispatch, graph_dispatch, graph_message};
+use providers::{
+    GmailState, PREVIEW_HTML, PREVIEW_PNG, gmail_dispatch, graph_dispatch, graph_message,
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -368,9 +371,19 @@ impl MailProvider {
 
     pub(crate) fn add_graph_message(&self, id: &str, subject: &str) {
         let mut state = self.state.lock().unwrap();
-        state
-            .graph
-            .insert(id.into(), graph_message(id, "inbox", subject));
+        let mut message = graph_message(id, "inbox", subject);
+        if id == "preview-planning" {
+            message["body"]["content"] = json!(PREVIEW_HTML);
+            let bytes = STANDARD.decode(PREVIEW_PNG).unwrap();
+            let attachment = json!({
+                "@odata.type":"#microsoft.graph.fileAttachment", "id":"preview-pixel", "name":"pixel.png",
+                "contentType":"image/png", "size":bytes.len(), "isInline":true
+            });
+            state
+                .attachments
+                .insert(id.into(), vec![(attachment, bytes)]);
+        }
+        state.graph.insert(id.into(), message);
         state.epoch += 1;
     }
 

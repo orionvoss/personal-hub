@@ -11,7 +11,7 @@
 - Outlook 保存邮件 JSON、正文、Graph `$value` 返回的 MIME 表示，以及 file/item 附件可取得的字节。Graph MIME 表示的 SMTP 原件字节无从保证。
 - Mox 保存 IMAP 取得的 MIME 和附件，按文件夹、UIDVALIDITY 和 UID 标识来源。自管部署与开户见[自建邮箱](selfhost-mail.md)。
 - 附件可用性由 `availability` 表示，分别为已保存、外部引用、缺失或超限。源提供链接时保留该链接。邮件内容或附件读取失败时记录 `content_complete=false` 和脱敏错误。来源已删除标记 `remote_missing`，已存正文及附件继续可查。
-- Hub 已读、标签、归档和跨模块关联写入 `local`。初次导入继承来源已读，后续同步保留 Hub 整理。打开正文或点击已读按钮时，网页单独提交 Hub 的已读修改。正文 GET、原件和附件下载仅用于读取。页内显示纯文本，并提供 MIME、HTML 和已取得附件的下载。
+- Hub 已读、标签、归档和跨模块关联写入 `local`。初次导入继承来源已读，后续同步保留 Hub 整理。打开正文或点击已读按钮时，网页单独提交 Hub 的已读修改。正文 GET、HTML 预览、原件和附件下载仅用于读取。页内可切换纯文本与 HTML，并可下载 MIME、原 HTML 和已取得附件。
 
 ## HTTP 与 MCP
 
@@ -23,11 +23,20 @@
 | 授权 | `POST /mail/accounts/{id}/oauth/start`，`GET /mail/oauth/callback` |
 | 自建 Mox | `POST /mail/accounts/{id}/hosted/provision` 与 `/hosted/authorize` |
 | 阅读 | `GET /mail/folders`、`/mail/messages`、`/mail/messages/{id}/content`、`/mail/blobs/{hash}` |
+| 网页 HTML | `POST /mail/messages/{id}/preview-ticket` 申请单次票据，iframe 通过 `GET /mail/preview` 读取沙箱文档 |
 | Hub 整理 | `PUT /mail/messages/{id}/local`，通用 `POST /mail/commands` 也支持 annotate |
 | 收信 | `POST /mail/accounts/{id}/sync` 需要 `request_id` 和 `confirm:true`。原键重试返回原受理结果。`GET /mail/accounts/{id}/sync` 或 `GET /mail/syncs` 读取各账户最近一次状态 |
 | 快照 | `GET /mail/objects/{id}`，读取当前账户、文件夹或邮件快照 |
 
 邮件查询和本地整理工具见 [MCP](mcp.md#邮件工具)。MCP 收信会写入 Hub 邮件和游标，须取得用户明确授权。任务中断保留原游标，下一次明确触发可继续读取。网页离线可读取同步摘要、查找已缓存字段和打开缓存且与当前正文散列相符的内容。标签、归档和关联可保存为本机整理草稿，联网后由用户确认提交。附件下载需要联网。
+
+### 网页 HTML 和纯文本
+
+HTML 在独立文档中显示，禁用脚本、表单与同源权限。网页用现有会话及客户端证明申请 60 秒单次票据，票据绑定世代、邮件版本及外图选项。沙箱端点重新检查登录会话、客户端撤销和邮件版本。只有邮件主页面允许加载同源 iframe。
+
+HTML 标签、属性、内联样式和链接协议均按允许列表过滤。默认不发送外部请求。用户可对当前邮件开启 HTTPS 图片，重新打开或切换邮件后恢复默认。CID 仅显示与本封邮件已保存附件的 MIME 类型、大小及内容散列匹配的 PNG、JPEG、GIF 或 WebP，每张上限 768 KiB。HTML 预览正文上限为 4 MiB。
+
+纯文本在离线也可用。带 HTML 的已缓存邮件同时保留可主动打开的正文链接，即使提供方已经返回纯文本。在线取得正文后，本机缓存写入失败仍可阅读。
 
 ### 邮件时间顺序与续页
 

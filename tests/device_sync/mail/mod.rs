@@ -174,6 +174,72 @@ fn mail_rows(f: &Fixture) -> Vec<Vec<String>> {
 }
 
 #[test]
+fn mail_preview_requires_a_current_browser_ticket_and_leaves_read_state_alone() {
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let peer = MailProvider::start();
+    peer.add_graph_message("preview-planning", "HTML preview fixture");
+    let mut s = start(&f, &peer);
+    let h = browser(&f, &s, &key);
+    create_account(&f, &s, &h, "outlook", "graph", "graph");
+    graph_connect(&f, &s, &h, &peer, "outlook", json!({}));
+    assert_eq!(
+        operation(&f, &s, &h, "preview-sync", "outlook")["state"],
+        "complete"
+    );
+    let id = source_object(&f, "outlook", "preview-planning");
+    let snapshot = object(&f, &s, &h, "messages", &id);
+    let route = format!("/mail/messages/{id}/preview-ticket");
+    let body = json!({"version":snapshot["version"],"external_images":false});
+    let headers = std::fs::read_to_string(&h).unwrap();
+    let cookie = headers.lines().next().unwrap();
+    let navigation = f.header(
+        "preview-frame.headers",
+        &format!("{cookie}\nSec-Fetch-Site: same-origin\nSec-Fetch-Dest: iframe\nSec-Fetch-Mode: navigate\n"),
+    );
+    let without_proof = f.header(
+        "preview-without-proof.headers",
+        &headers.lines().take(2).collect::<Vec<_>>().join("\n"),
+    );
+    assert_eq!(
+        call(&f, &s, &without_proof, "POST", &route, Some(&body)).status,
+        401
+    );
+    let fake = format!("/mail/preview?ticket={}", "c".repeat(64));
+    assert_eq!(call(&f, &s, &navigation, "GET", &fake, None).status, 401);
+
+    let issue = || {
+        let reply = call(&f, &s, &h, "POST", &route, Some(&body));
+        assert_eq!(reply.status, 200);
+        format!(
+            "/mail/preview?ticket={}",
+            reply.body["ticket"].as_str().unwrap()
+        )
+    };
+    let ticket = issue();
+    let page = call(&f, &s, &navigation, "GET", &ticket, None);
+    assert_eq!(page.status, 200);
+    assert!(page.headers.contains("img-src data:\r\n"));
+    let html = std::str::from_utf8(&page.bytes).unwrap();
+    assert!(html.contains("data:image/png;base64,"));
+    assert!(html.contains("color:navy") && !html.contains("position:"));
+    assert!(!html.contains("untrusted()") && !html.contains("<form"));
+    assert!(!html.contains("remote.png") && !html.contains("insecure.png"));
+    assert!(html.contains("target=\"_blank\"") && html.contains("rel=\"noopener noreferrer\""));
+    assert_eq!(call(&f, &s, &navigation, "GET", &ticket, None).status, 401);
+    assert_eq!(object(&f, &s, &h, "messages", &id), snapshot);
+
+    let revoked = issue();
+    assert_eq!(
+        call(&f, &s, &h, "POST", "/auth/logout", Some(&json!({}))).status,
+        200
+    );
+    assert_eq!(call(&f, &s, &navigation, "GET", &revoked, None).status, 401);
+    peer.assert_clean();
+    s.stop();
+}
+
+#[test]
 fn mail_graph_formal_oauth_delta_content_and_backup_after_restart() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");

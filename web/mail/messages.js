@@ -5,6 +5,7 @@ import { on, show, status, failure } from "./session.js";
 import { createReferenceList } from "/assets/domains.js";
 import { createMessageContent, htmlText, saveFile } from "./content.js";
 import { createMailLocalEditor } from "./local-editor.js";
+import { createMailReading } from "./reading.js";
 import { showMailPane, selectMailRow, renderMailFolders, mailTimestamp } from "./workspace.js";
 import { messageTime, orderMessages } from "./message-order.js";
 export { htmlText } from "./content.js";
@@ -20,6 +21,7 @@ export function createMessages({ io, accountLabel }) {
     offlineRows = [],
     listLoading = false;
   const { cached, content, download } = createMessageContent({ io });
+  const reading = createMailReading(io);
   const local = createMailLocalEditor({ io });
   const linksList = node("ul");
   $("message-detail").append(node("h3", "关联"), linksList);
@@ -33,12 +35,12 @@ export function createMessages({ io, accountLabel }) {
     offlineRows = [];
     listLoading = false;
     detail = null;
+    reading.render(null);
     selectedAccount = "";
     references.reset();
     local.reset();
     $("messages").replaceChildren();
     $("message-detail").hidden = true;
-    $("message-body").textContent = "";
     $("attachments").replaceChildren();
     $("message-subject").textContent = "";
     $("message-source").textContent = "";
@@ -77,6 +79,7 @@ export function createMessages({ io, accountLabel }) {
       .forEach((b) => (b.disabled = !online));
     $("download-html").disabled = !detail?.content.html;
     $("download-mime").disabled = !online || !detail?.mail.data.mime;
+    reading.controls();
     local.controls();
   }
   function filters() {
@@ -280,6 +283,7 @@ export function createMessages({ io, accountLabel }) {
   }
   async function open(snapshot) {
     if (!io.session) return;
+    reading.showText();
     const own = io.session,
       ticket = ++detailSerial;
     let result;
@@ -347,8 +351,7 @@ export function createMessages({ io, accountLabel }) {
       (d.bcc?.length ? "\n密送：" + d.bcc.map((a) => a.address).join(", ") : "") +
       "\n收件时间：" + mailTimestamp(d.received_at) +
       "\n已发时间：" + mailTimestamp(d.sent_at) + "（香港时间）";
-    $("message-body").textContent =
-      detail.content.text || htmlText(detail.content.html) || "（空正文）";
+    reading.render(detail);
     $("message-completeness").textContent =
       (d.content_complete
         ? "源 API 可取得内容已保存。"

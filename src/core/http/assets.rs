@@ -82,6 +82,23 @@ pub(crate) fn asset(kind: &'static str, body: &'static str) -> Response {
     ], body).into_response()
 }
 
+pub(crate) fn page_asset(path: &str, body: &'static str) -> Response {
+    let mut response = asset("text/html; charset=utf-8", body);
+    if path == "/mail" {
+        let policy = response
+            .headers_mut()
+            .get_mut(axum::http::header::CONTENT_SECURITY_POLICY)
+            .expect("static asset policy");
+        *policy = format!(
+            "{}; frame-src 'self'",
+            policy.to_str().expect("ASCII policy")
+        )
+        .parse()
+        .expect("static mail policy");
+    }
+    response
+}
+
 pub(crate) fn asset_routes(files: &'static [StaticAsset]) -> Router<Arc<Database>> {
     let mut router = Router::new();
     for &(path, source) in files {
@@ -90,7 +107,8 @@ pub(crate) fn asset_routes(files: &'static [StaticAsset]) -> Router<Arc<Database
         } else if path.ends_with(".js") {
             "text/javascript; charset=utf-8"
         } else {
-            "text/html; charset=utf-8"
+            router = router.route(path, get(move || async move { page_asset(path, source) }));
+            continue;
         };
         router = router.route(path, get(move || async move { asset(kind, source) }));
     }

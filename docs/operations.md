@@ -98,7 +98,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 | `PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI` | 注册的 HTTPS 回调，路径必须为 `/mail/oauth/callback`，无查询或片段 |
 | `PERSONAL_HUB_MAIL_ALLOW_LOOPBACK_HTTP=1` | 仅开发显式允许带端口的数字回环 HTTP。Graph 的 `PERSONAL_HUB_MAIL_GRAPH_BASE`、`PERSONAL_HUB_MAIL_GRAPH_AUTH_ORIGIN` 覆盖也只能在此模式指向回环；生产固定官方来源 |
 
-先配置邮件密钥与提供方，再从 `/mail` 增加邮箱。Gmail 与 Outlook 使用独立只读 OAuth，自建 Mox 使用 CLI 开户或连接既有账号。显式同步读取来源并更新 Hub 邮件及游标。网页可整理本地标签、归档和关联、查看纯文本及下载已接收附件。详见[邮件合同](mail.md)。
+先配置邮件密钥与提供方，再从 `/mail` 增加邮箱。Gmail 与 Outlook 使用独立只读 OAuth，自建 Mox 使用 CLI 开户或连接既有账号。显式同步读取来源并更新 Hub 邮件及游标。网页可整理本地标签、归档和关联，阅读纯文本或沙箱 HTML，下载已接收附件。详见[邮件合同](mail.md)。
 
 自定义实例：
 

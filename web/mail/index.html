@@ -67,11 +67,20 @@
         <details class="mail-message-more"><summary>来源与保存详情</summary>
           <p id="message-source" class="meta"></p><p id="message-completeness" class="meta"></p>
         </details>
-        <pre id="message-body" class="body-text"></pre>
+        <div id="message-reading-modes" class="actions mail-reading-modes" hidden>
+          <button id="read-text" type="button" aria-pressed="true">纯文本</button>
+          <button id="read-html" type="button" aria-pressed="false">HTML 预览</button>
+          <label id="preview-external-choice" hidden><input id="preview-external" type="checkbox">加载本邮件的 HTTPS 外图</label>
+        </div>
+        <p id="preview-status" role="status"></p>
+        <div id="message-text">
+          <pre id="message-body" class="body-text"></pre>
+          <details class="mail-text-links" hidden><summary>正文链接</summary><ul id="message-links"></ul></details>
+        </div>
+        <div id="message-html" hidden></div>
         <details id="message-thread" class="actions" hidden></details>
         <details class="mail-originals"><summary>附件与原件</summary><ul id="attachments"></ul>
           <div class="actions"><button id="download-mime">下载 MIME</button><button id="download-html">下载原 HTML 文件</button></div>
-          <p class="meta">正文以纯文本展示，不加载远程图片或追踪资源。外部附件引用不代表已保存文件。</p>
         </details>
       </section>
     </div>

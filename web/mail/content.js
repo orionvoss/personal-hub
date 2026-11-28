@@ -2,7 +2,7 @@ import { offlineChanged } from "/assets/shared/offline.js";
 import { validateMail } from "./snapshot.js";
 import { failure, status } from "./session.js";
 
-export function htmlText(html) {
+export function readHtml(html) {
   const template = document.createElement("template");
   template.innerHTML = html;
   template.content
@@ -10,6 +10,15 @@ export function htmlText(html) {
       "script,style,template,head,noscript,form,iframe,object,embed,svg,math,link,meta,base",
     )
     .forEach((n) => n.remove());
+  const links = new Map();
+  for (const anchor of template.content.querySelectorAll("a[href]")) {
+    const href = anchor.getAttribute("href");
+    if (href.length > 4096 || /[\u0000-\u001f\u007f]/.test(href)) continue;
+    let url;
+    try { url = new URL(href.trim()); } catch { continue; }
+    if (!["http:", "https:", "mailto:"].includes(url.protocol) || url.username || url.password) continue;
+    if (!links.has(url.href)) links.set(url.href, anchor.textContent.trim().slice(0, 160));
+  }
   template.content
     .querySelectorAll("img")
     .forEach((n) => n.replaceWith(document.createTextNode(n.getAttribute("alt") || "")));
@@ -22,8 +31,12 @@ export function htmlText(html) {
       n.before(document.createTextNode("\n"));
       n.after(document.createTextNode("\n"));
     });
-  return (template.content.textContent || "").replace(/\n[\t ]*\n(?:[\t ]*\n)+/g, "\n\n").trim();
+  return {
+    text: (template.content.textContent || "").replace(/\n[\t ]*\n(?:[\t ]*\n)+/g, "\n\n").trim(),
+    links,
+  };
 }
+export const htmlText = (html) => readHtml(html).text;
 export function saveFile(blob, name) {
   const anchor = document.createElement("a"),
     url = URL.createObjectURL(blob);

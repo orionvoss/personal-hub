@@ -1,6 +1,6 @@
 //! Assemble static home, shared, and domain asset catalogs once for HTTP routes and the offline shell.
 use crate::core::{
-    http::{SHARED_ASSETS, StaticAsset, asset, asset_routes},
+    http::{SHARED_ASSETS, StaticAsset, asset, asset_routes, page_asset},
     storage::Database,
 };
 use crate::modules::{finance, mail, material, time, vault};
@@ -49,22 +49,24 @@ fn hex(bytes: &[u8]) -> String {
 fn offline_program() -> String {
     let mut build = Sha256::new();
     build.update(WORKER.as_bytes());
-    // Security-header changes must also invalidate the cached document responses.
-    let response = asset("text/html; charset=utf-8", "");
-    let mut headers: Vec<_> = response.headers().iter().collect();
-    headers.sort_unstable_by_key(|(name, _)| name.as_str());
-    for (name, value) in headers {
-        build.update(name.as_str().as_bytes());
-        build.update([0]);
-        build.update(value.as_bytes());
-        build.update([0]);
-    }
     let files: Vec<_> = files()
         .map(|(path, source)| {
             build.update(path.as_bytes());
             build.update([0]);
             build.update(source.as_bytes());
             build.update([0]);
+            // Headers are part of the cached document's security policy.
+            if !path.starts_with("/assets/") {
+                let response = page_asset(path, "");
+                let mut headers: Vec<_> = response.headers().iter().collect();
+                headers.sort_unstable_by_key(|(name, _)| name.as_str());
+                for (name, value) in headers {
+                    build.update(name.as_str().as_bytes());
+                    build.update([0]);
+                    build.update(value.as_bytes());
+                    build.update([0]);
+                }
+            }
             json!([path, hex(Sha256::digest(source.as_bytes()).as_slice())])
         })
         .collect();

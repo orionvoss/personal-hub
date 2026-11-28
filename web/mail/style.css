@@ -104,6 +104,11 @@ main > .mail-workspace { padding: 0; }
 .mail-message-actions button { font-size: .8rem; }
 .mail-message-more, .mail-originals { font-size: .8rem; border-top: 1px solid var(--border); padding: .8rem 0; }
 .body-text { min-height: 180px; padding: 1rem 0; margin: 0 0 1rem; max-height: 55dvh; overflow-y: auto; line-height: 1.85; font-size: .9rem; }
+.mail-reading-modes { align-items: center; }
+.mail-reading-modes button[aria-pressed="true"] { font-weight: 700; }
+#preview-status:empty { display: none; }
+#message-html iframe { display: block; width: 100%; height: min(64dvh, 46rem); min-height: 18rem; margin: .75rem 0 1rem; border: 1px solid var(--border); border-radius: .5rem; background: #fff; }
+.mail-text-links { margin: 0 0 1rem; overflow-wrap: anywhere; }
 .mail-reading-pane pre, #mail-reference-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; }
 #message-detail > h3 { margin-top: 1rem; font-size: .85rem; }
 .accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; }

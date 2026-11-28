@@ -1,6 +1,6 @@
 //! Shared replies, wire size accounting, and sanitized errors; app owns route composition.
 mod assets;
-pub(crate) use assets::{ASSETS as SHARED_ASSETS, StaticAsset, asset, asset_routes};
+pub(crate) use assets::{ASSETS as SHARED_ASSETS, StaticAsset, asset, asset_routes, page_asset};
 
 use axum::{
     Json,

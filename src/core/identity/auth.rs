@@ -20,6 +20,26 @@ pub(crate) struct Credential {
     pub(super) context: Option<(String, [u8; 32])>,
 }
 
+// Retained behind a short-lived capability after authenticating a browser POST.
+pub(crate) struct BrowserBinding {
+    digest: [u8; 32],
+    context: (String, [u8; 32]),
+}
+
+impl BrowserBinding {
+    pub(crate) fn credential(&self, headers: &HeaderMap) -> Result<Credential, ApiError> {
+        let mut credential = Credential::discovery(headers)?;
+        if credential.program
+            || credential.context.is_some()
+            || !bool::from(credential.digest.ct_eq(&self.digest))
+        {
+            return Err(ApiError::unauthorized());
+        }
+        credential.context = Some(self.context.clone());
+        Ok(credential)
+    }
+}
+
 pub(super) fn digest(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
@@ -44,6 +64,16 @@ pub(super) fn browser_cookie_name() -> &'static str {
 }
 
 impl Credential {
+    pub(crate) fn browser_binding(&self) -> Result<BrowserBinding, ApiError> {
+        if self.program || self.discovery {
+            return Err(ApiError::unauthorized());
+        }
+        Ok(BrowserBinding {
+            digest: self.digest,
+            context: self.context.clone().ok_or_else(ApiError::unauthorized)?,
+        })
+    }
+
     /// Bound only after `authorized` accepts the Cookie or Bearer request.
     /// OAuth state stores this one-way identity, never the raw session secret.
     pub(crate) fn oauth_session_binding(&self) -> [u8; 32] {

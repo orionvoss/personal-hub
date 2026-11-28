@@ -1,7 +1,7 @@
 //! Formal mail routes and shared authenticated mutation handling.
 use super::{
     Kind, Local, Mutation, Operation, Provider, commands, config::Config, driver, hosted_auth,
-    oauth, queries, rules, secrets::Secrets, storage,
+    oauth, preview, queries, rules, secrets::Secrets, storage,
 };
 use crate::core::{
     http::{ApiError, Reply},
@@ -25,6 +25,7 @@ use std::sync::Arc;
 
 pub(crate) fn routes() -> Router<Arc<Database>> {
     Router::new()
+        .merge(preview::routes())
         .route("/mail/config", get(config))
         .route("/mail/objects/{id}", get(read))
         .route("/mail/accounts", get(accounts).post(create_account))
