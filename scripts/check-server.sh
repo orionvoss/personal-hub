@@ -16,7 +16,7 @@ printf 'Acceptance UTC: %s\n' "$(date -u +%FT%TZ)"
 # resource regression checks the shipped native module graph; core UI behavior
 # is accepted in a real browser, including offline/crypto/conflict boundaries.
 for file in deploy/common.sh scripts/install.sh scripts/personal-hubctl scripts/package-release.sh scripts/check-install.sh \
-    scripts/mail-download-mox.sh scripts/mail-build-mox.sh scripts/mail-hosted-fixture.sh \
+    scripts/mail-download-mox.sh scripts/mail-hosted-fixture.sh \
     scripts/mail-hosted-hub-fixture.sh scripts/mail-resource-check.sh; do
     bash -n "$file"
 done

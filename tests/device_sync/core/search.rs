@@ -1,3 +1,4 @@
+use super::super::mail::{graph_connect, operation, source_object};
 use super::*;
 use crate::support::mail_provider::MailProvider;
 
@@ -56,13 +57,18 @@ fn search_and_weak_references_read_six_authorities_without_changing_sequence() {
         "/mail/accounts",
         json!({"request_id":"mail-account-create","id":"search-mailbox","base_version":0,"provider":"graph","config_id":"graph","label":"Mailbox"}),
     );
-    save(
+    graph_connect(&f, &s, &h, &peer, "search-mailbox", json!({}));
+    peer.add_graph_message("search-mail", "zircon mail");
+    let synced = operation(
         &f,
         &s,
         &h,
-        "/mail/drafts",
-        json!({"request_id":"mail-create","id":"search-mail","base_version":0,"data":{"account_id":"search-mailbox","mode":"new","source_message_id":null,"to":[],"cc":[],"bcc":[],"subject":"zircon mail","body_text":"Local draft only","attachments":[],"tags":[],"links":[]}}),
+        "search-mail-sync",
+        "search-mailbox",
+        json!({"type":"sync"}),
     );
+    assert_eq!(synced["data"]["state"], "confirmed");
+    let mail_id = source_object(&f, "search-mailbox", "search-mail");
     let material = json!({"title":"zircon material","collection":"Research","tags":[],"links":[{"kind":"todo","id":"search-todo"}],"content":"Retain weak reference after deletion","url":null,"file":null});
     save(
         &f,
@@ -97,14 +103,19 @@ fn search_and_weak_references_read_six_authorities_without_changing_sequence() {
     let expected = [
         ("event", "/calendar?open=event&id=search-event"),
         ("finance", "/finance?open=entry&id=search-finance"),
-        ("mail", "/mail?open=object&id=search-mail"),
+        ("mail", &format!("/mail?open=object&id={mail_id}")),
         ("material", "/materials?open=entry&id=search-material"),
         ("project", "/calendar?open=project&id=search-project"),
         ("todo", "/calendar?open=todo&id=search-todo"),
     ];
     for (item, (kind, href)) in items.iter().zip(expected) {
         assert_eq!(item["kind"], kind);
-        assert_eq!(item["id"], format!("search-{kind}"));
+        let id = if kind == "mail" {
+            mail_id.clone()
+        } else {
+            format!("search-{kind}")
+        };
+        assert_eq!(item["id"], id);
         assert_eq!(item["href"], href);
         assert!(item["title"].as_str().unwrap().contains("zircon"));
         let reference = call(
@@ -112,7 +123,7 @@ fn search_and_weak_references_read_six_authorities_without_changing_sequence() {
             &s,
             &h,
             "GET",
-            &format!("/references?kind={kind}&id=search-{kind}"),
+            &format!("/references?kind={kind}&id={id}"),
             None,
         );
         assert_eq!(reference.status, 200);

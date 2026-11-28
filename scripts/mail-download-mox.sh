@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# Download only the UNPATCHED upstream reference into a NEW path. Production
-# uses mail-build-mox.sh to retain per-recipient failures (see selfhost-mail.md).
-# Does not
-# install a service, initialize a mailbox, change DNS or run the downloaded file.
+# Fetch the pinned upstream build into a new path without installing it.
 set -euo pipefail
 if [[ $# != 1 || "$1" != /* ]]; then
   printf 'usage: %s /absolute/new/output/mox\n' "$0" >&2
@@ -10,7 +7,7 @@ if [[ $# != 1 || "$1" != /* ]]; then
 fi
 target=$1
 [[ ! -e "$target" && ! -L "$target" ]] || { printf 'target already exists\n' >&2; exit 1; }
-case "$(uname -s)/$(uname -m)" in Linux/x86_64) ;; *) printf 'This pinned binary is Linux x86_64 only; build the pinned source for other targets.\n' >&2; exit 1;; esac
+case "$(uname -s)/$(uname -m)" in Linux/x86_64) ;; *) printf 'This pinned binary is Linux x86_64 only.\n' >&2; exit 1;; esac
 parent=$(dirname -- "$target")
 mkdir -p -- "$parent"
 temporary=$(mktemp "$parent/.mox-download.XXXXXX")
@@ -21,4 +18,4 @@ printf 'b901f6602da40826b994d125b1b089938b1ed69d588050d9518a1959ff81b39a  %s\n' 
 chmod 755 "$temporary"
 # Hard-link creation fails if another process created target in the meantime.
 ln -- "$temporary" "$target"
-printf 'Downloaded UNPATCHED reference Mox v0.0.17-go1.27.4 to %s; deploy the patched build instead.\n' "$target"
+printf 'Verified upstream Mox v0.0.17-go1.27.4 at %s.\n' "$target"

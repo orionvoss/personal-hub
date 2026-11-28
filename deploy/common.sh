@@ -35,9 +35,11 @@ phub_config() {
         [[ $line != *$'\r'* && $line == *=* ]] || phub_die 'invalid configuration line';
         key=${line%%=*}; value=${line#*=}
         case $key in
-            PERSONAL_HUB_DB_PATH|PERSONAL_HUB_BIND|PERSONAL_HUB_PUBLIC_ORIGIN|PERSONAL_HUB_MAIL_KEY_FILE|PERSONAL_HUB_MAIL_ALLOW_LOOPBACK_HTTP|PERSONAL_HUB_MAIL_GRAPH_CLIENT_ID|PERSONAL_HUB_MAIL_GRAPH_CLIENT_SECRET|PERSONAL_HUB_MAIL_GRAPH_TENANT|PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI|PERSONAL_HUB_MAIL_GRAPH_BASE|PERSONAL_HUB_MAIL_GRAPH_AUTH_ORIGIN|PERSONAL_HUB_MAIL_CLOUD_ORIGINS|PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_ORIGINS|PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_BASE) ;;
+            PERSONAL_HUB_DB_PATH|PERSONAL_HUB_BIND|PERSONAL_HUB_PUBLIC_ORIGIN|PERSONAL_HUB_MAIL_KEY_FILE|PERSONAL_HUB_MAIL_ALLOW_LOOPBACK_HTTP|PERSONAL_HUB_MAIL_GRAPH_CLIENT_ID|PERSONAL_HUB_MAIL_GRAPH_CLIENT_SECRET|PERSONAL_HUB_MAIL_GRAPH_TENANT|PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI|PERSONAL_HUB_MAIL_GRAPH_BASE|PERSONAL_HUB_MAIL_GRAPH_AUTH_ORIGIN) ;;
             PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID|PERSONAL_HUB_MAIL_GMAIL_CLIENT_SECRET|PERSONAL_HUB_MAIL_GMAIL_REDIRECT_URI|PERSONAL_HUB_MAIL_GMAIL_BASE|PERSONAL_HUB_MAIL_GMAIL_AUTH_ORIGIN|PERSONAL_HUB_MAIL_GMAIL_TOKEN_ORIGIN) ;;
-            PERSONAL_HUB_MAIL_HOSTED_WEBAPI_BASE|PERSONAL_HUB_MAIL_HOSTED_IMAP_HOST|PERSONAL_HUB_MAIL_HOSTED_IMAP_PORT|PERSONAL_HUB_MAIL_HOSTED_IMAP_TLS|PERSONAL_HUB_MAIL_HOSTED_BINARY|PERSONAL_HUB_MAIL_HOSTED_CONFIG_FILE|PERSONAL_HUB_MAIL_HOSTED_DOMAINS) ;;
+            PERSONAL_HUB_MAIL_HOSTED_IMAP_HOST|PERSONAL_HUB_MAIL_HOSTED_IMAP_PORT|PERSONAL_HUB_MAIL_HOSTED_IMAP_TLS|PERSONAL_HUB_MAIL_HOSTED_BINARY|PERSONAL_HUB_MAIL_HOSTED_CONFIG_FILE|PERSONAL_HUB_MAIL_HOSTED_DOMAINS) ;;
+            # Keep upgrades compatible with private configuration from schema 23.
+            PERSONAL_HUB_MAIL_HOSTED_WEBAPI_BASE|PERSONAL_HUB_MAIL_CLOUD_ORIGINS|PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_ORIGINS|PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_BASE) continue ;;
             *) phub_die 'unknown configuration key' ;;
         esac
         if [[ -n $value ]]; then export "$key=$value"; fi
@@ -109,13 +111,13 @@ phub_payload() {
     local source=$1 dest=$2 executable=$3 doc
     install -d -m 700 "$dest/bin" "$dest/scripts" "$dest/deploy" "$dest/deploy/mail" "$dest/docs" "$dest/licenses"
     install -m 700 "$executable" "$dest/bin/personal-hub"
-    for doc in install.sh personal-hubctl package-release.sh check-install.sh mail-download-mox.sh mail-build-mox.sh; do
+    for doc in install.sh personal-hubctl package-release.sh check-install.sh mail-download-mox.sh; do
         install -m 700 "$source/scripts/$doc" "$dest/scripts/$doc"
     done
     for doc in common.sh personal-hub.env.example personal-hub.service Caddyfile; do
         install -m 600 "$source/deploy/$doc" "$dest/deploy/$doc"
     done
-    for doc in dns.zone.example mox.conf.example personal-hub-mail.env.example personal-hub-mail.service personal-hub.slice personal-hub-slice.conf caddy-slice.conf mox-v0.0.17-recipient-response.patch; do
+    for doc in dns.zone.example mox.conf.example personal-hub-mail.env.example personal-hub-mail.service personal-hub.slice personal-hub-slice.conf caddy-slice.conf; do
         install -m 600 "$source/deploy/mail/$doc" "$dest/deploy/mail/$doc"
     done
     # Current-document allowlist: never package ignored environment reports/data.

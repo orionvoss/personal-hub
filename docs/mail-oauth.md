@@ -1,6 +1,6 @@
 # Gmail／Outlook 授权与来源合同
 
-本阶段接入 Google Gmail API v1 与 Microsoft Graph v1.0。两类邮箱仍由原提供方托管，不依赖 Hub 的 TCP 25。自建域名邮箱部署另见本阶段自建邮箱说明；cloud-mail 旧适配器不充当自建服务。
+本阶段接入 Google Gmail API v1 与 Microsoft Graph v1.0。两类邮箱仍由原提供方托管，不依赖 Hub 的 TCP 25。自建域名邮箱部署见[自建邮箱](selfhost-mail.md)。
 
 ## 本人配置的最少信息
 
@@ -15,7 +15,7 @@
 
 在 Google Cloud 项目启用 Gmail API，设置 OAuth consent screen 的受众、品牌和数据访问；创建 **Web application** 类型的 OAuth client。此实现由 Hub 服务器交换授权码、保存和刷新 token，Android 只打开系统浏览器，因此这里不是把 client secret 嵌入 Android 的原生 OAuth client。回调登记为上面的服务器 HTTPS URL。[官方 Web 服务器授权说明](https://developers.google.com/identity/protocols/oauth2/web-server)
 
-仅申请 `https://www.googleapis.com/auth/gmail.modify`，覆盖读取、草稿、发送及标签/垃圾箱操作；不申请可绕过垃圾箱永久删除的 `https://mail.google.com/`，也不申请联系人、设置或整个账户权限。该权限属于 restricted scope；对外分发和服务器保存受限数据时须按实际用途处理 Google 验证/安全评估要求，本仓库实现不等于应用已获审核。[Gmail 权限定义](https://developers.google.com/workspace/gmail/api/auth/scopes)
+申请 `https://www.googleapis.com/auth/gmail.readonly`，用于读取 Gmail 邮件及其实际内容。该权限属于 restricted scope；对外分发和服务器保存受限数据时须按实际用途处理 Google 验证/安全评估要求，本仓库实现不等于应用已获审核。[Gmail 权限定义](https://developers.google.com/workspace/gmail/api/auth/scopes)
 
 External + Testing 只允许已列入的测试用户，最多 100 名；Gmail 权限不属于基础身份例外，测试授权和 refresh token 通常在同意后 7 天过期。长期个人使用也不能假设 token 永久有效；In production 与通过验证是不同状态，未验证警告、用户上限及组织策略仍可能适用。Internal 仅适合所属组织内的账户。[Google 受众、测试与发布状态](https://support.google.com/cloud/answer/15549945)
 
@@ -33,7 +33,7 @@ PERSONAL_HUB_MAIL_GMAIL_REDIRECT_URI=https://hub.example.com/mail/oauth/callback
 
 在 Microsoft Entra 注册应用，平台选 **Web** 并登记精确 HTTPS 回调。单个个人 Outlook/Hotmail 邮箱可使用支持个人 Microsoft 账户的应用；组织邮箱还须符合组织 consent 策略。服务器 tenant 可为 `consumers`（个人账户）、`organizations`（组织）或 `common`（应用登记允许的两者），不能用不匹配的账户类型排除本人登录。
 
-使用 delegated `offline_access User.Read Mail.ReadWrite Mail.Send`：读取身份、访问正文附件、保存草稿和整理、明确发送。不是 application permissions，也不使用管理员账户密码、ROPC 或传统密码登录。[Microsoft 授权码与 PKCE](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow)
+使用 delegated `offline_access User.Read Mail.Read`，用于刷新凭据、读取身份和取得邮件、正文及附件。采用 Microsoft 的委派授权码流程。[Microsoft 授权码与 PKCE](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow)
 
 ```ini
 PERSONAL_HUB_MAIL_GRAPH_CLIENT_ID=replace-with-entra-client-id
@@ -48,34 +48,19 @@ PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI=https://hub.example.com/mail/oauth/callback
 
 App 用自己的 Bearer 会话发起 `POST /mail/accounts/{id}/oauth/start`，正文 `{"return_to":"android_mail"}`；网页正文保持 `{}`。固定服务器回调完成交换后返回 `dev.personalhub.mail://oauth/complete?authorization=complete|failed`。此 URL 只含结果提示，不传会话、授权码、state、邮箱 token 或秘密。App 回到前台后从正式账户接口重读状态，不能仅信任 URI 中的成功字样。浏览器若未自动唤回，可手动返回 App 再核对。
 
-授权 state 10 分钟有效、仅一次；会话退出/撤销、世代改变、账户修改和错误提供方均不能复用旧 state。模块初始基线未完成前禁止授权。到期前刷新 token，原子更新加密凭据。同步分页、正文或附件读取中途返回 401 时，重新交换 refresh token 后，最多重试对应只读读取一次；刷新失败直接终止该轮，不把失败页当作空结果，也不推进其游标。远端写操作和发送不会因此自动重试。来源拒绝/撤权后显示需要重新授权，不清空本地草稿和未知发送请求。
+授权 state 10 分钟有效、仅一次；会话退出/撤销、世代改变、账户修改和错误提供方均不能复用旧 state。模块初始基线未完成前禁止授权。到期前刷新 token，原子更新加密凭据。同步分页、正文或附件读取中途返回 401 时，重新交换 refresh token 后，最多重试对应只读读取一次；刷新失败直接终止该轮，不把失败页当作空结果，也不推进其游标。来源拒绝或撤权后显示需要重新授权，并保留 Hub 已取得的内容和历史记录。
 
-“断开连接”删除该 Hub 连接的凭据并使旧授权状态失效，保留邮件副本、草稿和操作历史。它不宣称替本人撤销 Google／Microsoft 账户里整个应用的外部授权。需要完全撤权时，本人在提供方账户的已连接应用/应用权限页面撤销；随后 Hub 同步会反映失效。重新连接使用同一 Hub 账户和同一原邮箱，不新建安装身份或重放 unknown 发送。
+“断开连接”删除该 Hub 连接的凭据并使旧授权状态失效，保留邮件副本、草稿和操作历史。它不宣称替本人撤销 Google／Microsoft 账户里整个应用的外部授权。需要完全撤权时，本人在提供方账户的已连接应用/应用权限页面撤销；随后 Hub 同步会反映失效。重新连接使用同一 Hub 账户和同一原邮箱。此前若已授权写入，先在提供方撤销旧授权，再从 Hub 申请只读权限。
 
 ## Gmail 标签、线程和同步
 
 Gmail 邮件 ID 是账户内消息身份，`thread_id` 单独保存；同线程多封邮件不合并成一个对象。源 `labelIds` 映射多项 `folder_ids`，不覆盖 Hub 自己的 `local.tags`。无 TRASH/SPAM 的邮件额外属于 Hub 虚拟 `ALL_MAIL` 视图。
 
-| 明确动作 | Gmail 远端动作 |
-|---|---|
-| 已读／未读 | 删除／添加 UNREAD 标签 |
-| 归档／选择 ALL_MAIL | 只移除 INBOX，保留其他标签 |
-| 添加用户标签 | 添加所选 Label_*，保留其他标签 |
-| 移到收件箱 | 如在垃圾箱先 untrash，再加 INBOX、移除 SPAM |
-| 移到垃圾邮件 | 加 SPAM、移除 INBOX |
-| 删除／垃圾箱 | Gmail trash；不永久删除，不伪造 remote_missing |
-
-其他系统标签不作为“移动”目标。Hub 本地归档是独立整理，不构成远端成功。这里不提供标签创建/重命名/删除或整线程批量修改。
-
 首次列出所有消息（含垃圾邮件与垃圾箱），完整跟随 page token；记录全量遍历前的 history baseline 并补齐期间变化。后续跟随 history 分页并按最新消息读取应用标签和正文；history 404 触发完整重新对账。只有整轮成功才推进 cursor；缺失 ID 再次读取确认 404 才标记来源缺失，不删除已保存正文和本地草稿。[Gmail 同步合同](https://developers.google.com/workspace/gmail/api/guides/sync)
 
 同步保留最多 100,000 个身份／2,000 页／128 MiB 元数据一轮，MIME 逐封处理；超限明确失败且不推进完成游标。单封原始 MIME 32 MiB、单附件 10 MiB、最多 100 个附件及原件+附件等 50 MiB 上限仍适用。保存 Gmail `format=raw` 的实际 MIME 字节和其他响应元数据；不将 MIME 的 base64 字符串再次存进 raw JSON。MIME 解码使用 mail-parser，中文头部、地址组、实际附件和必要回复头保留；源未给出的 Bcc 不推测补造。
 
-Gmail 远端 draft ID 稳定，但修改草稿会更换内部 message ID；发送后 draft 消失，返回新的 SENT message ID。Hub 单独保留 draft link 和发送回执的真实 message ID，不能把旧 draft ID当作已发送消息查证。[Gmail 草稿生命周期](https://developers.google.com/workspace/gmail/api/guides/drafts)
-
-回复/回复全部生成 RFC In-Reply-To 和 References；主题仍属于原讨论时同时带原 threadId。编辑主题开启新讨论时不强制套用旧 threadId。转发使用用户核对的正文和附件建立新消息。[Gmail 线程要求](https://developers.google.com/workspace/gmail/api/guides/threads)
-
-Graph 继续递归读取完整文件夹、逐文件夹 delta，失效 delta 重新对账；移动后仍用 immutable ID 追踪原消息。发送接受与确认已发副本分开，绝不据主题猜测送达。[Graph delta](https://learn.microsoft.com/en-us/graph/api/message-delta?view=graph-rest-1.0)、[immutable ID](https://learn.microsoft.com/en-us/graph/outlook-immutable-id)
+Graph 递归读取文件夹并使用逐文件夹 delta。失效 delta 会重新对账，邮件使用 immutable ID 追踪。`$value` 的 MIME 表示由 Graph 生成。[Graph delta](https://learn.microsoft.com/en-us/graph/api/message-delta?view=graph-rest-1.0)、[immutable ID](https://learn.microsoft.com/en-us/graph/outlook-immutable-id)
 
 ## 验证边界
 

@@ -1,5 +1,4 @@
 //! Real remote adapters; credentials and raw remote errors never implement Debug.
-pub(crate) mod cloud;
 pub(crate) mod gmail;
 pub(crate) mod graph;
 pub(crate) mod hosted;
@@ -13,12 +12,8 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub(crate) const MAX_BODY_BYTES: usize = 64 * 1024;
-pub(crate) const MAX_UPLOAD_BYTES: usize = 2 * 1024 * 1024;
-pub(crate) const MAX_ATTACHMENTS: usize = 10;
 pub(crate) const MAX_JSON_BYTES: usize = 8 * 1024 * 1024;
-// Ten supported 2 MiB attachments expand to about 27.4 MiB in MIME. Keep the
-// received/sent-copy ceiling consistent with our 32 MiB immutable BLOB limit.
+// Match the immutable BLOB ceiling for received MIME.
 pub(crate) const MAX_MIME_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
 pub(crate) const MAX_MESSAGE_BYTES: usize = 50 * 1024 * 1024;
@@ -81,66 +76,6 @@ pub(crate) struct Address {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Upload {
-    pub(crate) name: String,
-    pub(crate) content_type: String,
-    pub(crate) bytes: Vec<u8>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Draft {
-    pub(crate) subject: String,
-    pub(crate) body_text: String,
-    pub(crate) body_html: String,
-    pub(crate) to: Vec<Address>,
-    pub(crate) cc: Vec<Address>,
-    pub(crate) bcc: Vec<Address>,
-    pub(crate) attachments: Vec<Upload>,
-}
-
-impl Draft {
-    pub(crate) fn validate(&self) -> Result<()> {
-        if self.subject.len() > 1024
-            || self
-                .subject
-                .chars()
-                .any(|c| matches!(c, '\r' | '\n' | '\0'))
-            || self.body_text.len().saturating_add(self.body_html.len()) > MAX_BODY_BYTES
-            || self.to.len() + self.cc.len() + self.bcc.len() > 100
-            || self.attachments.len() > MAX_ATTACHMENTS
-            || self.to.iter().chain(&self.cc).chain(&self.bcc).any(|a| {
-                a.address.is_empty()
-                    || a.address.len() > 320
-                    || !a.address.contains('@')
-                    || a.address.chars().any(char::is_control)
-                    || a.name.len() > 512
-                    || a.name.chars().any(char::is_control)
-            })
-            || self.attachments.iter().any(|a| {
-                a.bytes.len() > MAX_UPLOAD_BYTES
-                    || a.name.is_empty()
-                    || a.name.len() > 255
-                    || a.name.chars().any(char::is_control)
-                    || a.content_type.len() > 255
-                    || a.content_type.chars().any(char::is_control)
-            })
-        {
-            return Err(ProviderError::new("mail_invalid_draft"));
-        }
-        Ok(())
-    }
-}
-
-pub(crate) enum DraftMode<'a> {
-    New,
-    Reply(&'a str),
-    ReplyAll(&'a str),
-    Forward(&'a str),
-}
-
-#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Tokens {
     pub(crate) access_token: String,
     pub(crate) refresh_token: String,
@@ -151,7 +86,6 @@ pub(crate) struct Tokens {
 pub(crate) struct RemoteAccount {
     pub(crate) id: String,
     pub(crate) address: String,
-    pub(crate) name: String,
 }
 
 #[derive(Clone)]
@@ -213,15 +147,6 @@ pub(crate) struct Delta {
     pub(crate) messages: Vec<RemoteMessage>,
     pub(crate) removed: Vec<String>,
     pub(crate) cursor: String,
-}
-
-pub(crate) struct MailboxSnapshot {
-    pub(crate) folders: Vec<RemoteFolder>,
-    pub(crate) messages: Vec<RemoteMessage>,
-}
-
-pub(crate) struct SendAccepted {
-    pub(crate) remote_ids: Vec<String>,
 }
 
 pub(super) fn endpoint(base: &Url, segments: &[&str]) -> Result<Url> {
@@ -326,7 +251,6 @@ pub(super) fn http_auth(token: &str, bearer: bool) -> Result<HeaderValue> {
 }
 
 pub(super) struct HttpResponse {
-    pub(super) status: u16,
     pub(super) bytes: Vec<u8>,
 }
 
@@ -410,7 +334,7 @@ pub(super) async fn http_receive(
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(HttpResponse { status, bytes })
+    Ok(HttpResponse { bytes })
 }
 
 #[cfg(test)]

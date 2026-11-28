@@ -21,13 +21,17 @@ pub(crate) struct GmailConfig {
 }
 #[derive(Clone)]
 pub(crate) struct HostedConfig {
-    pub(crate) webapi_base: Url,
     pub(crate) imap_host: String,
     pub(crate) imap_port: u16,
     pub(crate) imap_tls: bool,
+    pub(crate) control: Option<HostedControl>,
+    pub(crate) domains: Vec<String>,
+}
+
+#[derive(Clone)]
+pub(crate) struct HostedControl {
     pub(crate) binary: PathBuf,
     pub(crate) config_file: PathBuf,
-    pub(crate) domains: Vec<String>,
 }
 #[derive(Clone)]
 pub(crate) struct Config {
@@ -35,9 +39,6 @@ pub(crate) struct Config {
     pub(crate) graph: Option<GraphConfig>,
     pub(crate) gmail: Option<GmailConfig>,
     pub(crate) hosted: Option<HostedConfig>,
-    pub(crate) cloud_origins: Vec<Url>,
-    pub(crate) attachment_origins: Vec<Url>,
-    pub(crate) attachment_base: Option<Url>,
     pub(crate) allow_loopback_http: bool,
 }
 fn setting(key: &str) -> Option<String> {
@@ -66,15 +67,6 @@ impl Config {
     pub(crate) fn load() -> Result<Self> {
         let allow_loopback_http =
             setting("PERSONAL_HUB_MAIL_ALLOW_LOOPBACK_HTTP").as_deref() == Some("1");
-        let origins = |key| -> Result<Vec<Url>> {
-            setting(key)
-                .unwrap_or_default()
-                .split(',')
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(|v| checked_url(v, allow_loopback_http, true))
-                .collect()
-        };
         let graph = if let Some(client_id) = setting("PERSONAL_HUB_MAIL_GRAPH_CLIENT_ID") {
             let client_secret = setting("PERSONAL_HUB_MAIL_GRAPH_CLIENT_SECRET")
                 .ok_or_else(|| ProviderError::new("mail_graph_configuration_incomplete"))?;
@@ -128,9 +120,7 @@ impl Config {
         } else {
             None
         };
-        let hosted = if let Some(raw) = setting("PERSONAL_HUB_MAIL_HOSTED_WEBAPI_BASE") {
-            // Cleartext is restricted to literal loopback; public Mox endpoints require TLS.
-            let webapi_base = checked_url(&raw, true, false)?;
+        let hosted = if let Some(domains) = setting("PERSONAL_HUB_MAIL_HOSTED_DOMAINS") {
             let imap_host =
                 setting("PERSONAL_HUB_MAIL_HOSTED_IMAP_HOST").unwrap_or_else(|| "127.0.0.1".into());
             let imap_port = setting("PERSONAL_HUB_MAIL_HOSTED_IMAP_PORT")
@@ -142,16 +132,22 @@ impl Config {
                 Some("1") => true,
                 _ => return Err(ProviderError::new("mail_invalid_configuration")),
             };
-            let binary = PathBuf::from(
-                setting("PERSONAL_HUB_MAIL_HOSTED_BINARY")
-                    .ok_or_else(|| ProviderError::new("mail_hosted_configuration_incomplete"))?,
-            );
-            let config_file = PathBuf::from(
-                setting("PERSONAL_HUB_MAIL_HOSTED_CONFIG_FILE")
-                    .ok_or_else(|| ProviderError::new("mail_hosted_configuration_incomplete"))?,
-            );
-            let domains: Vec<String> = setting("PERSONAL_HUB_MAIL_HOSTED_DOMAINS")
-                .unwrap_or_default()
+            let control = match (
+                setting("PERSONAL_HUB_MAIL_HOSTED_BINARY").map(PathBuf::from),
+                setting("PERSONAL_HUB_MAIL_HOSTED_CONFIG_FILE").map(PathBuf::from),
+            ) {
+                (Some(binary), Some(config_file))
+                    if binary.is_absolute() && config_file.is_absolute() =>
+                {
+                    Some(HostedControl {
+                        binary,
+                        config_file,
+                    })
+                }
+                (None, None) => None,
+                _ => return Err(ProviderError::new("mail_hosted_configuration_incomplete")),
+            };
+            let domains: Vec<String> = domains
                 .split(',')
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
@@ -165,8 +161,6 @@ impl Config {
                     && !imap_host
                         .parse::<std::net::IpAddr>()
                         .is_ok_and(|a| a.is_loopback()))
-                || !binary.is_absolute()
-                || !config_file.is_absolute()
                 || domains.is_empty()
                 || domains.len() > 20
                 || domains.iter().any(|d| {
@@ -184,12 +178,10 @@ impl Config {
                 return Err(ProviderError::new("mail_invalid_configuration"));
             }
             Some(HostedConfig {
-                webapi_base,
                 imap_host,
                 imap_port,
                 imap_tls,
-                binary,
-                config_file,
+                control,
                 domains,
             })
         } else {
@@ -251,27 +243,11 @@ impl Config {
         if key_file.as_ref().is_some_and(|p| !p.is_absolute()) {
             return Err(ProviderError::new("mail_invalid_configuration"));
         }
-        let cloud_origins = origins("PERSONAL_HUB_MAIL_CLOUD_ORIGINS")?;
-        let attachment_origins = origins("PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_ORIGINS")?;
-        let attachment_base = setting("PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_BASE")
-            .map(|v| checked_url(&v, allow_loopback_http, false))
-            .transpose()?;
-        if attachment_base.as_ref().is_some_and(|base| {
-            !cloud_origins
-                .iter()
-                .chain(&attachment_origins)
-                .any(|origin| origin.origin() == base.origin())
-        }) {
-            return Err(ProviderError::new("mail_attachment_origin_not_allowed"));
-        }
         Ok(Self {
             key_file,
             graph,
             gmail,
             hosted,
-            cloud_origins,
-            attachment_origins,
-            attachment_base,
             allow_loopback_http,
         })
     }

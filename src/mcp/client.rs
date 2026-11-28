@@ -155,7 +155,6 @@ pub(super) fn read_request(name: &str, a: &Value) -> Result<ReadRequest, Fault> 
                 "mail_accounts" => "/mail/accounts",
                 "mail_folders" => "/mail/folders",
                 "mail_messages" => "/mail/messages",
-                "mail_drafts" => "/mail/drafts",
                 "mail_operations" => "/mail/operations",
                 "conflict_list" => "/sync/conflicts",
                 "calendar_query" => "/events",

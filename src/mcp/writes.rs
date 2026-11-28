@@ -260,9 +260,6 @@ fn prepare_mail(tool: &str, a: &Value) -> Result<(String, String, Value), Fault>
         _ => {
             body["mail_object_id"] = a["id"].clone();
             body["operation"] = match tool {
-                "mail_draft_create" => json!({"type":"create_draft","data":a["data"]}),
-                "mail_draft_update" => json!({"type":"replace_draft","data":a["data"]}),
-                "mail_draft_delete" => json!({"type":"delete_draft"}),
                 "mail_organize" => json!({"type":"annotate","local":a["local"]}),
                 _ => return Err(Fault::local("unknown_tool")),
             };

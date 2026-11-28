@@ -11,10 +11,9 @@ export const status = (text, error = false) => {
 export const show = (error) => status(error.message || "操作未完成。", true);
 export const on = bindErrors(show);
 const words = {
-  network: "连接失败，Hub 未确认请求仍保留。外部任务结果请查看操作记录，不会自动重发。",
+  network: "连接失败，Hub 未确认请求仍保留。同步结果请查看同步记录。",
   unauthorized: "请重新登录。",
   version_conflict: "保存有并发修改，请查看邮件冲突，候选均已保留。",
-  mail_send_already_queued: "此版本草稿已有发送任务，请先查看操作记录。",
   mail_account_not_ready: "邮箱尚未授权或已停用。",
   mail_source_changed: "原邮箱副本已变化，请刷新后重新核对。",
   mail_capability_unavailable: "此来源邮箱不支持该操作。",
@@ -53,7 +52,7 @@ export function createMailSession(callbacks) {
     $("login-form").hidden = false;
     $("logout").hidden = true;
     lock();
-    status("已退出。本机草稿仍保留；邮件内容已从页面隐藏。");
+    status("已退出，邮件内容已隐藏。");
   }
   async function refresh() {
     const own = io.session;
@@ -86,10 +85,10 @@ export function createMailSession(callbacks) {
     if (!callbacks.activated?.())
       status(
         own.offline
-          ? "离线本机副本，登录尚未验证。可保存草稿；正文仅限已缓存版本，附件需联网。"
+          ? "离线本机副本，登录尚未验证。可保存本地整理；正文仅限已缓存版本，附件需联网。"
           : io.pending
-            ? "上次 Hub 操作结果未知，请原样重试；不会自动执行外部发送。"
-            : "已接入。保存草稿不会发送邮件。",
+            ? "上次 Hub 操作结果未知，请按原请求核对。"
+            : "已接入，可以阅读或同步邮件。",
       );
   }
   Object.assign(io, {
@@ -102,9 +101,9 @@ export function createMailSession(callbacks) {
       validReceipt: validMailReceipt,
       canCommit: () => !io.preparing,
       async confirmed(result, item) {
-        await callbacks.confirmed(result, item);
+        await callbacks.confirmed?.(result, item);
         if (io.session === item.own) await refresh();
-        if (io.session === item.own) status("已保存到 Hub 服务器；邮件是否发送成功请查看操作记录。");
+        if (io.session === item.own) status("操作已保存到 Hub。");
       },
       rejected: (error) => callbacks.rejected(error),
       show,

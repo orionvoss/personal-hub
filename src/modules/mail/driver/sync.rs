@@ -1,7 +1,7 @@
 use super::{access_token, local};
 use crate::core::{http::ApiError, storage::Database};
 use crate::modules::mail::{
-    providers::{self, ProviderError, cloud::Cloud, graph::Graph},
+    providers::{self, ProviderError, graph::Graph},
     *,
 };
 use rusqlite::OptionalExtension;
@@ -153,7 +153,7 @@ pub(super) async fn graph_sync(
             Ok(())
         }).await.map_err(local)?;
     }
-    confirm_observed(db, op).await.map_err(local)
+    Ok(())
 }
 async fn graph_message(
     db: Arc<Database>,
@@ -187,79 +187,6 @@ async fn graph_delta(
     }
 }
 
-pub(super) async fn cloud_sync(
-    db: Arc<Database>,
-    op: &OperationData,
-    a: &AccountData,
-    cloud: &Cloud,
-    token: &str,
-) -> providers::Result<()> {
-    let mailbox = cloud
-        .sync(
-            token,
-            a.remote_id
-                .as_deref()
-                .ok_or_else(|| ProviderError::new("mail_account_not_ready"))?,
-        )
-        .await?;
-    let mut seen = BTreeSet::new();
-    for f in mailbox.folders {
-        effects::folder(db.clone(), op.actor_id.clone(), op.account_id.clone(), f)
-            .await
-            .map_err(local)?;
-    }
-    for metadata in mailbox.messages {
-        seen.insert(metadata.id.clone());
-        match cloud.hydrate(token, &metadata).await {
-            Ok(remote) => {
-                effects::message(
-                    db.clone(),
-                    op.actor_id.clone(),
-                    op.account_id.clone(),
-                    remote,
-                )
-                .await
-                .map_err(local)?;
-            }
-            Err(e) => {
-                effects::incomplete(
-                    db.clone(),
-                    op.actor_id.clone(),
-                    op.account_id.clone(),
-                    metadata,
-                    e.code,
-                )
-                .await
-                .map_err(local)?;
-                return Err(e);
-            }
-        }
-    }
-    let account = op.account_id.clone();
-    let missing = storage::internal(db.clone(), move |tx| {
-        let mut s = tx.prepare(
-            "SELECT remote_id FROM mail_remote_ids WHERE account_id=?1 AND kind='message'",
-        )?;
-        Ok(s.query_map([account], |r| r.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .filter(|id| !seen.contains(id))
-            .collect::<Vec<_>>())
-    })
-    .await
-    .map_err(local)?;
-    for remote in missing {
-        effects::missing(
-            db.clone(),
-            op.actor_id.clone(),
-            op.account_id.clone(),
-            remote,
-        )
-        .await
-        .map_err(local)?;
-    }
-    confirm_observed(db, op).await.map_err(local)
-}
 pub(super) async fn mark_missing_folders(
     db: Arc<Database>,
     op: &OperationData,
@@ -280,43 +207,6 @@ pub(super) async fn mark_missing_folders(
                     id: effects::random_id()?,
                     account_id: account.clone(),
                     operation_id: None,
-                    kind: "source".into(),
-                    updates: vec![s]
-                })?;
-            }
-        }
-        Ok(())
-    }).await
-}
-pub(super) async fn confirm_observed(
-    db: Arc<Database>,
-    op: &OperationData,
-) -> Result<(), ApiError> {
-    let account = op.account_id.clone();
-    storage::internal(db, move |tx| {
-        let mut stmt = tx.prepare("SELECT id,kind,version,deleted,data FROM mail_objects WHERE kind='operation' AND json_extract(data,'$.account_id')=?1 AND json_extract(data,'$.state') IN ('accepted','unknown')")?;
-        let rows = stmt.query_map([&account], Snapshot::from_row)?.collect::<Result<Vec<_>, _>>()?;
-        drop(stmt);
-        for mut s in rows {
-            let Some(Data::Operation(d)) = &mut s.data else { continue; };
-            if !matches!(d.action, Action::Send { .. }) { continue; }
-            let mut ids = d.remote_ids.clone();
-            ids.extend(d.remote_draft_id.iter().cloned());
-            let confirmed = ids.iter().any(|id| matches!(
-                storage::load(tx, &storage::source_id("message", &account, id)),
-                Ok(Some(Snapshot { data: Some(Data::Message(m)), .. }))
-                if !m.is_draft && !m.remote_missing && m.sent_at.is_some()
-            ));
-            if confirmed {
-                d.state = OperationState::Confirmed;
-                d.phase = "done".into();
-                d.error = None;
-                let actor = d.actor_id.clone();
-                s.version = s.version.checked_add(1).ok_or_else(ApiError::internal)?;
-                effects::apply_effect(tx, &actor, Effect {
-                    id: effects::random_id()?,
-                    account_id: account.clone(),
-                    operation_id: Some(s.id.clone()),
                     kind: "source".into(),
                     updates: vec![s]
                 })?;

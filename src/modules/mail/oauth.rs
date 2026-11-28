@@ -1,7 +1,7 @@
 use super::{
     config::Config,
     effects,
-    providers::{self, cloud::Cloud, gmail::Gmail, graph::Graph},
+    providers::{self, gmail::Gmail, graph::Graph},
     secrets::Secrets,
     storage, *,
 };
@@ -283,96 +283,6 @@ async fn complete_callback(
         .map_err(provider_error)?;
     publish(db, auth, identity.id, identity.address, encrypted).await?;
     Ok(())
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct CloudLogin {
-    pub(crate) email: String,
-    pub(crate) password: String,
-}
-pub(crate) async fn cloud_authorize(
-    db: Arc<Database>,
-    headers: HeaderMap,
-    id: String,
-    body: CloudLogin,
-) -> Result<Reply, ApiError> {
-    let (s, device, binding) = account(db.clone(), headers, id).await?;
-    let Some(Data::Account(a)) = &s.data else {
-        return Err(ApiError::internal());
-    };
-    if a.provider != Provider::CloudMail {
-        return Err(ApiError::bad_request("mail_provider_mismatch"));
-    }
-    let config = Config::load().map_err(provider_error)?;
-    let secrets = Secrets::load(&config).map_err(provider_error)?;
-    let cloud = Cloud::new(&config, &a.config_id).map_err(provider_error)?;
-    let token = cloud
-        .login(&body.email, &body.password)
-        .await
-        .map_err(provider_error)?;
-    let accounts = cloud.accounts(&token).await.map_err(provider_error)?;
-    let accounts: Vec<_> = accounts
-        .into_iter()
-        .map(|a| json!({"id":a.id,"address":a.address,"name":a.name}))
-        .collect();
-    let private = secrets
-        .seal(
-            &s.id,
-            "cloud_mail",
-            &json!({"token":token,"accounts":accounts}),
-        )
-        .map_err(provider_error)?;
-    let ticket = save_state(db, s, device, binding, Provider::CloudMail, private).await?;
-    Ok(Reply::ok(json!({"ticket":ticket,"accounts":accounts})))
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct CloudSelect {
-    pub(crate) ticket: String,
-    pub(crate) remote_account_id: String,
-}
-pub(crate) async fn cloud_select(
-    db: Arc<Database>,
-    headers: HeaderMap,
-    id: String,
-    body: CloudSelect,
-) -> Result<Reply, ApiError> {
-    let credential = Credential::from_headers(&headers)?;
-    let binding = credential.oauth_session_binding();
-    let auth = identity::authorized(db.clone(), credential, move |tx, device| {
-        sync::check_generation(&headers, &device)?;
-        check_client_scope(&device)?;
-        let auth = consume(tx, &body.ticket, Provider::CloudMail, Some(&binding))?;
-        if auth.account_id != id {
-            return Err(ApiError::bad_request("mail_authorization_account_mismatch"));
-        }
-        Ok(auth)
-    })
-    .await?;
-    let config = Config::load().map_err(provider_error)?;
-    let secrets = Secrets::load(&config).map_err(provider_error)?;
-    let private = secrets
-        .open(&auth.account_id, "cloud_mail", &auth.private)
-        .map_err(provider_error)?;
-    let chosen = private["accounts"]
-        .as_array()
-        .and_then(|a| a.iter().find(|v| v["id"] == body.remote_account_id))
-        .ok_or_else(|| ApiError::bad_request("mail_account_not_authorized"))?;
-    let token = private["token"].as_str().ok_or_else(ApiError::internal)?;
-    let encrypted = secrets
-        .seal(&auth.account_id, "cloud_mail", &json!({"token":token}))
-        .map_err(provider_error)?;
-    publish(
-        db,
-        auth,
-        body.remote_account_id,
-        chosen["address"]
-            .as_str()
-            .ok_or_else(ApiError::internal)?
-            .into(),
-        encrypted,
-    )
-    .await
 }
 pub(crate) async fn credentials(
     db: Arc<Database>,

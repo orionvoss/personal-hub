@@ -1,4 +1,4 @@
-import { cacheableView, cachedView, rememberView, isNetworkFailure, offlineChanged } from "/assets/shared/offline.js";
+import { cacheableView, cachedView, rememberView, isNetworkFailure, offlineChanged } from "./offline.js";
 // Shared HTTP and durable request mechanics. Each page still owns its write lock and UI.
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);

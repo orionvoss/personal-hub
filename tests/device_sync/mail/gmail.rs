@@ -28,7 +28,7 @@ pub(super) fn connect(
     let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
     assert_eq!(
         query["scope"],
-        "https://www.googleapis.com/auth/gmail.modify"
+        "https://www.googleapis.com/auth/gmail.readonly"
     );
     assert_eq!(query["code_challenge_method"], "S256");
     assert!(!url.as_str().contains("isolated-gmail-secret"));
@@ -74,7 +74,7 @@ fn folder(f: &Fixture, remote: &str) -> String {
 }
 
 #[test]
-fn mail_gmail_oauth_pagination_labels_raw_drafts_send_and_history_recovery() {
+fn mail_gmail_oauth_pagination_labels_raw_and_history_recovery() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let peer = MailProvider::start();
@@ -96,7 +96,7 @@ fn mail_gmail_oauth_pagination_labels_raw_drafts_send_and_history_recovery() {
         5
     );
     let id = source_object(&f, "gmail", "gm1");
-    let mut message = object(&f, &s, &h, "messages", &id);
+    let message = object(&f, &s, &h, "messages", &id);
     assert_eq!(message["data"]["thread_id"], "thread-one");
     assert_eq!(message["data"]["folder_ids"].as_array().unwrap().len(), 4);
     assert_eq!(message["data"]["content_complete"], true);
@@ -117,73 +117,22 @@ fn mail_gmail_oauth_pagination_labels_raw_drafts_send_and_history_recovery() {
     let parsed = mail_parser::MessageParser::default().parse(&mime).unwrap();
     assert_eq!(parsed.message_id(), Some("gm1@example.test"));
     assert!(parsed.body_text(0).unwrap().contains("complete body 1"));
-    let read = operation(
-        &f,
-        &s,
-        &h,
-        "gmail-read",
-        "gmail",
-        json!({"type":"set_read","message_id":id,"source_version":message["version"],"is_read":true}),
-    );
-    assert_eq!(read["data"]["state"], "confirmed", "{read}");
-    message = object(&f, &s, &h, "messages", &id);
-    assert_eq!(message["data"]["is_read"], true);
-    let add = operation(
-        &f,
-        &s,
-        &h,
-        "gmail-label",
-        "gmail",
-        json!({"type":"move","message_id":id,"source_version":message["version"],"folder_id":folder(&f,"Label_personal")}),
-    );
-    assert_eq!(add["data"]["state"], "confirmed", "{add}");
-    message = object(&f, &s, &h, "messages", &id);
+
+    assert_eq!(message["data"]["is_read"], false);
     assert!(
         message["data"]["folder_ids"]
             .as_array()
             .unwrap()
             .contains(&json!(folder(&f, "Label_work")))
     );
-    assert!(
-        message["data"]["folder_ids"]
-            .as_array()
-            .unwrap()
-            .contains(&json!(folder(&f, "Label_personal")))
-    );
-    let archive = operation(
+    annotate(
         &f,
         &s,
         &h,
-        "gmail-archive",
-        "gmail",
-        json!({"type":"move","message_id":id,"source_version":message["version"],"folder_id":folder(&f,"ALL_MAIL")}),
+        &message,
+        json!({"tags":["保留"],"archived":true,"links":[]}),
     );
-    assert_eq!(archive["data"]["state"], "confirmed", "{archive}");
-    message = object(&f, &s, &h, "messages", &id);
-    assert!(
-        !message["data"]["folder_ids"]
-            .as_array()
-            .unwrap()
-            .contains(&json!(folder(&f, "INBOX")))
-    );
-    assert_eq!(message["data"]["local"]["archived"], false);
-    let trashed = operation(
-        &f,
-        &s,
-        &h,
-        "gmail-trash",
-        "gmail",
-        json!({"type":"delete","message_id":id,"source_version":message["version"]}),
-    );
-    assert_eq!(trashed["data"]["state"], "confirmed", "{trashed}");
-    message = object(&f, &s, &h, "messages", &id);
-    assert!(!message["data"]["remote_missing"].as_bool().unwrap());
-    assert!(
-        message["data"]["folder_ids"]
-            .as_array()
-            .unwrap()
-            .contains(&json!(folder(&f, "TRASH")))
-    );
+    peer.gmail_labels("gm1", vec!["INBOX", "Label_work"]);
     peer.gmail_delete("gm2");
     peer.gmail_labels("gm3", vec!["SENT", "Label_personal"]);
     peer.gmail_labels("gm4", vec!["INBOX"]);
@@ -196,66 +145,20 @@ fn mail_gmail_oauth_pagination_labels_raw_drafts_send_and_history_recovery() {
     peer.gmail_expire_history();
     sync(&f, &s, &h, "gmail-history-expired");
 
-    let source = source_object(&f, "gmail", "gm3");
-    let mut data = draft_data("gmail", "Re: Gmail 3 — 合成邮件");
-    data["mode"] = json!("reply_all");
-    data["source_message_id"] = json!(source);
-    data["cc"] = json!([{"name":"抄送","address":"copy@example.test"}]);
-    data["bcc"] = json!([{"name":"密送","address":"private@example.test"}]);
-    data["attachments"] = json!([{"hash":hash,"name":"gmail-source.bin","content_type":"application/octet-stream","bytes":GMAIL_ATTACHMENT.len()}]);
-    draft(&f, &s, &h, "gmail-reply", data);
-    let saved = operation(
-        &f,
-        &s,
-        &h,
-        "gmail-save",
-        "gmail",
-        json!({"type":"save_draft","draft_id":"gmail-reply","draft_version":1}),
-    );
-    assert_eq!(saved["data"]["state"], "confirmed", "{saved}");
-    let sent = operation(
-        &f,
-        &s,
-        &h,
-        "gmail-send",
-        "gmail",
-        json!({"type":"send","draft_id":"gmail-reply","draft_version":1,"retry_of":null,"duplicate_warning_ack":false}),
-    );
-    assert_eq!(sent["data"]["state"], "accepted", "{sent}");
+    let current = object(&f, &s, &h, "messages", &id);
+    assert_eq!(current["data"]["is_read"], true);
     assert_eq!(
-        saved["data"]["remote_draft_id"],
-        sent["data"]["remote_draft_id"]
-    );
-    assert_eq!(peer.send_count(), 1);
-    let mime = peer.gmail_last_sent();
-    let parsed = mail_parser::MessageParser::default().parse(&mime).unwrap();
-    assert!(parsed.cc().unwrap().contains("copy@example.test"));
-    assert!(parsed.bcc().unwrap().contains("private@example.test"));
-    assert_eq!(
-        parsed.in_reply_to().unwrap().iter().collect::<Vec<_>>(),
-        vec!["gm3@example.test"]
+        current["data"]["local"],
+        json!({"tags":["保留"],"archived":true,"links":[]})
     );
     assert_eq!(
-        parsed.attachments().next().unwrap().decoded().as_ref(),
-        GMAIL_ATTACHMENT
+        bytes(&f, current["data"]["mime"]["hash"].as_str().unwrap()),
+        mime
     );
-    sync(&f, &s, &h, "gmail-sent-sync");
     assert_eq!(
-        object(&f, &s, &h, "operations", "gmail-send")["data"]["state"],
-        "confirmed"
+        f.count("SELECT count(*) FROM mail_objects WHERE kind='message'"),
+        5
     );
-    let duplicate = call(
-        &f,
-        &s,
-        &h,
-        "POST",
-        "/mail/operations",
-        Some(
-            &json!({"request_id":"gmail-duplicate","id":"gmail-duplicate","base_version":0,"account_id":"gmail","action":{"type":"send","draft_id":"gmail-reply","draft_version":1,"retry_of":null,"duplicate_warning_ack":false},"confirm":true}),
-        ),
-    );
-    assert!(!matches!(duplicate.status, 200 | 202));
-    assert_eq!(peer.send_count(), 1);
     let cursor = || {
         f.connection()
             .query_row(
@@ -308,7 +211,7 @@ fn mail_gmail_oauth_pagination_labels_raw_drafts_send_and_history_recovery() {
 }
 
 #[test]
-fn mail_gmail_native_callback_revocation_unknown_send_and_restart_never_resend() {
+fn mail_gmail_native_callback_revocation_reauthorization_and_restart() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let peer = MailProvider::start();
@@ -350,49 +253,25 @@ fn mail_gmail_native_callback_revocation_unknown_send_and_restart_never_resend()
         "expired"
     );
     connect(&f, &s, &app.header, &peer, "gmail", true);
-    draft(
-        &f,
-        &s,
-        &app.header,
-        "gmail-unknown",
-        draft_data("gmail", "Unknown response"),
-    );
-    peer.drop_next_send();
-    let result = operation(
-        &f,
-        &s,
-        &app.header,
-        "gmail-unknown-send",
-        "gmail",
-        json!({"type":"send","draft_id":"gmail-unknown","draft_version":1,"retry_of":null,"duplicate_warning_ack":false}),
-    );
-    assert_eq!(result["data"]["state"], "unknown", "{result}");
-    assert_eq!(peer.send_count(), 1);
+    let resumed = sync(&f, &s, &app.header, "gmail-after-reauthorization");
     s.stop();
     let mut restarted = start(&f, &peer);
+    app.sync(&f, &restarted, 1);
     assert_eq!(
         object(
             &f,
             &restarted,
             &app.header,
             "operations",
-            "gmail-unknown-send"
-        )["data"]["state"],
-        "unknown"
+            "gmail-after-reauthorization"
+        ),
+        resumed
     );
-    assert_eq!(peer.send_count(), 1);
-    app.sync(&f, &restarted, 1);
-    assert_eq!(peer.send_count(), 1);
-    let replay = call(
-        &f,
-        &restarted,
-        &app.header,
-        "POST",
-        "/mail/operations/gmail-unknown-send/execute",
-        Some(&json!({"request_id":"execute-gmail-unknown-send","base_version":1,"confirm":true})),
+    sync(&f, &restarted, &app.header, "gmail-after-restart");
+    assert_eq!(
+        f.count("SELECT count(*) FROM mail_objects WHERE kind='message'"),
+        5
     );
-    assert_eq!(replay.status, 200);
-    assert_eq!(peer.send_count(), 1);
     let logs = fs::read_to_string(&restarted.log).unwrap();
     for secret in [
         "isolated-gmail-access",

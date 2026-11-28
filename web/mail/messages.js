@@ -9,7 +9,7 @@ import { showMailPane, selectMailRow, renderMailFolders, mailTimestamp } from ".
 import { messageTime, orderMessages } from "./message-order.js";
 export { htmlText } from "./content.js";
 export { tags, links } from "./fields.js";
-export function createMessages({ io, accountLabel, queue, compose }) {
+export function createMessages({ io, accountLabel }) {
   let listSerial = 0,
     detailSerial = 0,
     selectedAccount = "",
@@ -46,7 +46,6 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     $("message-completeness").textContent = "";
     $("filter-account").replaceChildren(new Option("所有邮箱", ""));
     $("filter-folder").replaceChildren(new Option("全部文件夹", ""));
-    $("move-folder").replaceChildren();
     for (const id of ["query", "filter-tag", "filter-read", "filter-archive"]) $(id).value = "";
     $("list-status").textContent = "";
     renderMailFolders();
@@ -70,17 +69,8 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     $("mail-folder-list").querySelectorAll("button").forEach((button) => {
       button.disabled = !available || listLoading;
     });
-    const online = io.online?.(),
-      account = detail ? current(io, detail.mail.data.account_id) : null,
-      graph = ["graph", "gmail", "hosted"].includes(account?.data.provider);
-    for (const id of ["reply", "forward", "edit-local"]) $(id).disabled = !available || !detail;
-    $("reply-all").hidden = !graph;
-    $("reply-all").disabled = !available || !detail;
-    $("mark-unread").hidden = !graph;
-    $("move-row").hidden = !graph;
-    $("move-message").textContent = account?.data.provider === "gmail" ? "添加标签 / 归档" : "明确移动";
-    for (const id of ["mark-read", "mark-unread", "move-message", "move-folder", "delete-message"])
-      $(id).disabled = !online || !detail || detail.mail.data.remote_missing;
+    const online = io.online?.();
+    $("edit-local").disabled = !available || !detail;
     $("attachments")
       .querySelectorAll("button")
       .forEach((b) => (b.disabled = !online));
@@ -387,31 +377,7 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     }
     files.closest("details").open = d.attachments.length > 0;
     references.render(d.local.links);
-    const select = $("move-folder");
-    select.replaceChildren();
-    for (const folder of objects(io, "folder").filter(
-      (f) => !f.data.remote_missing && f.data.account_id === d.account_id &&
-        (current(io, d.account_id)?.data.provider !== "gmail" || ["ALL_MAIL", "INBOX", "TRASH", "SPAM"].includes(f.data.remote_id) || f.data.remote_id.startsWith("Label_")),
-    ))
-      select.append(new Option(folder.data.display_name, folder.id));
     controls();
-  }
-  async function remoteAction(type) {
-    if (!io.online() || !detail) return;
-    const s = detail.mail,
-      d = s.data;
-    if (
-      type === "delete" &&
-      !confirm("从原邮箱删除此邮件？Hub 会保留来源与已取得内容，操作结果请核对。")
-    )
-      return;
-    await queue(d.account_id, {
-      type: type === "read" || type === "unread" ? "set_read" : type,
-      message_id: s.id,
-      source_version: s.version,
-      ...(type === "read" || type === "unread" ? { is_read: type === "read" } : {}),
-      ...(type === "move" ? { folder_id: $("move-folder").value } : {}),
-    });
   }
   on("filter-account", "change", () => {
     if (selectedAccount !== $("filter-account").value) detailSerial++;
@@ -425,19 +391,6 @@ export function createMessages({ io, accountLabel, queue, compose }) {
     return load();
   });
   on("more-messages", "click", () => load(true));
-  for (const [kind, id] of [
-    ["read", "mark-read"],
-    ["unread", "mark-unread"],
-    ["move", "move-message"],
-    ["delete", "delete-message"],
-  ])
-    on(id, "click", () => remoteAction(kind));
-  for (const [kind, id] of [
-    ["reply", "reply"],
-    ["reply_all", "reply-all"],
-    ["forward", "forward"],
-  ])
-    on(id, "click", () => compose(kind, detail));
   on("download-html", "click", () => {
     if (detail?.content.html)
       saveFile(new Blob([detail.content.html], { type: "text/plain" }), "original-message.html");

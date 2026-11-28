@@ -15,25 +15,23 @@
 <header><a href="/" class="brand">Personal Hub</a><nav aria-label="模块导航"><a href="/">工作台</a><a href="/calendar">日程</a><a href="/finance">记账</a><a href="/materials">资料</a><a href="/mail" aria-current="page">邮件</a><a href="/vault">密码库</a></nav></header>
 <main>
   <div class="heading">
-    <div><p class="eyebrow">工作空间 / 邮件</p><h1>邮件</h1><p class="meta">阅读、整理和回复来自各个邮箱的邮件。</p></div>
-    <button id="new-message" type="button" class="btn primary">写邮件</button>
+    <div><p class="eyebrow">工作空间 / 邮件</p><h1>邮件</h1><p class="meta">阅读和整理已同步的邮件。</p></div>
   </div>
   <section class="access" aria-label="所有者登录">
     <form id="login-form"><label>访问密钥<input id="login-key" type="password" autocomplete="off" required></label><button id="connect">登录</button></form>
     <div class="actions"><button id="logout" hidden>退出登录</button><button id="refresh">刷新 Hub 数据</button><button id="reconnect-online">联网核对会话</button><button id="reconnect">重新接入此页面</button><button id="retained-export">导出保留操作</button></div>
     <p id="status" role="status" aria-live="polite">正在接入…</p>
     <button id="baseline" hidden>重建同步基线</button>
-    <div id="pending" hidden><p>Hub 请求结果未知，请原样重试建立同一操作。此按钮不会重新执行未知的外部发送。</p><button id="retry">原样重试 Hub 请求</button></div>
+    <div id="pending" hidden><p>Hub 请求结果未知，请原样重试核对同一请求。</p><button id="retry">原样重试 Hub 请求</button></div>
   </section>
   <div class="module-tabs" data-workspace-tabs aria-label="邮件视图">
     <button id="mail-tab-inbox" data-workspace-tab="mail-inbox">邮件</button>
-    <button id="mail-tab-drafts" data-workspace-tab="mail-drafts">草稿</button>
-    <button id="mail-tab-operations" data-workspace-tab="mail-operations">操作记录</button>
+    <button id="mail-tab-operations" data-workspace-tab="mail-operations">同步记录</button>
     <button id="mail-tab-settings" data-workspace-tab="mail-settings">邮箱设置</button>
     <button id="mail-tab-conflicts" data-workspace-tab="mail-conflicts">冲突处理</button>
   </div>
   <div id="mail-operation-alert" class="mail-operation-alert" role="status" hidden>
-    <span id="mail-operation-note"></span><button id="mail-review-operations" type="button">查看操作记录</button>
+    <span id="mail-operation-note"></span><button id="mail-review-operations" type="button">查看同步记录</button>
   </div>
   <section id="mail-inbox" class="mail-workspace" data-workspace-panel data-mail-pane="list" aria-label="邮件工作区">
     <aside class="mail-folders" aria-label="邮箱与文件夹">
@@ -60,16 +58,14 @@
       <button id="more-messages" hidden>下一页邮件</button>
     </div>
     <div class="mail-reading-pane">
-      <div id="mail-reading-empty" class="mail-reading-empty"><span class="mail-empty-icon" aria-hidden="true">✉</span><h2>选择一封邮件</h2><p>在左侧选择邮件，在这里阅读和回复。</p></div>
+      <div id="mail-reading-empty" class="mail-reading-empty"><span class="mail-empty-icon" aria-hidden="true">✉</span><h2>选择一封邮件</h2><p>在左侧选择邮件，在这里阅读。</p></div>
       <section id="message-detail" hidden aria-label="邮件详情">
         <button id="mail-back-to-list" type="button" class="mail-mobile">返回邮件列表</button>
         <h2 id="message-subject" tabindex="-1"></h2>
         <pre id="message-addresses"></pre>
-        <div class="actions mail-message-actions"><button id="reply" class="primary">回复</button><button id="reply-all">回复全部</button><button id="forward">转发</button><button id="edit-local">整理</button></div>
-        <details class="mail-message-more"><summary>来源、原邮箱操作与保存详情</summary>
+        <div class="actions mail-message-actions"><button id="edit-local">整理</button></div>
+        <details class="mail-message-more"><summary>来源与保存详情</summary>
           <p id="message-source" class="meta"></p><p id="message-completeness" class="meta"></p>
-          <div class="actions"><button id="mark-read">标为已读</button><button id="mark-unread">标为未读</button><button id="delete-message" class="danger">从原邮箱删除</button></div>
-          <div id="move-row" class="actions"><label>原邮箱目标文件夹<select id="move-folder"></select></label><button id="move-message">明确移动</button></div>
         </details>
         <pre id="message-body" class="body-text"></pre>
         <details id="message-thread" class="actions" hidden></details>
@@ -80,14 +76,8 @@
       </section>
     </div>
   </section>
-  <section id="mail-drafts" data-workspace-panel hidden>
-    <div class="section-title"><h2>Hub 草稿</h2><p class="meta">保存与发送相互独立</p></div>
-    <p class="meta">本机草稿可在状态详情恢复。Gmail、Outlook 可另行保存到原邮箱草稿；自建邮箱草稿在 Hub 保存。</p>
-    <ul id="hub-drafts" class="messages"></ul>
-  </section>
   <section id="mail-operations" data-workspace-panel hidden>
-    <div class="section-title"><h2>操作与发送记录</h2><button id="refresh-operations">刷新结果</button></div>
-    <p class="meta">“已接受”不等于送达。结果未知时先同步原邮箱并核对记录，不会自动重发。自建邮箱已接管的 SMTP 队列会继续重试临时失败；这不会另建 Hub 发送请求。</p>
+    <div class="section-title"><h2>同步记录</h2><button id="refresh-operations">刷新结果</button></div>
     <div id="operations"></div>
   </section>
   <section id="mail-settings" data-workspace-panel hidden>
@@ -96,20 +86,15 @@
   </section>
   <section id="mail-conflicts" data-workspace-panel hidden>
     <div class="section-title"><h2 id="conflicts">Hub 并发修改</h2><button id="load-conflicts">查看邮件冲突</button></div>
-    <p class="meta">草稿与本地整理使用共同基准手动处理；原邮箱发送和状态任务在操作记录核对。</p>
+    <p class="meta">本地整理使用共同基准手动处理。</p>
     <div id="conflict-list" class="actions"></div><div id="conflict-detail"></div>
   </section>
 </main>
 <dialog id="account-dialog" aria-labelledby="account-heading"><form id="account-form">
   <div class="section-title"><h2 id="account-heading">来源邮箱设置</h2><button id="account-close" type="button">关闭</button></div>
-  <label>显示名称<input id="account-label" maxlength="256" required></label><label>服务<select id="account-provider"><option value="graph">Outlook</option><option value="cloud_mail">cloud-mail</option></select></label>
-  <label id="origin-row">已配置的 cloud-mail 地址<select id="account-origin"></select></label><label class="check"><input id="account-enabled" type="checkbox" checked>启用连接</label><p id="account-capabilities" class="meta"></p><button id="save-account" class="primary">保存设置</button>
+  <label>显示名称<input id="account-label" maxlength="256" required></label><label>服务<select id="account-provider"><option value="graph">Outlook</option><option value="gmail">Gmail</option><option value="hosted">自建域名邮箱</option></select></label>
+  <label class="check"><input id="account-enabled" type="checkbox" checked>启用连接</label><p id="account-capabilities" class="meta"></p><button id="save-account" class="primary">保存设置</button>
 </form></dialog>
-<dialog id="cloud-dialog" aria-labelledby="cloud-heading">
-  <div class="section-title"><h2 id="cloud-heading">cloud-mail 授权</h2><button id="cloud-close" type="button">关闭</button></div><p id="cloud-source"></p>
-  <form id="cloud-form" autocomplete="off"><label>原服务登录邮箱<input id="cloud-email" type="email" autocomplete="off" required></label><label>原服务登录密码<input id="cloud-password" type="password" autocomplete="off" required></label><button id="cloud-authorize" class="primary">登录并选择来源邮箱</button></form>
-  <p class="meta">登录密码只用于这次授权，不保存到浏览器草稿；服务器仅加密保存原服务会话。</p><div id="cloud-choices" class="actions"></div>
-</dialog>
 <dialog id="hosted-dialog" aria-labelledby="hosted-heading">
   <div class="section-title"><h2 id="hosted-heading">自建域名邮箱</h2><button id="hosted-close" type="button">关闭</button></div>
   <p id="hosted-domains" class="meta"></p>
@@ -120,20 +105,6 @@
   </form>
   <p class="meta">新邮箱的访问凭据由服务器安全生成；不会写入本机草稿。创建地址不会修改真实域名的 DNS。</p>
 </dialog>
-<dialog id="compose-dialog" aria-labelledby="compose-heading"><form id="compose-form" autocomplete="off">
-  <div class="section-title compose-heading"><h2 id="compose-heading">写邮件</h2><button id="compose-close" type="button">保存到本机并关闭</button></div>
-  <div class="compose-content">
-    <label>发件来源<select id="compose-account"></select></label>
-    <label>收件人<textarea id="compose-to" rows="1" placeholder="邮箱地址，多个地址用逗号或换行分隔"></textarea></label>
-    <details id="compose-recipients-more" class="compose-options"><summary>抄送 / 密送</summary><label id="cc-row">抄送<textarea id="compose-cc" rows="1"></textarea></label><label id="bcc-row">密送<textarea id="compose-bcc" rows="1"></textarea></label></details>
-    <label>主题<input id="compose-subject" maxlength="1024" placeholder="邮件主题"></label>
-    <label>正文<textarea id="compose-body" rows="12" placeholder="开始撰写…"></textarea></label>
-    <details id="compose-attachment-details" class="compose-options"><summary>附件</summary><label>添加附件<input id="compose-files" type="file" multiple></label><ul id="compose-attachments"></ul></details>
-    <details id="compose-organize" class="compose-options"><summary>标签与关联</summary><label>标签（逗号分隔）<input id="compose-tags"></label><label>关联（类型:ID，每行一项）<textarea id="compose-links" rows="2"></textarea></label></details>
-    <details class="compose-options"><summary>草稿来源与能力说明</summary><p id="compose-meta" class="meta"></p><p id="compose-capabilities" class="meta"></p></details>
-  </div>
-  <div class="compose-footer"><div class="actions"><button id="send-message" type="button" class="primary">明确发送此邮件</button><button id="save-hub-draft" type="button">保存 Hub 草稿</button><button id="save-local-draft" type="button">只保存本机</button></div><details class="compose-options"><summary>其他草稿操作</summary><div class="actions"><button id="remote-draft" type="button">保存到原邮箱草稿</button><button id="delete-hub-draft" type="button" class="danger">删除 Hub 草稿</button></div></details></div>
-</form></dialog>
 <dialog id="local-dialog" aria-labelledby="local-heading"><form id="local-form"><div class="section-title"><h2 id="local-heading">整理邮件</h2><button id="local-close" type="button">关闭</button></div><p id="local-base" class="meta"></p><label>标签（逗号分隔）<input id="local-tags"></label><label class="check"><input id="local-archived" type="checkbox">在 Hub 归档</label><label>关联（类型:ID，每行一项）<textarea id="local-links" rows="3"></textarea></label><button id="save-local" class="primary">保存整理</button></form></dialog>
 <footer>Personal Hub · 邮件</footer>
 </body>

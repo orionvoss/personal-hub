@@ -1,4 +1,4 @@
-import { validConflictReceipt, validVersionReceipt } from "/assets/shared/requests.js";
+import { validConflictReceipt, validVersionReceipt } from "../shared/requests.js";
 import { validId, validateHeader, validateItem } from "./crypto.js";
 export function validateVault(snapshot, safe, fail) {
   const invalid = () => {
