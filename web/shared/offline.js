@@ -22,21 +22,24 @@ export function offlineChanged(own, offline) {
   if (offline) own.baseline = false; // Local editing is not permission to send; commit checks offline separately.
   window.dispatchEvent(new CustomEvent("personal-hub-offline-change", { detail: { offline } }));
 }
-export async function rememberView(access, own, path, method, body, data, policy) {
+export async function rememberView(access, own, path, method, body, data, policy, isCurrent) {
   if (!cacheableView(path, method, policy)) return;
   const encoded = JSON.stringify(data), bytes = new TextEncoder().encode(encoded).length;
   if (bytes > 16 * 1024 * 1024) { own.cacheWarning = "此查询过大，未保存离线副本"; return; }
   const entry = { key: viewKey(path, method, body), clientId: own.clientId, generation: own.generation,
     savedAt: new Date().toISOString(), bytes, data: structuredClone(data) };
   try {
-    await access.updateState((saved) => {
-      if (saved.generation !== own.generation) throw new Error("缓存世代已改变");
-      const views = [...(saved.views || []).filter((view) => view.key !== entry.key && view.clientId === own.clientId && view.generation === own.generation), entry];
+    await access.updateViews(own, isCurrent, (previous) => {
+      const current = previous.find((view) => view.key === entry.key && view.clientId === own.clientId && view.generation === own.generation);
+      if (current?.bytes === bytes && JSON.stringify(current.data) === encoded) return previous;
+      const views = [...previous.filter((view) => view.key !== entry.key && view.clientId === own.clientId && view.generation === own.generation), entry];
       let total = views.reduce((sum, view) => sum + (view.bytes || 0), 0);
       while (views.length > 80 || total > 32 * 1024 * 1024) total -= views.shift().bytes || 0;
-      return { ...saved, views };
-    }, own.clientId);
-  } catch (_) { own.cacheWarning = "离线副本未能保存；在线结果仍有效"; }
+      return views;
+    });
+  } catch (error) {
+    if (error.code !== "cancelled") own.cacheWarning = "离线副本未能保存；在线结果仍有效";
+  }
 }
 export async function cachedView(access, own, path, method, body, failure, policy) {
   const url = parsed(path);
@@ -46,7 +49,7 @@ export async function cachedView(access, own, path, method, body, failure, polic
   if (saved.client?.id !== own.clientId || saved.generation !== own.generation) throw failure("sync_generation_mismatch");
   if (saved.localAccess === false) throw failure(saved.invalidReason || "unauthorized",
     saved.invalidReason?.startsWith("sync_") ? 0 : 401);
-  const view = (saved.views || []).find((item) => item.key === viewKey(path, method, body)
+  const view = (await access.loadViews(own)).find((item) => item.key === viewKey(path, method, body)
     && item.clientId === own.clientId && item.generation === own.generation);
   const snapshot = method === "GET" && !own.syncIncomplete && !url.search && policy?.readSnapshot
     ? policy.readSnapshot(own, url, deletedSnapshot)

@@ -87,14 +87,14 @@ export function startFinancePage() {
       );
     },
   });
-  async function refresh() {
+  async function refresh({ sync = true } = {}) {
     if (!io.session || io.pending || io.busy) return;
     const own = io.session;
     io.busy = true;
     io.lock();
     try {
       try {
-        await io.sync?.();
+        if (sync) await io.sync?.();
       } catch (error) {
         if (own !== io.session || !io.session.offline || error.code !== "network") throw error;
       }

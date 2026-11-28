@@ -62,7 +62,7 @@ export function createSyncApi(io, access, failure, disconnect, { offline } = {})
       if (body !== undefined) headers["Content-Type"] = "application/json";
       const data = await requestJSON(path, { method, headers, body, signal: own.controller.signal }, failure);
       if (own !== io.session) throw failure("cancelled");
-      if (!discovery) await rememberView(access, own, path, method, body, data, offline);
+      if (!discovery) void rememberView(access, own, path, method, body, data, offline, () => own === io.session);
       return data;
     } catch (error) {
       if (own !== io.session) throw failure("cancelled");
@@ -160,10 +160,14 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
         throw error;
       }
       if (!await clear(true)) return;
-      try { await io.sync?.(); } catch (error) { if (!isNetworkFailure(error)) show(error); }
+      let synced = false;
+      try {
+        await io.sync?.();
+        synced = !!io.sync && !own.offline && !own.syncIncomplete;
+      } catch (error) { if (!isNetworkFailure(error)) show(error); }
       if (own !== io.session) return result;
       unlock();
-      await confirmed(result, item);
+      await confirmed(result, item, () => io.refresh({ sync: !synced }));
       window.dispatchEvent(new CustomEvent("personal-hub-drafts-change"));
       return result;
     } catch (error) {

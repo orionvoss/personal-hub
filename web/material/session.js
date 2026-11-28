@@ -51,14 +51,14 @@ export function createMaterialSession(callbacks) {
     lock();
     status("已退出。本机草稿仍保留，资料内容已从页面隐藏。");
   }
-  async function refresh() {
+  async function refresh({ sync = true } = {}) {
     const own = io.session;
     if (!own || io.busy || io.pending) return;
     io.busy = true;
     lock();
     try {
       try {
-        await io.sync?.();
+        if (sync) await io.sync?.();
       } catch (e) {
         if (own !== io.session || !own.offline || e.code !== "network") throw e;
       }
@@ -96,9 +96,9 @@ export function createMaterialSession(callbacks) {
       failure,
       validReceipt: validMaterialReceipt,
       canCommit: () => !io.preparing,
-      async confirmed(result, item) {
+      async confirmed(result, item, refreshViews) {
         await callbacks.confirmed(result, item);
-        if (io.session === item.own) await refresh();
+        if (io.session === item.own) await refreshViews();
         if (io.session === item.own) status("资料操作已确认。");
       },
       rejected: (error) => callbacks.rejected(error),

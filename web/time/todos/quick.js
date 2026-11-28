@@ -31,7 +31,7 @@ export function createQuickTodoActions(io) {
         relations: structuredClone(todo.relations ?? null),
         completed: !todo.completed,
         completed_at: todo.completed ? null : new Date().toISOString(),
-      }, () => io.refresh()));
+      }));
   }
 
   function occurrenceCompletionButton(item) {
@@ -39,7 +39,7 @@ export function createQuickTodoActions(io) {
       io.commit("/todo-series/" + item.series_id + "/occurrences/" + item.nominal_date + "/materialize", "POST", {
         request_id: crypto.randomUUID(), series_version: item.series_version,
         action: "complete", completed_at: new Date().toISOString(),
-      }, () => io.refresh()));
+      }));
   }
 
   function lockQuickActions() {

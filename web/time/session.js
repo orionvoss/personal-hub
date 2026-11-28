@@ -86,7 +86,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
     $("login-form").hidden = true;
     connectionLabel();
     lock();
-    if (!io.pending) await io.refresh();
+    if (!io.pending) await io.refresh({ sync: false });
     else notice("上次保存结果尚未确认，请先原样重试。", true);
   }
 
@@ -98,7 +98,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
     try {
       notice("正在读取并确认所有类型的恢复基线…");
       await rebuildBaseline(io, access, own, safeInteger, failure, syncSchema);
-      await io.refresh();
+      await io.refresh({ sync: false });
       notice("恢复基线已重建，可继续保存新的日程。");
     } finally {
       if (own === io.session) {
@@ -117,8 +117,8 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
       failure,
       validReceipt: validTimeReceipt,
       canCommit: () => !io.preparing && !io.loading,
-      async confirmed(result, item) {
-        const refreshed = await (item.success ? item.success(result) : io.refresh());
+      async confirmed(result, item, refreshViews) {
+        const refreshed = await (item.success ? item.success(result, refreshViews) : refreshViews());
         if (io.session !== item.own) return;
         notice(
           typeof refreshed === "string"

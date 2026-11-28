@@ -16,6 +16,7 @@ export function createProjects({ io, getTodos }) {
   let projectById = new Map(),
     taskById = new Map();
   let restoreSelection = true;
+  let loading = null;
   const draftFields = [
     "project-title",
     "project-kind",
@@ -24,12 +25,24 @@ export function createProjects({ io, getTodos }) {
     "project-end",
     "project-parent",
   ];
-  const title = (id) => projectById.get(id)?.data.title || id;
-  const taskTitle = (id) => taskById.get(id)?.title || id;
+  function latest(kind, id, loaded) {
+    const synced = io.session?.state.get(kind + ":" + id);
+    return (synced?.version ?? 0) > (loaded?.version ?? 0) ? synced : loaded;
+  }
+  const title = (id) => latest("project", id, projectById.get(id))?.data?.title || id;
+  const taskTitle = (id) => latest("todo", id, taskById.get(id))?.title || id;
   const busy = () => !io.session || io.pending || io.busy || io.preparing || io.loading;
-  async function load() {
-    const own = io.session;
-    const [p, t] = await Promise.all([io.api("/projects"), io.api("/todos")]);
+  async function loadFor(own) {
+    let p, t;
+    if (own.offline && !own.syncIncomplete) {
+      const values = [...own.state.entries()]
+        .filter(([key, snapshot]) => !snapshot.deleted && (key.startsWith("project:") || key.startsWith("todo:")))
+        .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+      p = { projects: values.filter(([key]) => key.startsWith("project:")).map(([, snapshot]) => snapshot) };
+      t = { todos: values.filter(([key]) => key.startsWith("todo:")).map(([, snapshot]) => snapshot) };
+    } else {
+      [p, t] = await Promise.all([io.api("/projects"), io.api("/todos")]);
+    }
     if (own !== io.session) return;
     p.projects.forEach((p) => validateProject(p, safeInteger, (c) => new ApiFailure(c)));
     t.todos.forEach((t) => validateTodo(t, safeInteger, (c) => new ApiFailure(c)));
@@ -48,6 +61,20 @@ export function createProjects({ io, getTodos }) {
       writePreference("time-project", null);
     }
     render();
+  }
+  function load() {
+    const own = io.session;
+    if (!own) return Promise.resolve();
+    if (loading?.own === own) return loading.promise;
+    const pending = { own, promise: loadFor(own).finally(() => {
+      if (loading === pending) loading = null;
+    }) };
+    loading = pending;
+    return pending.promise;
+  }
+  function loadVisible() {
+    if (io.session?.generation && !io.session.syncing && !$("projects-panel").hidden)
+      void load().catch(showError);
   }
   function options(select, items, current, none) {
     select.replaceChildren(new Option(none, ""));
@@ -230,8 +257,17 @@ export function createProjects({ io, getTodos }) {
       }
     }
   }
-  function newProject(parent = null) {
-    if (!busy()) form(null, parent);
+  async function newProject(parent = null) {
+    if (busy()) return;
+    const own = io.session, ticket = ++io.editSerial;
+    io.preparing = true;
+    io.lock();
+    try {
+      await load();
+      if (own === io.session && ticket === io.editSerial) form(null, parent);
+    } finally {
+      if (own === io.session) { io.preparing = false; io.lock(); }
+    }
   }
   async function save(e) {
     e.preventDefault();
@@ -262,11 +298,11 @@ export function createProjects({ io, getTodos }) {
         path,
         method,
         body,
-        async (result) => {
+        async (result, refreshViews) => {
           selected = result.project.id;
           writePreference("time-project", selected);
           $("project-dialog").close();
-          return io.refresh();
+          return refreshViews();
         },
         { draftId: draft.id, draftRevision: draft.revision },
       );
@@ -285,6 +321,9 @@ export function createProjects({ io, getTodos }) {
     $("retry-project").disabled = io.busy || !io.session;
   }
   function mount() {
+    document.addEventListener("personal-hub-panel-change", (event) => {
+      if (event.detail.id === "projects-panel") loadVisible();
+    });
     io.drafts.register("project", {
       label: (record) => "项目／时期 · " + (record.form.values["project-title"] || "未命名"),
       capture: () =>
@@ -297,7 +336,10 @@ export function createProjects({ io, getTodos }) {
               snapshot: editing,
               form: { values: fieldValues(draftFields) },
             },
-      restore: (record) => {
+      restore: async (record) => {
+        const own = io.session;
+        await load();
+        if (own !== io.session) return;
         form(record.snapshot);
         draftId = record.id;
         createId = record.createId;
@@ -331,15 +373,16 @@ export function createProjects({ io, getTodos }) {
         "/projects/" + editing.id,
         "DELETE",
         { request_id: uid(), base_version: editing.version },
-        async () => {
+        async (_result, refreshViews) => {
           $("project-dialog").close();
-          return io.refresh();
+          return refreshViews();
         },
       );
     });
   }
   return {
     load,
+    loadVisible,
     render,
     lock,
     mount,

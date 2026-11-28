@@ -78,9 +78,11 @@ export async function activateSync(io, access, saved, safe, failure, schema = {}
   if (own.offline) { offlineChanged(own, true); previous?.controller.abort(); return own; }
   try {
     const me = await device(io, own, safe, failure);
-    own.generation = me.sync_generation;
-    await access.save({ generation: own.generation }, own.clientId);
-    await rebuildBaseline(io, access, own, safe, failure, schema);
+    if (own.generation !== me.sync_generation) {
+      own.generation = me.sync_generation;
+      await access.save({ generation: own.generation }, own.clientId);
+    }
+    await rebuildBaseline(io, access, own, safe, failure, schema, me);
     if (own !== io.session) throw failure("cancelled");
     previous?.controller.abort(); offlineChanged(own, false); return own;
   } catch (error) {
@@ -99,13 +101,13 @@ export async function activateSync(io, access, saved, safe, failure, schema = {}
   }
 }
 
-export function rebuildBaseline(io, access, own, safe, failure, schema = {}) {
+export function rebuildBaseline(io, access, own, safe, failure, schema = {}, checkedDevice) {
   if (own !== io.session) return Promise.reject(failure("cancelled"));
   if (own.offline) return Promise.resolve();
   if (own.syncPromise) return own.syncPromise;
   own.syncing = true;
   io.lock();
-  own.syncPromise = pullBaseline(io, access, own, safe, failure, schema).catch(async (error) => {
+  own.syncPromise = pullBaseline(io, access, own, safe, failure, schema, checkedDevice).catch(async (error) => {
     if (error.status === 401 || ["sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(error.code)) {
       io.beforeLogout?.();
       try { await access.invalidateLocal(error.code); }
@@ -119,33 +121,36 @@ export function rebuildBaseline(io, access, own, safe, failure, schema = {}) {
   return own.syncPromise;
 }
 
-async function pullBaseline(io, access, own, safe, failure, schema = {}) {
+async function pullBaseline(io, access, own, safe, failure, schema, checkedDevice) {
+  const me = checkedDevice ?? await device(io, own, safe, failure);
+  let acknowledged = me.acknowledged_cursor, baselineRequired = me.baseline_required;
   async function ack() {
     const result = await io.api("/sync/ack", "POST", { cursor: own.cursor }, own);
     if (result.acknowledged_cursor !== own.cursor) throw failure("invalid_baseline_ack");
+    acknowledged = own.cursor;
   }
-  const me = await device(io, own, safe, failure);
   // A previous attempt may have committed the page to IndexedDB but lost the ACK.
-  if (me.acknowledged_cursor < own.cursor) await ack();
+  if (acknowledged < own.cursor) {
+    await ack();
+    if (baselineRequired) baselineRequired = (await device(io, own, safe, failure)).baseline_required;
+  }
   while (true) {
     const page = await io.api("/sync/changes?after=" + own.cursor + "&limit=200", "GET", undefined, own);
     const saved = await access.load();
     try {
       applyChanges(page, own.state, safe, failure, own.cursor, schema);
-      io.snapshotsChanged?.(own);
-      if (!page.has_more) validateLinks(own.state, schema);
-      const alreadyConfirmed = own.baseline === false && own.syncIncomplete === false
+      const alreadyConfirmed = own.syncIncomplete === false
         && saved.baselinePending === false && saved.localAccess === true && saved.invalidReason === null
         && saved.client?.id === own.clientId && saved.generation === own.generation
         && saved.cursor === own.cursor && saved.pending === null && io.pending === null
-        && !me.baseline_required && me.acknowledged_cursor === own.cursor;
-      if (alreadyConfirmed && !page.has_more && !page.changes.length && page.next_cursor === own.cursor) {
-        // A live server confirmation proves this unchanged cursor was already acknowledged.
-        // Keep the final identity/baseline check, but do not rewrite every snapshot for a timestamp.
-        const after = await device(io, own, safe, failure);
-        if (after.baseline_required || after.acknowledged_cursor !== own.cursor) throw failure("baseline_required");
+        && !baselineRequired && acknowledged === own.cursor;
+      if (alreadyConfirmed && !page.changes.length) {
+        // The pull already rechecked session, scope and generation after the live cursor check.
+        own.baseline = false;
         return;
       }
+      if (page.changes.length) io.snapshotsChanged?.(own);
+      if (!page.has_more) validateLinks(own.state, schema);
       await access.save({
         cursor: page.next_cursor,
         snapshots: [...own.state],
@@ -159,12 +164,14 @@ async function pullBaseline(io, access, own, safe, failure, schema = {}) {
       throw error;
     }
     own.cursor = page.next_cursor;
-    await ack();
+    if (acknowledged < own.cursor || baselineRequired) await ack();
     if (!page.has_more) break;
   }
   const after = await device(io, own, safe, failure);
   if (after.baseline_required || after.acknowledged_cursor !== own.cursor) throw failure("baseline_required");
-  const saved = await access.save({ localAccess: true, invalidReason: null }, own.clientId);
+  let saved = await access.load();
+  if (saved.localAccess !== true || saved.invalidReason !== null)
+    saved = await access.save({ localAccess: true, invalidReason: null }, own.clientId);
   own.cachedAt = own.cacheAsOf = saved.syncedAt || null;
   own.baseline = false;
   own.syncIncomplete = false;

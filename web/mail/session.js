@@ -54,14 +54,14 @@ export function createMailSession(callbacks) {
     lock();
     status("已退出，邮件内容已隐藏。");
   }
-  async function refresh() {
+  async function refresh({ sync = true } = {}) {
     const own = io.session;
     if (!own || io.busy || io.pending) return;
     io.busy = true;
     lock();
     try {
       try {
-        await io.sync?.();
+        if (sync) await io.sync?.();
       } catch (e) {
         if (own !== io.session || !own.offline || e.code !== "network") throw e;
       }
@@ -100,9 +100,9 @@ export function createMailSession(callbacks) {
       failure,
       validReceipt: validMailReceipt,
       canCommit: () => !io.preparing,
-      async confirmed(result, item) {
+      async confirmed(result, item, refreshViews) {
         await callbacks.confirmed?.(result, item);
-        if (io.session === item.own) await refresh();
+        if (io.session === item.own) await refreshViews();
         if (io.session === item.own) status("操作已保存到 Hub。");
       },
       rejected: (error) => callbacks.rejected(error),

@@ -236,9 +236,9 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
         todoEdit ? "/todos/" + todoEdit.id + "/scheduled-details" : "/todos",
         todoEdit ? "PUT" : "POST",
         body,
-        async () => {
+        async (_result, refreshViews) => {
           $("todo-dialog").close();
-          return io.refresh();
+          return refreshViews();
         },
         { draftId: draft.id, draftRevision: draft.revision },
       );
@@ -324,7 +324,10 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
                 ...schedule.capture(),
               },
             },
-      restore: (record) => {
+      restore: async (record) => {
+        const own = io.session;
+        await projects.load();
+        if (own !== io.session) return;
         openTodoForm(record.snapshot);
         draftId = record.id;
         createId = record.createId;
@@ -376,8 +379,8 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
           base_version: todoEdit.version,
           skipped: !todoEdit.skipped,
         },
-        async (result) => {
-          const refreshed = await io.refresh();
+        async (result, refreshViews) => {
+          const refreshed = await refreshViews();
           if (own === io.session) openTodoForm(result.todo);
           return refreshed;
         },
@@ -417,9 +420,9 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
         "/todos/" + todoEdit.id,
         "DELETE",
         { request_id: uid(), base_version: todoEdit.version },
-        async () => {
+        async (_result, refreshViews) => {
           $("todo-dialog").close();
-          return io.refresh();
+          return refreshViews();
         },
       );
     });
@@ -442,10 +445,18 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     $("open-parent-todo").hidden = !$("todo-parent").value;
     $("open-primary-project").hidden = !$("todo-primary-project").value;
   }
-  function newTask(defaults = {}) {
+  async function newTask(defaults = {}) {
     if (!io.session || io.session.baseline || io.pending || io.busy || io.preparing || io.loading)
       return;
-    openTodoForm(null, defaults);
+    const own = io.session, ticket = ++io.editSerial;
+    io.preparing = true;
+    io.lock();
+    try {
+      await projects.load();
+      if (own === io.session && ticket === io.editSerial) openTodoForm(null, defaults);
+    } finally {
+      if (own === io.session) { io.preparing = false; io.lock(); }
+    }
   }
   return {
     newTask,

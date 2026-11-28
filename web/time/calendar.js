@@ -53,7 +53,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     const weeks = Math.ceil((calendarDate(iso(next)) - calendarDate(start)) / 86400000 / 7);
     return [start, addDays(start, weeks * 7)];
   }
-  async function refresh() {
+  async function refresh({ sync = true } = {}) {
     const ticket = ++io.loadSerial;
     if (!io.session) {
       render();
@@ -64,7 +64,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     notice("正在加载日历和待办…");
     const [start, end] = range();
     try {
-      try { await io.sync?.(); }
+      try { if (sync) await io.sync?.(); }
       catch (error) { if (!io.session?.offline || error.code !== "network") throw error; }
       const [calendar, list] = await Promise.all([
         io.api(
@@ -88,7 +88,6 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
               end_date: end,
             }),
         ),
-        projects.load(),
       ]);
       if (ticket !== io.loadSerial) return false;
       calendar.events.forEach((e) => safeInteger(e.version));
@@ -122,6 +121,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
               " 项待办计划 · " +
               todos.length + " 项已建待办 · " + listOccurrences.length + " 项未生成的重复待办",
       );
+      projects.loadVisible();
       return true;
     } catch (e) {
       if (ticket === io.loadSerial) {
@@ -159,7 +159,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     selected = day;
     render();
     io.lock();
-    if (io.session) await refresh();
+    if (io.session) await refresh({ sync: false });
   }
   async function navigate(direction) {
     if (view === "week") return selectDay(addDays(selected, direction * 7));
@@ -206,7 +206,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     calendarFilter = { categories: categories.join(",") || "none", q: $("calendar-keyword").value };
     rememberDisplay();
     calendarFilterLabel();
-    if (io.session) await refresh();
+    if (io.session) await refresh({ sync: false });
   }
   function lock() {
     for (const id of [
@@ -261,14 +261,14 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       rememberDisplay();
       render();
       io.lock();
-      if (io.session) await refresh();
+      if (io.session) await refresh({ sync: false });
     });
     on("week-view", "click", async () => {
       view = "week";
       rememberDisplay();
       render();
       io.lock();
-      if (io.session) await refresh();
+      if (io.session) await refresh({ sync: false });
     });
     on("apply-zone", "click", async () => {
       const candidate = $("display-zone").value;
@@ -282,10 +282,10 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       reference = null;
       render();
       io.lock();
-      if (io.session) await refresh();
+      if (io.session) await refresh({ sync: false });
     });
     for (const id of ["todo-status", "todo-due", "todo-plan-filter", "todo-include-recurring"])
-      on(id, "change", () => { rememberDisplay(); return refresh(); });
+      on(id, "change", () => { rememberDisplay(); return refresh({ sync: false }); });
     const canRefresh = () =>
       io.session?.generation &&
       !io.pending &&

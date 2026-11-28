@@ -225,7 +225,7 @@ impl Credential {
         }
         transaction
             .prepare_cached(
-                "UPDATE owner_sessions SET last_seen=max(last_seen,?1) WHERE token_hash=?2",
+                "UPDATE owner_sessions SET last_seen=?1 WHERE token_hash=?2 AND last_seen<?1",
             )?
             .execute(rusqlite::params![now(), self.digest.as_slice()])?;
         let (client_id, cursor, baseline_required, baseline_seen_cursor, scope, target) =

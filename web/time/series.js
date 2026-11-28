@@ -201,8 +201,8 @@ export function createSeries({ io, time, openForm }) {
               "/event-series/" + id + "/instances/" + exception.position + "/restore",
               "POST",
               { request_id: uid(), base_version: seriesSelection.version },
-              async () => {
-                const ok = await io.refresh();
+              async (_result, refreshViews) => {
+                const ok = await refreshViews();
                 if (io.session && $("series-dialog").open) await loadSeries(id);
                 return ok === false
                   ? false

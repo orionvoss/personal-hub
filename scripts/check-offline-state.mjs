@@ -11,7 +11,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 const failure = (code, status = 0) => Object.assign(new Error(code), { code, status });
 const generation = "a".repeat(64), client = { id: "test-client", secret: "b".repeat(64) };
 const initial = () => ({ format: 2, client, generation, cursor: 0, snapshots: [], pending: null,
-  drafts: [], views: [], localAccess: true, baselinePending: false, syncedAt: "2026-11-10T01:00:00.000Z" });
+  drafts: [], views: [], localAccess: true, invalidReason: null, baselinePending: false, syncedAt: "2026-11-10T01:00:00.000Z" });
 
 function surface() {
   const handlers = new Map();
@@ -75,7 +75,7 @@ async function localRuntime(seed = initial(), options = {}) {
     fetch: (...args) => env.fetch(...args) });
   const accessModule = await module("access", ["createAccess"], { ...env, ...offline, ...requests, registerOfflineShell() {} });
   const access = accessModule.createAccess(area); await access.load();
-  const own = { clientId: client.id, generation, cursor: 0, state: new Map(), controller: new AbortController(), baseline: false, offline: false };
+  const own = { clientId: client.id, generation, cursor: 0, state: new Map(), controller: new AbortController(), baseline: false, syncIncomplete: false, offline: false };
   const io = { access, session: own, pending: null, busy: false, accessing: false, lock() {} };
   const draftsModule = await module("drafts", ["createDraftManager"], { ...env,
     node: (tag, text, className) => Object.assign(element(tag), { textContent: text, className }) });
@@ -136,11 +136,15 @@ export async function checkOfflineState() {
   const pending = await localRuntime(), pio = pending.io;
   await pending.access.save({ drafts: [{ id: "draft-p", revision: 1 }] });
   let confirmed = 0, synchronized;
+  const refreshSyncs = [];
+  pio.refresh = ({ sync }) => { refreshSyncs.push(sync); };
   pio.api = async () => { throw failure("network"); };
   pio.sync = () => new Promise((resolve) => { synchronized = resolve; });
   Object.assign(pio, pending.requests.createPendingWrites(pio, pending.access, {
     failure, validReceipt: validTimeReceipt, canCommit: () => true,
-    confirmed: async () => { assert.equal(pio.busy, false); confirmed++; },
+    confirmed: async (_result, _item, refreshViews) => {
+      assert.equal(pio.busy, false); confirmed++; await refreshViews();
+    },
     rejected() {}, show() {}, disconnect() {},
   }));
   const body = { id: "todo-p", base_version: 3, request_id: "request-p", title: "original" };
@@ -160,9 +164,10 @@ export async function checkOfflineState() {
   synchronized(); await retry;
   assert.equal(confirmed, 1); assert.equal((await pending.access.load()).pending, null);
   assert.equal((await pending.access.load()).drafts[0].revision, 2);
-  pio.sync = async () => {};
+  pio.sync = async () => { throw failure("network"); };
   await pio.commit("/todos/todo-p", "PUT", frozen, undefined, { draftId: "draft-p", draftRevision: 2 });
   assert.equal((await pending.access.load()).drafts.length, 0);
+  assert.deepEqual(refreshSyncs, [false, true], "Only a failed confirmation sync keeps the refresh recovery path");
 
   // A truncated successful mail response must retain the frozen request and draft.
   // The exact same request can be acknowledged only by a complete snapshot.
@@ -228,7 +233,6 @@ export async function checkOfflineState() {
     if (path === "/devices/me") return { sync_protocol: 16, device_id: client.id, sync_generation: generation,
       baseline_required: false, acknowledged_cursor: 0 };
     if (path.startsWith("/sync/changes")) { pulls++; return { changes: [], has_more: false, next_cursor: 0, high_watermark: 0 }; }
-    if (path === "/sync/ack") return { acknowledged_cursor: 0 };
     throw new Error("unexpected endpoint");
   };
   const { applyChanges, rebuildBaseline } = await module("sync", ["applyChanges", "rebuildBaseline"],
@@ -238,10 +242,12 @@ export async function checkOfflineState() {
     assert.throws(() => applyChanges({ changes: [change], has_more: false }, new Map(), () => {}, failure, undefined, timeSync),
       (error) => error.code === "sync_protocol_upgrade_required");
   }
+  const confirmedState = syncing.env.values.get("test");
   const firstSync = rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure, timeSync);
   const secondSync = rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure, timeSync);
   assert.equal(firstSync, secondSync); await Promise.all([firstSync, secondSync]);
   assert.equal(pulls, 1); assert.equal(syncing.io.session.syncing, false);
+  assert.equal(syncing.env.values.get("test"), confirmedState, "A confirmed empty pull leaves IndexedDB unchanged");
   syncing.io.session.state.set("todo:never-opened", { id: "never-opened", version: 1, deleted: false, title: "synced" });
   syncing.io.api = async () => { throw failure("network"); };
   await assert.rejects(rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure, timeSync),
@@ -251,12 +257,51 @@ export async function checkOfflineState() {
     "/todos/never-opened", "GET", undefined, failure, timeOffline);
   assert.equal(firstOfflineDetail.todo.title, "synced", "Failed refresh preserves the last complete snapshot, including unopened details");
 
+  for (const receivedAck of [false, true]) {
+    const retrying = await localRuntime();
+    let serverCursor = 0, attempts = 0;
+    const session = retrying.io.session;
+    retrying.io.api = async (path, _method, body) => {
+      if (path === "/devices/me") return { sync_protocol: 16, device_id: client.id,
+        sync_generation: generation, baseline_required: false, acknowledged_cursor: serverCursor };
+      if (path.startsWith("/sync/changes?after=0")) return { has_more: false, next_cursor: 1, high_watermark: 1,
+        changes: [{ entity_type: "record", sequence: 1, record: { id: "persist-before-ack", version: 1, deleted: false, content: "saved" } }] };
+      if (path.startsWith("/sync/changes?after=1"))
+        return { changes: [], has_more: false, next_cursor: 1, high_watermark: 1 };
+      if (path === "/sync/ack") {
+        assert.equal(retrying.env.values.get("test").cursor, 1);
+        assert.equal(retrying.env.values.get("test").snapshots[0][1].content, "saved");
+        if (++attempts === 1) {
+          if (receivedAck) serverCursor = body.cursor;
+          throw failure("network");
+        }
+        serverCursor = body.cursor;
+        return { acknowledged_cursor: serverCursor };
+      }
+      throw new Error("unexpected endpoint");
+    };
+    await assert.rejects(rebuildBaseline(retrying.io, retrying.access, session, () => {}, failure, timeSync),
+      (error) => error.code === "network");
+    const durable = retrying.env.values.get("test");
+    await rebuildBaseline(retrying.io, retrying.access, session, () => {}, failure, timeSync);
+    assert.equal(attempts, receivedAck ? 1 : 2, "Only an unreceived ACK needs resending");
+    assert.equal(retrying.env.values.get("test"), durable, "Retry reuses the durable snapshot");
+  }
+
   // Read cache is explicit and context-bound, and never treats an HTTP auth rejection as disconnection.
   const cached = await localRuntime();
   assert(!cached.offline.cacheableView("/auth/session", "GET", timeOffline));
   assert(!cached.offline.cacheableView("/sync/changes", "GET", timeOffline));
   assert(!cached.offline.cacheableView("/finance/commands", "POST", financeOffline));
   assert(cached.offline.cacheableView("/calendar/resolve-time", "POST", timeOffline));
+  const cacheWrite = cached.offline.rememberView(cached.access, cached.io.session,
+    "/todos", "GET", undefined, { todos: [] }, timeOffline, () => true);
+  let cacheWarned = false;
+  cached.env.window.dispatchEvent({ type: "beforeunload", preventDefault() { cacheWarned = true; } });
+  assert(!cacheWarned, "View cache writes do not trigger a leave prompt");
+  await cacheWrite;
+  assert.equal(cached.env.values.get("test:view-cache").views.length, 1);
+  assert.equal(cached.env.values.get("test").views.length, 0, "View caching leaves the snapshot record alone");
   cached.io.session.state.set("finance:f", { id: "f", kind: "account", version: 2, deleted: false });
   const detail = await cached.offline.cachedView(cached.access, cached.io.session,
     "/finance/entries/f", "GET", undefined, failure, financeOffline);
@@ -304,7 +349,7 @@ export async function checkOfflineState() {
   const calls = [];
   const connected = async (path) => {
     calls.push(path);
-    const data = path === "/auth/session" ? { csrf: "test-csrf" } : path === "/auth/client" ? { client } : {};
+    const data = ["/auth/session", "/auth/login"].includes(path) ? { csrf: "test-csrf" } : path === "/auth/client" ? { client } : {};
     return Response.json(data);
   };
   time.env.fetch = connected;

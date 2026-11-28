@@ -318,9 +318,9 @@ export function createEvents({ io, time, getCalendar }) {
       if (io.session !== own || ticket !== io.editSerial || !$("event-dialog").open)
         throw new ApiFailure("cancelled");
       io.preparing = false;
-      await io.commit(path, method, body, async () => {
+      await io.commit(path, method, body, async (_result, refreshViews) => {
         $("event-dialog").close();
-        return io.refresh();
+        return refreshViews();
       }, { draftId: draft.id, draftRevision: draft.revision });
     } catch (error) {
       showError(error);
@@ -443,9 +443,9 @@ export function createEvents({ io, time, getCalendar }) {
         writePath(editing),
         "DELETE",
         { request_id: uid(), base_version: editing.version },
-        async () => {
+        async (_result, refreshViews) => {
           $("event-dialog").close();
-          return io.refresh();
+          return refreshViews();
         },
       );
     });

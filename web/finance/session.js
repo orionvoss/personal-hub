@@ -51,7 +51,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
     $("login-form").hidden = true;
     $("logout").hidden = false;
     lock();
-    if (!io.pending) await refresh();
+    if (!io.pending) await refresh({ sync: false });
     else status("上次保存结果尚未确认，请先原样重试。", true);
   }
 
@@ -124,16 +124,16 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
       failure,
       validReceipt: validFinanceReceipt,
       canCommit: () => !io.session?.syncing,
-      async confirmed(result, item) {
+      async confirmed(result, item, refreshViews) {
         if (item.path === "/finance/commands" && item.body.operation.type === "put" &&
             result.finance?.data.type === "transaction" && !result.finance.deleted)
           rememberTransaction?.(result.finance.data);
         getEditor().close();
         if (item.success) {
-          const text = await item.success(result);
+          const text = await item.success(result, refreshViews);
           if (io.session === item.own) status(typeof text === "string" ? text : "已保存到服务器，结果已确认。");
         } else {
-          await refresh();
+          await refreshViews();
           if (io.session === item.own) status("已保存到服务器，结果已确认。");
         }
       },

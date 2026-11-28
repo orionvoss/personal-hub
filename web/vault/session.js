@@ -70,14 +70,14 @@ export function createVaultSession(callbacks) {
     lock();
     notice(text);
   }
-  async function refresh() {
+  async function refresh({ sync = true } = {}) {
     const own = io.session;
     if (!own || io.busy || io.pending) return;
     io.busy = true;
     lock();
     try {
       try {
-        await io.sync?.();
+        if (sync) await io.sync?.();
       } catch (error) {
         if (own !== io.session || error.code !== "network" || !own.offline) throw error;
       }
@@ -122,10 +122,10 @@ export function createVaultSession(callbacks) {
       failure,
       validReceipt: validVaultReceipt,
       canCommit: () => !io.preparing && !io.session?.syncing,
-      async confirmed(result, item) {
+      async confirmed(result, item, refreshViews) {
         await callbacks.confirmed(result, item);
         if (io.session !== item.own) return;
-        await refresh();
+        await refreshViews();
         if (io.session === item.own) notice("密文提交已确认。", false);
       },
       rejected: (error, item) => callbacks.rejected(error, item),

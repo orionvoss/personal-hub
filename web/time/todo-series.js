@@ -135,9 +135,9 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
       relations: relations.parent_id || relations.primary_project_id || relations.project_ids.length ? relations : null,
       ended_on: editing?.data.ended_on || null };
   }
-  async function afterWrite(result) {
+  async function afterWrite(result, refreshViews) {
     const own = io.session;
-    const refreshed = await io.refresh(); await load();
+    const refreshed = await refreshViews(); await load();
     if (own !== io.session) return;
     if (result.todo_series.deleted) { editing = null; $("todo-repeat-form").hidden = true; }
     else {
@@ -183,8 +183,8 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
     await io.commit("/todo-series/" + occurrence.series_id + "/occurrences/" + occurrence.nominal_date + "/materialize", "POST", {
       request_id: uid(), series_version: occurrence.series_version, action,
       completed_at: action === "complete" ? new Date().toISOString() : null,
-    }, async (result) => {
-      $("todo-occurrence-dialog").close(); const refreshed = await io.refresh();
+    }, async (result, refreshViews) => {
+      $("todo-occurrence-dialog").close(); const refreshed = await refreshViews();
       if (own === io.session && action === "open") await getTodos().open(result.todo.id);
       return refreshed;
     });

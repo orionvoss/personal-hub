@@ -68,14 +68,23 @@ export function createAccess(area) {
   });
   db.catch(() => {});
 
-  async function transaction(mode, operate) {
+  async function transaction(mode, operate, signal) {
     const database = await db;
+    if (signal?.aborted) throw authFailure("cancelled");
     if (mode === "readwrite" && !held) throw authFailure("cancelled");
     return new Promise((resolve, reject) => {
       const tx = database.transaction("contexts", mode, { durability: "strict" });
       const result = operate(tx.objectStore("contexts"));
-      tx.oncomplete = () => { try { resolve(result?.()); } catch (error) { reject(error); } };
-      tx.onabort = () => reject(new Error("无法完成本地同步状态操作。请保留此页面并重试。"));
+      const abort = () => { try { tx.abort(); } catch {} };
+      signal?.addEventListener("abort", abort, { once: true });
+      tx.oncomplete = () => {
+        signal?.removeEventListener("abort", abort);
+        try { resolve(result?.()); } catch (error) { reject(error); }
+      };
+      tx.onabort = () => {
+        signal?.removeEventListener("abort", abort);
+        reject(signal?.aborted ? authFailure("cancelled") : new Error("无法完成本地同步状态操作。请保留此页面并重试。"));
+      };
     });
   }
 
@@ -153,11 +162,14 @@ export function createAccess(area) {
     return state;
   }
 
-  function enqueueWrite(action) {
+  function enqueueWrite(action, background = false) {
     if (closing) return Promise.reject(authFailure("cancelled"));
-    writing++;
-    const task = updates.then(action);
-    updates = task.catch(() => {}).finally(() => { writing--; });
+    if (!background) writing++;
+    const task = updates.then(() => {
+      if (background && closing) throw authFailure("cancelled");
+      return action();
+    });
+    updates = task.catch(() => {}).finally(() => { if (!background) writing--; });
     return task;
   }
   function updateState(change, clientId) {
@@ -171,6 +183,34 @@ export function createAccess(area) {
     });
   }
 
+  const viewKey = area + ":view-cache";
+  function checkViewOwner(saved, own) {
+    if (closing || blocked || own.controller.signal.aborted || saved.client?.id !== own.clientId
+        || saved.generation !== own.generation || saved.localAccess === false) throw authFailure("cancelled");
+  }
+  async function loadViews(own) {
+    const saved = await load();
+    checkViewOwner(saved, own);
+    const record = await transaction("readonly", (store) => {
+      const request = store.get(viewKey);
+      return () => request.result;
+    }, own.controller.signal);
+    checkViewOwner(state, own);
+    return record?.clientId === own.clientId && record.generation === own.generation && Array.isArray(record.views)
+      ? record.views : saved.views;
+  }
+  function updateViews(own, isCurrent, change) {
+    return enqueueWrite(async () => {
+      if (!isCurrent()) return;
+      const views = await loadViews(own), next = change(views);
+      checkViewOwner(state, own);
+      if (!isCurrent() || next === views) return;
+      await transaction("readwrite", (store) => {
+        store.put({ clientId: own.clientId, generation: own.generation, views: next }, viewKey);
+      }, own.controller.signal);
+    }, true);
+  }
+
   function raw(path, method = "GET", body) {
     const headers = {};
     if (csrf) headers["X-Personal-Hub-CSRF"] = csrf;
@@ -180,13 +220,16 @@ export function createAccess(area) {
       authFailure(path === "/auth/login" && status === 401 ? "invalid_access_key" : code, status));
   }
 
-  async function sessionProof() {
-    const session = await raw("/auth/session");
+  function useSessionProof(session) {
     if (typeof session.csrf !== "string") throw authFailure("invalid_session_response");
     csrf = session.csrf;
   }
 
-  async function restoreUnlocked({ allowOffline = true } = {}) {
+  async function sessionProof() {
+    useSessionProof(await raw("/auth/session"));
+  }
+
+  async function restoreUnlocked({ allowOffline = true, sessionVerified = false } = {}) {
     let saved = await load();
     const gate = await readGate(); blocked = gate.blocked;
     if (gate.blocked) {
@@ -197,12 +240,12 @@ export function createAccess(area) {
     if (saved.localAccess === false && !areaInvalid(saved))
       saved = await updateState((current) => ({ ...current, localAccess: true, logoutPending: false, invalidReason: null }));
     try {
-      await sessionProof();
+      if (!sessionVerified) await sessionProof();
       const { client } = await raw("/auth/client", "POST", saved.client);
       if (!validClient(client) || (saved.client && (saved.client.id !== client.id || saved.client.secret !== client.secret))) {
         throw new Error("同步身份发生变化，已停止接入。");
       }
-      await updateState((current) => ({ ...current, client }));
+      if (!saved.client) await updateState((current) => ({ ...current, client }));
       if ((await readGate()).blocked) throw authFailure("unauthorized", 401);
       return { ...state, requireOnline: !allowOffline };
     } catch (error) {
@@ -219,14 +262,14 @@ export function createAccess(area) {
       await load();
       if ((await readGate()).logoutPending) await finishLogout();
       const before = await readGate();
-      try { await raw("/auth/login", "POST", { access_key: key }); }
+      try { useSessionProof(await raw("/auth/login", "POST", { access_key: key })); }
       catch (error) { if (error.status === 401) await blockGate(false); throw error; }
       await updateGate((current) => {
         if (current.revision !== before.revision) throw authFailure("cancelled");
         return { ...current, blocked: false, logoutPending: false, revision: current.revision + 1 };
       });
       blocked = false;
-      return restoreUnlocked();
+      return restoreUnlocked({ sessionVerified: true });
     });
   }
 
@@ -267,16 +310,19 @@ export function createAccess(area) {
   }
 
   async function reconnect() {
-    await assertAccess(); await sessionProof();
-    await enqueueWrite(async () => {
-      const saved = await load(), fresh = freshState();
-      await transaction("readwrite", (store) => {
-        store.put(saved, area + ":retained:" + (saved.client?.id || crypto.randomUUID()));
-        store.put(fresh, area);
+    return ownerAccess(async () => {
+      await assertAccess();
+      await sessionProof();
+      await enqueueWrite(async () => {
+        const saved = await load(), fresh = freshState();
+        await transaction("readwrite", (store) => {
+          store.put(saved, area + ":retained:" + (saved.client?.id || crypto.randomUUID()));
+          store.put(fresh, area);
+        });
+        state = fresh;
       });
-      state = fresh;
+      return restoreUnlocked({ sessionVerified: true });
     });
-    return restore();
   }
 
   async function exportRetained() {
@@ -295,7 +341,7 @@ export function createAccess(area) {
   }
 
   window.addEventListener("focus", () => { readGate().then((gate) => { if (gate.blocked) notifyBlocked(); }).catch(() => {}); });
-  return { restore, login, save, updateState, load, headers, logout, invalidateLocal, reconnect, exportRetained,
+  return { restore, login, save, updateState, load, loadViews, updateViews, headers, logout, invalidateLocal, reconnect, exportRetained,
     assertAccess, onBlocked: (handler) => { blockedHandler = handler; } };
 }
 

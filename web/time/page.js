@@ -32,7 +32,7 @@ export function startCalendarPage() {
       series.lock();
       todoSeries.lock();
     },
-    refresh: () => calendar.refresh(),
+    refresh: (options) => calendar.refresh(options),
     openTodo: (id) => todos.open(id),
     conflict: (error, item) => {
       todos.conflict(error, item);
