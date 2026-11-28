@@ -10,7 +10,7 @@
 - `VaultCrypto.kt`：固定格式 1 的验证与平台 JCA 加解密；不新增加密格式。
 - `shared`：独立安装的登录、平台安全凭据存储、Room、模块同步、冻结请求与恢复门禁。
 
-服务器 API 与安全合同继续以 [vault.md](../vault.md)、[vault-security.md](../vault-security.md)、[native-clients.md](../native-clients.md) 为准。Android 不经过网页、WebView 或 MCP。服务端仍只接收密文外壳，不接收主密码或明文条目。
+服务器 API 与安全合同继续以 [vault.md](../vault.md)（含[安全算法与威胁边界](../vault.md#安全算法与威胁边界)）及 [native-clients.md](../native-clients.md) 为准。Android 不经过网页、WebView 或 MCP。服务端仍只接收密文外壳，不接收主密码或明文条目。
 
 ## 已有能力—原生页面—验收场景
 

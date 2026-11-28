@@ -1,8 +1,8 @@
 # 五个 Android App 的服务端接入边界
 
-> 本文记录 schema 24 服务端接入合同，全量协议 16、模块协议 3。现有五个 APK 校验的是旧合同 15／2，都会拒绝开启新服务的同步。新版 App 源码和 APK 尚待适配，原本机数据及冻结请求由旧 App 保管。[数据切换](mail-schema-24-cutover.md)
+> 本文记录 schema 24 服务端接入合同，全量协议 16、模块协议 3。现有五个 APK 校验的是旧合同 15／2，都会拒绝开启新服务的同步。新版 App 源码和 APK 尚待适配，原本机数据及冻结请求由旧 App 保管。[数据切换](mail.md#schema-24-数据切换)
 
-**日程、记账、资料、邮件、密码库分别对应五个 Android App，本地数据各自独立，只有网页聚合展示。** 服务端保持一个 Rust 主服务和 SQLite。Mox 接收入站邮件并保存原件，Hub 从回环 IMAP 拉取副本。旧 APK 对应的验证记录见[模块客户端同步交付](history/33-module-client-sync.md)。
+**日程、记账、资料、邮件、密码库分别对应五个 Android App，本地数据各自独立，只有网页聚合展示。** 服务端保持一个 Rust 主服务和 SQLite。Mox 接收入站邮件并保存原件，Hub 从回环 IMAP 拉取副本。旧 APK 对应的阶段验证记录归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
 ## 已有业务入口
 
@@ -10,11 +10,11 @@
 
 | App | 正式入口与规则 | 完整合同 |
 |---|---|---|
-| 日程 | `/todos`、`/events`、`/event-series`、`/projects`、`/todo-series`、`/calendar/resolve-time`；完成、计划、截止、关系和重复发生项使用原正式命令，`/calendar` 只是网页入口 | [项目与子任务](time-projects.md)、[执行时段](time-execution.md)、[重复待办](time-recurring-todos.md) |
+| 日程 | `/todos`、`/events`、`/event-series`、`/projects`、`/todo-series`、`/calendar/resolve-time`；完成、计划、截止、关系和重复发生项使用原正式命令，`/calendar` 只是网页入口 | [项目与子任务](time.md#项目时期与子任务)、[执行时段](time.md#执行时段与完成时间)、[重复待办](time.md#重复待办与网页提醒) |
 | 记账 | `/finance` 下的账户、流水、汇总、账期和 `/finance/commands`；金额使用精确十进制字符串，不能先转浮点；转账两端同事务 | [记账](finance.md) |
 | 资料 | `/materials/entries`、`/materials/commands` 与 `/materials/blobs`；文件内容与元数据分开，元数据必须明确保存 | [资料](material.md) |
 | 邮件 | `/mail` 下的账户、授权、消息、正文、附件和 Hub 本地整理，收信通过账户同步入口显式触发 | [邮件](mail.md) |
-| 密码库 | `/vault` 的密文头、条目和专用冲突接口；格式 1 的 KDF、AEAD、AAD、编码及随机数规则必须跨端一致 | [密码库](vault.md)、[密码学合同](vault-security.md) |
+| 密码库 | `/vault` 的密文头、条目和专用冲突接口；格式 1 的 KDF、AEAD、AAD、编码及随机数规则必须跨端一致 | [密码库与密码学合同](vault.md#安全算法与威胁边界) |
 
 偏好、快捷新增、“再记一笔”、焦点和键盘操作由各 App 在本机实现。它们只能准备可核对的编辑状态，不能绕过服务端正式命令、自动入账或自动发信；服务端不增加网页专用的快捷写入通道。
 
@@ -68,8 +68,8 @@
 
 冲突列表先按身份范围过滤再分页，详情、历史、保存决定及应用也检查同一范围。密码库继续走专用密文通道。未知写入使用原冻结请求核对。收信请求先返回受理回执，再从账户同步状态查询执行结果。
 
-schema 24 使用新库和新世代，当前格式 1 只接受 schema 24。旧库和旧备份由对应旧版本检查和读取。整库恢复撤销旧会话及客户端并更换世代，各 App 保留原草稿和未知请求供核对，明确重新接入后重建自己的模块基线。[数据切换](mail-schema-24-cutover.md)
+schema 24 使用新库和新世代，当前格式 1 只接受 schema 24。旧库和旧备份由对应旧版本检查和读取。整库恢复撤销旧会话及客户端并更换世代，各 App 保留原草稿和未知请求供核对，明确重新接入后重建自己的模块基线。[数据切换](mail.md#schema-24-数据切换)
 
 ## 客户端交付时的合同验证
 
-适配新版时，五个 App 分别用隔离身份核对登录恢复、分页、本域写入、未知请求重试、冲突和世代切换。密码库另核对与 Web 的双向加解密，邮件另核对系统浏览器授权、收信触发与本地整理。既有 Kotlin/Compose 源码和设备验收记录仍对应旧合同。[Android 源码](../android/README.md) · [Android 阶段记录](history/34-android-implementation.md)
+适配新版时，五个 App 分别用隔离身份核对登录恢复、分页、本域写入、未知请求重试、冲突和世代切换。密码库另核对与 Web 的双向加解密，邮件另核对系统浏览器授权、收信触发与本地整理。既有 Kotlin/Compose 源码和设备验收记录仍对应旧合同。[Android 源码](../android/README.md)（早期 Android 阶段记录归档在 Git 标签 `archive/milestone-reports-2026-11`）

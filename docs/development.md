@@ -1,10 +1,10 @@
 # 开发与验证
 
-当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)，资源测量口径见[性能与资源](performance.md)。各阶段交付报告和早期验收成绩索引见[阶段交付索引](06-phase-one.md)。
+当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)，资源测量口径见[性能与资源](performance.md)。历史各阶段交付报告和早期验收成绩已归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
 当前运行合同为 **schema 24、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1**。MCP 有 81 个工具，只读配置发现 36 个。开发验收使用隔离协议对端、临时库、模拟身份和自建内容。
 
-正式模块名称为 **日程、记账、资料、邮件、密码库**，技术目录及测试前缀沿用 `time`、`finance`。项目／时期与子任务属于日程的既定内置范围；日程模块整体尚未完成，当前需求与边界见[产品范围](01-product-scope.md)与[术语与范围澄清](25-product-scope-clarification.md)。
+正式模块名称为 **日程、记账、资料、邮件、密码库**，技术目录及测试前缀沿用 `time`、`finance`。项目／时期与子任务属于日程的既定内置范围；日程模块整体尚未完成，当前需求与边界见[产品范围](01-product-scope.md)。
 
 ## 正式验收
 
@@ -134,3 +134,16 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-basel
 常用定向任务为 `assembleDebug`、`testDebugUnitTest`、`assembleDebugAndroidTest` 和 `lintDebug`，可通过 `build.ps1 -Tasks` 传入模块限定任务。设备脚本只接受隔离 loopback 服务和模拟密钥文件，先核对独立 AVD 后才安装测试包，不能用构建通过代替真实界面验收。
 
 同步故障注入在 `shared/src/androidTest` 的进程内 `RecoveryProxy` 中，转发到真实 Rust 并分别截断 ACK/成功回执、注入 Room 事务失败、验证旧身份重登和原请求去重（仅编入测试 APK）。截图及日志保留在被忽略的 `android/verification/`，APK 输出至 `android/artifacts/`。
+
+## 安全边界与数据保护
+
+- 当前源码已完成五模块云服务器＋网页范围及隔离验收；未实施真实生产部署，不能把测试结果当作目标主机的网络、安全、长期运行和备份保障。
+- 不打印、保存、上传用户私钥、API 密钥、邮箱凭证、密码库、真实财务资料。
+- `.env`、SSH 身份、数据库、备份、编译产物及临时日志应受到合理忽略与目录权限保护。
+- 未经授权不修改宿主 Windows 配置、Windows 代理应用、其他 WSL 发行版、其他磁盘分区或用户原有项目。
+- 不随意更改模板网络、systemd、locale 或包管理器策略；若确认问题，优先最小修正且保留回退方式。
+- 不将临时实验行为记录为“已验证可靠的长期系统能力”。
+- 密码库已按[安全模型](vault.md#安全算法与威胁边界)在浏览器加解密，服务器只保存密文和有限元数据；开发验证仅使用模拟秘密，不导入真实密码。
+- Gmail／Outlook／自建 Mox 正式只读适配器及授权入口已实现并经隔离协议验证；开发任务不因此获准连接真实邮箱、读取真实邮件或变更真实邮箱部署。部署配置与能力差异见[邮件合同](mail.md)。
+
+开发验证与清理使用私有临时库和模拟凭据。源码交付按[Git 工作流](10-git-workflow.md)核对文件。初始环境验收记录保存在本地忽略的 `docs/environment-report-2026-10-23.md` 与 `docs/environment-evidence-2026-10-23/`。

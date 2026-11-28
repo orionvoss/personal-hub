@@ -1,12 +1,12 @@
 # 运行、页面与备份
 
-当前合同：schema 24、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1。Linux 的安装、启动、升级、备份恢复、诊断及 systemd／Caddy HTTPS 模板统一见[安装与部署](deployment.md)。首页 `/` 提供五模块入口与[统一搜索](search.md)，实际隔离验证记录见[固定清单](history/30-web-product-progress.md)。真实域名、TLS 和邮箱授权需部署时配置。
+当前合同：schema 24、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1。Linux 的安装、启动、升级、备份恢复、诊断及 systemd／Caddy HTTPS 模板统一见[安装与部署](deployment.md)。首页 `/` 提供五模块入口与[统一搜索](web.md#全局搜索与弱引用)，历史隔离验收清单归档在 Git 标签 `archive/milestone-reports-2026-11`。真实域名、TLS 和邮箱授权需部署时配置。
 
 本文件维护当前操作与 API 入口。产品取舍见[产品范围](01-product-scope.md)，数据权威和持久合同见[架构](02-architecture.md)，开发与隔离验证见[开发指南](development.md)。历史报告中的命令与版本代表当时状态。
 
 正式模块名称为**日程、记账、资料、邮件、密码库**。日历是日程的视图。日程已验收日历、待办及项目／子任务等能力，模块整体仍在开发。源码继续使用 `time`、`finance` 等技术标识。[产品范围](01-product-scope.md)
 
-网页的已确认快照、本机多草稿、未知请求及静态外壳分开保存。离线草稿联网后明确打开核对才提交，记账不会自动入账；未缓存范围不可用。使用与边界见[网页本地草稿与离线使用](web-offline.md)。
+网页的已确认快照、本机多草稿、未知请求及静态外壳分开保存。离线草稿联网后明确打开核对才提交，记账不会自动入账；未缓存范围不可用。使用与边界见[网页本地草稿与离线使用](web.md#网页本地草稿与离线使用)。
 
 所有页面可通过 Ctrl+K 在页内搜索。顶栏显示登录、离线副本和待重建基线等状态。首页和邮件共用显示时区设置，记账业务日仍按香港时区。资料上传在编辑器内显示发送进度和校验状态，资料和邮件下载遇到世代变更或基线要求时显示对应恢复提示。
 
@@ -43,7 +43,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 | `owner revoke-all` | 撤销全部会话，继续使用同一密钥登录 |
 | `device revoke <client-id>` | 永久撤销指定同步上下文与直接会话，保留历史 |
 
-已有旧账号密码实例由适用的旧版本读写。schema 24 选择新库、新世代及独立接入目录。旧库、备份及回退程序须保留，详见[数据库切换](mail-schema-24-cutover.md)。
+已有旧账号密码实例由适用的旧版本读写。schema 24 选择新库、新世代及独立接入目录。旧库、备份及回退程序须保留，详见[数据库切换](mail.md#schema-24-数据切换)。
 
 网页退出撤销当前会话。普通重新登录继续使用 IndexedDB 和 MCP 私有目录中的原上下文、游标及未确认请求。网页会话绝对／闲置期限为 30／7 天，MCP 为 90／30 天。网页「重新接入此页面」用于上下文永久撤销、恢复换世代等需要明确新身份的情况，先归档旧状态供核对。MCP 此时使用新状态目录。两端都保留旧未知结果供核对。
 
@@ -59,7 +59,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 - 定时事件按“事件时区”输入；“显示时区”独立控制日历和议程显示。默认 Asia/Hong_Kong，可输入已知 IANA 名称后应用。夏令时缺口明确报错，歧义时间必须选较早/较晚偏移。
 - 全天表单的开始和结束日期均标为“包含”；单日选择相同日期。保存时把最后一天的次日转换为 API 的排他结束日期。全天日期不随显示时区移动。
 - 重叠事件逐项展示，不拒绝、不隐藏；跨日事件在所覆盖的各日可见。页面空闲且可见时每分钟刷新，另一终端修改后也可点“刷新数据”；打开详情会读取最新版本。
-- “新建待办”在同一提交中保存标题、最多 32 个可选执行时段和可选截止信息，截止明确选择“不设置 / 仅日期 / 具体时间”。日历和清单都打开同一待办 ID、版本；编辑时标题、时段、截止、完成状态和独立完成时间一次保存，删除须确认。日期型包含截止当天；时间点到点即逾期，IANA 输入复用明确的 DST 缺口/折叠处理。多时段与旧完成时间边界见[执行时段合同](time-execution.md)。
+- “新建待办”在同一提交中保存标题、最多 32 个可选执行时段和可选截止信息，截止明确选择“不设置 / 仅日期 / 具体时间”。日历和清单都打开同一待办 ID、版本；编辑时标题、时段、截止、完成状态和独立完成时间一次保存，删除须确认。日期型包含截止当天；时间点到点即逾期，IANA 输入复用明确的 DST 缺口/折叠处理。多时段与旧完成时间边界见[执行时段合同](time.md#执行时段与完成时间)。
 - 待办清单由服务端按完成状态、截止分类与计划安排使用 AND 组合筛选。今日包含今天已到点的未完成项，故与“逾期”有交集；逾期只含未完成项，未来指今天之后。分类依据的服务器 as_of、今天和显示时区在页面可见；每分钟、回到页面或手动刷新更新，编辑期间保留当前依据。今日计划按真实重叠判断，包括今天较早结束及跨午夜进入今天的区间；未安排只表示计划为空，过去的计划仍保留。没有隐藏改时接口。
 - 月/周/议程按所选类别和关键词展示事件、待办计划和截止标记，不受清单筛选影响；日期型保持公历日期，时间点按显示时区归日。完成保留计划与截止；清除计划只移除计划投影，清除截止只移除截止投影，删除则所有入口消失。计划是准备执行的时段，截止是最晚完成信息，二者均不代表实际工时或完成时间。
 - 版本冲突保留当前表单，可明确“载入最新版本”再编辑。500、网络失败或无法核对的回执会保留原请求。重新登录、刷新或回到页面后，可用“重试原请求”沿用原键和正文。未确认时页面暂停新写入。
@@ -119,7 +119,7 @@ GET /health 保持 200、application/json、精确 15 字节 {"status":"ok"}，�
 
 Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设置 PERSONAL_HUB_PUBLIC_ORIGIN=https://hub.example.invalid（用实际域名替换）。DNS 指向服务器 IP，TLS 反向代理使用该域名的可信证书并保留原 Host 和 Origin。代理限制请求大小并对会话接口禁用缓存，明文后端仅在服务器回环监听。网页登录与 MCP 登录的 Host 和 Origin 必须与配置的 HTTPS 入口匹配。生产域名和代理由部署时配置。
 
-Gmail 使用 `PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID`、`_CLIENT_SECRET`、`_REDIRECT_URI`，服务器完成 Google Web OAuth；Outlook/Gmail 的 scope、Testing 限制和最少配置步骤见[OAuth 配置](mail-oauth.md)。App 只接受固定 `return_to:"android_mail"`，回跳不包含 token/state/code，并从正式接口重新核对账户状态。断开仅删除 Hub 连接凭据和授权状态，不撤销提供方账户里整个应用的授权。
+Gmail 使用 `PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID`、`_CLIENT_SECRET`、`_REDIRECT_URI`，服务器完成 Google Web OAuth；Outlook/Gmail 的 scope、Testing 限制和最少配置步骤见[OAuth 配置](mail.md#gmail-与-outlook-oauth-只读授权)。App 只接受固定 `return_to:"android_mail"`，回跳不包含 token/state/code，并从正式接口重新核对账户状态。断开仅删除 Hub 连接凭据和授权状态，不撤销提供方账户里整个应用的授权。
 
 自建 Mox 连接使用管理员配置的回环 IMAP 与 CLI。入站、开户、重连、DNS、TLS 和独立备份见[自建邮箱运行](selfhost-mail.md)。
 
@@ -162,11 +162,11 @@ X-Personal-Hub-Sync-Protocol: 15
 | PUT /todos/{id}/title | request_id、base_version、title |
 | PUT /todos/{id}/completion | request_id、base_version、completed: true/false |
 | DELETE /todos/{id} | request_id、base_version；有子任务时阻止 |
-| GET/POST /projects、GET/PUT/DELETE /projects/{id} | 项目／时期的日期、父级与详情管理，见[日程关系合同](time-projects.md) |
+| GET/POST /projects、GET/PUT/DELETE /projects/{id} | 项目／时期的日期、父级与详情管理，见[日程关系合同](time.md#项目时期与子任务) |
 | PUT /todos/{id}/relations | request_id、base_version、完整 relations（可 null） |
 | PUT /todos/{id}/organized-details | 完整待办详情及 relations（必填、可 null），同一版本原子保存 |
 
-事件 data 为 title、可选 description/location、带类型的 time。定时使用明确偏移/Z，持久化和返回统一为纳秒位固定 9 位的 UTC Z；事件时区用于本地输入/编辑，显示时区用于投影。全天独立保存 [start_date,end_date)，不伪装为 UTC 零点。查询包含单次与重复的全部实际重叠项；最多 1000 活系列、50000 候选/例外检查，以及事件、截止投影和计划投影合计 10000 项（同一待办双角色计两项）；待办清单也最多 10000 项，超限明确报错，无隐式截断。原事件规则、身份和排序见[重复事件协议](history/16-recurring-events.md)。截止严格形状为 {"type":"date","date":"2026-10-26"} 或 {"type":"instant","at":"2026-10-26T10:00:00.123456789Z","time_zone":"UTC"}；清除后快照省略 deadline，以保留旧历史形状。新筛选排序为显示日期、日期型先于时间点、规范 UTC 时间点、ID BINARY，无截止最后；旧 status-only 查询继续按 ID 排序。计划严格形状为 {"start_at":"2026-10-26T09:00:00.000000000Z","end_at":"2026-10-26T10:00:00.000000000Z","time_zone":"UTC"}；固定纳秒、UTC 结束严格晚于开始、真实重叠查询。plan=today 优先按开始 UTC、结束 UTC、ID BINARY 排序，其他筛选保留原排序。完整边界见[计划合同](history/18-todo-planning.md)。
+事件 data 为 title、可选 description/location、带类型的 time。定时使用明确偏移/Z，持久化和返回统一为纳秒位固定 9 位的 UTC Z；事件时区用于本地输入/编辑，显示时区用于投影。全天独立保存 [start_date,end_date)，不伪装为 UTC 零点。查询包含单次与重复的全部实际重叠项；最多 1000 活系列、50000 候选/例外检查，以及事件、截止投影和计划投影合计 10000 项（同一待办双角色计两项）；待办清单也最多 10000 项，超限明确报错，无隐式截断。早期重复事件交付报告归档在 Git 标签 `archive/milestone-reports-2026-11`。截止严格形状为 {"type":"date","date":"2026-10-26"} 或 {"type":"instant","at":"2026-10-26T10:00:00.123456789Z","time_zone":"UTC"}；清除后快照省略 deadline，以保留旧历史形状。新筛选排序为显示日期、日期型先于时间点、规范 UTC 时间点、ID BINARY，无截止最后；旧 status-only 查询继续按 ID 排序。计划严格形状为 {"start_at":"2026-10-26T09:00:00.000000000Z","end_at":"2026-10-26T10:00:00.000000000Z","time_zone":"UTC"}；固定纳秒、UTC 结束严格晚于开始、真实重叠查询。plan=today 优先按开始 UTC、结束 UTC、ID BINARY 排序，其他筛选保留原排序。多时段与计划边界见[日程合同](time.md#执行时段与完成时间)，早期计划交付报告归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
 categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重复组合，none 单独表示全部关闭，省略表示全选。q 最多 256 UTF-8 字节，无 NUL；Rust Unicode 首尾空白忽略，内部空白保留；字面子串、仅 ASCII 大小写不敏感，不做 Unicode 规范化或分词。范围、类别和 q 服务端 AND 组合，匹配在结果限额之前执行；重复实例用最终有效文字和实际改期位置。未选事件不展开重复系列，已选时即使关键词无结果也保留实际工作预算。查询拒绝未知、重复、非法百分号/UTF-8 和超过 2048 原始字节的参数串。省略新参数保留原数组、排序和响应含义；同步始终是完整流。
 
@@ -186,8 +186,8 @@ categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重�
 
 同一对象的不同字段、同字段增补或删除与编辑竞争均持久保留候选，由用户手动选择。网页底部“并发修改待确认”可比较共同旧值、本地、冲突时及当前服务端值，并展开“查看原操作”。决定先保存，提交时校验查看版本。逐项选择支持待办、单次事件、账户、普通交易，关联字段成组选择。API、决定重试和另建条件见[完整合同](26-owner-access-sync-design.md)。
 
-页面源码按 web/time、web/finance、web/vault、web/mail 组织，由正常二进制内置；需要支持 ES modules、BigInt、IndexedDB 和 Web Locks 的浏览器，无额外前端服务或构建系统。静态壳和领域本机草稿支持有限离线使用，重连不自动提交；具体见[离线合同](web-offline.md)。密码库需要安全上下文的原生 Web Crypto，入口为 `/vault`，使用、API和主密码边界见[密码库](vault.md)。
-项目／时期与子任务从日程页“项目／时期”和任务详情进入。日期不推移任务；完成各自独立，删除前须明确移动或解除引用，不级联丢失任务。完整日期、层次、归属／关联、API 与限制只在[日程关系合同](time-projects.md)维护。
+页面源码按 web/time、web/finance、web/vault、web/mail 组织，由正常二进制内置；需要支持 ES modules、BigInt、IndexedDB 和 Web Locks 的浏览器，无额外前端服务或构建系统。静态壳和领域本机草稿支持有限离线使用，重连不自动提交；具体见[离线合同](web.md#网页本地草稿与离线使用)。密码库需要安全上下文的原生 Web Crypto，入口为 `/vault`，使用、API和主密码边界见[密码库](vault.md)。
+项目／时期与子任务从日程页“项目／时期”和任务详情进入。日期不推移任务；完成各自独立，删除前须明确移动或解除引用，不级联丢失任务。完整日期、层次、归属／关联、API 与限制只在[日程关系合同](time.md#项目时期与子任务)维护。
 
 ## 本机备份、校验和恢复
 
@@ -221,4 +221,4 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "P
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "PERSONAL_HUB_DB_PATH=$restoredDb" PERSONAL_HUB_BIND=127.0.0.1:3100 target/debug/personal-hub
 ~~~
 
-按 `owner status` 的结果完成本机密钥接入，再在 3100 登录，明确重新接入并点击「重建恢复基线」。备份是完整本地敏感制品，含验证值、同步与冲突内容，以及实际邮件 JSON、正文、MIME 和附件；摘要用于检测损坏，备份容器本身没有加密。邮件凭据和密码库内容保持各自密文形状，邮件服务器密钥文件不在备份内。无密钥可检查凭据信封结构，不能解密或验证其 AEAD 标签；恢复邮箱连接需要另行提供原密钥，或在配置新密钥后重新授权。恢复撤销旧会话并换世代，旧 OAuth state 不可继续使用。详细文件与失败边界见[历史阶段 4 报告](history/12-backup-restore-foundation.md)，当前迁移与认证边界见[认证合同](26-owner-access-sync-design.md)和[邮件合同](mail.md)。
+按 `owner status` 的结果完成本机密钥接入，再在 3100 登录，明确重新接入并点击「重建恢复基线」。备份是完整本地敏感制品，含验证值、同步与冲突内容，以及实际邮件 JSON、正文、MIME 和附件；摘要用于检测损坏，备份容器本身没有加密。邮件凭据和密码库内容保持各自密文形状，邮件服务器密钥文件不在备份内。无密钥可检查凭据信封结构，不能解密或验证其 AEAD 标签；恢复邮箱连接需要另行提供原密钥，或在配置新密钥后重新授权。恢复撤销旧会话并换世代，旧 OAuth state 不可继续使用。早期备份阶段报告归档在 Git 标签 `archive/milestone-reports-2026-11`，当前迁移与认证边界见[认证合同](26-owner-access-sync-design.md)和[邮件合同](mail.md)。

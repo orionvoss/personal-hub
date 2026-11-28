@@ -1,6 +1,6 @@
 # 自建域名邮箱
 
-自用域名的邮箱原件与用户账户由 Mox 保存，Personal Hub 通过只读 IMAP 同步。公网 TCP 25 接收入站 SMTP 并提供 STARTTLS，IMAP 只监听 `127.0.0.1:1143`。先用私有夹具核对代码，再在授权的 VPS 验证 DNS、证书及恢复。此前收发测试记录保存在[邮件阶段归档](history/35-mail-next-stage.md)。
+自用域名的邮箱原件与用户账户由 Mox 保存，Personal Hub 通过只读 IMAP 同步。公网 TCP 25 接收入站 SMTP 并提供 STARTTLS，IMAP 只监听 `127.0.0.1:1143`。先用私有夹具核对代码，再在授权的 VPS 验证 DNS、证书及恢复。早期邮箱阶段记录归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
 ## 固定安装输入
 

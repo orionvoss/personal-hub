@@ -57,7 +57,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PH
 
 普通重登保持身份。整库恢复后明确“恢复后重新接入”，旧副本、草稿和未确认请求归档，只读查看且不自动跨世代重放。退出和普通查询缓存清理保留这些内容。附件缓存可由 Android 回收，尚未保存的本机文件暂存独立保留。密码库仅持久化密文草稿，后台、锁定或界面重建清除可控明文状态。
 
-功能矩阵、真实测试结果、最终 APK/hash、限制及本轮资源记录见[本阶段交付文档](../docs/history/34-android-implementation.md)、[日程与记账](../docs/android/time-finance.md)、[资料与邮件](../docs/android/mail-material.md)、[密码库](../docs/android/vault.md)。
+功能矩阵、真实测试结果、最终 APK/hash、限制及本轮资源记录见[日程与记账](../docs/android/time-finance.md)、[资料与邮件](../docs/android/mail-material.md)、[密码库](../docs/android/vault.md)（早期阶段交付文档归档在 Git 标签 `archive/milestone-reports-2026-11`）。
 
 最终交付前运行 package.ps1，它检查五包的 applicationId、实际版本和签名后复制到 android/artifacts/0.2.0-dev，并生成 manifest.json 与 SHA256SUMS.txt。发布商店或正式签名不在本阶段范围。
 

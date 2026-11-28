@@ -6,7 +6,7 @@
 
 Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体，沿用 Axum/Tokio、Serde/tracing、`rusqlite` bundled SQLite/Backup API 和 `spawn_blocking`。当前合同为 **schema 24、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1**。同一二进制提供 MCP stdio 命令模式，作为已运行服务的受限 HTTP 客户端（`rmcp 3.8.0`、`reqwest 0.13.5`、`jsonschema 0.60.2`）；所有者访问密钥使用 `getrandom` 和 SHA-256，MCP 隐藏输入使用 `rpassword 7.5.4`。邮件凭据使用 `aes-gcm 0.10.3` 加密，从 Graph、Gmail 和自建 Mox 只读收信，运行时用 `mail-parser` 处理 MIME。
 
-产品模块名称为 **日程、记账、资料、邮件、密码库**。源码目录、路由和持久标识沿用 `time`、`finance`、`material`、`mail`、`vault` 技术名称。日程模块包含独立计划／截止／完成时间的待办、单次及基础重复事件、项目／时期、层次结构、任务主要归属／多关联和子任务（见[日程关系](time-projects.md)、[执行时段](time-execution.md)、[重复待办与提醒](time-recurring-todos.md)）。产品完成边界维护在[产品范围](01-product-scope.md)，历史演进索引见[阶段交付索引](06-phase-one.md)。
+产品模块名称为 **日程、记账、资料、邮件、密码库**。源码目录、路由和持久标识沿用 `time`、`finance`、`material`、`mail`、`vault` 技术名称。日程模块包含独立计划／截止／完成时间的待办、单次及基础重复事件、项目／时期、层次结构、任务主要归属／多关联和子任务（见[日程合同](time.md)）。产品完成边界维护在[产品范围](01-product-scope.md)，历史演进报告归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
 ~~~text
 src/
@@ -134,7 +134,7 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 ## 迁移、备份与恢复
 
 - **原子迁移与不可变历史**：`migrations/0001`–`0023` 与 `user_version` 在单一立即事务内全体提交或回滚，旧迁移、已提交全局历史、原始请求和成功/冲突收据字节保持不变。
-- **严格历史重放**。当前格式 1 只接纳 schema 24。SQLite Backup API 读取一致副本，校验后在私有 0700／0600 目录以 `NOREPLACE` 原子发布。校验覆盖结构、外键、历史序号、业务约束、BLOB 和收据。旧库及旧备份由对应旧版读取。[数据切换](mail-schema-24-cutover.md)
+- **严格历史重放**。当前格式 1 只接纳 schema 24。SQLite Backup API 读取一致副本，校验后在私有 0700／0600 目录以 `NOREPLACE` 原子发布。校验覆盖结构、外键、历史序号、业务约束、BLOB 和收据。旧库及旧备份由对应旧版读取。[数据切换](mail.md#schema-24-数据切换)
 - **恢复与世代隔离**：恢复仅生成到新路径，生成新的 `sync_generation` 并撤销全部旧会话与客户端；全量身份从零确认十类型基线，模块身份仅确认本域基线；正常重启不换世代。
 - **模块流与密钥边界**。`devices` 绑定不可变 `sync_scope` 与固定 `baseline_target`，`sync_changes` 建有按模块与序号的索引。模块同步合同 3 允许全局序号缺号，每次冻结一页区间，落盘并确认本域基线后解锁写入。所有者密钥轮换推进 `epoch` 并撤销会话。Mox 保存邮件原件，Hub 保存已取得的副本、收信状态和本地整理。
 
@@ -144,7 +144,7 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 状态所有权与共享设施：`time` 由 `calendar.js`（视图/筛选）、`events`/`todos`/`projects`/`series`（编辑状态）、`dates.js`（复用的 `Intl` 格式化器与单次 render 展示缓存）和 `time/session.js`（连接/队列/票据）分担；`finance` 由各自领域模块与 `editor.js`、`finance/session.js` 分担。`shared/access.js` 管理 Cookie、IndexedDB 上下文与 Web Locks；`shared/requests.js` 管理 HTTP 请求、500/网络失败冻结与回执校验；`shared/conflicts.js` 通过所属协调器决定并应用；`shared/sync.js` 先落盘快照与游标再确认（确认丢失时先核对已保存位置再续读）。
 
-工作区 UI 以本地 `web/shared/basecoat-1.1.0.min.css`（许可在 `licenses/basecoat-1.1.0.txt`）、`workspace.css` 与 `shell.js` 为基础，原生 `<dialog>`、`<details>` 和 `data-workspace-tabs`/`revealPanel()` 承担交互，零运行时 CDN 或前端构建。顶部状态详情区分本机草稿、服务器同步副本与尚待核对提交；`shared/preferences.js` 仅保存容错的界面/有效对象偏好，绝不入账或存凭据；`web/home/dashboard.js` 只读组合今日待办与最近记账流水。离线边界见[网页离线](web-offline.md)，操作见[运行指南](operations.md)与[开发指南](development.md)。
+工作区 UI 以本地 `web/shared/basecoat-1.1.0.min.css`（许可在 `licenses/basecoat-1.1.0.txt`）、`workspace.css` 与 `shell.js` 为基础，原生 `<dialog>`、`<details>` 和 `data-workspace-tabs`/`revealPanel()` 承担交互，零运行时 CDN 或前端构建。顶部状态详情区分本机草稿、服务器同步副本与尚待核对提交；`shared/preferences.js` 仅保存容错的界面/有效对象偏好，绝不入账或存凭据；`web/home/dashboard.js` 只读组合今日待办与最近记账流水。离线边界见[网页离线](web.md#网页本地草稿与离线使用)，操作见[运行指南](operations.md)与[开发指南](development.md)。
 
 服务端收到 `SIGINT` 或 `SIGTERM` 后停止接入，允许活跃 HTTP 连接最多 10 秒收尾。SQLite 关闭前异步等待最后一个数据库所有者释放，最多 5 秒。收到释放通知后等待已开始的数据库工作完成，再关闭连接。所有者释放超时会返回错误。
 
@@ -160,11 +160,11 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 ## 密码库架构边界
 
-`vault_objects` 保存不可删除的加密头与独立版本条目，`vault_requests` 保存规范请求与原收据。浏览器使用标准 Web Crypto 派生密钥与加解密，服务端仅验证有限密文外壳，主密码、明文密钥和条目明文永不进入服务端、同步、备份或 MCP。专用冲突入口在 `/vault` 进行密文比对与重新加密。详细安全模型与 API 见[密码库](vault.md)及[安全模型](vault-security.md)。
+`vault_objects` 保存不可删除的加密头与独立版本条目，`vault_requests` 保存规范请求与原收据。浏览器使用标准 Web Crypto 派生密钥与加解密，服务端仅验证有限密文外壳，主密码、明文密钥和条目明文永不进入服务端、同步、备份或 MCP。专用冲突入口在 `/vault` 进行密文比对与重新加密。详细安全模型与 API 见[密码库与安全模型](vault.md#安全算法与威胁边界)。
 
 ## 邮件架构边界
 
-`mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。成功结算时在同一事务提交游标、账户状态和任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，Mox 用回环 IMAP 拉取。Hub 使用独立本地已读、标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件。网页正文缓存使用绑定客户端和世代的独立 IndexedDB 记录。[邮件合同](mail.md) · [OAuth 说明](mail-oauth.md) · [自建邮箱](selfhost-mail.md)
+`mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。成功结算时在同一事务提交游标、账户状态和任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，Mox 用回环 IMAP 拉取。Hub 使用独立本地已读、标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件。网页正文缓存使用绑定客户端和世代的独立 IndexedDB 记录。[邮件合同](mail.md) · [OAuth 说明](mail.md#gmail-与-outlook-oauth-只读授权) · [自建邮箱](selfhost-mail.md)
 
 ## Android 工程
 

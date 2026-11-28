@@ -1,6 +1,6 @@
 # Linux 安装、升级与恢复
 
-本页维护 Hub 云服务器＋网页的安装入口。Hub 是 Rust 主程序和内置原生网页；自行托管域名邮箱时另运行 Mox，安装、DNS/TLS、持久队列、成对备份及回滚见[自建邮箱部署](selfhost-mail.md)。Gmail/Outlook 的官方应用配置见[OAuth说明](mail-oauth.md)，它们不依赖本机 SMTP 25。有限安装脚本使用 Bash、GNU coreutils、util-linux 的 `flock` 和 `curl`，生产无 Python／Node 依赖。Hub 二进制须与目标 Linux 架构、glibc/OpenSSL 运行库匹配，并安装 CA 证书。systemd、Caddy、Mox 提供模板，实际验收见[本阶段台账](history/35-mail-next-stage.md)；不代表已部署真实公网或切换真实邮箱。
+本页维护 Hub 云服务器＋网页的安装入口。Hub 是 Rust 主程序和内置原生网页；自行托管域名邮箱时另运行 Mox，安装、DNS/TLS、成对备份及回滚见[自建邮箱部署](selfhost-mail.md)。Gmail/Outlook 的官方应用配置见[OAuth说明](mail.md#gmail-与-outlook-oauth-只读授权)，它们不依赖本机 SMTP 25。有限安装脚本使用 Bash、GNU coreutils、util-linux 的 `flock` 和 `curl`，生产无 Python／Node 依赖。Hub 二进制须与目标 Linux 架构、glibc/OpenSSL 运行库匹配，并安装 CA 证书。systemd、Caddy、Mox 提供模板，早期阶段台账归档在 Git 标签 `archive/milestone-reports-2026-11`；不代表已部署真实公网或切换真实邮箱。
 
 ## 生成或取得发布包
 
@@ -53,7 +53,7 @@ prefix/
 /absolute/private/personal-hub/bin/personal-hubctl start
 ```
 
-访问密钥只显示一次，由所有者单独保管，不能重定向到普通日志。`mail-key` 使用系统随机源生成 32 个原始字节，以 0600 安全发布；已有文件时拒绝覆盖，也不显示字节。邮件密钥与访问密钥、浏览器密码库主密码相互独立；不启用邮件可暂不生成它，其他模块仍可运行。Graph/Gmail 应用注册、只读权限与合法回调见[邮件配置](mail.md)和[OAuth说明](mail-oauth.md)。该 key 还保护自建开户恢复凭据，须单独安全备份。网页入口为同一服务的 `/`，从首页进入各模块。
+访问密钥只显示一次，由所有者单独保管，不能重定向到普通日志。`mail-key` 使用系统随机源生成 32 个原始字节，以 0600 安全发布；已有文件时拒绝覆盖，也不显示字节。邮件密钥与访问密钥、浏览器密码库主密码相互独立；不启用邮件可暂不生成它，其他模块仍可运行。Graph/Gmail 应用注册、只读权限与合法回调见[邮件配置](mail.md)和[OAuth说明](mail.md#gmail-与-outlook-oauth-只读授权)。该 key 还保护自建开户恢复凭据，须单独安全备份。网页入口为同一服务的 `/`，从首页进入各模块。
 
 ## 启停、诊断与身份管理
 
@@ -70,7 +70,7 @@ prefix/
 
 `start` 是本机试运行入口，不替代监督程序。安装不会更改开机启动或主机服务。要使用 systemd，复制并人工修改 `current/deploy/personal-hub.service` 中的绝对路径和运行用户；以同一用户访问私有前缀。用户级 unit 省略 User/Group，并将 WantedBy 改为 `default.target`。模板的 SIGINT 对应程序的优雅退出，`SendSIGKILL=no` 防止超时后自动强杀。由 systemd 管理时使用 `systemctl stop/start`，不要再并行调用 `start`。权限和运行目录语义参见 [systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)。
 
-Hub 同时处理 SIGINT 和 SIGTERM。收到信号后先停止接入，HTTP 连接最多允许 10 秒传输收尾，再关闭仍阻塞的读写；已正常排空时立即继续停机，不等待满 10 秒。数据库事务及后台邮件操作仍按各自恢复流程收尾，因此这不是整个进程的统一退出上限。连接中断后的写请求须用原 request_id 核对回执；详见[服务端审计](history/36-server-performance-stability.md)。
+Hub 同时处理 SIGINT 和 SIGTERM。收到信号后先停止接入，HTTP 连接最多允许 10 秒传输收尾，再关闭仍阻塞的读写；已正常排空时立即继续停机，不等待满 10 秒。数据库事务及后台邮件操作仍按各自恢复流程收尾，因此这不是整个进程的统一退出上限。连接中断后的写请求须用原 request_id 核对回执；相关停机审计说明归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
 ## HTTPS 入口
 
@@ -80,7 +80,7 @@ Hub 同时处理 SIGINT 和 SIGTERM。收到信号后先停止接入，HTTP 连�
 
 ## 升级
 
-schema 24 首发使用独立安装前缀、新 SQLite 路径与新世代。用旧版检查并保管旧库和备份，保留对应的密钥和原接入。五个现有 APK 使用 15／2，新服务要求 16／3。步骤和回退见[数据切换](mail-schema-24-cutover.md)。下面的升级命令适用于处于同一可读数据库合同的版本。
+schema 24 首发使用独立安装前缀、新 SQLite 路径与新世代。用旧版检查并保管旧库和备份，保留对应的密钥和原接入。五个现有 APK 使用 15／2，新服务要求 16／3。步骤和回退见[数据切换](mail.md#schema-24-数据切换)。下面的升级命令适用于处于同一可读数据库合同的版本。
 
 先取得并校验新发布包，在新目录解包。**明确停止当前服务**；systemd 实例先停止 unit，防止监督程序重启。用新包安装器升级，或通过当前控制入口指定新解包目录：
 
@@ -124,10 +124,10 @@ cargo test --locked --test device_sync \
 
 ## 目标环境上线验收
 
-上线时由所有者指定 VPS、域名、真实测试邮箱和操作窗口。先确定新库路径、对应密钥和回退版本，再以新前缀初始化 schema 24。保留旧前缀和旧备份，网页及 MCP 以新世代接入。若需要带入旧非邮件业务数据，按显式导入方案另行核对。[邮件数据切换](mail-schema-24-cutover.md)
+上线时由所有者指定 VPS、域名、真实测试邮箱和操作窗口。先确定新库路径、对应密钥和回退版本，再以新前缀初始化 schema 24。保留旧前缀和旧备份，网页及 MCP 以新世代接入。若需要带入旧非邮件业务数据，按显式导入方案另行核对。[邮件数据切换](mail.md#schema-24-数据切换)
 
 1. 核对发布包的源码提交、架构和摘要。验证私有目录权限、Caddy 配置及 HTTPS 后访问首页。确认 Hub 只监听回环，邮件 TCP 25 与 STARTTLS 从 VPS 外部可达，IMAP 1143 只在回环可达。使用实际 Hub 服务用户核对 Mox 控制 socket、开户重试和已有账号连接。[自建邮箱配置](selfhost-mail.md)
-2. 分别用授权的 Gmail 和 Outlook 账号检查只读授权、令牌刷新和人工触发的拉取。查看邮件计数、附件与已存 MIME，核对来源已读未随 Hub 阅读变动。Gmail RAW 和 Outlook Graph 的 MIME 表示按各自合同核对。[授权与权限](mail-oauth.md)
+2. 分别用授权的 Gmail 和 Outlook 账号检查只读授权、令牌刷新和人工触发的拉取。查看邮件计数、附件与已存 MIME，核对来源已读未随 Hub 阅读变动。Gmail RAW 和 Outlook Graph 的 MIME 表示按各自合同核对。[授权与权限](mail.md#gmail-与-outlook-oauth-只读授权)
 3. 在独立恢复目录分别恢复 Hub 和 Mox，配对原邮件密钥、Mox 配置与证书文件。核对账户、邮件、附件、资料文件和当前快照，确认恢复后的 Hub 使用新世代并拒绝旧会话。旧客户端冻结请求保留供核对。[恢复流程](#一致备份与新路径恢复)
 4. 在一核、700 MB 目标环境运行实际会使用的日常操作。记录 Hub、Mox、Caddy 的实际内存与总量，记录重开、切页、翻月、勾选、普通保存和各来源同步的结果。把邮件存量、可感知操作时间、实际存储占用和恢复耗时放在同一记录中，供后续决定分页索引、历史检查点及 BLOB 外置。
 

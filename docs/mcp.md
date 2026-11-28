@@ -1,6 +1,6 @@
 # MCP 使用与工具合同
 
-当前合同：schema 24、同步协议 16、冲突 API 1、备份格式 1；共 81 个工具，只读配置 36 个。日程、记账、资料、邮件复用正式 HTTP 权威；密码库只提供非秘密状态。五模块网页历史证据见[固定清单](history/30-web-product-progress.md)，当前收信范围见[邮件合同](mail.md)；真实邮箱和生产客户端配置不属于隔离验收事实。
+当前合同：schema 24、同步协议 16、冲突 API 1、备份格式 1；共 81 个工具，只读配置 36 个。日程、记账、资料、邮件复用正式 HTTP 权威；密码库只提供非秘密状态。五模块早期网页交付证据归档在 Git 标签 `archive/milestone-reports-2026-11`，当前收信范围见[邮件合同](mail.md)；真实邮箱和生产客户端配置不属于隔离验收事实。
 
 MCP 使用全量协议 16，保留十类型流以及本机 stdio 接入。schema 24 使用新的私有状态目录与格式 2 日志。原日志目录由旧版保管，可按原绑定核对未知结果。五个既有 APK 的版本检查及后续接入见[原生接入](native-clients.md)。
 
@@ -122,7 +122,7 @@ outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 AP
 
 下表及重复待办、密码库、邮件和资料补充表列出全部 81 个工具。`W` 表示通用写参数 request_id/id/base_version；`C` 表示额外必填 confirm=true，必须由用户明确授权当前操作。允许写入配置不免除 C；C 是调用意图声明，不是服务端独立授权令牌。`data/patch` 的完整嵌套字段以 tools/list 为机器合同，具体业务规则仍以[运行 API](operations.md)和[记账合同](finance.md)为唯一维护来源。
 
-任务 relations 为完整关系组：parent_id、primary_project_id（均可 null）、project_ids 数组。todo_update 省略 relations 保留共同版本的关系，传 null 清空，传对象替换整组；用 parent_id 新增／移动／解除子任务，无独立任务副本。父子完成各自独立；项目删除不级联任务。具体约束见[日程关系合同](time-projects.md)。
+任务 relations 为完整关系组：parent_id、primary_project_id（均可 null）、project_ids 数组。todo_update 省略 relations 保留共同版本的关系，传 null 清空，传对象替换整组；用 parent_id 新增／移动／解除子任务，无独立任务副本。父子完成各自独立；项目删除不级联任务。具体约束见[日程关系合同](time.md#项目时期与子任务)。
 
 ## 工具与正式 API 对应
 
@@ -200,9 +200,9 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。完整验收包含官方 SDK 的真实 stdio、工具发现、业务读写、四个冲突工具、首次登录互斥以及丢响应后撤销重登与原请求恢复。SDK 调用按发现的 outputSchema 校验。故障在测试代理或临时库模拟。历史验收见[工程整理报告](history/28-engineering-consolidation.md)、[单所有者接入报告](history/27-owner-access-sync-delivery.md)和[阶段 24](history/24-mcp-delivery.md)。
+测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。完整验收包含官方 SDK 的真实 stdio、工具发现、业务读写、四个冲突工具、首次登录互斥以及丢响应后撤销重登与原请求恢复。SDK 调用按发现的 outputSchema 校验。故障在测试代理或临时库模拟。历史各阶段 MCP 验收报告归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
-2026-11-11 文件职责整理后的完整验收通过 70 项单元、159 项进程／HTTP 测试，包含该阶段五模块 MCP 集成；该计数不作为随后基线缓存、日志资源和邮件分页优化的完整验收结果，具体阶段与日志见[交付清单](history/30-web-product-progress.md)。以下保留较早版本的验收事实，不代替当前全部功能证据：2026-11-09 01:41 UTC 的完整验收通过 67 个单元测试和 135 个进程/HTTP 场景，其中 MCP 场景 19 个。HTTPS 回归使用隔离 TLS 代理与配置公开 origin 的 Linux 服务，验证登录、工具输出、基线及正式写入，且不受信证书和域名不匹配均在握手时失败。
+2026-11-11 文件职责整理后的完整验收通过 70 项单元、159 项进程／HTTP 测试，包含该阶段五模块 MCP 集成；该计数不作为随后基线缓存、日志资源和邮件分页优化的完整验收结果，对应历史阶段清单归档在 Git 标签 `archive/milestone-reports-2026-11`。以下保留较早版本的验收事实，不代替当前全部功能证据：2026-11-09 01:41 UTC 的完整验收通过 67 个单元测试和 135 个进程/HTTP 场景，其中 MCP 场景 19 个。HTTPS 回归使用隔离 TLS 代理与配置公开 origin 的 Linux 服务，验证登录、工具输出、基线及正式写入，且不受信证书和域名不匹配均在握手时失败。
 
 同日用 `cargo build --release --locked --target x86_64-pc-windows-gnu` 构建 Windows 版，并对同一目标运行全目标严格 Clippy。官方 rmcp 3.8.0 客户端在 Windows 本机直接启动发布版 .exe，经临时回环实例实测 53/22 工具发现、实际输出 Schema、登录与重登、日志互斥、基线、写入及原收据重放。过宽 ACL 和额外硬链接配置均被拒绝，适配器没有创建数据库。HTTPS 回归与 Windows 本机验收均使用隔离实例。
 
@@ -244,7 +244,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 
 `mail_messages` 使用所属邮箱发件地址识别本人发件，优先已发时间；其余优先收件时间，缺主时间回退另一值、同时间按 ID、无时间置尾。完整规则和别名限制见[邮件时间顺序](mail.md#邮件时间顺序与续页)。`has_more:true` 时须原样传回 `next_after`（最长 1024 字符的不透明游标，已经不是邮件 ID），不足请求条数也不能当作末页。筛选变化要从首屏读取。收到 `mail_list_changed` 时丢弃旧分页并从首屏重读，不能把旧页与新页合并成完整结果。其余邮件对象列表仍使用 ID seek。消息页仍按 1 MiB 目标字节预算，完整正文使用独立工具；没有新增工具、自动写入或自动重发边界。
 
-邮件基线与其他领域共用全量序号，完整持久化元数据、版本与 BLOB 引用后再确认。正文使用专用读取工具，凭据和 OAuth 状态由服务端管理。隔离用例核对工具发现、授权、收信回执和 Hub 本地整理，往期验收见[历史交付清单](history/30-web-product-progress.md)。
+邮件基线与其他领域共用全量序号，完整持久化元数据、版本与 BLOB 引用后再确认。正文使用专用读取工具，凭据和 OAuth 状态由服务端管理。隔离用例核对工具发现、授权、收信回执和 Hub 本地整理，往期验收记录归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
 ## 资料工具（从 schema 20／协议 14 引入）
 
