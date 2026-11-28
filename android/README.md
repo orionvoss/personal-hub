@@ -10,7 +10,7 @@
 | mail | Hub 邮件 | dev.personalhub.mail |
 | vault | Hub 密码库 | dev.personalhub.vault |
 
-当前为 0.2.0-dev / versionCode 2 开发版，minSdk 29、targetSdk 36。五包随全量同步协议 15、模块合同 2 一并兼容升级，使用原开发签名覆盖安装；Room 仍为 schema 1，不重建数据库。开发 APK 可直接安装；开发密钥不用于商店发布。邮件接入 Gmail、Outlook 和自建域名邮箱的客户端合同见[本阶段说明](../docs/android-mail-providers.md)。
+当前为 0.2.0-dev / versionCode 2 开发版，minSdk 29、targetSdk 36。五包随全量同步协议 15、模块合同 2 一并兼容升级，使用原开发签名覆盖安装；Room 仍为 schema 1，不重建数据库。开发 APK 可直接安装；开发密钥不用于商店发布。邮件接入 Gmail、Outlook 和自建域名邮箱的客户端合同见[本阶段说明](../docs/android/mail-providers.md)。
 
 ## 构建与设备
 
@@ -47,7 +47,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PH
 
 测试仅操作合成内容。Graph 授权还须对 /mail/config 返回的模拟 cloud_origins 端口做同端口 ADB reverse；系统浏览器使用同一模拟提供方与固定 Rust 回调。邮件 unknown 测试通过夹具停止文件同目录的 drop-next-send 信号只截断下一次模拟发送响应；必须看到夹具 UI_BROWSER_DROP_NEXT_SEND_ARMED=1 后再运行 MailUiTest -MailUnknown，不能用于真实账户。
 
-验证脚本保存每个测试类的结果与实际截图至 android/verification/；构建本身不能替代设备结果。密码库测试仅为合成页面截图暂时解除 FLAG_SECURE，正式应用始终启用保护。双向密码学脚本直接调用实际 web/vault/crypto.js，见[密码库接入](../docs/android-vault.md)。
+验证脚本保存每个测试类的结果与实际截图至 android/verification/；构建本身不能替代设备结果。密码库测试仅为合成页面截图暂时解除 FLAG_SECURE，正式应用始终启用保护。双向密码学脚本直接调用实际 web/vault/crypto.js，见[密码库接入](../docs/android/vault.md)。
 
 ## 存储与恢复
 
@@ -57,8 +57,8 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PH
 
 普通重登保持身份。整库恢复后明确“恢复后重新接入”，旧副本、草稿和未确认请求归档，只读查看且不自动跨世代重放。退出和普通查询缓存清理保留这些内容。附件缓存可由 Android 回收，尚未保存的本机文件暂存独立保留。密码库仅持久化密文草稿，后台、锁定或界面重建清除可控明文状态。
 
-功能矩阵、真实测试结果、最终 APK/hash、限制及本轮资源记录见[本阶段交付文档](../docs/34-android-implementation.md)、[日程与记账](../docs/android-time-finance.md)、[资料与邮件](../docs/android-mail-material.md)、[密码库](../docs/android-vault.md)。
+功能矩阵、真实测试结果、最终 APK/hash、限制及本轮资源记录见[本阶段交付文档](../docs/history/34-android-implementation.md)、[日程与记账](../docs/android/time-finance.md)、[资料与邮件](../docs/android/mail-material.md)、[密码库](../docs/android/vault.md)。
 
 最终交付前运行 package.ps1，它检查五包的 applicationId、实际版本和签名后复制到 android/artifacts/0.2.0-dev，并生成 manifest.json 与 SHA256SUMS.txt。发布商店或正式签名不在本阶段范围。
 
-离线生命周期专项可运行 verify-lifecycle.ps1 -FixtureKeyFile <模拟密钥文件>，要求此前已登录的资料测试安装且无当前草稿；脚本只暂时撤销3391转发、恢复转发并强停本轮资料App，验证后台/界面重建/进程重启。真实空基线及 CLI 整库换世代专项见[恢复验证](../docs/android-recovery-validation.md)，与3391模拟邮箱使用不同临时库和端口。
+离线生命周期专项可运行 verify-lifecycle.ps1 -FixtureKeyFile <模拟密钥文件>，要求此前已登录的资料测试安装且无当前草稿；脚本只暂时撤销3391转发、恢复转发并强停本轮资料App，验证后台/界面重建/进程重启。真实空基线及 CLI 整库换世代专项见[恢复验证](../docs/android/recovery-validation.md)，与3391模拟邮箱使用不同临时库和端口。

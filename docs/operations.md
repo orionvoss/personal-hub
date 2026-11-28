@@ -1,6 +1,6 @@
 # 运行、页面与备份
 
-当前合同：schema 23、全量同步协议 15、模块同步合同 2、邮件规则 3、冲突 API 1、备份格式 1。Linux 的安装、启动、升级、备份恢复、诊断及 systemd／Caddy HTTPS 模板统一见[安装与部署](deployment.md)。首页 `/` 提供五模块入口与[统一搜索](search.md)，实际隔离验证记录见[固定清单](30-web-product-progress.md)。真实域名、TLS 和邮箱授权需部署时配置。
+当前合同：schema 23、全量同步协议 15、模块同步合同 2、邮件规则 3、冲突 API 1、备份格式 1。Linux 的安装、启动、升级、备份恢复、诊断及 systemd／Caddy HTTPS 模板统一见[安装与部署](deployment.md)。首页 `/` 提供五模块入口与[统一搜索](search.md)，实际隔离验证记录见[固定清单](history/30-web-product-progress.md)。真实域名、TLS 和邮箱授权需部署时配置。
 
 本文件维护当前操作与 API 入口。产品取舍见[产品范围](01-product-scope.md)，数据权威和持久合同见[架构](02-architecture.md)，开发与隔离验证见[开发指南](development.md)。历史报告中的命令与版本代表当时状态。
 

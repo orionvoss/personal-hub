@@ -1,6 +1,6 @@
 # 日程：项目／时期与子任务
 
-本合同维护项目／时期、任务归属、关联和子任务规则。多个执行时段及独立完成时间见[执行时段合同](time-execution.md)，重复待办与提醒见[重复待办合同](time-recurring-todos.md)，当前 schema 22／协议 14。[网页离线闭环](web-offline.md)已交付，实际工时仍为候选；项目阶段的验收仅证明该子范围，整个云服务器＋网页范围的交付证据见[固定清单](30-web-product-progress.md)。
+本合同维护项目／时期、任务归属、关联和子任务规则。多个执行时段及独立完成时间见[执行时段合同](time-execution.md)，重复待办与提醒见[重复待办合同](time-recurring-todos.md)，当前 schema 22／协议 14。[网页离线闭环](web-offline.md)已交付，实际工时仍为候选；项目阶段的验收仅证明该子范围，整个云服务器＋网页范围的交付证据见[固定清单](history/30-web-product-progress.md)。
 
 ## 页面与业务规则
 

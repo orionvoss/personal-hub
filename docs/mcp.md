@@ -1,6 +1,6 @@
 # MCP 使用与工具合同
 
-当前合同：schema 23、同步协议 15、冲突 API 1、备份格式 1；共87个工具，只读配置37个。日程、记账、资料、邮件复用正式 HTTP 权威；密码库只提供非秘密状态。五模块网页历史证据见[固定清单](30-web-product-progress.md)，新邮件来源见[邮件阶段交付](35-mail-next-stage.md)；真实邮箱和生产客户端配置不属于隔离验收事实。
+当前合同：schema 23、同步协议 15、冲突 API 1、备份格式 1；共87个工具，只读配置37个。日程、记账、资料、邮件复用正式 HTTP 权威；密码库只提供非秘密状态。五模块网页历史证据见[固定清单](history/30-web-product-progress.md)，新邮件来源见[邮件阶段交付](history/35-mail-next-stage.md)；真实邮箱和生产客户端配置不属于隔离验收事实。
 
 Android 的模块同步合同 2 不改变 MCP 的范围：适配器仍登录 `all` 身份、按协议 15 校验并确认完整连续的十类型流，不接受把已有私有状态目录改绑为某个 App 范围；工具数量、明确写入及未知请求恢复边界保持。邮件快照支持新来源、可选线程与实际 Bcc，MCP 不暴露邮箱开户凭据、授权 token 或二进制附件。模块客户端接口见[原生接入](native-clients.md)。
 
@@ -206,7 +206,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 
 测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。完整验收包含官方 SDK 的真实 stdio、工具发现、业务读写、四个冲突工具、首次登录互斥以及丢响应后撤销重登与原请求恢复。SDK 调用按发现的 outputSchema 校验。故障在测试代理或临时库模拟。历史验收见[工程整理报告](history/28-engineering-consolidation.md)、[单所有者接入报告](history/27-owner-access-sync-delivery.md)和[阶段 24](history/24-mcp-delivery.md)。
 
-2026-11-11 文件职责整理后的完整验收通过 70 项单元、159 项进程／HTTP 测试，包含该阶段五模块 MCP 集成；该计数不作为随后基线缓存、日志资源和邮件分页优化的完整验收结果，具体阶段与日志见[交付清单](30-web-product-progress.md)。以下保留较早版本的验收事实，不代替当前全部功能证据：2026-11-09 01:41 UTC 的完整验收通过 67 个单元测试和 135 个进程/HTTP 场景，其中 MCP 场景 19 个。HTTPS 回归使用隔离 TLS 代理与配置公开 origin 的 Linux 服务，验证登录、工具输出、基线及正式写入，且不受信证书和域名不匹配均在握手时失败。
+2026-11-11 文件职责整理后的完整验收通过 70 项单元、159 项进程／HTTP 测试，包含该阶段五模块 MCP 集成；该计数不作为随后基线缓存、日志资源和邮件分页优化的完整验收结果，具体阶段与日志见[交付清单](history/30-web-product-progress.md)。以下保留较早版本的验收事实，不代替当前全部功能证据：2026-11-09 01:41 UTC 的完整验收通过 67 个单元测试和 135 个进程/HTTP 场景，其中 MCP 场景 19 个。HTTPS 回归使用隔离 TLS 代理与配置公开 origin 的 Linux 服务，验证登录、工具输出、基线及正式写入，且不受信证书和域名不匹配均在握手时失败。
 
 同日用 `cargo build --release --locked --target x86_64-pc-windows-gnu` 构建 Windows 版，并对同一目标运行全目标严格 Clippy。官方 rmcp 3.8.0 客户端在 Windows 本机直接启动发布版 .exe，经临时回环实例实测 53/22 工具发现、实际输出 Schema、登录与重登、日志互斥、基线、写入及原收据重放。过宽 ACL 和额外硬链接配置均被拒绝，适配器没有创建数据库。HTTPS 回归与 Windows 本机验收均使用隔离实例。
 
@@ -254,7 +254,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 
 `mail_messages` 使用所属邮箱发件地址识别本人发件，优先已发时间；其余优先收件时间，缺主时间回退另一值、同时间按 ID、无时间置尾。完整规则和别名限制见[邮件时间顺序](mail.md#邮件时间顺序与续页)。`has_more:true` 时须原样传回 `next_after`（最长 1024 字符的不透明游标，已经不是邮件 ID），不足请求条数也不能当作末页。筛选变化要从首屏读取。收到 `mail_list_changed` 时丢弃旧分页并从首屏重读，不能把旧页与新页合并成完整结果。其余邮件对象列表仍使用 ID seek。消息页仍按 1 MiB 目标字节预算，完整正文使用独立工具；没有新增工具、自动写入或自动重发边界。
 
-邮件基线与其它类型连续应用并确认，保留完整元数据、版本和 BLOB 引用；正文按专用读取工具获取。邮箱密码、OAuth code／refresh token、PKCE verifier 和服务器密钥不进入工具参数、结果或缓存。两项正式协议对端综合 HTTP 场景和一项真实官方 MCP SDK 场景均已通过；SDK 场景验证草稿、冲突、实际输出 Schema 及显式意图。浏览器主要闭环也已隔离验证，具体证据见[邮件合同](mail.md)。未连接或发送真实邮件；最终集成检查记录在[交付清单](30-web-product-progress.md)。
+邮件基线与其它类型连续应用并确认，保留完整元数据、版本和 BLOB 引用；正文按专用读取工具获取。邮箱密码、OAuth code／refresh token、PKCE verifier 和服务器密钥不进入工具参数、结果或缓存。两项正式协议对端综合 HTTP 场景和一项真实官方 MCP SDK 场景均已通过；SDK 场景验证草稿、冲突、实际输出 Schema 及显式意图。浏览器主要闭环也已隔离验证，具体证据见[邮件合同](mail.md)。未连接或发送真实邮件；最终集成检查记录在[交付清单](history/30-web-product-progress.md)。
 
 ## 资料工具（从 schema 20／协议 14 引入）
 

@@ -1,6 +1,6 @@
 # 五个 Android App 的服务端接入边界
 
-2026-11-11 用户明确：**日程、记账、资料、邮件、密码库分别对应五个 Android App，本地数据各自独立，只有网页聚合展示。** 服务端继续一个 Rust 主服务及 SQLite；自行托管邮箱另由 Mox 保存原件和投递队列，Hub 保存同步副本与明确操作，不复制五套业务后端。当前 schema 23、全量同步协议 15、模块同步合同 2。旧模块合同的交付事实见[模块客户端同步交付](33-module-client-sync.md)，本轮演进见[邮件下一阶段](35-mail-next-stage.md)。
+2026-11-11 用户明确：**日程、记账、资料、邮件、密码库分别对应五个 Android App，本地数据各自独立，只有网页聚合展示。** 服务端继续一个 Rust 主服务及 SQLite；自行托管邮箱另由 Mox 保存原件和投递队列，Hub 保存同步副本与明确操作，不复制五套业务后端。当前 schema 23、全量同步协议 15、模块同步合同 2。旧模块合同的交付事实见[模块客户端同步交付](history/33-module-client-sync.md)，本轮演进见[邮件下一阶段](history/35-mail-next-stage.md)。
 
 ## 已有业务入口
 
@@ -70,4 +70,4 @@
 
 ## 客户端交付时的合同验证
 
-五个 App 分别用隔离身份验证登录恢复、完整分页、本域正式写入、未知请求原样重试、版本冲突及换世代；密码库另外用相同测试向量验证 Web 与 Android 双向加解密，邮件另外验证系统浏览器授权及明确发送。只建立共享协议实现所需的有限代码，不要求五个 App 共享 UI、聚合安装包、常驻守护进程或数据库。五个 Kotlin/Compose 原生应用源码在 [android/](../android/README.md)，模块矩阵、构建与实际设备验收状态见[Android 阶段记录](34-android-implementation.md)。未修改 AccountingApp 或 cloud-mail，未接入真实数据。
+五个 App 分别用隔离身份验证登录恢复、完整分页、本域正式写入、未知请求原样重试、版本冲突及换世代；密码库另外用相同测试向量验证 Web 与 Android 双向加解密，邮件另外验证系统浏览器授权及明确发送。只建立共享协议实现所需的有限代码，不要求五个 App 共享 UI、聚合安装包、常驻守护进程或数据库。五个 Kotlin/Compose 原生应用源码在 [android/](../android/README.md)，模块矩阵、构建与实际设备验收状态见[Android 阶段记录](history/34-android-implementation.md)。未修改 AccountingApp 或 cloud-mail，未接入真实数据。

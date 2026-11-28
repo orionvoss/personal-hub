@@ -1,6 +1,6 @@
 # Linux 安装、升级与恢复
 
-本页维护 Hub 云服务器＋网页的安装入口。Hub 是 Rust 主程序和内置原生网页；自行托管域名邮箱时另运行 Mox，安装、DNS/TLS、持久队列、成对备份及回滚见[自建邮箱部署](selfhost-mail.md)。Gmail/Outlook 的官方应用配置见[OAuth说明](mail-oauth.md)，它们不依赖本机 SMTP 25。有限安装脚本使用 Bash、GNU coreutils、util-linux 的 `flock` 和 `curl`，生产无 Python／Node 依赖。Hub 二进制须与目标 Linux 架构、glibc/OpenSSL 运行库匹配，并安装 CA 证书。systemd、Caddy、Mox 提供模板，实际验收见[本阶段台账](35-mail-next-stage.md)；不代表已部署真实公网或切换真实邮箱。
+本页维护 Hub 云服务器＋网页的安装入口。Hub 是 Rust 主程序和内置原生网页；自行托管域名邮箱时另运行 Mox，安装、DNS/TLS、持久队列、成对备份及回滚见[自建邮箱部署](selfhost-mail.md)。Gmail/Outlook 的官方应用配置见[OAuth说明](mail-oauth.md)，它们不依赖本机 SMTP 25。有限安装脚本使用 Bash、GNU coreutils、util-linux 的 `flock` 和 `curl`，生产无 Python／Node 依赖。Hub 二进制须与目标 Linux 架构、glibc/OpenSSL 运行库匹配，并安装 CA 证书。systemd、Caddy、Mox 提供模板，实际验收见[本阶段台账](history/35-mail-next-stage.md)；不代表已部署真实公网或切换真实邮箱。
 
 ## 生成或取得发布包
 
@@ -70,7 +70,7 @@ prefix/
 
 `start` 是本机试运行入口，不替代监督程序。安装不会更改开机启动或主机服务。要使用 systemd，复制并人工修改 `current/deploy/personal-hub.service` 中的绝对路径和运行用户；以同一用户访问私有前缀。用户级 unit 省略 User/Group，并将 WantedBy 改为 `default.target`。模板的 SIGINT 对应程序的优雅退出，`SendSIGKILL=no` 防止超时后自动强杀。由 systemd 管理时使用 `systemctl stop/start`，不要再并行调用 `start`。权限和运行目录语义参见 [systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)。
 
-Hub 同时处理 SIGINT 和 SIGTERM。收到信号后先停止接入，HTTP 连接最多允许 10 秒传输收尾，再关闭仍阻塞的读写；已正常排空时立即继续停机，不等待满 10 秒。数据库事务及后台邮件操作仍按各自恢复流程收尾，因此这不是整个进程的统一退出上限。连接中断后的写请求须用原 request_id 核对回执；详见[服务端审计](36-server-performance-stability.md)。
+Hub 同时处理 SIGINT 和 SIGTERM。收到信号后先停止接入，HTTP 连接最多允许 10 秒传输收尾，再关闭仍阻塞的读写；已正常排空时立即继续停机，不等待满 10 秒。数据库事务及后台邮件操作仍按各自恢复流程收尾，因此这不是整个进程的统一退出上限。连接中断后的写请求须用原 request_id 核对回执；详见[服务端审计](history/36-server-performance-stability.md)。
 
 ## HTTPS 入口
 

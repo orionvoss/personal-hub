@@ -1,6 +1,6 @@
 # Android 资料与邮件客户端
 
-本文件记录两个独立原生客户端的实现与验收映射。服务端权威合同分别为 [material.md](material.md)、[mail.md](mail.md) 和 [native-clients.md](native-clients.md)。Android 源码唯一来源是仓库 `android/`；构建环境、签名、五应用隔离和模块同步见 Android 总体文档。
+本文件记录两个独立原生客户端的实现与验收映射。服务端权威合同分别为 [material.md](../material.md)、[mail.md](../mail.md) 和 [native-clients.md](../native-clients.md)。Android 源码唯一来源是仓库 `android/`；构建环境、签名、五应用隔离和模块同步见 Android 总体文档。
 
 - 资料：模块 `:material`，包及 applicationId `dev.personalhub.material`，入口 `MaterialApp`。
 - 邮件：模块 `:mail`，包及 applicationId `dev.personalhub.mail`，入口 `MailApp`。

@@ -1,6 +1,6 @@
 # Android 邮件来源与自建邮箱阶段
 
-本阶段在原生 `dev.personalhub.mail` 中接入 Gmail、Outlook 和自建域名邮箱；原有 cloud-mail 连接继续保留。cloud-mail 只代表既有来源管理，不能替代自建邮箱服务。服务端与实际部署边界仍由 [邮件合同](mail.md) 维护；旧 [Android 五应用交付](34-android-implementation.md) 的测试结果是此前阶段事实。
+本阶段在原生 `dev.personalhub.mail` 中接入 Gmail、Outlook 和自建域名邮箱；原有 cloud-mail 连接继续保留。cloud-mail 只代表既有来源管理，不能替代自建邮箱服务。服务端与实际部署边界仍由 [邮件合同](../mail.md) 维护；旧 [Android 五应用交付](../history/34-android-implementation.md) 的测试结果是此前阶段事实。
 
 ## 客户端合同
 
