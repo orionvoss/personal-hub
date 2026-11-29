@@ -86,7 +86,7 @@ stdio 的 stdout 仅输出 MCP 协议，诊断写入 stderr。启动子进程后
 
 每次实际调用、重试和原结果缓存访问前，通过 /devices/me 核对当前账号会话、固定世代和协议；参数/只读检查在本地先拒绝，缓存不能绕过认证。会话到期用原配置重新登录，恢复同一身份与原未知请求。世代变化、协议失配、永久上下文撤销则保留旧状态并停止；不能发现新世代后重发旧正文。复制状态或把旧日志改绑到新实例会被拒绝。
 
-baseline_sync 从本地已持久应用的 cursor 续读，按连续 sequence 验证 record/todo/event/series/finance/project/todo_series/vault/mail/material 十类型快照，识别五种记账 kind、五种邮件 kind 和全部删除标记。密码库完整验证后仅保存非秘密元数据，其余保存完整对象快照；邮件 BLOB 仅保存引用。每页保存后才 ack 本页最后一个已应用序号；不能跳到 high_watermark。崩溃在保存与 ack 之间，下一次连接只确认磁盘中已应用的精确 cursor。服务器游标领先本地时拒绝 `dedicated_device_state_missing`，不能用空缓存假冒完整客户端。
+baseline_sync 从本地已持久应用的 cursor 续读，按连续 sequence 验证 record/todo/event/series/finance/project/todo_series/vault/mail/material 十类型快照，识别五种记账 kind、三种邮件 kind（`account`、`folder`、`message`） 和全部删除标记。密码库完整验证后仅保存非秘密元数据，其余保存完整对象快照；邮件 BLOB 仅保存引用。每页保存后才 ack 本页最后一个已应用序号；不能跳到 high_watermark。崩溃在保存与 ack 之间，下一次连接只确认磁盘中已应用的精确 cursor。服务器游标领先本地时拒绝 `dedicated_device_state_missing`，不能用空缓存假冒完整客户端。
 
 实现由 `src/mcp/baseline.rs` 组装：`baseline/validation.rs` 验证各类快照并压缩密码库缓存，`links.rs` 核对最终关联，`apply.rs` 暂存和验证单页变更，`pull.rs` 协调拉取、落盘与 ACK。单页只保存本页涉及对象的覆盖表，版本检查先看本页此前的更新，再看原缓存；整页序号、版本和分页外壳通过后才一次应用。无效页不改原缓存，无需为每页复制整个适配器状态；落盘失败仍停止后续操作，不能跳过持久化先确认游标。
 
