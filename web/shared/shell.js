@@ -117,7 +117,9 @@ function mountShell() {
   try { preference = localStorage.getItem("personal-hub-theme"); } catch (_) { /* storage optional */ }
   function applyTheme() {
     const dark = preference ? preference === "dark" : media.matches;
-    document.documentElement.classList.toggle("dark", dark); theme.setAttribute("aria-pressed", String(dark));
+    document.documentElement.classList.toggle("dark", dark);
+    document.documentElement.classList.toggle("light", !dark);
+    theme.setAttribute("aria-pressed", String(dark));
   }
   theme.onclick = () => { preference = document.documentElement.classList.contains("dark") ? "light" : "dark"; try { localStorage.setItem("personal-hub-theme", preference); } catch (_) { /* presentation remains usable */ } applyTheme(); };
   media.addEventListener("change", applyTheme); applyTheme();

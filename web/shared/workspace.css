@@ -18,8 +18,20 @@
   --sidebar-accent: #2b3355; --sidebar-accent-foreground: #bac1ff;
   color-scheme: dark;
 }
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --background: #151820; --foreground: #e6e9f1; --card: #1d222d; --card-foreground: #e6e9f1;
+    --popover: #232938; --popover-foreground: #e6e9f1; --primary: #98a1ff; --primary-foreground: #171c40;
+    --secondary: #2a3140; --secondary-foreground: #d6dced; --muted: #242b38; --muted-foreground: #a6b0c3;
+    --accent: #2b3355; --accent-foreground: #b8bfff; --border: #343c4d; --input: #465169; --ring: #98a1ff;
+    --destructive: #ff929e; --sidebar: #1a1f29; --sidebar-foreground: #bdc6d8;
+    --sidebar-accent: #2b3355; --sidebar-accent-foreground: #bac1ff;
+    color-scheme: dark;
+  }
+}
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+html { background: var(--background); color: var(--foreground); }
 body { margin: 0; font: 14px/1.55 var(--font-sans); background: var(--background); color: var(--foreground); }
 body.workspace { padding: 64px 0 0 216px; }
 body.workspace main { max-width: 1560px; min-width: 0; margin: 0 auto; padding: 26px 32px 40px; }
