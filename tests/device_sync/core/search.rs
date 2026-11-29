@@ -178,3 +178,100 @@ fn search_and_weak_references_read_six_authorities_without_changing_sequence() {
     s.stop();
     peer.assert_clean();
 }
+
+#[test]
+fn global_search_balances_quota_across_modules_without_wasting_slots() {
+    let f = Fixture::new();
+    let h = f.add("search-fair-client");
+    let mut s = Server::start(&f);
+    for i in 0..8 {
+        save(
+            &f,
+            &s,
+            &h,
+            "/events",
+            json!({
+                "request_id": format!("quartz-event-{i}"),
+                "id": format!("quartz-event-{i}"),
+                "base_version": 0,
+                "data": {
+                    "title": format!("quartz event {i}"),
+                    "description": null,
+                    "location": "Room",
+                    "time": {"type": "all_day", "start_date": "2026-10-02", "end_date": "2026-10-03"}
+                }
+            }),
+        );
+    }
+    for i in 0..2 {
+        save(
+            &f,
+            &s,
+            &h,
+            "/todos",
+            json!({
+                "request_id": format!("quartz-todo-{i}"),
+                "id": format!("quartz-todo-{i}"),
+                "base_version": 0,
+                "title": format!("quartz todo {i}")
+            }),
+        );
+    }
+
+    let balanced = call(&f, &s, &h, "GET", "/search?q=quartz&limit=5", None);
+    assert_eq!(balanced.status, 200, "{}", balanced.body);
+    assert_eq!(balanced.body["has_more"], true);
+    let items = balanced.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 5);
+    assert_eq!(
+        items
+            .iter()
+            .map(|v| v["kind"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["event", "event", "event", "todo", "todo"]
+    );
+
+    let single_kind = call(
+        &f,
+        &s,
+        &h,
+        "GET",
+        "/search?q=quartz&kind=event&limit=5",
+        None,
+    );
+    assert_eq!(single_kind.status, 200, "{}", single_kind.body);
+    assert_eq!(single_kind.body["has_more"], true);
+    let event_items = single_kind.body["items"].as_array().unwrap();
+    assert_eq!(event_items.len(), 5);
+    assert!(event_items.iter().all(|v| v["kind"] == "event"));
+
+    for i in 0..8 {
+        save(
+            &f,
+            &s,
+            &h,
+            "/todos",
+            json!({
+                "request_id": format!("obsidian-todo-{i}"),
+                "id": format!("obsidian-todo-{i}"),
+                "base_version": 0,
+                "title": format!("obsidian todo {i}")
+            }),
+        );
+    }
+    let capped = call(&f, &s, &h, "GET", "/search?q=obsidian&limit=5", None);
+    assert_eq!(capped.status, 200, "{}", capped.body);
+    assert_eq!(capped.body["has_more"], true);
+    let capped_items = capped.body["items"].as_array().unwrap();
+    assert_eq!(capped_items.len(), 5);
+    assert!(capped_items.iter().all(|v| v["kind"] == "todo"));
+
+    let full = call(&f, &s, &h, "GET", "/search?q=obsidian&limit=10", None);
+    assert_eq!(full.status, 200, "{}", full.body);
+    assert_eq!(full.body["has_more"], false);
+    let full_items = full.body["items"].as_array().unwrap();
+    assert_eq!(full_items.len(), 8);
+    assert!(full_items.iter().all(|v| v["kind"] == "todo"));
+
+    s.stop();
+}

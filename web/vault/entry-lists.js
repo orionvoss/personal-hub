@@ -1,5 +1,17 @@
 import { $, node } from "/assets/shared/dom.js";
-import { show } from "./session.js";
+import { notice, show } from "./session.js";
+
+function safeExternalUrl(raw) {
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password)
+      return null;
+    return parsed.href;
+  } catch (_) {
+    return null;
+  }
+}
 
 // Rendering owns its late-result guard; decrypted values remain in the unlock session.
 export function createEntryLists({
@@ -13,6 +25,20 @@ export function createEntryLists({
   changed,
 }) {
   let renderSerial = 0;
+  async function copyField(entryId, field, label) {
+    if (!available()) return;
+    const token = secrets.ticket();
+    const current = secrets.entries.get(entryId);
+    const value = current && !current.error ? current.plain?.[field] : "";
+    if (!value || !secrets.valid(token)) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(value);
+      if (secrets.valid(token)) notice("已复制" + label + "。网页不能撤回系统剪贴板历史。");
+    } catch (_) {
+      if (secrets.valid(token)) show(new Error("浏览器未允许复制，请打开条目手动复制。"));
+    }
+  }
   async function renderDrafts() {
     const serial = ++renderSerial,
       own = io.session;
@@ -77,11 +103,35 @@ export function createEntryLists({
       if (tag && !p.tags.some((v) => v.toLocaleLowerCase() === tag)) continue;
       const row = node("li"),
         button = node("button", p.title || "未命名条目");
+      button.type = "button";
       button.onclick = () => open(id).catch(show);
       row.append(
         button,
         node("span", [p.username, p.url, p.tags.join(" · ")].filter(Boolean).join(" · ")),
       );
+      const actions = node("div", "", "entry-quick-actions");
+      actions.className = "entry-quick-actions";
+      if (p.username) {
+        const copyUser = node("button", "复制用户名");
+        copyUser.type = "button";
+        copyUser.onclick = () => copyField(id, "username", "用户名").catch(show);
+        actions.append(copyUser);
+      }
+      if (p.password) {
+        const copyPass = node("button", "复制密码");
+        copyPass.type = "button";
+        copyPass.onclick = () => copyField(id, "password", "密码").catch(show);
+        actions.append(copyPass);
+      }
+      const href = safeExternalUrl(p.url);
+      if (href) {
+        const openUrl = node("a", "打开网址");
+        openUrl.href = href;
+        openUrl.target = "_blank";
+        openUrl.rel = "noopener noreferrer";
+        actions.append(openUrl);
+      }
+      if (actions.children.length) row.append(actions);
       list.append(row);
       count++;
     }

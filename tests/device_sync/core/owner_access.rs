@@ -290,7 +290,7 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs() as i64
-        - 5;
+        - 305;
     f.connection()
         .execute(
             "UPDATE owner_sessions SET created_at=?1,last_seen=?1",
@@ -394,5 +394,110 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
         call(&f, &s, &bearer, "GET", "/devices/me", None).status,
         401
     );
+    s.stop();
+}
+
+#[test]
+fn read_requests_throttle_last_seen_refresh_and_honor_revocation() {
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let mut s = Server::start(&f);
+    let login = key_login(&f, &s, &key, None, true);
+    let h = program_header(&f, &login);
+    let client_id = login.body["client"]["id"].as_str().unwrap();
+
+    // Warm up client generation header so test requests hit the server directly.
+    assert_eq!(call(&f, &s, &h, "GET", "/devices/me", None).status, 200);
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let within_window = now - 60;
+    f.connection()
+        .execute(
+            "UPDATE owner_sessions SET created_at=?1,last_seen=?1 WHERE client_id=?2",
+            rusqlite::params![within_window, client_id],
+        )
+        .unwrap();
+    for path in [
+        "/devices/me",
+        "/todos",
+        "/search?kind=todo",
+        "/vault/status",
+    ] {
+        assert_eq!(call(&f, &s, &h, "GET", path, None).status, 200, "{path}");
+    }
+    let last_seen = |id: &str| -> i64 {
+        f.connection()
+            .query_row(
+                "SELECT last_seen FROM owner_sessions WHERE client_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        last_seen(client_id),
+        within_window,
+        "GETs within 300s must not refresh last_seen"
+    );
+
+    let expired_window = now - 305;
+    f.connection()
+        .execute(
+            "UPDATE owner_sessions SET created_at=?1,last_seen=?1 WHERE client_id=?2",
+            rusqlite::params![expired_window, client_id],
+        )
+        .unwrap();
+    assert_eq!(call(&f, &s, &h, "GET", "/devices/me", None).status, 200);
+    assert!(
+        last_seen(client_id) > expired_window,
+        "GET after 300s must refresh last_seen"
+    );
+
+    f.connection()
+        .execute(
+            "UPDATE owner_sessions SET created_at=?1,last_seen=?1 WHERE client_id=?2",
+            rusqlite::params![expired_window, client_id],
+        )
+        .unwrap();
+    f.connection()
+        .execute_batch(
+            "CREATE TRIGGER read_throttle_rollback_probe BEFORE INSERT ON sync_requests
+         WHEN NEW.request_id='rollback-after-305'
+         BEGIN SELECT RAISE(ABORT,'isolated rollback probe'); END;",
+        )
+        .unwrap();
+    assert_eq!(
+        push(&f, &s, &h, &put("rollback-after-305", "rb-entry", 0, "v1")).status,
+        500
+    );
+    assert_eq!(
+        last_seen(client_id),
+        expired_window,
+        "failed write must roll back last_seen too"
+    );
+    f.connection()
+        .execute_batch("DROP TRIGGER read_throttle_rollback_probe")
+        .unwrap();
+
+    // Revoking via logout immediately rejects subsequent read requests.
+    assert_eq!(
+        call(&f, &s, &h, "POST", "/auth/logout", Some(&json!({}))).status,
+        200
+    );
+    for path in ["/devices/me", "/todos", "/search?kind=todo"] {
+        assert_eq!(call(&f, &s, &h, "GET", path, None).status, 401, "{path}");
+    }
+
+    // Revoking via CLI also immediately rejects subsequent read requests.
+    let login2 = key_login(&f, &s, &key, None, true);
+    let h2 = program_header(&f, &login2);
+    assert_eq!(call(&f, &s, &h2, "GET", "/devices/me", None).status, 200);
+    assert!(f.admin(&["owner", "revoke-all"]).status.success());
+    for path in ["/devices/me", "/todos", "/search?kind=todo"] {
+        assert_eq!(call(&f, &s, &h2, "GET", path, None).status, 401, "{path}");
+    }
     s.stop();
 }

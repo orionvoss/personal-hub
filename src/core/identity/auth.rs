@@ -10,6 +10,8 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
 
+const LAST_SEEN_REFRESH_SECONDS: i64 = 300;
+
 // Neither Debug nor Serialize: credentials must never appear in diagnostics.
 pub(crate) struct Credential {
     pub(super) device_id: String,
@@ -177,14 +179,15 @@ impl Credential {
     }
 
     fn authenticate(&self, transaction: &Transaction<'_>) -> Result<Device, ApiError> {
+        let current = now();
         // Cache the compiled SQL only. Each execution rebinds this request and
         // reads current session/revocation state in the authorized transaction.
         let stored = transaction
             .prepare_cached(
-                "SELECT s.token_hash, (s.revoked OR d.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3 OR s.last_seen<=?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END OR s.program!=?4), d.acknowledged_cursor, d.baseline_required, d.baseline_seen_cursor, s.csrf,d.sync_scope,d.baseline_target FROM owner_sessions s JOIN devices d ON d.id=s.client_id JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL WHERE d.id=?1 AND s.token_hash=?2",
+                "SELECT s.token_hash, (s.revoked OR d.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3 OR s.last_seen<=?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END OR s.program!=?4), d.acknowledged_cursor, d.baseline_required, d.baseline_seen_cursor, s.csrf,d.sync_scope,d.baseline_target,s.last_seen FROM owner_sessions s JOIN devices d ON d.id=s.client_id JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL WHERE d.id=?1 AND s.token_hash=?2",
             )?
             .query_row(
-                rusqlite::params![&self.device_id,self.digest.as_slice(),now(),self.program],
+                rusqlite::params![&self.device_id, self.digest.as_slice(), current, self.program],
                 |row| {
                     Ok((
                         row.get::<_, Vec<u8>>(0)?,
@@ -195,6 +198,7 @@ impl Credential {
                         row.get::<_, String>(5)?,
                         row.get::<_, Scope>(6)?,
                         row.get::<_, i64>(7)?,
+                        row.get::<_, i64>(8)?,
                     ))
                 },
             )
@@ -209,7 +213,18 @@ impl Credential {
             csrf,
             scope,
             target,
-        ) = stored.unwrap_or((vec![0; 32], true, 0, true, -1, String::new(), Scope::All, 0));
+            last_seen,
+        ) = stored.unwrap_or((
+            vec![0; 32],
+            true,
+            0,
+            true,
+            -1,
+            String::new(),
+            Scope::All,
+            0,
+            0,
+        ));
         let matches = bool::from(expected.as_slice().ct_eq(self.digest.as_slice()));
         if !matches || revoked {
             return Err(ApiError::unauthorized());
@@ -223,11 +238,18 @@ impl Credential {
         {
             return Err(ApiError::unauthorized());
         }
-        transaction
-            .prepare_cached(
-                "UPDATE owner_sessions SET last_seen=?1 WHERE token_hash=?2 AND last_seen<?1",
-            )?
-            .execute(rusqlite::params![now(), self.digest.as_slice()])?;
+        let refresh_cutoff = current.saturating_sub(LAST_SEEN_REFRESH_SECONDS);
+        if last_seen <= refresh_cutoff {
+            transaction
+                .prepare_cached(
+                    "UPDATE owner_sessions SET last_seen=?1 WHERE token_hash=?2 AND last_seen<=?3",
+                )?
+                .execute(rusqlite::params![
+                    current,
+                    self.digest.as_slice(),
+                    refresh_cutoff
+                ])?;
+        }
         let (client_id, cursor, baseline_required, baseline_seen_cursor, scope, target) =
             if let Some((id, proof)) = &self.context {
                 let data=transaction.prepare_cached("SELECT token_hash,revoked,acknowledged_cursor,baseline_required,baseline_seen_cursor,sync_scope,baseline_target FROM devices WHERE id=?1")?.query_row([id],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,bool>(1)?,r.get::<_,i64>(2)?,r.get::<_,bool>(3)?,r.get::<_,i64>(4)?,r.get::<_,Scope>(5)?,r.get::<_,i64>(6)?))).optional()?.ok_or_else(ApiError::unauthorized)?;
@@ -304,11 +326,10 @@ pub(crate) fn authorize_oauth_session(
     result.ok_or_else(ApiError::unauthorized)
 }
 
-/// Authentication, authorization and the operation share a write-locked snapshot.
-/// A committed local revocation precedes every subsequently started request.
-pub(crate) async fn authorized<T, F>(
+async fn authorized_with_behavior<T, F>(
     database: Arc<Database>,
     credential: Credential,
+    behavior: TransactionBehavior,
     action: F,
 ) -> Result<T, ApiError>
 where
@@ -317,8 +338,7 @@ where
 {
     database
         .call("authenticated request", move |connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction = connection.transaction_with_behavior(behavior)?;
             let result = credential
                 .authenticate(&transaction)
                 .and_then(|device| action(&transaction, device));
@@ -332,4 +352,32 @@ where
         })
         .await
         .map_err(|_| ApiError::internal())?
+}
+
+/// Authentication, authorization and the operation share a write-locked snapshot.
+/// A committed local revocation precedes every subsequently started request.
+pub(crate) async fn authorized<T, F>(
+    database: Arc<Database>,
+    credential: Credential,
+    action: F,
+) -> Result<T, ApiError>
+where
+    T: Send + 'static,
+    F: FnOnce(&Transaction<'_>, Device) -> Result<T, ApiError> + Send + 'static,
+{
+    authorized_with_behavior(database, credential, TransactionBehavior::Immediate, action).await
+}
+
+/// Read-only endpoints start a deferred transaction, avoiding write locks and
+/// journal fsyncs unless `last_seen` throttling triggers an atomic refresh.
+pub(crate) async fn authorized_read<T, F>(
+    database: Arc<Database>,
+    credential: Credential,
+    action: F,
+) -> Result<T, ApiError>
+where
+    T: Send + 'static,
+    F: FnOnce(&Transaction<'_>, Device) -> Result<T, ApiError> + Send + 'static,
+{
+    authorized_with_behavior(database, credential, TransactionBehavior::Deferred, action).await
 }

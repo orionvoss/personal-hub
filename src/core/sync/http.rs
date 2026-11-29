@@ -144,7 +144,7 @@ async fn history(
     entities: &'static [&'static EntityAdapter],
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(db, credential, move |tx, device| {
+    auth::authorized_read(db, credential, move |tx, device| {
         super::check_generation(&headers, &device)?;
         let entity = super::find_entity(entities, &kind);
         match entity {
@@ -180,7 +180,7 @@ async fn conflict_list(
     entities: &'static [&'static EntityAdapter],
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(db, credential, move |tx, device| {
+    auth::authorized_read(db, credential, move |tx, device| {
         super::check_generation(&headers, &device)?;
         super::conflicts::list(
             tx,
@@ -199,7 +199,7 @@ async fn conflict_detail(
     entities: &'static [&'static EntityAdapter],
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(db, credential, move |tx, device| {
+    auth::authorized_read(db, credential, move |tx, device| {
         super::check_generation(&headers, &device)?;
         super::conflicts::detail(tx, entities, device.sync_scope, &id, false)
     })
@@ -259,7 +259,7 @@ async fn dedicated_detail(
     wrong_kind_error: &'static str,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(db, credential, move |tx, device| {
+    auth::authorized_read(db, credential, move |tx, device| {
         super::check_generation(&headers, &device)?;
         device.sync_scope.check(expected.scope)?;
         check_dedicated_channel(tx, &id, expected, wrong_kind_error)?;

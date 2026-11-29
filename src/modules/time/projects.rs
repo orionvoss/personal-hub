@@ -451,7 +451,7 @@ async fn list_handler(
     headers: HeaderMap,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(db, credential, move |tx, device| {
+    auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Time)?;
         list(tx)
@@ -464,7 +464,7 @@ async fn read_handler(
     id: Result<Path<String>, PathRejection>,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(db, credential, move |tx, device| {
+    auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_project_id"))?;

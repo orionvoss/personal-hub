@@ -293,3 +293,46 @@ fn mail_gmail_native_callback_revocation_reauthorization_and_restart() {
     restarted.stop();
     peer.assert_clean();
 }
+
+#[test]
+fn mail_gmail_isolates_single_message_error_without_advancing_cursor() {
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let peer = MailProvider::start();
+    let mut s = start(&f, &peer);
+    let h = browser(&f, &s, &key);
+    create_account(&f, &s, &h, "gmail", "gmail", "gmail");
+    connect(&f, &s, &h, &peer, "gmail", false);
+
+    peer.gmail_fail_message("gm2", 500);
+    let partial = operation(&f, &s, &h, "gmail-partial-fail", "gmail");
+    assert_eq!(partial["state"], "failed", "{partial}");
+    assert_eq!(partial["error"], "mail_remote_failure");
+    assert_eq!(
+        object(&f, &s, &h, "accounts", "gmail")["data"]["status"],
+        "ready"
+    );
+    assert_eq!(
+        f.count("SELECT count(*) FROM mail_objects WHERE kind='message'"),
+        4
+    );
+    assert_eq!(
+        f.count("SELECT count(*) FROM mail_cursors WHERE account_id='gmail'"),
+        0
+    );
+
+    peer.gmail_clear_message_failure("gm2");
+    let recovered = sync(&f, &s, &h, "gmail-partial-recover");
+    assert_eq!(recovered["state"], "complete", "{recovered}");
+    assert_eq!(
+        f.count("SELECT count(*) FROM mail_objects WHERE kind='message'"),
+        5
+    );
+    assert_eq!(
+        f.count("SELECT count(*) FROM mail_cursors WHERE account_id='gmail' AND scope='gmail'"),
+        1
+    );
+
+    s.stop();
+    peer.assert_clean();
+}

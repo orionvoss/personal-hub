@@ -93,7 +93,7 @@ async fn status_handler(
     headers: HeaderMap,
 ) -> Result<Reply, ApiError> {
     let cred = Credential::from_headers(&headers)?;
-    auth::authorized(db, cred, move |tx, device| {
+    auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Vault)?;
         status(tx)
@@ -105,7 +105,7 @@ async fn header_handler(
     headers: HeaderMap,
 ) -> Result<Reply, ApiError> {
     let cred = Credential::from_headers(&headers)?;
-    auth::authorized(db, cred, move |tx, device| {
+    auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Vault)?;
         header(tx)
@@ -118,7 +118,7 @@ async fn list_handler(
     q: Result<Query<ListQuery>, QueryRejection>,
 ) -> Result<Reply, ApiError> {
     let cred = Credential::from_headers(&headers)?;
-    auth::authorized(db, cred, move |tx, device| {
+    auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Vault)?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
@@ -132,7 +132,7 @@ async fn read_handler(
     id: Result<Path<String>, PathRejection>,
 ) -> Result<Reply, ApiError> {
     let cred = Credential::from_headers(&headers)?;
-    auth::authorized(db, cred, move |tx, device| {
+    auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Vault)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_vault_item_id"))?;

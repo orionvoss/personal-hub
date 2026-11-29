@@ -47,6 +47,34 @@ fn local(_: ApiError) -> ProviderError {
     ProviderError::new("mail_local_operation_failed")
 }
 
+pub(super) fn is_fatal(error: &ProviderError) -> bool {
+    matches!(
+        error.code,
+        "mail_authorization_required"
+            | "mail_local_operation_failed"
+            | "mail_delta_expired"
+            | "mail_invalid_credentials"
+    )
+}
+
+pub(super) async fn save_cursor(
+    db: Arc<Database>,
+    account_id: String,
+    scope: String,
+    cursor_json: String,
+) -> providers::Result<()> {
+    storage::internal(db, move |tx| {
+        tx.execute(
+            "INSERT INTO mail_cursors(account_id,scope,cursor_json) VALUES(?1,?2,?3)
+             ON CONFLICT(account_id,scope) DO UPDATE SET cursor_json=excluded.cursor_json",
+            (account_id, scope, cursor_json),
+        )?;
+        Ok(())
+    })
+    .await
+    .map_err(local)
+}
+
 pub(crate) async fn trigger(
     db: Arc<Database>,
     headers: HeaderMap,
@@ -143,7 +171,7 @@ pub(crate) async fn status(
     account: Option<String>,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    identity::authorized(db, credential, move |tx, device| {
+    identity::authorized_read(db, credential, move |tx, device| {
         core_sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Mail)?;
         let mut stmt = tx.prepare(

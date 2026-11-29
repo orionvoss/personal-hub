@@ -485,3 +485,63 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
     peer.assert_clean();
     s.stop();
 }
+
+#[test]
+fn mail_graph_isolates_single_message_error_and_persists_completed_folder_cursors() {
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let peer = MailProvider::start();
+    let mut s = start(&f, &peer);
+    let h = browser(&f, &s, &key);
+    create_account(&f, &s, &h, "outlook", "graph", "graph");
+    graph_connect(&f, &s, &h, &peer, "outlook", json!({}));
+
+    peer.graph_fail_message("g1", 500);
+    let partial = operation(&f, &s, &h, "graph-partial-fail", "outlook");
+    assert_eq!(partial["state"], "failed", "{partial}");
+    assert_eq!(partial["error"], "mail_remote_failure");
+    assert_eq!(
+        object(&f, &s, &h, "accounts", "outlook")["data"]["status"],
+        "ready"
+    );
+
+    let g1 = object(&f, &s, &h, "messages", &source_object(&f, "outlook", "g1"));
+    assert_eq!(g1["data"]["content_complete"], false);
+    assert_eq!(g1["data"]["content_error"], "mail_remote_failure");
+    for ok_id in ["g2", "g3"] {
+        let msg = object(&f, &s, &h, "messages", &source_object(&f, "outlook", ok_id));
+        assert_eq!(msg["data"]["content_complete"], true, "{ok_id}");
+    }
+    let scopes = f.rows("SELECT scope FROM mail_cursors WHERE account_id='outlook' ORDER BY scope");
+    assert_eq!(
+        scopes,
+        vec![
+            "folder:child".to_owned(),
+            "folder:drafts".to_owned(),
+            "folder:sent".to_owned()
+        ]
+    );
+
+    peer.graph_clear_message_failure("g1");
+    let recovered = operation(&f, &s, &h, "graph-partial-recover", "outlook");
+    assert_eq!(recovered["state"], "complete", "{recovered}");
+    let g1_recovered = object(&f, &s, &h, "messages", &source_object(&f, "outlook", "g1"));
+    assert_eq!(g1_recovered["data"]["content_complete"], true);
+    assert_eq!(g1_recovered["data"]["content_error"], Value::Null);
+    assert_eq!(
+        f.rows("SELECT scope FROM mail_cursors WHERE account_id='outlook' ORDER BY scope"),
+        vec![
+            "folder:child".to_owned(),
+            "folder:drafts".to_owned(),
+            "folder:inbox".to_owned(),
+            "folder:sent".to_owned()
+        ]
+    );
+    assert_eq!(
+        f.count("SELECT count(*) FROM mail_objects WHERE kind='message'"),
+        3
+    );
+
+    peer.assert_clean();
+    s.stop();
+}

@@ -50,7 +50,7 @@ src/
       driver/              # 同步、动作分派与来源驱动：mod、actions、sync、gmail、hosted
       providers/           # 来源协议与 MIME：mod、cloud、gmail、graph、hosted、hosted_imap、mime
       validation/          # mod、private、tests 邮件历史与 BLOB/搜索核对
-migrations/                # 0001–0023 原子迁移脚本（由 src/core/storage/migrations.rs 管理）
+migrations/                # 0001–0024 原子迁移脚本（由 src/core/storage/migrations.rs 管理）
 web/
   calendar.js, finance.js   # 旧脚本 URL 的两行模块启动入口
   domains.js               # 静态组装五领域同步/冲突/离线/引用适配
@@ -125,7 +125,7 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 ## 认证、事务、版本与持久历史
 
-每个数据请求先异步等待单连接准入，再进入 `spawn_blocking` 获取连接锁并 `BEGIN IMMEDIATE`，严格按 **认证/撤销 → 世代 → 协议 → 解析/基线 → 幂等/版本/游标** 顺序执行；等待数据库的请求不占用阻塞线程，已开始的数据库工作即使调用方取消也持有准入直至结束。状态、版本、全局历史、成功/冲突收据与 `sqlite_sequence` 同事务提交或回滚。
+每个数据请求先异步等待单连接准入，再进入 `spawn_blocking` 获取连接锁（写请求与可能更新游标的同步拉取使用 `BEGIN IMMEDIATE`，纯只读请求使用 `BEGIN DEFERRED` 并配合 300 秒 `last_seen` 刷新节流），严格按 **认证/撤销 → 世代 → 协议 → 解析/基线 → 幂等/版本/游标** 顺序执行；等待数据库的请求不占用阻塞线程，已开始的数据库工作即使调用方取消也持有准入直至结束。状态、版本、全局历史、成功/冲突收据与 `sqlite_sequence` 同事务提交或回滚。
 
 系列与单次操作共用系列 `version` 与 `series_requests` 命名空间。待办、事件、项目、重复待办、记账、资料、邮件、密码库各自拥有独立的版本与幂等请求表，保留各演进期请求格式与旧收据字节形状（如 Todo 缺省计划/截止以省略字段表达，不重序列化为 `null`）。
 
@@ -133,7 +133,7 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 ## 迁移、备份与恢复
 
-- **原子迁移与不可变历史**：`migrations/0001`–`0023` 与 `user_version` 在单一立即事务内全体提交或回滚，旧迁移、已提交全局历史、原始请求和成功/冲突收据字节保持不变。
+- **原子迁移与不可变历史**：`migrations/0001`–`0024` 与 `user_version` 在单一立即事务内全体提交或回滚，旧迁移、已提交全局历史、原始请求和成功/冲突收据字节保持不变。
 - **严格历史重放**。当前格式 1 只接纳 schema 24。SQLite Backup API 读取一致副本，校验后在私有 0700／0600 目录以 `NOREPLACE` 原子发布。校验覆盖结构、外键、历史序号、业务约束、BLOB 和收据。旧库及旧备份由对应旧版读取。[数据切换](mail.md#schema-24-数据切换)
 - **恢复与世代隔离**：恢复仅生成到新路径，生成新的 `sync_generation` 并撤销全部旧会话与客户端；全量身份从零确认十类型基线，模块身份仅确认本域基线；正常重启不换世代。
 - **模块流与密钥边界**。`devices` 绑定不可变 `sync_scope` 与固定 `baseline_target`，`sync_changes` 建有按模块与序号的索引。模块同步合同 3 允许全局序号缺号，每次冻结一页区间，落盘并确认本域基线后解锁写入。所有者密钥轮换推进 `epoch` 并撤销会话。Mox 保存邮件原件，Hub 保存已取得的副本、收信状态和本地整理。
@@ -164,7 +164,7 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 ## 邮件架构边界
 
-`mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。成功结算时在同一事务提交游标、账户状态和任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，Mox 用回环 IMAP 拉取。Hub 使用独立本地已读、标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件。网页正文缓存使用绑定客户端和世代的独立 IndexedDB 记录。[邮件合同](mail.md) · [OAuth 说明](mail.md#gmail-与-outlook-oauth-只读授权) · [自建邮箱](selfhost-mail.md)
+`mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。Graph 按无失败文件夹即时落盘游标并隔离单封非致命错误，任务结束时在同一事务提交账户状态与任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，Mox 用回环 IMAP 拉取。Hub 使用独立本地已读、标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件。网页正文缓存使用绑定客户端和世代的独立 IndexedDB 记录。[邮件合同](mail.md) · [OAuth 说明](mail.md#gmail-与-outlook-oauth-只读授权) · [自建邮箱](selfhost-mail.md)
 
 ## Android 工程
 

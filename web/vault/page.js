@@ -19,13 +19,30 @@ const passwordFields = [
   "next-password",
   "next-repeat",
 ];
-const hiddenGraceChoices = [0, 15, 30];
-let hiddenGrace = readPreference("vault-hidden-grace", 0);
-if (!hiddenGraceChoices.includes(hiddenGrace)) hiddenGrace = 0;
+function normalizeHiddenGrace(value) {
+  if (value === "never" || value === null) return "never";
+  if (value === 0 || value === "0") return 0;
+  if (value === 15 || value === "15") return 15;
+  if (value === 30 || value === "30") return 30;
+  return "never";
+}
+let hiddenGrace = normalizeHiddenGrace(readPreference("vault-hidden-grace", "never"));
 $("vault-hidden-grace").value = String(hiddenGrace);
+
+const idleTimeoutChoices = [5, 15, 30, 60];
+let idleTimeout = Number(readPreference("vault-idle-minutes", 15));
+if (!idleTimeoutChoices.includes(idleTimeout)) idleTimeout = 15;
+$("vault-idle-timeout").value = String(idleTimeout);
+
 function showUnlocked() {
-  $("lock-status").textContent = "已解锁 · 5 分钟无操作会锁定 · " +
-    (hiddenGrace ? "隐藏 " + hiddenGrace + " 秒后锁定" : "隐藏时立即锁定");
+  const hiddenText =
+    hiddenGrace === "never"
+      ? "切屏不锁"
+      : hiddenGrace
+        ? "隐藏 " + hiddenGrace + " 秒后锁定"
+        : "隐藏时立即锁定";
+  $("lock-status").textContent =
+    "已解锁 · " + idleTimeout + " 分钟无操作会锁定 · " + hiddenText;
 }
 const io = createVaultSession({
   controls,
@@ -69,7 +86,8 @@ const io = createVaultSession({
   },
 });
 secrets = createSecrets(io, {
-  hiddenGrace: () => hiddenGrace,
+  hiddenGrace: () => (hiddenGrace === "never" ? null : hiddenGrace),
+  idleMinutes: () => idleTimeout,
   show,
   cleared(reason) {
     entries?.reset();
@@ -177,10 +195,18 @@ on("unlock-form", "submit", async (event) => {
 });
 on("lock-now", "click", () => secrets.lock());
 on("vault-hidden-grace", "change", () => {
-  const selected = Number($("vault-hidden-grace").value);
-  if (!hiddenGraceChoices.includes(selected)) return;
-  hiddenGrace = selected;
+  const raw = $("vault-hidden-grace").value;
+  if (!["never", "0", "15", "30"].includes(raw)) return;
+  hiddenGrace = normalizeHiddenGrace(raw);
   writePreference("vault-hidden-grace", hiddenGrace);
+  if (secrets.unlocked) showUnlocked();
+});
+on("vault-idle-timeout", "change", () => {
+  const selected = Number($("vault-idle-timeout").value);
+  if (!idleTimeoutChoices.includes(selected)) return;
+  idleTimeout = selected;
+  writePreference("vault-idle-minutes", idleTimeout);
+  secrets.touch();
   if (secrets.unlocked) showUnlocked();
 });
 function beginRewrap(conflict = null) {

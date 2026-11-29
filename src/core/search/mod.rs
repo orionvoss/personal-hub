@@ -97,7 +97,7 @@ async fn search(
     sources: &'static [&'static SearchSource],
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    identity::authorized(db, credential, move |tx, device| {
+    identity::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_search_query"))?;
         let limit = q.limit.unwrap_or(20);
@@ -109,11 +109,15 @@ async fn search(
             return Err(ApiError::bad_request("invalid_search_query"));
         }
         let needle = q.q.trim().to_ascii_lowercase();
-        let selected: Vec<&'static SearchSource> = if let Some(kind) = q.kind.as_deref() {
+        let cap = usize::from(limit);
+        let (items, has_more) = if let Some(kind) = q.kind.as_deref() {
             let source = find_source(sources, kind)
                 .ok_or_else(|| ApiError::bad_request("invalid_search_query"))?;
             device.sync_scope.check(source.scope)?;
-            vec![source]
+            let mut items = select(tx, source, None, &needle, cap + 1)?;
+            let has_more = items.len() > cap;
+            items.truncate(cap);
+            (items, has_more)
         } else {
             let mut ordered: Vec<_> = sources
                 .iter()
@@ -121,18 +125,12 @@ async fn search(
                 .filter(|source| device.sync_scope.allows(source.scope))
                 .collect();
             ordered.sort_by_key(|source| source.kind);
-            ordered
-        };
-        let mut items = vec![];
-        for source in selected {
-            let remaining = usize::from(limit) + 1 - items.len();
-            if remaining == 0 {
-                break;
+            let mut buckets = Vec::with_capacity(ordered.len());
+            for source in ordered {
+                buckets.push(select(tx, source, None, &needle, cap + 1)?);
             }
-            items.extend(select(tx, source, None, &needle, remaining)?);
-        }
-        let has_more = items.len() > usize::from(limit);
-        items.truncate(usize::from(limit));
+            allocate_fair(buckets, cap)
+        };
         Ok(Reply::ok(
             json!({"items":items,"has_more":has_more,"sequence":sequence(tx)?}),
         ))
@@ -147,7 +145,7 @@ async fn reference(
     sources: &'static [&'static SearchSource],
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    identity::authorized(db, credential, move |tx, device| {
+    identity::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_reference_query"))?;
         let source = find_source(sources, &q.kind)
@@ -197,4 +195,62 @@ fn select(
         (source.project)(c, id, subkind, encoded)
     })
     .collect()
+}
+
+fn allocate_fair<T>(buckets: Vec<Vec<T>>, limit: usize) -> (Vec<T>, bool) {
+    let total_hits: usize = buckets.iter().map(Vec::len).sum();
+    let has_more = total_hits > limit;
+    let mut quotas = vec![0usize; buckets.len()];
+    let mut allocated = 0usize;
+    while allocated < limit {
+        let mut progressed = false;
+        for (index, bucket) in buckets.iter().enumerate() {
+            if quotas[index] < bucket.len() {
+                quotas[index] += 1;
+                allocated += 1;
+                progressed = true;
+                if allocated == limit {
+                    break;
+                }
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+    let mut items = Vec::with_capacity(allocated);
+    for (bucket, quota) in buckets.into_iter().zip(quotas) {
+        items.extend(bucket.into_iter().take(quota));
+    }
+    (items, has_more)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allocate_fair;
+
+    #[test]
+    fn allocate_fair_balances_modules_and_fills_spare_capacity() {
+        let (items, more) = allocate_fair(
+            vec![vec!["e1", "e2", "e3", "e4", "e5", "e6"], vec!["t1", "t2"]],
+            5,
+        );
+        assert_eq!(items, vec!["e1", "e2", "e3", "t1", "t2"]);
+        assert!(more);
+
+        let (single, more) = allocate_fair(
+            vec![vec![], vec!["t1", "t2", "t3", "t4", "t5", "t6"], vec![]],
+            5,
+        );
+        assert_eq!(single, vec!["t1", "t2", "t3", "t4", "t5"]);
+        assert!(more);
+
+        let (partial, more) = allocate_fair(vec![vec!["e1", "e2"], vec!["t1"]], 5);
+        assert_eq!(partial, vec!["e1", "e2", "t1"]);
+        assert!(!more);
+
+        let (empty, more) = allocate_fair::<&str>(vec![vec![], vec![]], 5);
+        assert!(empty.is_empty());
+        assert!(!more);
+    }
 }

@@ -230,7 +230,7 @@ async fn session(
 ) -> Result<Response, ApiError> {
     let credential = Credential::discovery(&headers)?;
     let digest = credential.digest;
-    auth::authorized(db, credential, move |tx, device| {
+    auth::authorized_read(db, credential, move |tx, device| {
         let csrf: String = tx.query_row(
             "SELECT csrf FROM owner_sessions WHERE token_hash=?1",
             [digest.as_slice()],
@@ -280,7 +280,7 @@ async fn device(
     headers: HeaderMap,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(database, credential, |_, device| {
+    auth::authorized_read(database, credential, |_, device| {
         let mut body = json!(device);
         body["sync_protocol"] = json!(sync::PROTOCOL);
         if !device.sync_scope.is_all() {

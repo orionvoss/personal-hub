@@ -240,7 +240,7 @@ async fn read_handler(
     id: Result<Path<String>, PathRejection>,
 ) -> Result<Reply, ApiError> {
     let cred = Credential::from_headers(&headers)?;
-    auth::authorized(db, cred, move |tx, device| {
+    auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_series_id"))?;
@@ -254,7 +254,7 @@ async fn list_handler(
     q: Result<Query<List>, QueryRejection>,
 ) -> Result<Reply, ApiError> {
     let cred = Credential::from_headers(&headers)?;
-    auth::authorized(db, cred, move |tx, device| {
+    auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Time)?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
@@ -268,7 +268,7 @@ async fn occurrences_handler(
     q: Result<Query<Range>, QueryRejection>,
 ) -> Result<Reply, ApiError> {
     let cred = Credential::from_headers(&headers)?;
-    auth::authorized(db, cred, move |tx, device| {
+    auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Time)?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;

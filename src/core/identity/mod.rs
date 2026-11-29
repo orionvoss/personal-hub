@@ -3,7 +3,9 @@ mod auth;
 pub(crate) mod http;
 mod owner;
 
-pub(crate) use auth::{BrowserBinding, Credential, authorize_oauth_session, authorized};
+pub(crate) use auth::{
+    BrowserBinding, Credential, authorize_oauth_session, authorized, authorized_read,
+};
 use auth::{digest, now};
 pub(crate) use owner::{Command, read_access_key, run};
 use owner::{random_hex, valid_key};

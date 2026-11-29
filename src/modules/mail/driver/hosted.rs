@@ -1,4 +1,4 @@
-use super::{SyncJob, local};
+use super::{SyncJob, is_fatal, local};
 use crate::{
     core::{http::ApiError, storage::Database},
     modules::mail::{
@@ -35,6 +35,7 @@ async fn synchronize(
         .map(|f| f.id.clone())
         .collect::<BTreeSet<_>>();
     let mut seen = BTreeSet::new();
+    let mut first_error: Option<ProviderError> = None;
     for folder in folders {
         let remote_folder = folder.id.clone();
         effects::folder(
@@ -64,7 +65,11 @@ async fn synchronize(
                         .map_err(local)?;
                     }
                     Err(e) if e.code == "mail_remote_not_found" => {}
-                    Err(e) => return Err(e),
+                    Err(e) if is_fatal(&e) => return Err(e),
+                    Err(e) => {
+                        seen.insert(remote_id);
+                        first_error.get_or_insert(e);
+                    }
                 }
             }
             match page.next_uid {
@@ -72,6 +77,9 @@ async fn synchronize(
                 None => break,
             }
         }
+    }
+    if let Some(error) = first_error {
+        return Err(error);
     }
     let account = op.account_id.clone();
     let actor = op.actor_id.clone();

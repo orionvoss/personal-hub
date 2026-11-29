@@ -19,8 +19,8 @@ async function checkLateCipherPersistence(vault,header){
     ticket(){return{epoch};},valid(token){return token.epoch===epoch&&!!key;},assert(token){if(!this.valid(token))throw new Error("locked");}};
   const {createCipherDrafts}=await import(new URL("../web/vault/drafts.js",import.meta.url));
   const io={session:own,access:{load:async()=>saved,updateState:async(change)=>{saved=structuredClone(change(saved));return saved;}},lock(){entries?.controls();}};
-  const scope=createContext({$,node:(tag,text)=>Object.assign(element(tag),{textContent:text}),on,notice(){},show(error){throw error;},
-    structuredClone,crypto:webcrypto,setTimeout,clearTimeout,Date,console,navigator:{},confirm:()=>true,...vault,
+  const scope=createContext({$,node:(tag,text,className)=>Object.assign(element(tag),{textContent:text,className:className||""}),on,notice(){},show(error){throw error;},
+    structuredClone,crypto:webcrypto,setTimeout,clearTimeout,Date,URL,console,navigator:{},confirm:()=>true,...vault,
     encryptItem:async(...args)=>{const encrypted=await vault.encryptItem(...args);ready();await blocked;return encrypted;}});
   // Execute the actual extracted helpers in dependency order with the same DOM and crypto boundary.
   for(const name of ["entry-form","entry-lists","entries"]){
@@ -72,9 +72,9 @@ assert.throws(()=>vault.base64ToBytes("AB==",1));
 assert.equal(vault.generatePassword().length,24);assert.match(vault.generatePassword(128,"ab"),/^[ab]{128}$/);
 await checkLateCipherPersistence(vault,header);
 const oldDocument=globalThis.document,oldWindow=globalThis.window,oldInterval=globalThis.setInterval;
-const documentEvents=new Map(),originalNow=Date.now;let now=originalNow();
+const documentEvents=new Map(),windowEvents=new Map(),originalNow=Date.now;let now=originalNow();
 globalThis.document={hidden:false,addEventListener(name,listener){documentEvents.set(name,listener);}};
-globalThis.window={addEventListener(){}};globalThis.setInterval=()=>0;Date.now=()=>now;
+globalThis.window={addEventListener(name,listener){windowEvents.set(name,listener);}};globalThis.setInterval=()=>0;Date.now=()=>now;
 try{
   const {createSecrets}=await import(new URL("../web/vault/secrets.js",import.meta.url));
   const snapshot={id:"vault-header",kind:"header",version:1,deleted:false,data:header};
@@ -107,6 +107,27 @@ try{
   await secrets.unlock("独立模拟主密码 1");
   document.hidden=true;visibility();now+=16000;
   document.hidden=false;visibility();assert.equal(secrets.unlocked,false);
+
+  let noHideGrace=null,idleMinutes=15;
+  const relaxed=createSecrets(io,{cleared(){},changed(){},hiddenGrace:()=>noHideGrace,idleMinutes:()=>idleMinutes,show(error){throw error;}});
+  const relaxedVisibility=documentEvents.get("visibilitychange");
+  await relaxed.unlock("独立模拟主密码 1");
+  const relaxedToken=relaxed.ticket();
+  document.hidden=true;relaxedVisibility();
+  assert.equal(relaxed.unlocked,true);assert.equal(relaxed.valid(relaxedToken),true);
+  now+=10*60000;document.hidden=false;relaxedVisibility();assert.equal(relaxed.unlocked,true);
+  idleMinutes=5;relaxed.touch();
+  now+=4*60000;assert.equal(relaxed.unlocked,true);
+  document.hidden=true;relaxedVisibility();now+=2*60000;
+  document.hidden=false;relaxedVisibility();assert.equal(relaxed.unlocked,false);
+
+  await relaxed.unlock("独立模拟主密码 1");
+  document.hidden=true;relaxedVisibility();
+  io.session.state.set("vault:vault-header",{...snapshot,version:4});
+  document.hidden=false;relaxedVisibility();assert.equal(relaxed.unlocked,false);
+
+  await relaxed.unlock("独立模拟主密码 1");assert.equal(relaxed.unlocked,true);
+  windowEvents.get("pagehide")();assert.equal(relaxed.unlocked,false);
 }finally{globalThis.document=oldDocument;globalThis.window=oldWindow;globalThis.setInterval=oldInterval;Date.now=originalNow;}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

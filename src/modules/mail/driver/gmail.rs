@@ -1,4 +1,4 @@
-use super::{Cursors, SyncJob, access_token, local, sync::mark_missing_folders};
+use super::{Cursors, SyncJob, access_token, is_fatal, local, sync::mark_missing_folders};
 use crate::core::storage::Database;
 use crate::modules::mail::{
     providers::{self, ProviderError, gmail::Gmail},
@@ -64,6 +64,7 @@ pub(super) async fn sync(
         result => result?,
     };
     let seen = changes.ids.clone();
+    let mut first_error: Option<ProviderError> = None;
     for id in changes.ids {
         match read_message(db.clone(), op, gmail, &mut access, &id).await {
             Ok(message) => {
@@ -81,7 +82,10 @@ pub(super) async fn sync(
                     .await
                     .map_err(local)?;
             }
-            Err(e) => return Err(e),
+            Err(e) if is_fatal(&e) => return Err(e),
+            Err(e) => {
+                first_error.get_or_insert(e);
+            }
         }
     }
     if changes.full {
@@ -117,9 +121,15 @@ pub(super) async fn sync(
                         .await
                         .map_err(local)?;
                 }
-                Err(e) => return Err(e),
+                Err(e) if is_fatal(&e) => return Err(e),
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
             }
         }
+    }
+    if let Some(error) = first_error {
+        return Err(error);
     }
     Ok(vec![(
         "gmail".into(),

@@ -53,7 +53,7 @@ async fn read_handler(
     id: Result<Path<String>, PathRejection>,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(db, credential, move |tx, device| {
+    auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Finance)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_finance_id"))?;
@@ -70,7 +70,7 @@ macro_rules! query_handler {
             q: Result<Query<$query>, QueryRejection>,
         ) -> Result<Reply, ApiError> {
             let credential = Credential::from_headers(&headers)?;
-            auth::authorized(db, credential, move |tx, device| {
+            auth::authorized_read(db, credential, move |tx, device| {
                 sync::check_generation(&headers, &device)?;
                 device.sync_scope.check(Scope::Finance)?;
                 crate::core::http::validate_query(raw.as_deref()).map_err(ApiError::bad_request)?;
@@ -89,7 +89,7 @@ async fn categories_handler(
     headers: HeaderMap,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(db, credential, move |tx, device| {
+    auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Finance)?;
         queries::categories(tx)

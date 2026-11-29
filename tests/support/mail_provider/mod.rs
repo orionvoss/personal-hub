@@ -227,6 +227,7 @@ struct State {
     graph_revoked: bool,
     graph_expire_delta: bool,
     graph_expire_message: bool,
+    graph_fail_messages: BTreeMap<String, u16>,
     graph: BTreeMap<String, Value>,
     attachments: BTreeMap<String, Vec<(Value, Vec<u8>)>>,
     epoch: u64,
@@ -269,6 +270,7 @@ impl MailProvider {
             graph_revoked: false,
             graph_expire_delta: false,
             graph_expire_message: false,
+            graph_fail_messages: BTreeMap::new(),
             graph,
             attachments,
             epoch: 1,
@@ -444,6 +446,31 @@ impl MailProvider {
         let mut state = self.state.lock().unwrap();
         state.gmail.messages.get_mut(id).unwrap()["labelIds"] = json!(labels);
         state.gmail.change(id);
+    }
+
+    pub(crate) fn graph_fail_message(&self, id: &str, status: u16) {
+        self.state
+            .lock()
+            .unwrap()
+            .graph_fail_messages
+            .insert(id.into(), status);
+    }
+
+    pub(crate) fn graph_clear_message_failure(&self, id: &str) {
+        self.state.lock().unwrap().graph_fail_messages.remove(id);
+    }
+
+    pub(crate) fn gmail_fail_message(&self, id: &str, status: u16) {
+        self.state
+            .lock()
+            .unwrap()
+            .gmail
+            .fail_messages
+            .insert(id.into(), status);
+    }
+
+    pub(crate) fn gmail_clear_message_failure(&self, id: &str) {
+        self.state.lock().unwrap().gmail.fail_messages.remove(id);
     }
 
     pub(crate) fn assert_clean(&self) {

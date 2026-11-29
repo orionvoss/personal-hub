@@ -365,7 +365,7 @@ async fn read_handler(
     id: Result<Path<String>, PathRejection>,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(database, credential, move |transaction, device| {
+    auth::authorized_read(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
@@ -380,7 +380,7 @@ async fn list_handler(
     query: Result<Query<List>, QueryRejection>,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(database, credential, move |transaction, device| {
+    auth::authorized_read(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Time)?;
         let Query(query) = query.map_err(|_| ApiError::bad_request("invalid_query"))?;

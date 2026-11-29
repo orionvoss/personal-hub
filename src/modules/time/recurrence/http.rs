@@ -159,7 +159,7 @@ async fn read_handler(
     id: Result<Path<String>, PathRejection>,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(db, credential, move |tx, device| {
+    auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_series_id"))?;
@@ -173,7 +173,7 @@ async fn read_instance_handler(
     path: Result<Path<(String, u32)>, PathRejection>,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(db, credential, move |tx, device| {
+    auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Time)?;
         let Path((id, position)) =
@@ -245,7 +245,7 @@ async fn list_handler(
     query: Result<Query<List>, QueryRejection>,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(db, credential, move |tx, device| {
+    auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Time)?;
         validate_query(raw.as_deref()).map_err(ApiError::bad_request)?;
@@ -261,7 +261,7 @@ async fn exceptions_handler(
     RawQuery(raw): RawQuery,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(db, credential, move |tx, device| {
+    auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Time)?;
         if raw.as_deref().is_some_and(|query| !query.is_empty()) {

@@ -1,4 +1,4 @@
-use super::{Cursors, SyncJob, access_token, local};
+use super::{Cursors, SyncJob, access_token, is_fatal, local, save_cursor};
 use crate::core::{http::ApiError, storage::Database};
 use crate::modules::mail::{
     providers::{self, ProviderError, graph::Graph},
@@ -29,7 +29,7 @@ pub(super) async fn graph_sync(
     mark_missing_folders(db.clone(), op, observed)
         .await
         .map_err(local)?;
-    let mut cursors = Vec::with_capacity(folders.len());
+    let mut first_error: Option<ProviderError> = None;
     for folder in folders {
         let folder_id = folder.id.clone();
         effects::folder(
@@ -95,6 +95,7 @@ pub(super) async fn graph_sync(
             delta.removed.sort();
             delta.removed.dedup();
         }
+        let mut folder_failed = false;
         for metadata in delta.messages {
             match graph_message(db.clone(), op, graph, &mut access, &metadata.id).await {
                 Ok(remote) => {
@@ -117,7 +118,11 @@ pub(super) async fn graph_sync(
                     )
                     .await
                     .map_err(local)?;
-                    return Err(e);
+                    if is_fatal(&e) {
+                        return Err(e);
+                    }
+                    folder_failed = true;
+                    first_error.get_or_insert(e);
                 }
             }
         }
@@ -144,13 +149,23 @@ pub(super) async fn graph_sync(
                     .await
                     .map_err(local)?;
                 }
-                Err(e) => return Err(e),
+                Err(e) if is_fatal(&e) => return Err(e),
+                Err(e) => {
+                    folder_failed = true;
+                    first_error.get_or_insert(e);
+                }
             }
         }
-        let value = json!({"format":1,"folder_id":folder_id,"delta_link":delta.cursor}).to_string();
-        cursors.push((scope, value));
+        if !folder_failed {
+            let value =
+                json!({"format":1,"folder_id":folder_id,"delta_link":delta.cursor}).to_string();
+            save_cursor(db.clone(), op.account_id.clone(), scope, value).await?;
+        }
     }
-    Ok(cursors)
+    if let Some(error) = first_error {
+        return Err(error);
+    }
+    Ok(vec![])
 }
 
 async fn graph_message(

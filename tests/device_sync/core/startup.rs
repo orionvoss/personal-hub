@@ -213,7 +213,7 @@ fn sigterm_bounds_an_admitted_partial_upload_without_writing_blob_data() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs() as i64
-        - 5;
+        - 305;
     f.connection()
         .execute(
             "UPDATE owner_sessions SET created_at=?1,last_seen=?1",
@@ -353,7 +353,7 @@ fn unauthenticated_and_revoked_blob_uploads_are_rejected_before_and_after_admiss
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs() as i64
-        - 5;
+        - 305;
     f.connection()
         .execute(
             "UPDATE owner_sessions SET revoked=0,created_at=?1,last_seen=?1",

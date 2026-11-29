@@ -90,7 +90,7 @@ async fn upload_admission(
         Ok(credential) => credential,
         Err(error) => return error.into_response(),
     };
-    let admission = identity::authorized(db, credential, move |_, device| {
+    let admission = identity::authorized_read(db, credential, move |_, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(scope)?;
         if !device.sync_scope.is_all() && device.baseline_required {

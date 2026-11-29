@@ -38,6 +38,7 @@ pub(super) struct GmailState {
     pub(super) history_response: Option<Value>,
     pub(super) expire_page_once: bool,
     pub(super) revoke_on_message: bool,
+    pub(super) fail_messages: BTreeMap<String, u16>,
 }
 
 impl GmailState {
@@ -66,6 +67,7 @@ impl GmailState {
             history_response: None,
             expire_page_once: false,
             revoke_on_message: false,
+            fail_messages: BTreeMap::new(),
         }
     }
 
@@ -199,6 +201,9 @@ pub(super) fn gmail_dispatch(
                 state.gmail.revoke_on_message = false;
                 state.gmail.revoked = true;
                 return Some(json_response(401, json!({"error":"revoked mid-read"})));
+            }
+            if let Some(&status) = state.gmail.fail_messages.get(id) {
+                return Some(json_response(status, json!({"error":"simulated failure"})));
             }
             if query.get("format").map(String::as_str) != Some("raw") {
                 return fail(state, "Gmail raw required");
@@ -339,6 +344,12 @@ pub(super) fn graph_dispatch(
                     if state.graph_expire_message {
                         state.graph_expire_message = false;
                         return Some(json_response(401, json!({"error":"expired mid-read"})));
+                    }
+                    if let Some(&status) = state.graph_fail_messages.get(id) {
+                        return Some(json_response(
+                            status,
+                            json!({"error":{"code":"SimulatedFailure"}}),
+                        ));
                     }
                     return Some(json_response(200, state.graph[id].clone()));
                 }

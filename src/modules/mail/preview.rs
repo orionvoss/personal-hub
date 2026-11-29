@@ -119,7 +119,7 @@ async fn issue(
     if !identity::valid_id(&id) || request.version < 1 {
         return Err(ApiError::bad_request("invalid_mail_id"));
     }
-    let ticket = identity::authorized(db, credential, move |conn, device| {
+    let ticket = identity::authorized_read(db, credential, move |conn, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Mail)?;
         if device.baseline_required {
@@ -211,7 +211,7 @@ async fn render(
         .map_err(|_| ApiError::conflict("mail_preview_busy"))?;
     let (credential, ticket) = previews.redeem(&query.ticket, &headers)?;
     let external_images = ticket.external_images;
-    let source = identity::authorized(db, credential, move |conn, device| {
+    let source = identity::authorized_read(db, credential, move |conn, device| {
         device.sync_scope.check(Scope::Mail)?;
         if device.sync_generation != ticket.generation || device.baseline_required {
             return Err(ApiError::unauthorized());

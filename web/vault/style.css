@@ -117,16 +117,16 @@ dialog .section-title {
 }
 .entries li {
   display: grid;
-  grid-template-columns: minmax(140px, 0.8fr) minmax(0, 1.2fr);
+  grid-template-columns: minmax(120px, 0.8fr) minmax(0, 1.2fr) minmax(0, auto);
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.5rem 0.75rem;
   padding: 0.85rem 0.5rem;
   border-top: 1px solid var(--border);
 }
 .entries li:has(button):hover {
   background: var(--muted);
 }
-.entries button {
+.entries li > button {
   border: 0;
   padding: 0.2rem 0;
   border-radius: 0.25rem;
@@ -140,9 +140,42 @@ dialog .section-title {
   overflow-wrap: anywhere;
 }
 .entries li > span {
+  min-width: 0;
   color: var(--muted-foreground);
   font-size: 0.8rem;
   overflow-wrap: anywhere;
+}
+.entry-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.entry-quick-actions button,
+.entry-quick-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.entry-quick-actions a {
+  color: var(--primary);
+}
+.entry-quick-actions a:hover {
+  background: var(--muted);
+  text-decoration: none;
 }
 .vault-secondary {
   margin: 1rem 0;
@@ -259,7 +292,10 @@ dialog .section-title {
   }
   .entries li {
     grid-template-columns: minmax(0, 1fr);
-    gap: 0.2rem;
+    gap: 0.4rem;
+  }
+  .entry-quick-actions {
+    justify-content: flex-start;
   }
   .password-actions > * {
     flex: 1 1 auto;

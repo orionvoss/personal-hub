@@ -82,7 +82,7 @@ async fn read(
     Path(id): Path<String>,
 ) -> Result<Reply, ApiError> {
     let cred = Credential::from_headers(&headers)?;
-    identity::authorized(db, cred, move |tx, device| {
+    identity::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Mail)?;
         queries::read(tx, &id)
@@ -96,7 +96,7 @@ async fn content(
     Path(id): Path<String>,
 ) -> Result<Reply, ApiError> {
     let cred = Credential::from_headers(&headers)?;
-    identity::authorized(db, cred, move |tx, device| {
+    identity::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Mail)?;
         queries::content(tx, &id)
@@ -112,7 +112,7 @@ macro_rules! list {
             q: Result<Query<queries::List>, QueryRejection>,
         ) -> Result<Reply, ApiError> {
             let cred = Credential::from_headers(&headers)?;
-            identity::authorized(db, cred, move |tx, device| {
+            identity::authorized_read(db, cred, move |tx, device| {
                 sync::check_generation(&headers, &device)?;
                 device.sync_scope.check(Scope::Mail)?;
                 let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
@@ -283,7 +283,7 @@ async fn hosted_authorize(
 
 async fn config(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    identity::authorized(db, credential, move |_, device| {
+    identity::authorized_read(db, credential, move |_, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Mail)?;
         let c = Config::load().map_err(oauth::provider_error)?;
@@ -326,7 +326,7 @@ async fn download(
     Path(hash): Path<String>,
 ) -> Result<Response, ApiError> {
     let cred = Credential::from_headers(&headers)?;
-    let bytes = identity::authorized(db, cred, move |tx, device| {
+    let bytes = identity::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Mail)?;
         if !rules::hash(&hash) {

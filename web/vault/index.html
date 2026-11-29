@@ -49,7 +49,10 @@
   <details class="vault-secondary boundaries">
     <summary>安全设置与恢复说明</summary>
     <div class="vault-settings-row"><label for="vault-hidden-grace">页面隐藏后锁定</label>
-      <select id="vault-hidden-grace"><option value="0">立即锁定（默认）</option><option value="15">15 秒后</option><option value="30">30 秒后</option></select>
+      <select id="vault-hidden-grace"><option value="never">切屏不锁（默认）</option><option value="30">30 秒后</option><option value="15">15 秒后</option><option value="0">立即锁定</option></select>
+    </div>
+    <div class="vault-settings-row"><label for="vault-idle-timeout">无操作自动锁定</label>
+      <select id="vault-idle-timeout"><option value="5">5 分钟</option><option value="15">15 分钟（默认）</option><option value="30">30 分钟</option><option value="60">60 分钟</option></select>
     </div>
     <div class="vault-settings-row"><div><h3>主密码</h3><p class="meta">修改主密码需要联网，并核对当前主密码。</p></div><button id="change-master" type="button">修改主密码</button></div>
     <p>主密码仅用于包装随机数据密钥。修改主密码会重新包装同一个数据密钥，不是数据密钥轮换，不能撤销曾持有旧主密码和旧包装密钥的人对未来密文的解密能力，也不能撤销已解锁设备。</p>

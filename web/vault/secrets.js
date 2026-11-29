@@ -1,7 +1,7 @@
 import { unlockVault, decryptItem } from "./crypto.js";
 import { vaultState } from "./snapshot.js";
 // This object is never passed to access.save/updateState or a network request.
-export function createSecrets(io, { cleared, changed, hiddenGrace, show }) {
+export function createSecrets(io, { cleared, changed, hiddenGrace, idleMinutes = () => 5, show }) {
   let epoch = 0,
     key = null,
     header = null,
@@ -11,6 +11,13 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, show }) {
     hiddenUntil = 0,
     hiddenTimer = null;
   let entries = new Map();
+  function idleMs() {
+    const minutes = Number(idleMinutes());
+    return (Number.isFinite(minutes) && minutes > 0 ? minutes : 5) * 60000;
+  }
+  function hidesLock() {
+    return hiddenGrace() !== null;
+  }
   function lock(reason = "密码库已锁定；已加密保存的草稿仍保留。") {
     epoch++;
     loadSerial++;
@@ -27,14 +34,14 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, show }) {
   }
   function check() {
     if (key) snapshotsChanged(io.session);
-    if (key && document.hidden && !hiddenUntil) beginHidden();
-    if (key && (Date.now() >= deadline || hiddenUntil && Date.now() >= hiddenUntil))
+    if (key && document.hidden && !hiddenUntil && hidesLock()) beginHidden();
+    if (key && (Date.now() >= deadline || (hiddenUntil && Date.now() >= hiddenUntil)))
       lock("密码库已自动锁定；请重新输入主密码。");
     return !!key;
   }
   function ticket(requireUnlocked = true) {
     check();
-    if (!io.session || document.hidden || (requireUnlocked && !key))
+    if (!io.session || (document.hidden && hidesLock()) || (requireUnlocked && !key))
       throw new Error("请先解锁密码库。");
     return {
       epoch,
@@ -47,7 +54,7 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, show }) {
     return (
       token.epoch === epoch &&
       token.owner === io.session &&
-      !document.hidden &&
+      (!document.hidden || !hidesLock()) &&
       token.headerVersion === (io.session?.state.get("vault:vault-header")?.version ?? 0)
     );
   }
@@ -55,7 +62,7 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, show }) {
     if (!valid(token)) throw new Error("操作已因锁定或会话变化而取消。");
   }
   async function reload() {
-    if (!check() || document.hidden) return;
+    if (!check() || (document.hidden && hidesLock())) return;
     const token = ticket(),
       serial = ++loadSerial,
       local = new Map(),
@@ -96,7 +103,7 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, show }) {
     key = unlocked;
     header = snapshot;
     owner = io.session;
-    deadline = Date.now() + 300000;
+    deadline = Date.now() + idleMs();
     changed();
     await reload();
   }
@@ -107,6 +114,7 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, show }) {
   function beginHidden() {
     if (hiddenUntil) return;
     const seconds = hiddenGrace();
+    if (seconds === null) return;
     if (!key || !seconds) { lock("页面已隐藏，密码库已锁定。"); return; }
     // A brief grace retains the key. Work begun before hiding is cancelled.
     epoch++;
@@ -115,7 +123,7 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, show }) {
     hiddenTimer = setTimeout(check, seconds * 1000);
   }
   const touch = () => {
-    if (check()) deadline = Date.now() + 300000;
+    if (check()) deadline = Date.now() + idleMs();
   };
   window.addEventListener("pointerdown", touch, { passive: true });
   window.addEventListener("keydown", touch);
@@ -133,6 +141,7 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, show }) {
   return {
     lock,
     check,
+    touch,
     ticket,
     valid,
     assert,

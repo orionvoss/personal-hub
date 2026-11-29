@@ -61,7 +61,7 @@ async fn list_handler(
     q: Result<Query<ListQuery>, QueryRejection>,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    identity::authorized(db, credential, move |tx, device| {
+    identity::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Material)?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
@@ -75,7 +75,7 @@ async fn read_handler(
     Path(id): Path<String>,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    identity::authorized(db, credential, move |tx, device| {
+    identity::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Material)?;
         read(tx, &id)
@@ -125,7 +125,7 @@ async fn download_handler(
     Path(hash): Path<String>,
 ) -> Result<Response, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    let bytes = identity::authorized(db, credential, move |tx, device| {
+    let bytes = identity::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Material)?;
         blob(tx, &hash)

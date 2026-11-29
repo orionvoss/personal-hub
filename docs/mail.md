@@ -116,11 +116,11 @@ App 用自己的 Bearer 会话发起 `POST /mail/accounts/{id}/oauth/start`，�
 
 Gmail 邮件 ID 是账户内消息身份，`thread_id` 单独保存；同线程多封邮件不合并成一个对象。源 `labelIds` 映射多项 `folder_ids`，不覆盖 Hub 自己的 `local.tags`。无 TRASH/SPAM 的邮件额外属于 Hub 虚拟 `ALL_MAIL` 视图。
 
-首次列出所有消息（含垃圾邮件与垃圾箱），完整跟随 page token；记录全量遍历前的 history baseline 并补齐期间变化。后续跟随 history 分页并按最新消息读取应用标签和正文；history 404 触发完整重新对账。只有整轮成功才推进 cursor；缺失 ID 再次读取确认 404 才标记来源缺失，不删除已保存正文和本地整理记录。[Gmail 同步合同](https://developers.google.com/workspace/gmail/api/guides/sync)
+首次列出所有消息（含垃圾邮件与垃圾箱），完整跟随 page token；记录全量遍历前的 history baseline 并补齐期间变化。后续跟随 history 分页并按最新消息读取应用标签和正文；history 404 触发完整重新对账。单封非致命拉取失败时记录首错并继续拉取其余邮件，只有整轮全部成功才推进 `history_id` 游标（本轮存在失败时保留原游标，已落盘邮件保留并于下次幂等去重）；遇到授权失效等致命错误立即中止。缺失 ID 再次读取确认 404 才标记来源缺失，不删除已保存正文和本地整理记录。[Gmail 同步合同](https://developers.google.com/workspace/gmail/api/guides/sync)
 
 同步保留最多 100,000 个身份／2,000 页／128 MiB 元数据一轮，MIME 逐封处理；超限明确失败且不推进完成游标。单封原始 MIME 32 MiB、单附件 10 MiB、最多 100 个附件及原件+附件等 50 MiB 上限仍适用。保存 Gmail `format=raw` 的实际 MIME 字节和其他响应元数据；不将 MIME 的 base64 字符串再次存进 raw JSON。MIME 解码使用 `mail-parser`，中文头部、地址组、实际附件和必要回复头保留；源未给出的 Bcc 不推测补造。
 
-Graph 递归读取文件夹并使用逐文件夹 delta。失效 delta 会重新对账，邮件使用 immutable ID 追踪。`$value` 的 MIME 表示由 Graph 生成。[Graph delta](https://learn.microsoft.com/en-us/graph/api/message-delta?view=graph-rest-1.0)、[immutable ID](https://learn.microsoft.com/en-us/graph/outlook-immutable-id)
+Graph 递归读取文件夹并使用逐文件夹 delta。失效 delta 会重新对账，邮件使用 immutable ID 追踪。单封非致命拉取失败时记录不完整状态与首错并继续拉取同文件夹其余邮件及后续文件夹；某文件夹无失败邮件时处理完该文件夹即立即落盘其 `delta_link` 游标，含失败邮件的文件夹不推进游标，整轮结束若存在失败则返回首错标记为 `failed`；致命错误（如授权失效、本地操作失败或 delta 过期）立即中止。`$value` 的 MIME 表示由 Graph 生成。[Graph delta](https://learn.microsoft.com/en-us/graph/api/message-delta?view=graph-rest-1.0)、[immutable ID](https://learn.microsoft.com/en-us/graph/outlook-immutable-id)
 
 ### OAuth 验证边界
 
@@ -152,7 +152,7 @@ schema 24 的邮件对象仅包含账户、文件夹和消息。新库初始化�
 
 ### 收信与本地状态
 
-每次显式收信由账户、客户端和请求键绑定，账号至多有一个运行中的拉取。同键重试核对原受理请求。进程中断后，持久状态标记为中断，仍可查看历史结果。获得明确授权后可沿最后完成的游标重新拉取。只有完整读取成功才提交本轮游标，已经写入的内容按来源身份去重。普通基线读取和 ACK 无需触发收信。
+每次显式收信由账户、客户端和请求键绑定，账号至多有一个运行中的拉取。同键重试核对原受理请求。进程中断后，持久状态标记为中断，仍可查看历史结果。获得明确授权后可沿最后完成的游标重新拉取。Graph 按已完成文件夹即时持久化 `delta_link` 游标，Gmail 与自建 Mox 在整轮无失败时才推进游标／完成清理；单封非致命错误不会丢失已成功落盘的邮件或已完成文件夹的游标，已经写入的内容按来源身份幂等去重。普通基线读取和 ACK 无需触发收信。
 
 新邮件首次入库继承源已读值到 `local.read`；后续拉取只更新来源字段，保留 Hub 已读、标签、归档和关联。网页打开或手动切换走单独的本地写入。正文 GET、下载和 HTML 预览均为读取。Mox 保持 `EXAMINE` 和 `BODY.PEEK[]`。
 
