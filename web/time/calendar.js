@@ -302,12 +302,6 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     setInterval(() => {
       if (canRefresh()) refresh();
     }, 60000);
-    document.addEventListener("visibilitychange", () => {
-      if (canRefresh()) refresh();
-    });
-    window.addEventListener("focus", () => {
-      if (canRefresh()) refresh();
-    });
   }
   return {
     refresh,

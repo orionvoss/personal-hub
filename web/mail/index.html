@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hans">
+<html lang="zh-Hans" data-default-panel="mail-inbox">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -10,32 +10,40 @@
   <link rel="stylesheet" href="/assets/shared/basecoat-1.1.0.min.css">
   <link rel="stylesheet" href="/assets/shared/workspace.css">
   <link rel="stylesheet" href="/assets/mail/style.css">
-  <script type="module" src="/assets/shared/shell.js"></script>
+  <script type="module" src="/assets/shared/workspace.js"></script>
   <script type="module" src="/assets/mail/page.js"></script>
 </head>
-<body>
-<header><a href="/" class="brand">Personal Hub</a><nav aria-label="模块导航"><a href="/">工作台</a><a href="/calendar">日程</a><a href="/finance">记账</a><a href="/materials">资料</a><a href="/mail" aria-current="page">邮件</a><a href="/vault">密码库</a></nav></header>
-<main>
+<body class="workspace" data-module="mail">
+<!-- workspace-header -->
+<main id="main-content" tabindex="-1">
+  <section id="workspace-login" class="workspace-login" aria-label="所有者登录" hidden>
+    <form id="login-form"><label>访问密钥<input id="login-key" type="password" autocomplete="off" required></label><button id="connect">登录</button></form>
+  </section>
+  <p id="workspace-alert" class="workspace-alert" role="status" hidden></p>
+  <div id="pending" hidden><p>Hub 请求结果未知，请原样重试核对同一请求。</p><button id="retry">原样重试 Hub 请求</button></div>
+  <details id="workspace-state" class="workspace-state">
+    <summary>状态与本机草稿</summary>
+    <div class="workspace-state-content">
+      <p id="status" role="status" aria-live="polite">正在接入…</p>
+      <section class="access" aria-label="会话管理">
+        <div class="actions"><button id="logout" hidden>退出登录</button><button id="reconnect-online">联网核对会话</button><button id="reconnect">重新接入此页面</button><button id="retained-export">导出保留操作</button></div>
+        <button id="baseline" hidden>重建同步基线</button>
+      </section>
+    </div>
+  </details>
   <div class="heading">
     <div><p class="eyebrow">工作空间 / 邮件</p><h1>邮件</h1><p class="meta">阅读和整理已同步的邮件。</p></div>
   </div>
-  <section class="access" aria-label="所有者登录">
-    <form id="login-form"><label>访问密钥<input id="login-key" type="password" autocomplete="off" required></label><button id="connect">登录</button></form>
-    <div class="actions"><button id="logout" hidden>退出登录</button><button id="refresh">刷新 Hub 数据</button><button id="reconnect-online">联网核对会话</button><button id="reconnect">重新接入此页面</button><button id="retained-export">导出保留操作</button></div>
-    <p id="status" role="status" aria-live="polite">正在接入…</p>
-    <button id="baseline" hidden>重建同步基线</button>
-    <div id="pending" hidden><p>Hub 请求结果未知，请原样重试核对同一请求。</p><button id="retry">原样重试 Hub 请求</button></div>
-  </section>
-  <div class="module-tabs" data-workspace-tabs aria-label="邮件视图">
-    <button id="mail-tab-inbox" data-workspace-tab="mail-inbox">邮件</button>
-    <button id="mail-tab-operations" data-workspace-tab="mail-operations">同步记录</button>
-    <button id="mail-tab-settings" data-workspace-tab="mail-settings">邮箱设置</button>
-    <button id="mail-tab-conflicts" data-workspace-tab="mail-conflicts">冲突处理</button>
+  <div class="module-tabs" data-workspace-tabs role="tablist" aria-label="邮件视图">
+    <button id="mail-tab-inbox" data-workspace-tab="mail-inbox" type="button" role="tab" aria-controls="mail-inbox" aria-selected="true">邮件</button>
+    <button id="mail-tab-operations" data-workspace-tab="mail-operations" type="button" role="tab" aria-controls="mail-operations" aria-selected="false" tabindex="-1">同步记录</button>
+    <button id="mail-tab-settings" data-workspace-tab="mail-settings" type="button" role="tab" aria-controls="mail-settings" aria-selected="false" tabindex="-1">邮箱设置</button>
+    <button id="mail-tab-conflicts" data-workspace-tab="mail-conflicts" type="button" role="tab" aria-controls="mail-conflicts" aria-selected="false" tabindex="-1">冲突处理</button>
   </div>
   <div id="mail-operation-alert" class="mail-operation-alert" role="status" hidden>
     <span id="mail-operation-note"></span><button id="mail-review-operations" type="button">查看同步记录</button>
   </div>
-  <section id="mail-inbox" class="mail-workspace" data-workspace-panel data-mail-pane="list" aria-label="邮件工作区">
+  <section id="mail-inbox" class="mail-workspace" data-workspace-panel data-mail-pane="list" role="tabpanel" aria-labelledby="mail-tab-inbox">
     <aside class="mail-folders" aria-label="邮箱与文件夹">
       <div class="section-title"><h2>邮箱</h2><button id="mail-folder-back" type="button" class="mail-mobile">返回邮件</button></div>
       <label>来源邮箱<select id="filter-account"><option value="">所有邮箱</option></select></label>
@@ -87,15 +95,15 @@
       </section>
     </div>
   </section>
-  <section id="mail-operations" data-workspace-panel hidden>
+  <section id="mail-operations" data-workspace-panel hidden role="tabpanel" aria-labelledby="mail-tab-operations">
     <div class="section-title"><h2>同步记录</h2><button id="refresh-operations">刷新结果</button></div>
     <div id="operations"></div>
   </section>
-  <section id="mail-settings" data-workspace-panel hidden>
+  <section id="mail-settings" data-workspace-panel hidden role="tabpanel" aria-labelledby="mail-tab-settings">
     <div class="section-title"><h2>来源邮箱</h2><button id="new-account" class="primary">添加邮箱</button></div>
     <p id="config-status" class="meta"></p><div id="accounts-list" class="accounts"></div>
   </section>
-  <section id="mail-conflicts" data-workspace-panel hidden>
+  <section id="mail-conflicts" data-workspace-panel hidden role="tabpanel" aria-labelledby="mail-tab-conflicts">
     <div class="section-title"><h2 id="conflicts">Hub 并发修改</h2><button id="load-conflicts">查看邮件冲突</button></div>
     <p class="meta">本地整理使用共同基准手动处理。</p>
     <div id="conflict-list" class="actions"></div><div id="conflict-detail"></div>

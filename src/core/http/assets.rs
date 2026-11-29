@@ -23,6 +23,10 @@ pub(crate) const ASSETS: &[StaticAsset] = &[
         include_str!("../../../web/shared/shell.js"),
     ),
     (
+        "/assets/shared/workspace.js",
+        include_str!("../../../web/shared/workspace.js"),
+    ),
+    (
         "/assets/shared/theme-init.js",
         include_str!("../../../web/shared/theme-init.js"),
     ),
@@ -107,9 +111,9 @@ pub(crate) fn page_asset(path: &str, body: &'static str) -> Response {
     response
 }
 
-pub(crate) fn asset_routes(files: &'static [StaticAsset]) -> Router<Arc<Database>> {
+pub(crate) fn asset_routes(files: impl IntoIterator<Item = StaticAsset>) -> Router<Arc<Database>> {
     let mut router = Router::new();
-    for &(path, source) in files {
+    for (path, source) in files {
         let kind = if path.ends_with(".css") {
             "text/css; charset=utf-8"
         } else if path.ends_with(".js") {

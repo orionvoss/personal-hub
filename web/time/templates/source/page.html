@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-default-panel="calendar-panel">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -10,39 +10,48 @@
     <link rel="stylesheet" href="/assets/shared/workspace.css" />
     <link rel="stylesheet" href="/assets/calendar.css" />
     <link rel="stylesheet" href="/assets/shared/access.css" />
-    <script type="module" src="/assets/shared/shell.js"></script>
+    <script type="module" src="/assets/shared/workspace.js"></script>
     <script type="module" src="/assets/calendar.js"></script>
   </head>
-  <body>
-    <main>
-      <div class="page-heading"><div><h1>日程</h1><p class="muted">安排时间，推进任务与项目。</p></div><button id="refresh" type="button">刷新数据</button></div>
-      <section class="auth-panel" aria-label="所有者登录">
-        <div><strong id="connection-label">登录 Personal Hub</strong><p id="connection-help">粘贴在实例主机生成的访问密钥。登录后可在日程和记账之间切换。</p></div>
+  <body class="workspace" data-module="calendar">
+  <!-- workspace-header -->
+    <main id="main-content" tabindex="-1">
+      <section id="workspace-login" class="workspace-login" aria-label="所有者登录" hidden>
         <form id="login-form" method="post" autocomplete="off">
           <label>访问密钥<input id="login-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" required /></label>
           <button id="connect" type="submit">登录</button>
         </form>
-        <div class="auth-actions">
-          <button id="logout" type="button" hidden>退出登录</button>
-          <button id="retained-export" type="button">导出保留操作供核对</button>
-          <button id="reconnect" type="button">重新接入此页面</button>
-          <button id="baseline" type="button" hidden>重建恢复基线</button>
-        </div>
       </section>
-      <div id="status" class="status" role="status" aria-live="polite">
-        尚未连接。日历和待办将在连接后加载。
-      </div>
+      <p id="workspace-alert" class="workspace-alert" role="status" hidden></p>
+      <details id="workspace-state" class="workspace-state">
+        <summary>状态与本机草稿</summary>
+        <div class="workspace-state-content">
+          <div id="status" class="status" role="status" aria-live="polite">
+            尚未连接。日历和待办将在连接后加载。
+          </div>
+          <section class="auth-panel" aria-label="会话管理">
+            <div><strong id="connection-label">登录 Personal Hub</strong><p id="connection-help">粘贴在实例主机生成的访问密钥。登录后可在日程和记账之间切换。</p></div>
+            <div class="auth-actions">
+              <button id="logout" type="button" hidden>退出登录</button>
+              <button id="retained-export" type="button">导出保留操作供核对</button>
+              <button id="reconnect" type="button">重新接入此页面</button>
+              <button id="baseline" type="button" hidden>重建恢复基线</button>
+            </div>
+          </section>
+        </div>
+      </details>
+      <div class="page-heading"><div><h1>日程</h1><p class="muted">安排时间，推进任务与项目。</p></div></div>
       <div id="retry-panel" class="retry-panel" hidden>
         <span>上次保存结果尚未确认。保留了原请求，请先重试。</span
         ><button id="retry">重试原请求</button>
       </div>
-      <nav data-workspace-tabs data-remember-tab aria-label="日程视图">
-        <button type="button" data-workspace-tab="calendar-panel">日历</button>
-        <button type="button" data-workspace-tab="todos-panel">待办</button>
-        <button type="button" data-workspace-tab="projects-panel">项目／时期</button>
-        <button type="button" data-workspace-tab="reminders-panel">提醒</button>
+      <nav data-workspace-tabs data-remember-tab role="tablist" aria-label="日程视图">
+        <button type="button" data-workspace-tab="calendar-panel" id="tab-calendar-panel" role="tab" aria-controls="calendar-panel" aria-selected="true">日历</button>
+        <button type="button" data-workspace-tab="todos-panel" id="tab-todos-panel" role="tab" aria-controls="todos-panel" aria-selected="false" tabindex="-1">待办</button>
+        <button type="button" data-workspace-tab="projects-panel" id="tab-projects-panel" role="tab" aria-controls="projects-panel" aria-selected="false" tabindex="-1">项目／时期</button>
+        <button type="button" data-workspace-tab="reminders-panel" id="tab-reminders-panel" role="tab" aria-controls="reminders-panel" aria-selected="false" tabindex="-1">提醒</button>
       </nav>
-      <section id="calendar-panel" class="calendar-shell" aria-label="日历" data-workspace-panel>
+      <section id="calendar-panel" class="calendar-shell" data-workspace-panel role="tabpanel" aria-labelledby="tab-calendar-panel">
         <div class="section-heading calendar-heading"><div><h2>日历</h2><p class="muted">事件、执行时段与截止日期。</p></div><div class="project-actions"><button id="manage-series" type="button">重复事件</button><button id="new-event" class="btn primary" data-write disabled>＋ 新建事件</button></div></div>
         <div class="calendar-toolbar">
           <div class="period-nav">
@@ -114,7 +123,7 @@
           </aside>
         </div>
       </section>
-      <section id="reminders-panel" class="todo-panel" aria-labelledby="reminders-heading" data-workspace-panel>
+      <section id="reminders-panel" class="todo-panel" data-workspace-panel role="tabpanel" aria-labelledby="tab-reminders-panel" hidden>
         <div class="section-heading">
           <div><h2 id="reminders-heading">本浏览器提醒</h2></div>
           <button id="reminder-toggle" type="button" aria-pressed="false">启用本浏览器提醒</button>
@@ -134,14 +143,14 @@
         <p id="reminder-empty" class="empty">暂无本页提醒。启用后保持页面运行。</p>
         <ul id="reminder-list" aria-label="日程提醒列表"></ul>
       </section>
-      <section id="projects-panel" class="todo-panel" aria-labelledby="projects-heading" data-workspace-panel>
+      <section id="projects-panel" class="todo-panel" data-workspace-panel role="tabpanel" aria-labelledby="tab-projects-panel" hidden>
         <div class="section-heading"><div><h2 id="projects-heading">项目／时期</h2></div>
           <button id="new-project" class="primary" data-write disabled>＋ 新建项目／时期</button></div>
         <p class="field-help">用层次整理工作。日期可以留空，不会改变任务的计划或截止；这里展示直接归属与关联的同一份任务。</p>
         <div class="projects-layout"><div id="project-list" aria-label="项目与时期层次"><p class="empty">登录后查看项目／时期。</p></div>
           <section id="project-detail" aria-live="polite"><p class="empty">选择一个项目或时期，查看任务。</p></section></div>
       </section>
-      <section id="todos-panel" class="todo-panel" aria-labelledby="todo-heading" data-workspace-panel>
+      <section id="todos-panel" class="todo-panel" data-workspace-panel role="tabpanel" aria-labelledby="tab-todos-panel" hidden>
         <div class="section-heading">
           <div>
             <h2 id="todo-heading">待办与子任务</h2>

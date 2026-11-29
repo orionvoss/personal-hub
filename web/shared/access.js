@@ -366,10 +366,10 @@ export function bindAccessControls(io, access, activate, on, show) {
   io.access = access;
   connectWorkspaceSearch(io);
   const originalLock = io.lock, originalDisconnect = io.disconnect;
-  let publishedMode, publishedPending;
+  let restoring = true, publishedMode, publishedPending;
   io.lock = (...args) => {
     const result = originalLock(...args), own = io.session, pending = !!io.pending;
-    const mode = own?.offline ? "offline" : io.accessing || own?.syncing ? "connecting"
+    const mode = own?.offline ? "offline" : restoring || io.accessing ? "connecting"
       : own?.baseline ? "baseline" : own ? "online" : "signed-out";
     if (mode !== publishedMode || pending !== publishedPending) {
       publishedMode = mode; publishedPending = pending;
@@ -424,7 +424,10 @@ export function bindAccessControls(io, access, activate, on, show) {
   io.reconnectOnline = () => run(async () => activate(await access.restore({ allowOffline: false })));
   window.addEventListener("online", () => { if (io.session?.offline) io.reconnectOnline(); });
   window.addEventListener("pagehide", () => io.disconnect());
-  setTimeout(() => run(async () => activate(await access.restore()), {
-    connecting: true, silentUnauthorized: true,
-  }), 0);
+  setTimeout(() => {
+    restoring = false;
+    return run(async () => activate(await access.restore()), {
+      connecting: true, silentUnauthorized: true,
+    });
+  }, 0);
 }

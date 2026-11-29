@@ -10,23 +10,31 @@
   <link rel="stylesheet" href="/assets/shared/basecoat-1.1.0.min.css">
   <link rel="stylesheet" href="/assets/shared/workspace.css">
   <link rel="stylesheet" href="/assets/material/style.css">
-  <script type="module" src="/assets/shared/shell.js"></script>
+  <script type="module" src="/assets/shared/workspace.js"></script>
   <script type="module" src="/assets/material/page.js"></script>
 </head>
-<body>
-<header><a href="/" class="brand">Personal Hub</a><nav aria-label="模块导航"><a href="/">工作台</a><a href="/calendar">日程</a><a href="/finance">记账</a><a href="/materials" aria-current="page">资料</a><a href="/mail">邮件</a><a href="/vault">密码库</a></nav></header>
-<main>
+<body class="workspace" data-module="files">
+<!-- workspace-header -->
+<main id="main-content" tabindex="-1">
+  <section id="workspace-login" class="workspace-login" aria-label="所有者登录" hidden>
+    <form id="login-form"><label>访问密钥<input id="login-key" type="password" autocomplete="off" required></label><button id="connect">登录</button></form>
+  </section>
+  <p id="workspace-alert" class="workspace-alert" role="status" hidden></p>
+  <div id="pending" hidden><p>上次请求结果未知，请原样重试。独立本机草稿不会自动提交。</p><button id="retry">原样重试资料请求</button></div>
+  <details id="workspace-state" class="workspace-state">
+    <summary>状态与本机草稿</summary>
+    <div class="workspace-state-content">
+      <p id="status" role="status" aria-live="polite">正在接入…</p>
+      <section class="access" aria-label="会话管理">
+        <div class="actions"><button id="logout" hidden>退出登录</button><button id="reconnect-online">联网核对会话</button><button id="reconnect">重新接入此页面</button><button id="retained-export">导出保留操作</button></div>
+        <button id="baseline" hidden>重建同步基线</button>
+      </section>
+    </div>
+  </details>
   <div class="heading">
     <div><h1>资料</h1><p class="meta">笔记、文件与书签，集中查找与整理。</p></div>
     <div class="actions"><button id="new-note" class="primary">新建笔记</button><button id="new-file">上传文件</button><button id="new-bookmark">添加书签</button></div>
   </div>
-  <section class="access" aria-label="所有者登录">
-    <form id="login-form"><label>访问密钥<input id="login-key" type="password" autocomplete="off" required></label><button id="connect">登录</button></form>
-    <div class="actions"><button id="logout" hidden>退出登录</button><button id="refresh">刷新资料</button><button id="reconnect-online">联网核对会话</button><button id="reconnect">重新接入此页面</button><button id="retained-export">导出保留操作</button></div>
-    <p id="status" role="status" aria-live="polite">正在接入…</p>
-    <button id="baseline" hidden>重建同步基线</button>
-    <div id="pending" hidden><p>上次请求结果未知，请原样重试。独立本机草稿不会自动提交。</p><button id="retry">原样重试资料请求</button></div>
-  </section>
   <div id="material-workspace" class="material-workspace">
     <section class="material-library" aria-label="资料列表">
       <div class="section-title"><h2>我的资料</h2><p id="collection-count" class="meta"></p></div>

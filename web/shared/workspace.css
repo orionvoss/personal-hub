@@ -104,8 +104,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .hub-top-actions button,.hub-top-actions a { min-height: 32px; font-size: 12px; }
 .hub-search { display: inline-flex; gap: 8px; align-items: center; color: var(--muted-foreground); padding: 6px 10px; }
 .hub-search:hover { text-decoration: none; }
-.hub-state-button { color: var(--muted-foreground); border: 0; padding: 6px; }
-.hub-state-button::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #48977b; }
+.hub-state-button { color: var(--muted-foreground); border: 0; padding: 6px; min-inline-size: 6.8em; white-space: nowrap; }
+.hub-state-button::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--muted-foreground); }
+.hub-state-button[data-mode="online"]::before { background: #48977b; }
 .hub-state-button.needs-attention::before { background: var(--destructive); }
 .hub-menu { display: none; }
 .skip-link { position: fixed; top: -60px; left: 240px; z-index: 100; padding: 10px; background: var(--card); border: 1px solid var(--primary); }
@@ -125,9 +126,22 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .workspace-state-content .offline-panel,.workspace-state-content .conflict-panel { margin: 20px 0 0; border-color: var(--border); background: var(--card); }
 .workspace-state-content .offline-shell-status { margin: 16px 0 0; padding: 10px 0; color: var(--muted-foreground); }
 .workspace-state-content #connection-label,.workspace-state-content #connection-help { font-size: 12px; }
-[data-workspace-tabs] { display: flex; gap: 22px; overflow-x: auto; border-bottom: 1px solid var(--border); margin-bottom: 22px; padding: 0 2px; scrollbar-width: thin; }
-[data-workspace-tabs] [data-workspace-tab] { flex: 0 0 auto; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 11px 2px; color: var(--muted-foreground); font-size: 13px; }
-[data-workspace-tabs] [aria-selected=true] { color: var(--primary); border-bottom-color: var(--primary); }
+[data-workspace-tabs] { display: flex; gap: 5px; overflow-x: auto; border-bottom: 1px solid var(--border); margin-bottom: 22px; padding: 4px 4px 10px; scrollbar-width: thin; }
+[data-workspace-tabs] [data-workspace-tab] {
+  flex: 0 0 auto; min-height: 36px; padding: 7px 14px;
+  border: 1px solid transparent; border-radius: 999px; background: transparent;
+  color: var(--muted-foreground); font-size: 13px; font-weight: 600; white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+[data-workspace-tabs] [data-workspace-tab]:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+[data-workspace-tabs] [data-workspace-tab]:focus-visible { outline-width: 2px; outline-offset: 1px; }
+:root:not(.workspace-tabs-restoring) [data-workspace-tabs] [aria-selected="true"] {
+  background: var(--accent); color: var(--accent-foreground); border-color: color-mix(in srgb, var(--primary) 25%, transparent);
+}
+.workspace-tabs-restoring [data-workspace-panel] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  [data-workspace-tabs] [data-workspace-tab] { transition: none; }
+}
 .workspace main > footer { font-size: 11px; color: var(--muted-foreground); padding: 24px 0 0; }
 @media(max-width:1050px) { body.workspace main { padding: 22px; } .hub-topbar { padding: 0 22px; } .hub-breadcrumb > span:first-child { display: none; } }
 @media(max-width:760px) {
@@ -148,7 +162,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   h1 { font-size: 23px; }
   dialog { padding: 18px; width: calc(100vw - 20px); max-height: calc(100dvh - 20px); }
   .workspace-state-content { padding: 14px; }
-  [data-workspace-tabs] { gap: 20px; margin-bottom: 18px; }
+  [data-workspace-tabs] { margin-bottom: 18px; }
+  [data-workspace-tabs] [data-workspace-tab] { min-height: 40px; padding-inline: 12px; }
   input,select,textarea { font-size: 16px; }
 }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

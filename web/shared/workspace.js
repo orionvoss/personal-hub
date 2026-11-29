@@ -1,0 +1,149 @@
+import { node } from "/assets/shared/dom.js";
+import { readDisplayZone, saveDisplayZone } from "/assets/shared/preferences.js";
+import { mountSearchDialog } from "/assets/shared/search.js";
+import { revealPanel, setupTabs } from "/assets/shared/shell.js";
+
+function mountWorkspace(main, sidebar) {
+  const top = document.getElementById("hub-topbar");
+  const shade = document.getElementById("hub-nav-shade");
+  const menu = document.getElementById("hub-menu");
+  const search = document.getElementById("hub-search");
+  const theme = document.getElementById("hub-theme");
+  const openSearch = mountSearchDialog();
+  search.onclick = openSearch;
+
+  const media = matchMedia("(prefers-color-scheme: dark)");
+  let preference = null;
+  try { preference = localStorage.getItem("personal-hub-theme"); } catch (_) { /* storage optional */ }
+  function applyTheme() {
+    const dark = preference ? preference === "dark" : media.matches;
+    document.documentElement.classList.toggle("dark", dark);
+    document.documentElement.classList.toggle("light", !dark);
+    theme.setAttribute("aria-pressed", String(dark));
+  }
+  theme.onclick = () => {
+    preference = document.documentElement.classList.contains("dark") ? "light" : "dark";
+    try { localStorage.setItem("personal-hub-theme", preference); } catch (_) { /* storage optional */ }
+    applyTheme();
+  };
+  media.addEventListener("change", applyTheme);
+  applyTheme();
+
+  function toggleNav(open) {
+    document.body.classList.toggle("nav-open", open);
+    menu.setAttribute("aria-expanded", String(open));
+    shade.hidden = !open;
+    main.inert = open;
+    top.inert = open;
+    if (open) sidebar.querySelector('[aria-current="page"]').focus(); else menu.focus();
+  }
+  const mobile = matchMedia("(max-width:760px)");
+  const navOpen = () => document.body.classList.contains("nav-open");
+  mobile.addEventListener("change", () => { if (!mobile.matches && navOpen()) toggleNav(false); });
+  menu.onclick = () => toggleNav(!navOpen());
+  shade.onclick = () => toggleNav(false);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && navOpen()) toggleNav(false);
+    if (event.key === "Tab" && navOpen()) {
+      const links = [...sidebar.querySelectorAll("a")], first = links[0], last = links.at(-1);
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !document.querySelector("dialog[open]")) {
+      event.preventDefault();
+      if (navOpen()) toggleNav(false);
+      openSearch();
+    }
+  });
+
+  mountStatus(main);
+  setupTabs();
+  document.documentElement.classList.remove("workspace-tabs-restoring");
+  window.addEventListener("hashchange", () => {
+    try { revealPanel(decodeURIComponent(location.hash.slice(1))); } catch (_) { /* malformed fragment */ }
+  });
+  document.addEventListener("invalid", (event) => revealPanel(event.target), true);
+}
+
+function mountStatus(main) {
+  let connection = { mode: "connecting", pending: false };
+  const details = document.getElementById("workspace-state");
+  const content = details.querySelector(".workspace-state-content");
+  const badge = document.getElementById("hub-state-button");
+  const login = document.getElementById("workspace-login");
+  const form = document.getElementById("login-form");
+  const status = document.getElementById("status");
+  const alert = document.getElementById("workspace-alert");
+  badge.onclick = () => {
+    details.open = !details.open;
+    if (details.open) details.scrollIntoView({ block: "start" });
+  };
+  if (["home", "mail"].includes(document.body.dataset.module)) content.append(displayZoneForm());
+  const refresh = document.getElementById("refresh");
+  const mobileRefresh = node("button", "刷新当前页面数据", "hub-mobile-refresh");
+  mobileRefresh.type = "button";
+  mobileRefresh.onclick = () => refresh.click();
+  content.append(mobileRefresh);
+  const mirrorRefresh = () => { mobileRefresh.disabled = refresh.disabled; };
+  new MutationObserver(mirrorRefresh).observe(refresh, { attributes: true, attributeFilter: ["disabled"] });
+  mirrorRefresh();
+
+  function collect() {
+    for (const panel of document.querySelectorAll("main > .offline-panel, main > .conflict-panel, body > .offline-shell-status")) content.append(panel);
+  }
+  function update() {
+    const text = status.textContent.trim();
+    const attention = status.classList.contains("error") || status.classList.contains("error-status") || connection.pending;
+    const offline = connection.mode === "offline" || connection.mode === "online" && !navigator.onLine;
+    if (form.hidden || connection.mode !== "connecting") login.hidden = form.hidden;
+    const mode = offline ? "offline" : connection.mode;
+    const label = attention ? "需要处理" : {
+      connecting: "正在接入", baseline: "待重建基线", "signed-out": "未登录", online: "已连接", offline: "离线副本",
+    }[mode];
+    if (badge.textContent !== label) badge.textContent = label;
+    badge.dataset.mode = mode;
+    badge.classList.toggle("needs-attention", !!attention);
+    badge.setAttribute("aria-expanded", String(details.open));
+    alert.hidden = !attention && !offline && connection.mode !== "baseline";
+    const notice = attention ? text : offline ? "当前显示离线副本，恢复联网后可核对会话。"
+      : connection.mode === "baseline" ? "请先重建同步基线。" : text;
+    if (alert.textContent !== notice) alert.textContent = notice;
+    alert.classList.toggle("error", !!attention);
+  }
+  collect();
+  update();
+  new MutationObserver(update).observe(status, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  new MutationObserver(update).observe(form, { attributes: true, attributeFilter: ["hidden"] });
+  new MutationObserver(collect).observe(main, { childList: true });
+  new MutationObserver(collect).observe(document.body, { childList: true });
+  details.addEventListener("toggle", update);
+  document.addEventListener("personal-hub-access-state", (event) => { connection = event.detail; update(); });
+  window.addEventListener("offline", update);
+  window.addEventListener("online", update);
+}
+
+function displayZoneForm() {
+  const form = node("form", undefined, "hub-zone-form"), label = node("label", "首页与邮件显示时区"),
+    input = node("input"), names = node("datalist"), save = node("button", "应用时区");
+  names.id = "display-zone-suggestions";
+  const choices = new Set(["Asia/Hong_Kong", "UTC", Intl.DateTimeFormat().resolvedOptions().timeZone]);
+  for (const zone of choices) names.append(new Option(zone, zone));
+  input.setAttribute("list", names.id);
+  input.maxLength = 100; input.required = true; input.value = readDisplayZone();
+  input.oninput = () => input.setCustomValidity("");
+  window.addEventListener("personal-hub-display-zone", (event) => {
+    input.setCustomValidity("");
+    input.value = event.detail.zone;
+  });
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    if (!saveDisplayZone(input.value)) {
+      input.setCustomValidity("请输入有效的时区名称，例如 Asia/Hong_Kong。");
+      input.reportValidity();
+    }
+  };
+  label.append(input); form.append(label, names, save);
+  return form;
+}
+
+mountWorkspace(document.getElementById("main-content"), document.getElementById("hub-sidebar"));

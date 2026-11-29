@@ -7,7 +7,7 @@ use crate::modules::{finance, mail, material, time, vault};
 use axum::{Router, response::IntoResponse, routing::get};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 const HOME_ASSETS: &[StaticAsset] = &[
     ("/assets/domains.js", include_str!("../../web/domains.js")),
@@ -37,9 +37,44 @@ const GROUPS: &[&[StaticAsset]] = &[
 ];
 
 const WORKER: &str = include_str!("../../web/service-worker.js");
+const WORKSPACE_HEADER: &str = include_str!("../../web/shared/workspace-header.html");
 
-fn files() -> impl Iterator<Item = &'static StaticAsset> {
-    GROUPS.iter().flat_map(|group| group.iter())
+fn sources() -> impl Iterator<Item = StaticAsset> {
+    GROUPS.iter().flat_map(|group| group.iter().copied())
+}
+
+static PAGES: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
+    sources()
+        .filter(|(path, _)| !path.starts_with("/assets/"))
+        .map(|(path, source)| (path, workspace_page(path, source)))
+        .collect()
+});
+
+fn workspace_page(path: &str, source: &str) -> String {
+    let (title, refresh) = match path {
+        "/" => ("工作台", "刷新工作台"),
+        "/calendar" => ("日程", "刷新数据"),
+        "/finance" => ("记账", "刷新数据"),
+        "/materials" => ("资料", "刷新资料"),
+        "/mail" => ("邮件", "刷新 Hub 数据"),
+        "/vault" => ("密码库", "同步密文"),
+        _ => unreachable!("workspace page {path}"),
+    };
+    let (before, after) = source
+        .split_once("<!-- workspace-header -->")
+        .expect("workspace page header");
+    let link = format!("href=\"{path}\" data-workspace-link");
+    let header = WORKSPACE_HEADER
+        .replacen(&link, &format!("{link} aria-current=\"page\""), 1)
+        .replace("{{title}}", title)
+        .replace("{{refresh}}", refresh);
+    format!("{before}{header}{after}")
+}
+
+fn files() -> impl Iterator<Item = StaticAsset> {
+    sources()
+        .filter(|(path, _)| path.starts_with("/assets/"))
+        .chain(PAGES.iter().map(|(path, source)| (*path, source.as_str())))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -70,16 +105,14 @@ fn offline_program() -> String {
             json!([path, hex(Sha256::digest(source.as_bytes()).as_slice())])
         })
         .collect();
-    let manifest = json!({"version":hex(build.finalize().as_slice()),"files":files,"pages":["/","/calendar","/finance","/vault","/mail","/materials"]});
+    let pages: Vec<_> = PAGES.iter().map(|(path, _)| *path).collect();
+    let manifest = json!({"version":hex(build.finalize().as_slice()),"files":files,"pages":pages});
     format!("const SHELL_MANIFEST = {manifest};\n{WORKER}")
 }
 
 pub(super) fn routes() -> Router<Arc<Database>> {
     let worker_source = offline_program();
-    let router = GROUPS.iter().fold(Router::new(), |router, group| {
-        router.merge(asset_routes(group))
-    });
-    router.route(
+    asset_routes(files()).route(
         "/service-worker.js",
         get(move || {
             let source = worker_source.clone();
