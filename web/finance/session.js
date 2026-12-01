@@ -8,7 +8,7 @@ import { syncSchema, conflictConfig } from "/assets/domains.js";
 import { financeOffline, validFinanceReceipt } from "./snapshot.js";
 import { failure, readMessage, status, show, safe, on } from "./ui.js";
 
-export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, onReceipt }) {
+export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, onReceipt, changesApplied }) {
   const access = createAccess("finance");
   const io = { access, session: null, pending: null, busy: false, accessing: false, epoch: 0, reference: null, refresh,
     saveProgress: "", completion: null };
@@ -171,6 +171,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
 
   Object.assign(io, {
     api: createSyncApi(io, access, failure, endSession, { offline: financeOffline }),
+    changesApplied,
     lock,
     disconnect,
     submit,

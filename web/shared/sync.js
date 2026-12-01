@@ -168,6 +168,7 @@ async function pullBaseline(io, access, own, safe, failure, schema, checkedDevic
       throw error;
     }
     own.cursor = page.next_cursor;
+    if (page.changes.length && own === io.session) io.changesApplied?.(page.changes);
     if (acknowledged < own.cursor || baselineRequired) await ack();
     if (!page.has_more) break;
   }

@@ -36,9 +36,28 @@ export function startFinancePage() {
       const snapshot = result.finance;
       if (item.body.operation?.type === "put" && snapshot?.kind === "transaction" && !snapshot.deleted)
         transactions.remember(snapshot.data);
-      if (snapshot?.kind === "budget") loadedViews.delete("month");
-      else if (snapshot?.kind === "bill_plan" || snapshot?.data?.handling?.status === "skipped") loadedViews.delete("bills");
-      else if (!result.unchanged) invalidateViews();
+    },
+    changesApplied(changes) {
+      for (const change of changes) {
+        if (change.entity_type !== "finance") continue;
+        switch (change.finance.kind) {
+          case "transaction":
+            // Confirmed bill periods can also display a changed or deleted transaction.
+            invalidateViews();
+            return;
+          case "account":
+            accountsReady = false;
+            for (const panel of ["accounts", "history", "bills"]) loadedViews.delete(panel);
+            break;
+          case "budget":
+            loadedViews.delete("month");
+            break;
+          case "bill_plan":
+          case "bill_period":
+            loadedViews.delete("bills");
+            break;
+        }
+      }
     },
   });
   editor = createEditor({

@@ -20,6 +20,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     loaded = false,
     todosLoaded = false,
     reference = null;
+  let panelRequested = false;
   let calendarFilter = { categories: preference.categories.join(",") || "none", q: "" };
   $("display-zone").value = zone;
   for (const [id, key] of [["todo-status", "status"], ["todo-due", "due"],
@@ -136,7 +137,6 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       if (ticket === io.loadSerial) {
         io.loading = false;
         io.lock();
-        if (panel !== currentPanel()) loadSelected();
       }
     }
   }
@@ -206,6 +206,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     if (io.session) await refresh({ sync: false });
   }
   function lock() {
+    if (panelRequested && canLoadSelected()) queueMicrotask(loadSelected);
     for (const id of [
       "previous",
       "next",
@@ -239,18 +240,26 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     todos = [];
     reference = null;
     loaded = todosLoaded = false;
+    panelRequested = false;
     reminders.update(null);
     render();
   }
+  function canLoadSelected() {
+    return io.session && !io.loading && !io.pending && !io.busy && !io.preparing && !io.accessing && !io.session.syncing;
+  }
   function loadSelected() {
-    if (!io.session || io.loading || io.pending || io.busy || io.accessing) return;
+    if (!panelRequested || !canLoadSelected()) return;
+    panelRequested = false;
     const panel = currentPanel();
     if (panel === "todos-panel" ? !todosLoaded : ["calendar-panel", "reminders-panel"].includes(panel) && !loaded)
       void refresh({ sync: false, reuse: true });
     else if (panel === "calendar-panel") render();
   }
   function mount() {
-    document.addEventListener("personal-hub-panel-change", () => queueMicrotask(loadSelected));
+    document.addEventListener("personal-hub-panel-change", () => {
+      panelRequested = true;
+      queueMicrotask(loadSelected);
+    });
     on("calendar-filter", "submit", applyCalendarFilter);
     on("clear-keyword", "click", async () => {
       $("calendar-keyword").value = "";
