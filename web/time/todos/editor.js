@@ -228,7 +228,7 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
       if (!todoEdit) body.id = createId;
       if (own !== io.session || ticket !== io.editSerial || !$("todo-dialog").open)
         throw new ApiFailure("cancelled");
-      const draft = await io.drafts.saveCurrent("todo");
+      const draft = await io.drafts.saveCurrent("todo", { announce: false });
       if (own !== io.session || ticket !== io.editSerial || !$("todo-dialog").open)
         throw new ApiFailure("cancelled");
       io.preparing = false;
@@ -286,7 +286,7 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
       io.preparing ||
       io.loading ||
       !!todoEdit?.completed;
-    $("retry-todo").hidden = !io.pending;
+    $("retry-todo").hidden = !io.writeResultUnknown();
     $("retry-todo").disabled = io.busy || !io.session;
   }
   function reset() {

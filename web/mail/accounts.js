@@ -27,7 +27,7 @@ export function createAccounts({ io, queue, select }) {
   function controls() {
     hosted.controls();
     const online = io.online?.();
-    $("new-account").disabled = !online;
+    $("new-account").disabled = !online || !config;
     $("save-account").disabled = !online;
     for (const id of ["account-label", "account-enabled"])
       $(id).disabled = !online;
@@ -54,6 +54,7 @@ export function createAccounts({ io, queue, select }) {
       $("config-status").textContent = value.credentials_ready
         ? "连接凭据保护已就绪。授权内容不会保存到本机草稿。"
         : "服务端连接密钥尚未配置，请按部署文档配置后授权。";
+      controls();
     } catch (error) {
       if (own === io.session) $("config-status").textContent = error.message;
     }

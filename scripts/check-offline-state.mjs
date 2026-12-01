@@ -71,13 +71,13 @@ async function localRuntime(seed = initial(), options = {}) {
     } } }, BroadcastChannel: options.BroadcastChannel };
   env.fetch = async () => { throw new Error("offline"); };
   const offline = await module("offline", ["cacheableView", "cachedView", "rememberView", "isNetworkFailure", "offlineChanged"], env);
-  const requests = await module("requests", ["requestJSON", "createBinaryApi", "createPendingWrites", "validVersionReceipt"], { ...env, ...offline,
+  const requests = await module("requests", ["requestJSON", "createBinaryApi", "createPendingWrites", "validVersionReceipt", "writeResultUnknown"], { ...env, ...offline,
     fetch: (...args) => env.fetch(...args) });
   const accessModule = await module("access", ["createAccess"], { ...env, ...offline, ...requests, registerOfflineShell() {} });
   const access = accessModule.createAccess(area); await access.load();
   const own = { clientId: client.id, generation, cursor: 0, state: new Map(), controller: new AbortController(), baseline: false, syncIncomplete: false, offline: false };
   const io = { access, session: own, pending: null, busy: false, accessing: false, lock() {} };
-  const draftsModule = await module("drafts", ["createDraftManager"], { ...env,
+  const draftsModule = await module("drafts", ["createDraftManager"], { ...env, ...requests,
     node: (tag, text, className) => Object.assign(element(tag), { textContent: text, className }) });
   return { env, io, access, offline, requests, draftsModule, get releases() { return releases; } };
 }
@@ -149,6 +149,7 @@ export async function checkOfflineState() {
   }));
   const body = { id: "todo-p", base_version: 3, request_id: "request-p", title: "original" };
   await pio.commit("/todos/todo-p", "PUT", body, undefined, { draftId: "draft-p", draftRevision: 1 });
+  assert.equal(pending.requests.writeResultUnknown(pio), true, "Only a settled attempt without a receipt is unknown");
   body.title = "later";
   assert.equal((await pending.access.load()).pending.body.title, "original");
   await pending.access.save({ drafts: [{ id: "draft-p", revision: 2 }] });
@@ -157,6 +158,7 @@ export async function checkOfflineState() {
     assert.deepEqual(plain(sent), plain(frozen)); return { todo: { id: "todo-p", version: 4 }, sequence: 1 };
   };
   const retry = pio.sendPending();
+  assert.equal(pending.requests.writeResultUnknown(pio), false, "An active retry reports progress");
   const syncDeadline = performance.now() + 2_000;
   while (!synchronized && performance.now() < syncDeadline) await tick();
   assert.equal(typeof synchronized, "function", "Pending write retry did not reach confirmation sync");
@@ -235,8 +237,24 @@ export async function checkOfflineState() {
     if (path.startsWith("/sync/changes")) { pulls++; return { changes: [], has_more: false, next_cursor: 0, high_watermark: 0 }; }
     throw new Error("unexpected endpoint");
   };
-  const { applyChanges, rebuildBaseline } = await module("sync", ["applyChanges", "rebuildBaseline"],
+  const { activateSync, applyChanges, rebuildBaseline } = await module("sync", ["activateSync", "applyChanges", "rebuildBaseline"],
     { ...syncing.env, ...syncing.offline });
+  const returning = await localRuntime();
+  const checkedDevice = { sync_protocol: 16, device_id: client.id, sync_generation: generation,
+    baseline_required: false, acknowledged_cursor: 0 };
+  const returningCalls = [];
+  returning.io.api = async (path) => {
+    returningCalls.push(path);
+    return { changes: [], has_more: false, next_cursor: 0, high_watermark: 0 };
+  };
+  const returningState = { ...await returning.access.load(), checkedDevice };
+  const restored = await activateSync(returning.io, returning.access, returningState, () => {}, failure);
+  assert.equal(restored.baseline, false);
+  assert.deepEqual(returningCalls, ["/sync/changes?after=0&limit=200"], "Reuse the live discovery proof and still check changes");
+  await assert.rejects(activateSync(returning.io, returning.access, {
+    ...returningState, checkedDevice: { ...checkedDevice, sync_generation: "c".repeat(64) },
+  }, () => {}, failure), (error) => error.code === "sync_generation_mismatch");
+  assert.equal(returningCalls.length, 1, "A new generation cannot use a previous baseline");
   for (const type of ["constructor", ["todo"]]) {
     const change = { entity_type: type, sequence: 1, [type]: { id: "shape", version: 1, deleted: false } };
     assert.throws(() => applyChanges({ changes: [change], has_more: false }, new Map(), () => {}, failure, undefined, timeSync),
@@ -376,7 +394,10 @@ export async function checkOfflineState() {
   const calls = [];
   const connected = async (path) => {
     calls.push(path);
-    const data = ["/auth/session", "/auth/login"].includes(path) ? { csrf: "test-csrf" } : path === "/auth/client" ? { client } : {};
+    const data = ["/auth/session", "/auth/login"].includes(path)
+      ? { authenticated: true, csrf: "test-csrf", sync_protocol: 16,
+        device: { device_id: client.id, sync_generation: generation, baseline_required: false, acknowledged_cursor: 0 } }
+      : path === "/auth/client" ? { client } : {};
     return Response.json(data);
   };
   time.env.fetch = connected;

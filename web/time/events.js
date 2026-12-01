@@ -314,7 +314,7 @@ export function createEvents({ io, time, getCalendar }) {
       } else if (editing.scope === "series") body.rule = currentRule();
       if (io.session !== own || ticket !== io.editSerial || !$("event-dialog").open)
         throw new ApiFailure("cancelled");
-      const draft = await io.drafts.saveCurrent("event");
+      const draft = await io.drafts.saveCurrent("event", { announce: false });
       if (io.session !== own || ticket !== io.editSerial || !$("event-dialog").open)
         throw new ApiFailure("cancelled");
       io.preparing = false;
@@ -359,7 +359,7 @@ export function createEvents({ io, time, getCalendar }) {
       io.preparing ||
       (!!editing && (editing.scope !== "series" || scheduleLocked));
     $("edit-scope").disabled = !!io.pending || io.busy || io.preparing;
-    $("retry-event").hidden = !io.pending;
+    $("retry-event").hidden = !io.writeResultUnknown();
     $("retry-event").disabled = io.busy || !io.session;
   }
   function reset() {

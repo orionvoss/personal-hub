@@ -39,7 +39,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
       n.disabled = !io.session || io.session.baseline || busy || io.preparing || io.loading || !!io.pending;
     });
     for (const id of ["connect", "logout", "reconnect"]) $(id).disabled = busy;
-    $("retry-panel").hidden = !io.pending;
+    $("retry-panel").hidden = !io.writeResultUnknown();
     $("retry").disabled = busy || !io.session;
     $("baseline").hidden = !io.session || !io.session.baseline;
     $("baseline").disabled = busy || io.preparing || io.loading || !!io.pending;

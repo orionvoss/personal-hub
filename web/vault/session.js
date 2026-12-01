@@ -51,7 +51,7 @@ export function createVaultSession(callbacks) {
     $("logout").disabled = busy;
     $("reconnect").disabled = busy;
     $("refresh").disabled = !io.session || busy || !!io.pending;
-    $("pending").hidden = !io.pending;
+    $("pending").hidden = !io.writeResultUnknown();
     $("retry").disabled = !io.session || busy || io.session?.offline;
     $("baseline").hidden = !io.session?.baseline || !!io.session?.offline;
     $("baseline").disabled = busy || !!io.pending;

@@ -155,7 +155,7 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
     const own = io.session, ticket = io.editSerial, path = editing ? "/todo-series/" + editing.id : "/todo-series", method = editing ? "PUT" : "POST";
     io.preparing = true; io.lock();
     try {
-      const draft = await io.drafts.saveCurrent("todo_series");
+      const draft = await io.drafts.saveCurrent("todo_series", { announce: false });
       if (own !== io.session || ticket !== io.editSerial || !$("todo-repeat-dialog").open) throw new ApiFailure("cancelled");
       io.preparing = false;
       await io.commit(path, method, body, afterWrite, { draftId: draft.id, draftRevision: draft.revision });
@@ -197,7 +197,7 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
     for (const id of ["manage-todo-series", "refresh-todo-repeat", "previous-todo-repeat", "next-todo-repeat"])
       $(id).disabled = !io.session || locked;
     for (const id of ["retry-todo-repeat", "retry-todo-occurrence"]) {
-      $(id).hidden = !io.pending; $(id).disabled = io.busy || !io.session;
+      $(id).hidden = !io.writeResultUnknown(); $(id).disabled = io.busy || !io.session;
     }
   }
   function conflict(error, item) {

@@ -265,7 +265,7 @@ export function createSeries({ io, time, openForm }) {
     });
     $("series-previous").disabled = blocked || seriesIndex === 0;
     $("series-next").disabled = blocked || !seriesMore;
-    $("retry-series").hidden = !io.pending;
+    $("retry-series").hidden = !io.writeResultUnknown();
     $("retry-series").disabled = io.busy || !io.session;
   }
   function reset() {

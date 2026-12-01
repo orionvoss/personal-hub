@@ -163,7 +163,11 @@ function knownRejection(error) {
     && typeof error.data?.error === "string" && error.data.error === error.code;
 }
 
-export function createPendingWrites(io, access, { failure, canCommit, confirmed, rejected, show, disconnect, validReceipt }) {
+export function writeResultUnknown(io) {
+  return !!io.pending && io.pending.phase !== "sending" && !io.pending.result;
+}
+
+export function createPendingWrites(io, access, { failure, canCommit, confirmed, settle, rejected, show, disconnect, validReceipt }) {
   function commit(path, method, body, success, draft = {}) {
     const own = io.session;
     if (own?.offline) { show(failure("offline_save_draft")); return; }
@@ -184,12 +188,15 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
     if (own.offline) { show(failure("offline_pending_requires_connection")); return; }
     // Acquire the page's existing lock before the first await, including IndexedDB.
     io.busy = true;
+    item.phase = "sending";
+    io.writeProgress = "正在保存";
     io.lock();
     let sending = true;
     function unlock() {
       sending = false;
       if (own === io.session) {
         io.busy = false;
+        io.writeProgress = "";
         io.lock();
       }
     }
@@ -216,21 +223,30 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
         item.durable = true;
       }
       if (own !== io.session) return;
-      let result;
-      try {
-        result = await io.api(item.path, item.method, item.body, own);
-        const [, area, target] = item.path.split("/");
-        const receiptOk = area === "sync" && target === "conflicts"
-          ? validConflictReceipt(item, result, "sync")
-          : typeof validReceipt === "function" && await validReceipt(item, result);
-        if (!receiptOk) throw failure("invalid_write_receipt");
-      } catch (error) {
-        if (knownRejection(error) && await clear()) rejected(error, item);
-        throw error;
+      if (!item.result) {
+        try {
+          const result = await io.api(item.path, item.method, item.body, own);
+          const [, area, target] = item.path.split("/");
+          const receiptOk = area === "sync" && target === "conflicts"
+            ? validConflictReceipt(item, result, "sync")
+            : typeof validReceipt === "function" && await validReceipt(item, result);
+          if (!receiptOk) throw failure("invalid_write_receipt");
+          item.result = result;
+        } catch (error) {
+          if (knownRejection(error) && await clear()) rejected(error, item);
+          throw error;
+        }
       }
+      const result = item.result;
       if (!await clear(true)) return;
+      if (settle) {
+        await settle(result, item);
+        return result;
+      }
       let synced = false;
       try {
+        io.writeProgress = "正在同步";
+        io.lock();
         await io.sync?.();
         synced = !!io.sync && !own.offline && !own.syncIncomplete;
       } catch (error) { if (!isNetworkFailure(error)) show(error); }
@@ -240,8 +256,12 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
       window.dispatchEvent(new CustomEvent("personal-hub-drafts-change"));
       return result;
     } catch (error) {
-      if (own === io.session) show(error);
+      if (own === io.session) {
+        if (!item.durable) io.pending = null;
+        show(error, item);
+      }
     } finally {
+      item.phase = null;
       if (sending) unlock();
     }
   }

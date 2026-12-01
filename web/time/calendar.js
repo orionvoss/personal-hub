@@ -18,6 +18,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     listOccurrences = [],
     todos = [],
     loaded = false,
+    todosLoaded = false,
     reference = null;
   let calendarFilter = { categories: preference.categories.join(",") || "none", q: "" };
   $("display-zone").value = zone;
@@ -53,7 +54,8 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     const weeks = Math.ceil((calendarDate(iso(next)) - calendarDate(start)) / 86400000 / 7);
     return [start, addDays(start, weeks * 7)];
   }
-  async function refresh({ sync = true } = {}) {
+  const currentPanel = () => ["calendar-panel", "todos-panel", "projects-panel", "reminders-panel"].find((id) => !$(id).hidden);
+  async function refresh({ sync = true, reuse = false } = {}) {
     const ticket = ++io.loadSerial;
     if (!io.session) {
       render();
@@ -61,50 +63,49 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     }
     io.loading = true;
     io.lock();
-    notice("正在加载日历和待办…");
+    notice("正在加载日程…");
     const [start, end] = range();
-    try {
-      try { if (sync) await io.sync?.(); }
-      catch (error) { if (!io.session?.offline || error.code !== "network") throw error; }
-      const [calendar, list] = await Promise.all([
-        io.api(
-          "/events?" +
-            new URLSearchParams({
-              start_date: start,
-              end_date: end,
-              time_zone: zone,
-              ...calendarFilter,
-            }),
-        ),
-        io.api(
-          "/todos?" +
-            new URLSearchParams({
-              status: $("todo-status").value,
-              due: $("todo-due").value,
-              plan: $("todo-plan-filter").value,
-              time_zone: zone,
-              include_recurring: $("todo-include-recurring").value,
-              start_date: start,
-              end_date: end,
-            }),
-        ),
-      ]);
-      if (ticket !== io.loadSerial) return false;
+    const panel = currentPanel();
+    if (!reuse) loaded = todosLoaded = false;
+    async function loadCalendar() {
+      const calendar = await io.api("/events?" + new URLSearchParams({
+        start_date: start, end_date: end, time_zone: zone, ...calendarFilter,
+      }));
+      if (ticket !== io.loadSerial) return;
       calendar.events.forEach((e) => safeInteger(e.version));
-      list.todos.forEach(validateTodo);
       calendar.todos.forEach(validateTodo);
       calendar.todo_plans.forEach(validateTodo);
       calendar.todo_occurrences.forEach((item) => validateTodoOccurrence(item, safeInteger, (code) => new ApiFailure(code)));
-      (list.occurrences || []).forEach((item) => validateTodoOccurrence(item, safeInteger, (code) => new ApiFailure(code)));
       events = calendar.events;
       calendarTodos = calendar.todos;
       calendarPlans = calendar.todo_plans;
       calendarOccurrences = calendar.todo_occurrences;
+      loaded = true;
+      reminders.update({ events, plans: calendarPlans, deadlines: calendarTodos, occurrences: calendarOccurrences, zone, start, end });
+    }
+    async function loadTodos() {
+      const list = await io.api("/todos?" + new URLSearchParams({
+        status: $("todo-status").value, due: $("todo-due").value, plan: $("todo-plan-filter").value,
+        time_zone: zone, include_recurring: $("todo-include-recurring").value, start_date: start, end_date: end,
+      }));
+      if (ticket !== io.loadSerial) return;
+      list.todos.forEach(validateTodo);
+      (list.occurrences || []).forEach((item) => validateTodoOccurrence(item, safeInteger, (code) => new ApiFailure(code)));
       listOccurrences = list.occurrences || [];
       todos = list.todos;
       reference = list.reference;
-      loaded = true;
-      reminders.update({ events, plans: calendarPlans, deadlines: calendarTodos, occurrences: calendarOccurrences, zone, start, end });
+      todosLoaded = true;
+    }
+    try {
+      try { if (sync) await io.sync?.(); }
+      catch (error) { if (!io.session?.offline || error.code !== "network") throw error; }
+      if (ticket !== io.loadSerial) return false;
+      if (!loaded && ["calendar-panel", "reminders-panel"].includes(panel)) await loadCalendar();
+      else if (!loaded && reminders.enabled) void loadCalendar().catch(() => {
+        if (ticket === io.loadSerial) reminders.update(null);
+      });
+      if (panel === "todos-panel" && !todosLoaded) await loadTodos();
+      if (ticket !== io.loadSerial) return false;
       render();
       io.lock();
       notice(
@@ -112,14 +113,9 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
           ? "离线视图 · 仅显示此浏览器已缓存的结果，筛选与分类沿用当时快照。草稿联网后打开核对再提交。"
           : io.session.baseline
           ? "查看已就绪；保存前请明确重建恢复基线。"
-          : "已更新 · " +
-              events.length +
-              " 个可见事件 · " +
-              calendarTodos.length +
-              " 项待办截止 · " +
-              calendarPlans.length +
-              " 项待办计划 · " +
-              todos.length + " 项已建待办 · " + listOccurrences.length + " 项未生成的重复待办",
+          : panel === "todos-panel" ? "已更新 · " + todos.length + " 项已建待办 · " + listOccurrences.length + " 项未生成的重复待办"
+          : panel === "calendar-panel" ? "已更新 · " + events.length + " 个可见事件 · " + calendarTodos.length +
+              " 项待办截止 · " + calendarPlans.length + " 项待办计划" : "已更新日程。",
       );
       projects.loadVisible();
       return true;
@@ -130,7 +126,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
         calendarPlans = [];
         calendarOccurrences = []; listOccurrences = [];
         todos = [];
-        loaded = false;
+        loaded = todosLoaded = false;
         reminders.update(null);
         render();
         showError(e);
@@ -140,6 +136,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       if (ticket === io.loadSerial) {
         io.loading = false;
         io.lock();
+        if (panel !== currentPanel()) loadSelected();
       }
     }
   }
@@ -151,7 +148,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       start, end, selected, view, zone, loaded,
       events, calendarTodos, calendarPlans, calendarOccurrences,
     });
-    todoFeature.render(todos, reference, loaded, listOccurrences);
+    todoFeature.render(todosLoaded ? todos : [], reference, todosLoaded, todosLoaded ? listOccurrences : []);
   }
   async function selectDay(day) {
     if (day < "1900-01-01" || day > "9998-12-31")
@@ -241,11 +238,19 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     calendarOccurrences = []; listOccurrences = [];
     todos = [];
     reference = null;
-    loaded = false;
+    loaded = todosLoaded = false;
     reminders.update(null);
     render();
   }
+  function loadSelected() {
+    if (!io.session || io.loading || io.pending || io.busy || io.accessing) return;
+    const panel = currentPanel();
+    if (panel === "todos-panel" ? !todosLoaded : ["calendar-panel", "reminders-panel"].includes(panel) && !loaded)
+      void refresh({ sync: false, reuse: true });
+    else if (panel === "calendar-panel") render();
+  }
   function mount() {
+    document.addEventListener("personal-hub-panel-change", () => queueMicrotask(loadSelected));
     on("calendar-filter", "submit", applyCalendarFilter);
     on("clear-keyword", "click", async () => {
       $("calendar-keyword").value = "";

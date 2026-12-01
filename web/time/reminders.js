@@ -234,5 +234,5 @@ export function createReminders({ io, time, openTodo, openEvent, openOccurrence,
     $("reminder-offsets").value = settings.offsets.join(", ");
     setInterval(tick, 15000); render(); renderList();
   }
-  return { mount, update, reset };
+  return { mount, update, reset, get enabled() { return settings.enabled; } };
 }

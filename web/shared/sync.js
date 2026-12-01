@@ -37,18 +37,21 @@ export function validateLinks(state, schema = {}) {
   for (const check of schema.linkValidators || []) check(state);
 }
 
-async function device(io, own, safe, failure) {
-  const me = await io.api("/devices/me", "GET", undefined, own, true);
+function checkedDevice(me, own, safe, failure) {
   if (me.sync_protocol !== 16) throw failure("sync_protocol_upgrade_required");
   if (me.device_id !== own.clientId || typeof me.sync_generation !== "string"
       || !/^[0-9a-f]{64}$/.test(me.sync_generation)
-      || typeof me.baseline_required !== "boolean") throw failure("invalid_device_response");
+      || typeof me.baseline_required !== "boolean" || me.sync_scope !== undefined) throw failure("invalid_device_response");
   if (own.generation && own.generation !== me.sync_generation) throw failure("sync_generation_mismatch");
   safe(me.acknowledged_cursor);
   if (me.acknowledged_cursor > own.cursor) {
     throw new Error("服务端进度领先本地状态。请恢复原状态或明确重新接入。");
   }
   return me;
+}
+
+async function device(io, own, safe, failure) {
+  return checkedDevice(await io.api("/devices/me", "GET", undefined, own, true), own, safe, failure);
 }
 
 export async function activateSync(io, access, saved, safe, failure, schema = {}) {
@@ -77,7 +80,8 @@ export async function activateSync(io, access, saved, safe, failure, schema = {}
   };
   if (own.offline) { offlineChanged(own, true); previous?.controller.abort(); return own; }
   try {
-    const me = await device(io, own, safe, failure);
+    const me = saved.checkedDevice ? checkedDevice(saved.checkedDevice, own, safe, failure)
+      : await device(io, own, safe, failure);
     if (own.generation !== me.sync_generation) {
       own.generation = me.sync_generation;
       await access.save({ generation: own.generation }, own.clientId);

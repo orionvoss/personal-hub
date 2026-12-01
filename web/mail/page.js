@@ -24,7 +24,9 @@ let accounts,
   messages,
   syncJobs,
   conflicts,
-  features = [];
+  features = [],
+  inboxDirty = true,
+  requestedPanel = null;
 const targetPanel = node("section"),
   targetLinks = node("ul");
 targetPanel.hidden = true;
@@ -32,13 +34,25 @@ targetPanel.id = "mail-reference-detail";
 targetPanel.className = "mail-reference-detail";
 $("mail-inbox").before(targetPanel);
 const io = createMailSession({
-  controls: () => features.forEach((f) => f.controls()),
+  controls: () => {
+    features.forEach((f) => f.controls());
+    if (requestedPanel && readyForPanel()) queueMicrotask(loadRequestedPanel);
+  },
   reset: () => features.forEach((f) => f.reset()),
   async refreshed() {
+    const own = io.session;
     accounts.render();
     messages.renderAccounts();
-    await Promise.all([messages.load(), syncJobs.load()]);
-    if (!io.session?.offline) await accounts.loadConfig();
+    inboxDirty = true;
+    const reads = [];
+    if (!$("mail-settings").hidden) reads.push(accounts.loadConfig());
+    if (!$("mail-operations").hidden) reads.push(readJobs());
+    if (!$("mail-inbox").hidden && !io.pending) reads.push(readInbox());
+    await Promise.all(reads);
+    // Job failures are also shown above the inbox, and active jobs must keep polling.
+    if (own === io.session && $("mail-operations").hidden) setTimeout(() => {
+      if (own === io.session && $("mail-operations").hidden) void readJobs();
+    }, 0);
   },
   activated() {
     if (!authorizationNotice) return false;
@@ -59,6 +73,32 @@ createDraftManager({ io, area: "mail", show: status });
 messages.mountDrafts();
 reference.mount();
 mountMailWorkspace();
+async function readJobs() {
+  const own = io.session;
+  try { await syncJobs.load(); }
+  catch (error) { if (own && own === io.session) $("operations").textContent = "同步记录暂未加载：" + error.message; }
+}
+async function readInbox() {
+  const own = io.session;
+  inboxDirty = false;
+  try { await messages.load(); }
+  catch (error) { if (own === io.session) inboxDirty = true; throw error; }
+}
+function loadRequestedPanel() {
+  if (!readyForPanel()) return;
+  const id = requestedPanel;
+  requestedPanel = null;
+  if (id === "mail-settings") void accounts.loadConfig();
+  if (id === "mail-operations") void readJobs();
+  if (id === "mail-inbox" && inboxDirty && !io.pending) void readInbox().catch(show);
+}
+function readyForPanel() {
+  return io.session && !io.accessing && !io.busy && !io.session.syncing;
+}
+document.addEventListener("personal-hub-panel-change", ({ detail }) => {
+  requestedPanel = detail.id;
+  loadRequestedPanel();
+});
 window.addEventListener("personal-hub-display-zone", () => {
   messages.renderDetail();
   void io.refresh({ sync: false }).catch(show);

@@ -14,7 +14,7 @@ const raw = (id) => $(id).type === "checkbox" ? $(id).checked : $(id).value;
 export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
   let editing = null, armed = false, restoring = false;
   function begin(mode, snapshot, title) {
-    if (!io.session || io.session.baseline || io.session.syncing || io.busy || io.pending) return false;
+    if (!io.session || io.session.baseline || io.session.syncing || io.busy || io.pending || io.completion) return false;
     if (!io.reference) throw new Error("尚无记账参考日期缓存，请联网读取一次记账数据；已有草稿仍可从草稿面板恢复。");
     editing = { mode, snapshot: structuredClone(snapshot ?? null), title,
       entityId: snapshot?.id || crypto.randomUUID(), draftId: crypto.randomUUID(),
@@ -62,7 +62,7 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
         reference: editing.reference} };
   }
   async function restore(record) {
-    if (!io.session || io.pending || io.busy) throw new Error("请先接入本机副本并处理未确认请求。");
+    if (!io.session || io.pending || io.busy || io.completion) throw new Error("请先接入本机副本并完成当前保存。");
     const saved = structuredClone(record);
     const reference = io.reference;
     restoring = true;
@@ -119,14 +119,22 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     io.lock();
   }
   function lock() {
-    document.querySelectorAll("#edit-form input,#edit-form select,#edit-form textarea").forEach((n) => {
-      n.disabled = io.busy || io.preparing || io.session?.syncing || !!io.pending || n.dataset.immutable === "true";
+    const recovery = !!io.completion || !!io.pending?.result;
+    const busy = io.busy || io.accessing || io.preparing || io.session?.syncing;
+    const blocked = busy || !!io.pending || recovery || !io.session;
+    document.querySelectorAll("#edit-form input,#edit-form select,#edit-form textarea,#edit-form [data-edit-control]").forEach((n) => {
+      n.disabled = blocked || n.dataset.immutable === "true";
     });
-    const blocked = io.busy || io.preparing || io.session?.syncing || !!io.pending || !io.session;
-    for (const id of ["reload", "close"]) $(id).disabled = blocked;
+    $("reload").disabled = blocked;
+    $("close").disabled = busy || io.writeResultUnknown() || !io.session;
     $("reload").disabled ||= !!io.session?.offline;
-    $("retry-editor").hidden = !io.pending;
-    $("retry-editor").disabled = io.busy || !io.session || !!io.session?.offline;
+    $("retry-editor").hidden = !io.writeResultUnknown() || busy;
+    $("retry-editor").disabled = !io.session || !!io.session?.offline;
+    $("retry-save-progress").hidden = !recovery || busy;
+    $("retry-save-progress").textContent = io.completion?.stage === "views" ? "刷新当前视图" : io.completion ? "重试同步" : "重试更新本机回执";
+    const progress = io.saveProgress || (io.pending?.phase === "sending" ? "正在保存"
+      : io.busy && io.completion ? io.completion.stage === "sync" ? "正在同步" : "正在刷新当前视图" : "");
+    if ($("save-progress").textContent !== progress) $("save-progress").textContent = progress;
     $("delete").hidden = !editing?.snapshot || editing?.mode === "bill-period";
     $("delete").disabled = blocked || !!io.session?.offline || !!editing?.needsReview;
     document.querySelectorAll("[data-online-action]").forEach((n) => { n.disabled = blocked || !!io.session?.offline || !!editing?.needsReview; });
@@ -159,7 +167,7 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     });
     on("edit-form", "submit", async (e) => {
       e.preventDefault();
-      if ($("save").hidden) return;
+      if ($("save").hidden || $("save").disabled) return;
       if (await io.saveOfflineDraft("finance-editor", close)) return;
       if (editing?.needsReview) throw new Error("请先核对当前版本，再提交原基准草稿。");
       if (form.reportValidity()) await io.submit(operation());
@@ -174,9 +182,10 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
       await io.submit({type: "delete"});
     });
     on("reload", "click", () => { if (editing && !io.busy && !io.pending) return reload(editing); });
-    on("close", "click", () => { if (!io.busy && !io.pending) close(); });
+    on("close", "click", () => { if (!$("close").disabled) close(); });
     on("retry-editor", "click", io.sendPending);
-    $("editor").addEventListener("cancel", (e) => { if (io.pending || io.busy) e.preventDefault(); });
+    on("retry-save-progress", "click", io.retryCompletion);
+    $("editor").addEventListener("cancel", (e) => { if ($("close").disabled) e.preventDefault(); });
     $("editor").addEventListener("close", () => { if (!$("editor").open) editing = null; });
   }
   return { get current() {return editing;}, begin, close, lock, capture, restore, reset: close, mount };

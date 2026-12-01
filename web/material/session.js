@@ -33,7 +33,7 @@ export function createMaterialSession(callbacks) {
     for (const id of ["connect", "logout", "reconnect"]) $(id).disabled = busy;
     $("refresh").disabled = !io.session || busy || !!io.pending;
     $("reconnect-online").disabled = !io.session || busy;
-    $("pending").hidden = !io.pending;
+    $("pending").hidden = !io.writeResultUnknown();
     $("retry").disabled = !io.session || busy || io.session?.offline;
     $("baseline").hidden = !io.session?.baseline || !!io.session?.offline;
     $("baseline").disabled = busy || !!io.pending;

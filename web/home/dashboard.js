@@ -52,13 +52,15 @@ export function createDashboard(io) {
         include_recurring: "true", start_date: day, end_date: nextDay(day) });
       const parts = Object.fromEntries(dateFormat.formatToParts(new Date()).map(({ type, value }) => [type, value]));
       let day = parts.year + "-" + parts.month + "-" + parts.day;
-      let due = await io.api(query("today", "all", day));
+      const readToday = (date) => Promise.all([
+        io.api(query("today", "all", date)), io.api(query("all", "today", date)),
+      ]);
+      let [due, planned] = await readToday(day);
       if (ticket !== serial || own !== io.session) return;
       if (!own.offline && due.reference.today !== day) {
-        day = due.reference.today; due = await io.api(query("today", "all", day));
+        day = due.reference.today;
+        [due, planned] = await readToday(day);
       }
-      if (ticket !== serial || own !== io.session) return;
-      const planned = await io.api(query("all", "today", day));
       if (ticket !== serial || own !== io.session) return;
       if (due.reference.today !== day || due.reference.today !== planned.reference.today)
         throw new Error("读取期间日期已变化，请刷新工作台。");

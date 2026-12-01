@@ -290,7 +290,7 @@ export function createProjects({ io, getTodos }) {
     io.preparing = true;
     io.lock();
     try {
-      const draft = await io.drafts.saveCurrent("project");
+      const draft = await io.drafts.saveCurrent("project", { announce: false });
       if (own !== io.session || ticket !== io.editSerial || !$("project-dialog").open)
         throw new ApiFailure("cancelled");
       io.preparing = false;
@@ -317,7 +317,7 @@ export function createProjects({ io, getTodos }) {
     $("project-form")
       .querySelectorAll("input,select,textarea")
       .forEach((n) => (n.disabled = !!io.pending || io.busy || io.preparing || io.loading));
-    $("retry-project").hidden = !io.pending;
+    $("retry-project").hidden = !io.writeResultUnknown();
     $("retry-project").disabled = io.busy || !io.session;
   }
   function mount() {

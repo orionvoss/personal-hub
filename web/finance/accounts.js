@@ -4,9 +4,7 @@ import { field, moneyField, option, selectCodes, button } from "./forms.js";
 import { formatAmount } from "./presentation.js";
 
 export function createAccounts({ io, editor, openAdjust }) {
-  let accounts = [],
-    balances = {},
-    accountMore = false;
+  let accounts = [], balances = {};
   const endpoints = () =>
     accounts.flatMap((a) => a.data.currencies.map((c) => ({ ...c, account: a })));
   const endpoint = (id) => endpoints().find((e) => e.id === id);
@@ -15,24 +13,26 @@ export function createAccounts({ io, editor, openAdjust }) {
     return e ? e.account.data.name + " / " + e.currency : id;
   }
   async function loadAccounts() {
-    accounts = [];
-    balances = {};
-    let after = "",
-      sequence = null;
+    const own = io.session, nextAccounts = [], nextBalances = {};
+    let after = "", sequence = null, reference, more;
     do {
-      const r = await io.api("/finance/accounts?limit=100&after=" + encodeURIComponent(after));
+      const r = await io.api("/finance/accounts?limit=100&after=" + encodeURIComponent(after), "GET", undefined, own);
+      if (own !== io.session) return;
       safe(r.reference_sequence);
       if (sequence !== null && sequence !== r.reference_sequence)
         throw failure("finance_refresh_required");
       sequence = r.reference_sequence;
-      io.reference = r.reference;
-      accounts.push(...r.accounts);
-      Object.assign(balances, r.balances);
+      reference = r.reference;
+      nextAccounts.push(...r.accounts);
+      Object.assign(nextBalances, r.balances);
       for (const a of r.accounts) safe(a.version);
       after = r.next_after;
-      accountMore = r.has_more;
-      if (accounts.length > 10000) throw new Error("账户超过页面一万项上限。");
-    } while (accountMore);
+      more = r.has_more;
+      if (nextAccounts.length > 10000) throw new Error("账户超过页面一万项上限。");
+    } while (more);
+    accounts = nextAccounts;
+    balances = nextBalances;
+    io.reference = reference;
     $("more-accounts").hidden = true;
     renderAccounts();
     $("account-cache").textContent = io.cacheLabel("余额与账户");
@@ -92,6 +92,7 @@ export function createAccounts({ io, editor, openAdjust }) {
     start.required = true;
     const remove = node("button", "移除此币种配置");
     remove.type = "button";
+    remove.dataset.editControl = "";
     remove.addEventListener("click", () => {
       if (!io.busy && !io.pending) { row.remove(); io.drafts?.autoSave("finance-editor"); }
     });
@@ -114,6 +115,7 @@ export function createAccounts({ io, editor, openAdjust }) {
     for (const c of restored?.form.values.currencies || snapshot?.data.currencies || [null]) currencyRow(c, restored ? c.locked : !!c);
     const add = node("button", "添加币种");
     add.type = "button";
+    add.dataset.editControl = "";
     add.addEventListener("click", () => {
       if (!io.busy && !io.pending && rows.children.length < 8) { currencyRow(null); io.drafts?.autoSave("finance-editor"); }
     });

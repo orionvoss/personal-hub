@@ -155,8 +155,7 @@ export function createEntries({ io, secrets, drafts, changed }) {
     if (guard()) {
       current.savedRevision = revision;
       current.draftRevision = record.revision;
-      $("entry-save-state").textContent =
-        "已加密保存到本机（草稿修订 " + record.revision + "），尚未提交服务器。";
+      $("entry-save-state").textContent = "已加密保存本机草稿（修订 " + record.revision + "）。";
       await renderDrafts();
     }
     return record;
@@ -186,6 +185,7 @@ export function createEntries({ io, secrets, drafts, changed }) {
     const current = editing,
       token = secrets.ticket();
     io.preparing = true;
+    if (submit) io.writeProgress = "正在保存";
     io.lock();
     let record;
     try {
@@ -195,6 +195,7 @@ export function createEntries({ io, secrets, drafts, changed }) {
       secrets.assert(token);
     } finally {
       io.preparing = false;
+      io.writeProgress = "";
       io.lock();
     }
     if (editing !== current || !record) return;

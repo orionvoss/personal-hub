@@ -105,7 +105,7 @@ function mountStatus(main) {
     badge.classList.toggle("needs-attention", !!attention);
     badge.setAttribute("aria-expanded", String(details.open));
     alert.hidden = !attention && !offline && connection.mode !== "baseline";
-    const notice = attention ? text : offline ? "当前显示离线副本，恢复联网后可核对会话。"
+    const notice = connection.pending ? "有一个保存结果尚待确认，请核对原请求。" : attention ? text : offline ? "当前显示离线副本，恢复联网后可核对会话。"
       : connection.mode === "baseline" ? "请先重建同步基线。" : text;
     if (alert.textContent !== notice) alert.textContent = notice;
     alert.classList.toggle("error", !!attention);

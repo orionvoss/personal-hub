@@ -54,7 +54,7 @@ async function activate(saved) {
       : "已登录。可打开模块或搜索已保存对象。",
   );
   lock();
-  await dashboard.load();
+  void dashboard.load();
 }
 async function refresh() {
   const own = io.session;

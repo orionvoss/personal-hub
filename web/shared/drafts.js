@@ -1,5 +1,6 @@
 import { node } from "/assets/shared/dom.js";
 import { revealPanel } from "/assets/shared/shell.js";
+import { writeResultUnknown } from "/assets/shared/requests.js";
 
 // Local form drafts are never a command queue. Only a domain's explicit submit sends a mutation.
 export function createDraftManager({ io, area, show = () => {}, pendingNote = "" }) {
@@ -80,15 +81,23 @@ export function createDraftManager({ io, area, show = () => {}, pendingNote = ""
       throw new Error("无效的领域草稿接口。");
     adapters.set(kind, adapter); render(); return () => adapters.delete(kind);
   }
-  async function saveCurrent(kind) {
+  async function saveCurrent(kind, { announce = true } = {}) {
     if (restoring) return null;
     if (io.pending) throw new Error("请先核对结果未知的原请求，再保存其他编辑。");
     let record = (kind || currentKind) ? capture(kind || currentKind) : null;
     if (!record && !kind) for (const candidate of adapters.keys()) { record = capture(candidate); if (record) break; }
     if (!record) return null;
     currentKind = record.kind;
-    const stored = await enqueue(record);
-    report("已保存到本机；尚未提交服务器。联网后打开草稿核对，再明确保存。");
+    if (!announce) {
+      io.writeProgress = "正在保存";
+      io.lock();
+    }
+    let stored;
+    try { stored = await enqueue(record); }
+    finally {
+      if (!announce) { io.writeProgress = ""; io.lock(); }
+    }
+    if (announce) report("已保存到本机；尚未提交服务器。联网后打开草稿核对，再明确保存。");
     return stored;
   }
   function autoSave(kind) {
@@ -139,10 +148,11 @@ export function createDraftManager({ io, area, show = () => {}, pendingNote = ""
     mode.textContent = !own ? "尚未接入。本机草稿保留，接入原身份后可核对。" : offline
       ? "正在查看离线副本 · 当前登录尚未验证"
       : "已连接 · 保存到服务器须以确认回执为准";
-    requests.textContent = !own ? "" : io.pending
+    const unknown = writeResultUnknown(io);
+    requests.textContent = !own ? "" : unknown
       ? "尚待核对：有 1 个提交未取得确认回执，可能已经保存到服务器。请使用原请求核对入口，不要重复新建。" + pendingNote
-      : "没有尚待核对的提交请求；本机草稿仍须单独打开并保存。";
-    requests.classList.toggle("error", !!io.pending);
+      : io.pending?.phase === "sending" ? "正在保存" : "没有尚待核对的提交请求；本机草稿仍须单独打开并保存。";
+    requests.classList.toggle("error", unknown);
     if (io.pending) message.textContent = "";
     reconnect.disabled = !own || io.busy || io.accessing;
     save.disabled = !own || !!io.pending || io.busy || io.accessing || restoring;
@@ -161,7 +171,7 @@ export function createDraftManager({ io, area, show = () => {}, pendingNote = ""
       for (const record of drafts) {
         const row = node("div", undefined, "offline-draft-row"), adapter = adapters.get(record.kind);
         const label = typeof adapter?.label === "function" ? adapter.label(record) : adapter?.label || record.kind;
-        const basis = io.pending?.draftId === record.id ? " · 关联提交尚待核对"
+        const basis = io.pending?.draftId === record.id ? (unknown ? " · 关联提交尚待核对" : "")
           : record.snapshot?.version ? " · 基于服务器版本 " + record.snapshot.version
             : " · 新建草稿，尚未保存到服务器";
         row.append(node("strong", label), node("small", "已保存到本机 · " + record.savedAt + basis));

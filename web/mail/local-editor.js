@@ -67,7 +67,7 @@ export function createMailLocalEditor({ io }) {
     io.lock();
     let draft;
     try {
-      draft = await io.drafts.saveCurrent("mail-local");
+      draft = await io.drafts.saveCurrent("mail-local", { announce: false });
     } finally {
       if (own === io.session) {
         io.preparing = false;

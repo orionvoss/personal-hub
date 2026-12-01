@@ -48,6 +48,10 @@ const errors = {
 function failure(code, status = 0) {
   return Object.assign(new Error(errors[code] || code), { code, status });
 }
+function readMessage(error) {
+  return { network: "网络连接中断。", internal_error: "服务器内部错误。",
+    invalid_response: "服务器返回的读取响应无效。" }[error.code] || error.message;
+}
 function status(text, error = false) {
   $("status").textContent = text;
   $("status").classList.toggle("error", error);
@@ -63,4 +67,4 @@ function safe(n) {
 }
 
 const on = bindErrors(show);
-export { failure, status, show, safe, on };
+export { failure, readMessage, status, show, safe, on };

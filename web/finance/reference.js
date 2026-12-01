@@ -5,7 +5,7 @@ import { validateFinance } from "./snapshot.js";
 import { formatAmount, labels } from "./presentation.js";
 
 // Read-only navigation into a finance object never opens a write operation.
-export function mountFinanceReference({ io, accounts, targetPanel }) {
+export function mountFinanceReference({ io, accounts, targetPanel, loadAccountsForReference }) {
   mountDeepLink(io, {
     allowed: ["entry"],
     show: (error) => status(error.message, true),
@@ -19,6 +19,11 @@ export function mountFinanceReference({ io, accounts, targetPanel }) {
       if (!snapshot || snapshot.deleted || snapshot.id !== id)
         throw new Error("这项记账对象已删除，或未在本机缓存。");
       validateFinance(snapshot);
+      if (["transaction", "bill_plan", "bill_period"].includes(snapshot.kind)) {
+        try { await loadAccountsForReference(); }
+        catch (error) { if (!own.offline) throw error; }
+        if (own !== io.session) return;
+      }
       const data = snapshot.data,
         lines = [];
       const amount = (value) => formatAmount(typeof value === "string" ? value : value.exact),

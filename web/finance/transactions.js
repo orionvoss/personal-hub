@@ -43,8 +43,12 @@ export function createTransactions({ io, editor, accounts }) {
     else q.delete("at_sequence");
     return q;
   }
-  async function loadHistory() {
-    const r = await io.api("/finance/transactions?" + filterQuery());
+  async function loadHistory({ beforeRead, beforeRender } = {}) {
+    const own = io.session;
+    if (beforeRead) await beforeRead;
+    const r = await io.api("/finance/transactions?" + filterQuery(), "GET", undefined, own);
+    if (beforeRender) await beforeRender;
+    if (own !== io.session) return;
     safe(r.reference_sequence);
     stamp = r.reference_sequence;
     history = r;
@@ -361,10 +365,10 @@ export function createTransactions({ io, editor, accounts }) {
     $("daily").replaceChildren();
     $("page-info").textContent = "";
   }
-  function first() {
+  function first(readiness) {
     offset = 0;
     stamp = null;
-    return loadHistory();
+    return loadHistory(readiness);
   }
   function mount() {
     selectCodes($("currency"));

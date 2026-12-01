@@ -1,6 +1,6 @@
 // Cookie access is shared across pages. Each page holds one durable sync context.
 import { $ } from "/assets/shared/dom.js";
-import { requestJSON } from "/assets/shared/requests.js";
+import { requestJSON, writeResultUnknown } from "/assets/shared/requests.js";
 import { isNetworkFailure } from "/assets/shared/offline.js";
 import { registerOfflineShell } from "/assets/shared/service-worker.js";
 import { connectWorkspaceSearch } from "/assets/shared/search.js";
@@ -227,8 +227,8 @@ export function createAccess(area) {
     }, true);
   }
 
-  function raw(path, method = "GET", body) {
-    const headers = {};
+  function raw(path, method = "GET", body, client) {
+    const headers = client ? { "X-Personal-Hub-Client": client.id, "X-Personal-Hub-Client-Proof": client.secret } : {};
     if (csrf) headers["X-Personal-Hub-CSRF"] = csrf;
     if (path === "/auth/login") headers["X-Personal-Hub-Login"] = "1";
     if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -256,6 +256,19 @@ export function createAccess(area) {
     if (saved.localAccess === false && !areaInvalid(saved))
       saved = await updateState((current) => ({ ...current, localAccess: true, logoutPending: false, invalidReason: null }));
     try {
+      if (validClient(saved.client) && /^[0-9a-f]{64}$/.test(saved.generation)) {
+        // Discovery with the stored proof authenticates the cookie and this page's client in one request.
+        // An absent client after server recovery can still use the registration path below.
+        let proof;
+        try { proof = await raw("/auth/session", "GET", undefined, saved.client); }
+        catch (error) { if (error.status !== 401) throw error; }
+        if (proof) {
+          if (proof.authenticated !== true) throw authFailure("invalid_session_response");
+          useSessionProof(proof);
+          if ((await readGate()).blocked) throw authFailure("unauthorized", 401);
+          return { ...await load(), checkedDevice: { ...proof.device, sync_protocol: proof.sync_protocol }, requireOnline: !allowOffline };
+        }
+      }
       if (!sessionVerified) await sessionProof();
       const { client } = await raw("/auth/client", "POST", saved.client);
       if (!validClient(client) || (saved.client && (saved.client.id !== client.id || saved.client.secret !== client.secret))) {
@@ -364,21 +377,36 @@ export function createAccess(area) {
 
 export function bindAccessControls(io, access, activate, on, show) {
   io.access = access;
+  io.writeResultUnknown = () => writeResultUnknown(io);
   connectWorkspaceSearch(io);
   const originalLock = io.lock, originalDisconnect = io.disconnect;
-  let restoring = true, publishedMode, publishedPending;
+  let restoring = true, publishedMode, publishedPending, progress;
   io.lock = (...args) => {
-    const result = originalLock(...args), own = io.session, pending = !!io.pending;
+    const result = originalLock(...args), own = io.session, pending = io.writeResultUnknown();
     const mode = own?.offline ? "offline" : restoring || io.accessing ? "connecting"
       : own?.baseline ? "baseline" : own ? "online" : "signed-out";
     if (mode !== publishedMode || pending !== publishedPending) {
       publishedMode = mode; publishedPending = pending;
       document.dispatchEvent(new CustomEvent("personal-hub-access-state", { detail: { mode, pending } }));
     }
+    const dialog = own && io.writeProgress && [...document.querySelectorAll("dialog[open]")].at(-1);
+    if (dialog && !dialog.querySelector("#save-progress")) {
+      if (!progress) {
+        progress = document.createElement("p");
+        progress.setAttribute("role", "status");
+      }
+      if (progress.parentElement !== dialog) dialog.append(progress);
+      if (progress.textContent !== io.writeProgress) progress.textContent = io.writeProgress;
+    } else if (progress?.isConnected) progress.remove();
     io.drafts?.refresh();
     return result;
   };
-  io.disconnect = (...args) => { const result = originalDisconnect(...args); io.drafts?.refresh(); return result; };
+  io.disconnect = (...args) => {
+    io.writeProgress = "";
+    const result = originalDisconnect(...args);
+    io.drafts?.refresh();
+    return result;
+  };
   access.onBlocked(() => { io.beforeLogout?.(); io.drafts?.autoSave(); io.disconnect(); });
   async function run(action, { connecting = false, silentUnauthorized = false } = {}) {
     if (io.accessing || io.busy) return;

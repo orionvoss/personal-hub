@@ -1,5 +1,5 @@
 import { $, node } from "/assets/shared/dom.js";
-import { status } from "./ui.js";
+import { readMessage, status, show } from "./ui.js";
 import { createDraftManager } from "/assets/shared/drafts.js";
 import { createFinanceSession } from "./session.js";
 import { createEditor } from "./editor.js";
@@ -13,6 +13,8 @@ import { mountFinanceWorkspace } from "./workspace.js";
 export function startFinancePage() {
   let editor, accounts, transactions, budgets, plans, periods;
   let features = [];
+  const loadedViews = new Set();
+  let accountsReady = false, categoriesReady = false, panelRequested = false;
   const targetPanel = node("section");
   targetPanel.hidden = true;
   targetPanel.setAttribute("aria-label", "关联记账对象");
@@ -20,13 +22,24 @@ export function startFinancePage() {
   const io = createFinanceSession({
     reset: () => {
       features.forEach((f) => f.reset());
+      invalidateViews();
       targetPanel.replaceChildren();
       targetPanel.hidden = true;
     },
-    lockFeatures: () => features.forEach((f) => f.lock()),
+    lockFeatures: () => {
+      features.forEach((f) => f.lock());
+      if (panelRequested && !io.busy && !io.accessing) queueMicrotask(loadRequestedPanel);
+    },
     refresh,
     getEditor: () => editor,
-    rememberTransaction: (data) => transactions.remember(data),
+    onReceipt(result, item) {
+      const snapshot = result.finance;
+      if (item.body.operation?.type === "put" && snapshot?.kind === "transaction" && !snapshot.deleted)
+        transactions.remember(snapshot.data);
+      if (snapshot?.kind === "budget") loadedViews.delete("month");
+      else if (snapshot?.kind === "bill_plan" || snapshot?.data?.handling?.status === "skipped") loadedViews.delete("bills");
+      else if (!result.unchanged) invalidateViews();
+    },
   });
   editor = createEditor({
     io,
@@ -87,46 +100,83 @@ export function startFinancePage() {
       );
     },
   });
-  async function refresh({ sync = true } = {}) {
-    if (!io.session || io.pending || io.busy) return;
+  function invalidateViews() {
+    loadedViews.clear();
+    accountsReady = categoriesReady = false;
+  }
+  async function loadAccountsForReference() {
+    if (!accountsReady) await accounts.load();
+  }
+  const activePanel = () => document.querySelector('.finance-panel[data-workspace-panel]:not([hidden])')?.id || "history";
+
+  async function loadViews(own, strict) {
+    const missing = [];
+    async function read(label, action, clear) {
+      try {
+        await action();
+        if (strict && own.offline) throw new Error("网络连接中断，当前只有本机缓存。");
+        return true;
+      } catch (error) {
+        if (own !== io.session) throw error;
+        if (strict || !own.offline) throw new Error(label + "：" + readMessage(error), { cause: error });
+        clear?.();
+        missing.push(label + "：" + readMessage(error));
+        return false;
+      }
+    }
+    while (io.session === own) {
+      const panel = activePanel();
+      if (loadedViews.has(panel)) break;
+      const needsAccounts = panel !== "month" || !$("month-value").value;
+      const accountRead = needsAccounts && !accountsReady ? read("账户", () => accounts.load(), accounts.reset)
+        .then((loaded) => { accountsReady = loaded; return loaded; }) : null;
+      const categoryRead = (panel === "history" || panel === "bills") && !categoriesReady
+        ? read("分类", async () => transactions.setCategories((await io.api("/finance/categories")).categories))
+          .then((loaded) => { categoriesReady = loaded; return loaded; }) : null;
+      const dependencies = Promise.all([accountRead, categoryRead]);
+      const views = [dependencies];
+      if (panel === "history") {
+        const filtered = $("account-filter").value || $("category").value !== "__all__";
+        views.push(read("流水", () => transactions.first({
+          beforeRead: filtered ? dependencies : null, beforeRender: dependencies,
+        }), transactions.reset));
+      }
+      if (panel === "month") views.push(read("月汇总", async () => {
+        await dependencies;
+        if (!$("month-value").value && io.reference) $("month-value").value = io.reference.today.slice(0, 7);
+        await budgets.load();
+      }, budgets.reset));
+      if (panel === "bills") {
+        views.push(read("周期计划", () => plans.load(false), plans.reset));
+        views.push(read("账期", async () => { await dependencies; await periods.load(false); }, periods.reset));
+      }
+      const results = await Promise.allSettled(views);
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
+      if (io.session !== own) return;
+      if (!missing.length) loadedViews.add(panel);
+      if (activePanel() === panel) break;
+    }
+    if (io.session !== own) return;
+    status((own.offline ? "正在查看本机缓存。" : "数据已更新。") +
+      (io.reference ? "记账参考日期 " + io.reference.today + " · " + io.reference.time_zone : "") +
+      (missing.length ? " 未缓存范围不可用：" + missing.join("；") : ""), !!missing.length);
+  }
+
+  async function refresh({ sync = true, invalidate = sync, confirmedWrite = false } = {}) {
+    if (!io.session || io.pending || (io.busy && !confirmedWrite)) return;
     const own = io.session;
+    if (confirmedWrite) return loadViews(own, true);
     io.busy = true;
     io.lock();
     try {
       try {
+        if (invalidate) invalidateViews();
         if (sync) await io.sync?.();
       } catch (error) {
         if (own !== io.session || !io.session.offline || error.code !== "network") throw error;
       }
-      const missing = [];
-      async function read(label, action, clear) {
-        try {
-          await action();
-        } catch (e) {
-          if (own !== io.session) throw e;
-          if (!io.session.offline) throw e;
-          clear?.();
-          missing.push(label + "：" + e.message);
-        }
-      }
-      await read("账户", () => accounts.load(), accounts.reset);
-      if (!$("month-value").value && io.reference)
-        $("month-value").value = io.reference.today.slice(0, 7);
-      await read("分类", async () =>
-        transactions.setCategories((await io.api("/finance/categories")).categories),
-      );
-      await read("交易筛选", () => transactions.first(), transactions.reset);
-      await read("月汇总", () => budgets.load(), budgets.reset);
-      await read("周期计划", () => plans.load(false), plans.reset);
-      await read("账期", () => periods.load(false), periods.reset);
-      status(
-        (io.session.offline ? "正在查看本机缓存。" : "数据已更新。") +
-          (io.reference
-            ? "记账参考日期 " + io.reference.today + " · " + io.reference.time_zone
-            : "") +
-          (missing.length ? " 未缓存范围不可用：" + missing.join("；") : ""),
-        !!missing.length,
-      );
+      await loadViews(own, false);
     } finally {
       if (own === io.session) {
         io.busy = false;
@@ -134,6 +184,15 @@ export function startFinancePage() {
       }
     }
   }
+  function loadRequestedPanel() {
+    if (!panelRequested || !io.session || io.busy || io.accessing || io.pending || io.completion) return;
+    panelRequested = false;
+    if (!loadedViews.has(activePanel())) void refresh({ sync: false }).catch(show);
+  }
+  document.addEventListener("personal-hub-panel-change", () => {
+    panelRequested = true;
+    loadRequestedPanel();
+  });
   async function reload(editing) {
     const s = editing.snapshot;
     if (editing.mode === "account") return accounts.open(s?.id);
@@ -153,6 +212,6 @@ export function startFinancePage() {
   }
   for (const feature of features) feature.mount();
   mountFinanceWorkspace(io);
-  mountFinanceReference({ io, accounts, targetPanel });
+  mountFinanceReference({ io, accounts, targetPanel, loadAccountsForReference });
   io.lock();
 }

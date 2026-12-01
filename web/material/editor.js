@@ -234,7 +234,7 @@ export function createMaterialEditor({ io }) {
     io.lock();
     let record;
     try {
-      record = await io.drafts.saveCurrent("material-entry");
+      record = await io.drafts.saveCurrent("material-entry", { announce: false });
     } finally {
       if (own === io.session) {
         io.preparing = false;
