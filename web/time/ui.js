@@ -120,4 +120,12 @@ function safeInteger(value) {
 }
 
 const on = bindErrors(showError);
-export { ApiFailure, safeInteger, messages, message, notice, showError, on };
+function restoreScheduleFocus(trigger, fallback) {
+  const key = trigger?.dataset.scheduleFocus;
+  const target = trigger?.isConnected ? trigger : key
+    ? document.querySelector(`[data-schedule-focus="${CSS.escape(key)}"]`) : null;
+  const usable = (element) => element && !element.disabled && !element.closest("[hidden], dialog:not([open])");
+  if (usable(target)) target.focus();
+  else if (usable(fallback)) fallback.focus();
+}
+export { ApiFailure, safeInteger, messages, message, notice, showError, on, restoreScheduleFocus };

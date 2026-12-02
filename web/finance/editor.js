@@ -27,7 +27,9 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     $("reload").hidden = !snapshot && !["adjust", "bill-period", "budget"].includes(mode);
     $("editor-title").textContent = title;
     $("save").textContent = "保存";
-    if (!$("editor").open) $("editor").showModal();
+    const dialog = $("editor");
+    if (!dialog.open) dialog.showModal();
+    dialog.querySelector(".editor-content").scrollTop = 0;
     $("editor-title").focus();
     io.lock();
     return true;
@@ -128,9 +130,11 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     $("reload").disabled = blocked;
     $("close").disabled = busy || io.writeResultUnknown() || !io.session;
     $("reload").disabled ||= !!io.session?.offline;
-    $("retry-editor").hidden = !io.writeResultUnknown() || busy;
+    const unknown = $("retry-editor"), retryProgress = $("retry-save-progress");
+    const unknownWasHidden = unknown.hidden, progressWasHidden = retryProgress.hidden;
+    unknown.hidden = !io.writeResultUnknown() || busy;
     $("retry-editor").disabled = !io.session || !!io.session?.offline;
-    $("retry-save-progress").hidden = !recovery || busy;
+    retryProgress.hidden = !recovery || busy;
     $("retry-save-progress").textContent = io.completion?.stage === "views" ? "刷新当前视图" : io.completion ? "重试同步" : "重试更新本机回执";
     const progress = io.saveProgress || (io.pending?.phase === "sending" ? "正在保存"
       : io.busy && io.completion ? io.completion.stage === "sync" ? "正在同步" : "正在刷新当前视图" : "");
@@ -146,9 +150,19 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     $("save-draft").disabled = blocked;
     $("review-draft").hidden = !editing?.needsReview;
     $("review-draft").disabled = blocked || !!io.session?.offline;
+    if ($("editor").open) {
+      if (unknownWasHidden && !unknown.hidden && !unknown.disabled) unknown.focus();
+      if (progressWasHidden && !retryProgress.hidden) retryProgress.focus();
+    }
   }
   function mount() {
     const form = $("edit-form");
+    form.querySelector(".editor-content").addEventListener("focusin", ({ target }) => {
+      requestAnimationFrame(() => {
+        if (target === document.activeElement)
+          target.scrollIntoView({ block: "nearest", inline: "nearest" });
+      });
+    });
     form.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.isComposing) return;
       event.preventDefault();

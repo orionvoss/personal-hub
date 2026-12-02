@@ -46,11 +46,11 @@ export function createCalendarView({ time, todoFeature, todoSeries, openEvent, s
     });
     return button;
   }
-  function dateButton(day, selected) {
+  function dateButton(day, selected, count) {
     const button = node("button", String(Number(day.slice(-2))), "date-button");
     button.type = "button";
     button.dataset.date = day;
-    button.setAttribute("aria-label", day + " 选择日期");
+    button.setAttribute("aria-label", count ? day + "，" + count + " 项" : day);
     button.setAttribute("aria-pressed", String(day === selected));
     if (day === todayDate()) {
       button.classList.add("today");
@@ -66,13 +66,23 @@ export function createCalendarView({ time, todoFeature, todoSeries, openEvent, s
     events, calendarTodos, calendarPlans, calendarOccurrences,
   }) {
     $("selected-date").value = selected;
+    const lastDate = addDays(end, -1);
     $("period-title").textContent =
       view === "month"
         ? Number(selected.slice(0, 4)) + " 年 " + Number(selected.slice(5, 7)) + " 月"
-        : start + " — " + addDays(end, -1);
+        : start + " 至 " + (start.slice(0, 4) === lastDate.slice(0, 4) ? lastDate.slice(5) : lastDate);
     $("month-view").setAttribute("aria-pressed", String(view === "month"));
     $("week-view").setAttribute("aria-pressed", String(view === "week"));
     const grid = $("calendar-grid");
+    const scroll = $("calendar-scroll");
+    scroll.classList.toggle("week-scroll", view === "week");
+    if (view === "week") {
+      scroll.tabIndex = 0;
+      scroll.setAttribute("role", "region");
+      scroll.setAttribute("aria-label", "周视图，可横向滚动");
+    } else {
+      for (const attribute of ["tabindex", "role", "aria-label"]) scroll.removeAttribute(attribute);
+    }
     const focusedDay = grid.contains(document.activeElement) && document.activeElement.dataset.date;
     grid.replaceChildren();
     grid.className = view + "-grid";
@@ -82,8 +92,10 @@ export function createCalendarView({ time, todoFeature, todoSeries, openEvent, s
       const cell = node("div", undefined, view === "month" ? "day" : "week-day");
       if (day === selected) cell.classList.add("selected");
       if (day.slice(0, 7) !== selected.slice(0, 7)) cell.classList.add("outside");
-      if (view === "week") cell.append(node("div", "周" + weekdays[i], "week-label"));
-      cell.append(dateButton(day, selected));
+      const month = view === "month";
+      const date = month ? node("div", undefined, "month-date") : cell;
+      if (!month) cell.append(node("div", "周" + weekdays[i], "week-label"), dateButton(day, selected));
+      else cell.append(date);
       const items = dayEvents(day, events);
       const entries = view === "month" ? node("div", undefined, "month-items") : cell;
       if (view === "month") items.forEach((e) => entries.append(eventButton(e)));
@@ -105,8 +117,16 @@ export function createCalendarView({ time, todoFeature, todoSeries, openEvent, s
       dueItems.forEach((t) => entries.append(todoFeature.button(t)));
       calendarOccurrences.filter((item) => item.nominal_date === day)
         .forEach((item) => entries.append(todoSeries.occurrenceButton(item)));
-      if (view === "month" && entries.childElementCount)
-        cell.append(entries, node("p", entries.childElementCount + " 项", "month-summary"));
+      if (month) {
+        const count = entries.childElementCount;
+        date.append(dateButton(day, selected, count));
+        if (count) {
+          const summary = node("p", count + " 项", "month-summary");
+          summary.setAttribute("aria-hidden", "true");
+          date.append(summary);
+          cell.append(entries);
+        }
+      }
       grid.append(cell);
     }
     if (focusedDay) grid.querySelector(`[data-date="${focusedDay}"]`)?.focus({ preventScroll: true });

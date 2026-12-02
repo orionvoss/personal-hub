@@ -1,5 +1,5 @@
 import { $, node } from "/assets/shared/dom.js";
-import { showError } from "../ui.js";
+import { showError, restoreScheduleFocus } from "../ui.js";
 
 // Calendar chips and the classified task list, with explicit list commands.
 export function createTodoDisplay({ io, time, calendar, projects, getRepeats, openTodo,
@@ -67,7 +67,7 @@ export function createTodoDisplay({ io, time, calendar, projects, getRepeats, op
         time.timeLabel({ data: { time: todo.execution_plan ?? todo.plan } }) +
         " · " +
         todo.title;
-    button.addEventListener("click", () => openTodo(todo.id).catch(showError));
+    button.addEventListener("click", () => openTodo(todo.id, button).catch(showError));
     return button;
   }
   function todoButton(todo, agenda = false) {
@@ -92,11 +92,13 @@ export function createTodoDisplay({ io, time, calendar, projects, getRepeats, op
           ? time.parts(todo.deadline.at).time.slice(0, 5) + " 截止 · "
           : "") +
         todo.title;
-    button.addEventListener("click", () => openTodo(todo.id).catch(showError));
+    button.addEventListener("click", () => openTodo(todo.id, button).catch(showError));
     return button;
   }
   function renderTodos(todos, reference, loaded, occurrences = []) {
     const list = $("todo-list");
+    const focused = list.contains(document.activeElement) && document.activeElement.dataset.scheduleFocus
+      ? document.activeElement : null;
     list.replaceChildren();
     if (reference && loaded)
       $("todo-reference").textContent =
@@ -114,6 +116,7 @@ export function createTodoDisplay({ io, time, calendar, projects, getRepeats, op
       const row = node("div", undefined, "todo-row" + (todo.completed ? " completed" : ""));
       const button = node("button", undefined, "todo-open");
       button.type = "button";
+      button.dataset.scheduleFocus = "todo-" + todo.id;
       button.append(
         node("strong", statusLabel(todo) + " · " + todo.title),
         node(
@@ -128,11 +131,13 @@ export function createTodoDisplay({ io, time, calendar, projects, getRepeats, op
               : "") +
             (todo.relations?.primary_project_id
               ? " · 主要归属 / " + projects.title(todo.relations.primary_project_id)
-              : "") +
-            " · 打开编辑",
+              : ""),
         ),
       );
-      button.addEventListener("click", () => openTodo(todo.id).catch(showError));
+      const associations = todo.relations?.project_ids.filter((id) => id !== todo.relations.primary_project_id) || [];
+      if (associations.length)
+        button.append(node("small", "关联 / " + associations.map(projects.title).join("、")));
+      button.addEventListener("click", () => openTodo(todo.id, button).catch(showError));
       row.append(button);
       const complete = completionButton(todo);
       if (complete) row.append(complete);
@@ -146,6 +151,7 @@ export function createTodoDisplay({ io, time, calendar, projects, getRepeats, op
     }
     if (!todos.length && !occurrences.length)
       list.append(node("p", loaded ? "此筛选下没有待办。" : "登录后查看待办。", "empty"));
+    if (focused) restoreScheduleFocus(focused, $("todo-heading"));
   }
   return { day: todoDay, button: todoButton, planButton, render: renderTodos };
 }

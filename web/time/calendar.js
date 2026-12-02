@@ -187,6 +187,9 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
         : "未限定关键词") +
       " · " +
       zone;
+    $("toggle-calendar-options").textContent =
+      queryText(calendarFilter.q) || calendarFilter.categories !== "events,todo_plans,todo_deadlines"
+        ? "筛选中 · 时区" : "筛选与时区";
     $("calendar-empty").hidden =
       !loaded || events.length + calendarPlans.length + calendarTodos.length + calendarOccurrences.length !== 0;
   }
@@ -261,6 +264,11 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       queueMicrotask(loadSelected);
     });
     on("calendar-filter", "submit", applyCalendarFilter);
+    on("toggle-calendar-options", "click", (event) => {
+      const panel = $("calendar-options");
+      panel.hidden = !panel.hidden;
+      event.currentTarget.setAttribute("aria-expanded", String(!panel.hidden));
+    });
     on("clear-keyword", "click", async () => {
       $("calendar-keyword").value = "";
       await applyCalendarFilter();

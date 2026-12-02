@@ -2,12 +2,10 @@
     <dialog id="todo-dialog" aria-labelledby="todo-dialog-title">
       <form id="todo-form">
         <div class="dialog-heading">
-          <div>
-            <p class="eyebrow">TO DO / 计划与截止</p>
-            <h2 id="todo-dialog-title">新建待办</h2>
-          </div>
+          <h2 id="todo-dialog-title">新建待办</h2>
           <button type="button" id="close-todo" aria-label="关闭待办窗口">×</button>
         </div>
+        <button id="back-todo" type="button" hidden>‹ 返回上一任务</button>
         <details class="help-details"><summary>版本与同步信息</summary><p id="todo-version" class="muted"></p></details>
         <p id="todo-source" class="field-help" hidden></p>
         <div id="todo-instance-actions" class="project-actions" hidden>

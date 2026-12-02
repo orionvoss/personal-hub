@@ -15,6 +15,7 @@ function field(parent, id, label, value = "", type = "text") {
   const l = node("label", label),
     input = node(type === "textarea" ? "textarea" : type === "select" ? "select" : "input");
   input.id = id;
+  input.name = id;
   if (!["textarea", "select"].includes(type)) input.type = type;
   input.value = value;
   l.append(input);

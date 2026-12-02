@@ -1,5 +1,6 @@
 import { $, node } from "/assets/shared/dom.js";
-import { ApiFailure, safeInteger, showError, on } from "../ui.js";
+import { revealPanel } from "/assets/shared/shell.js";
+import { ApiFailure, safeInteger, showError, on, restoreScheduleFocus } from "../ui.js";
 import {
   fieldValues,
   restoreFields,
@@ -23,6 +24,8 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
   let deadlineInputZone = null;
   let draftId = null,
     createId = null;
+  let dialogTrigger = null;
+  const previousTasks = [];
   const draftFields = [
     "todo-title",
     "todo-primary-project",
@@ -48,6 +51,8 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
   }
   function openTodoForm(todo = null, defaults = {}) {
     io.drafts.autoSave("todo");
+    const dialog = $("todo-dialog");
+    if (!dialog.open && !dialogTrigger) dialogTrigger = document.activeElement;
     io.editSerial++;
     todoEdit = todo;
     createId = "t-" + uid();
@@ -60,6 +65,7 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     $("reload-todo").hidden = true;
     $("todo-choice").hidden = true;
     $("todo-dialog-title").textContent = todo ? "待办详情与编辑" : "新建待办";
+    $("back-todo").hidden = !previousTasks.length;
     $("todo-advanced-details").open = !!todo;
     $("todo-context").hidden = !defaults.primary_project_id && !defaults.parent_id;
     $("todo-context").textContent = defaults.parent_id
@@ -119,9 +125,8 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
       for (const child of rows) {
         const b = node("button", (child.completed ? "☑ " : "☐ ") + child.title);
         b.type = "button";
-        b.onclick = () => {
-          openTodo(child.id).catch(showError);
-        };
+        b.dataset.scheduleFocus = "child-" + child.id;
+        b.onclick = () => openTodo(child.id, b, previousTask(b)).catch(showError);
         children.append(b);
       }
     }
@@ -148,11 +153,20 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     todoKindChanged();
     schedule.kindChanged();
     io.lock();
-    if (!$("todo-dialog").open) $("todo-dialog").showModal();
+    if (!dialog.open) dialog.showModal();
+    dialog.scrollTop = 0;
     $("todo-title").focus();
     io.drafts.begin("todo");
   }
-  async function openTodo(id) {
+  function previousTask(trigger) {
+    return {
+      record: captureTodo(),
+      trigger,
+      advanced: $("todo-advanced-details").open,
+      relations: $("todo-relations-details").open,
+    };
+  }
+  async function openTodo(id, trigger = document.activeElement, from = null) {
     if (io.pending || io.busy || io.preparing || io.loading)
       throw new Error("请先完成或重试当前操作。");
     const own = io.session,
@@ -164,6 +178,8 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
       if (own !== io.session || ticket !== io.editSerial) return;
       validateTodo(result.todo);
       io.preparing = false;
+      if (from) previousTasks.push(from);
+      if (!$("todo-dialog").open) dialogTrigger = trigger;
       openTodoForm(result.todo);
     } finally {
       if (own === io.session) {
@@ -271,6 +287,7 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     $("todo-choice").replaceChildren();
   }
   function lock() {
+    $("back-todo").disabled = !!io.pending || io.busy || io.preparing || io.loading;
     $("todo-form")
       .querySelectorAll("input,select")
       .forEach((n) => {
@@ -290,6 +307,8 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     $("retry-todo").disabled = io.busy || !io.session;
   }
   function reset() {
+    dialogTrigger = null;
+    previousTasks.length = 0;
     todoEdit = null;
     todoOriginal = null;
     todoChoice = null;
@@ -302,69 +321,104 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     if (e.code === "version_conflict" && todoEdit && item.path.startsWith("/todos/"))
       $("reload-todo").hidden = false;
   }
+  function captureTodo() {
+    if (!$("todo-dialog").open) return null;
+    return {
+      id: draftId,
+      entityId: todoEdit?.id || createId,
+      createId,
+      snapshot: todoEdit,
+      form: {
+        values: fieldValues(draftFields),
+        completed: $("todo-completed").checked,
+        links: checkedLinks("todo-project-links"),
+        todoOriginal,
+        todoChoice,
+        deadlineInputZone,
+        deadlineChoice: choiceState($("todo-choice")),
+        ...schedule.capture(),
+      },
+    };
+  }
+  function restoreTodo(record) {
+    openTodoForm(record.snapshot);
+    draftId = record.id;
+    createId = record.createId;
+    const form = record.form;
+    restoreFields(draftFields, form.values);
+    $("todo-completed").checked = form.completed;
+    restoreLinks("todo-project-links", form.links);
+    todoOriginal = form.todoOriginal;
+    todoChoice = form.todoChoice;
+    deadlineInputZone = form.deadlineInputZone;
+    restoreChoice($("todo-choice"), form.deadlineChoice);
+    schedule.restore(form);
+    $("todo-advanced-details").open = true;
+    todoKindChanged();
+    schedule.kindChanged();
+    schedule.completionChanged();
+    relationNavigation();
+    schedule.labels();
+    io.lock();
+  }
+  function returnToTask(from) {
+    restoreTodo(from.record);
+    $("todo-advanced-details").open = from.advanced;
+    $("todo-relations-details").open = from.relations;
+    restoreScheduleFocus(from.trigger, $("todo-title"));
+  }
   function mount() {
     io.drafts.register("todo", {
       label: (record) => "待办 · " + (record.form.values["todo-title"] || "未命名"),
-      capture: () =>
-        !$("todo-dialog").open
-          ? null
-          : {
-              id: draftId,
-              entityId: todoEdit?.id || createId,
-              createId,
-              snapshot: todoEdit,
-              form: {
-                values: fieldValues(draftFields),
-                completed: $("todo-completed").checked,
-                links: checkedLinks("todo-project-links"),
-                todoOriginal,
-                todoChoice,
-                deadlineInputZone,
-                deadlineChoice: choiceState($("todo-choice")),
-                ...schedule.capture(),
-              },
-            },
+      capture: captureTodo,
       restore: async (record) => {
         const own = io.session;
         await projects.load();
         if (own !== io.session) return;
-        openTodoForm(record.snapshot);
-        draftId = record.id;
-        createId = record.createId;
-        const form = record.form;
-        restoreFields(draftFields, form.values);
-        $("todo-completed").checked = form.completed;
-        restoreLinks("todo-project-links", form.links);
-        todoOriginal = form.todoOriginal;
-        todoChoice = form.todoChoice;
-        deadlineInputZone = form.deadlineInputZone;
-        restoreChoice($("todo-choice"), form.deadlineChoice);
-        schedule.restore(form);
-        // Restored input may include fields outside the short create form.
-        $("todo-advanced-details").open = true;
-        todoKindChanged();
-        schedule.kindChanged();
-        schedule.completionChanged();
-        relationNavigation();
-        schedule.labels();
-        io.lock();
+        restoreTodo(record);
       },
     });
     bindDraftForm(io, "todo-form", "todo");
-    on("new-todo", "click", () => newTask());
+    on("new-todo", "click", (event) => newTask({}, event.currentTarget));
     on("todo-parent", "change", relationNavigation);
     on("todo-primary-project", "change", relationNavigation);
-    on("open-parent-todo", "click", () => openTodo($("todo-parent").value));
-    on("open-primary-project", "click", () => {
+    on("open-parent-todo", "click", (event) => {
+      const trigger = event.currentTarget;
+      return openTodo($("todo-parent").value, trigger, previousTask(trigger));
+    });
+    on("back-todo", "click", () => {
+      const from = previousTasks.pop();
+      if (from) returnToTask(from);
+    });
+    on("open-primary-project", "click", (event) => {
+      const project = $("todo-primary-project").value;
+      if (!projects.projects.some(({ id }) => id === project))
+        throw new Error("此项目／时期已不可用。");
+      const from = previousTask(event.currentTarget);
+      const previous = previousTasks.splice(0);
+      const trigger = dialogTrigger;
+      const panel = document.querySelector('[data-workspace-tab][aria-selected="true"]')?.dataset.workspaceTab;
+      dialogTrigger = null;
       io.drafts.autoSave("todo");
       $("todo-dialog").close();
-      projects.select($("todo-primary-project").value);
+      projects.select(project, () => {
+        if (io.pending || io.busy || io.preparing || io.loading)
+          throw new Error("请先完成或重试当前操作。");
+        if (panel) revealPanel(panel);
+        previousTasks.push(...previous);
+        dialogTrigger = trigger;
+        returnToTask(from);
+      });
     });
-    on("new-subtask", "click", () => newTask({ parent_id: todoEdit.id }));
+    on("new-subtask", "click", (event) => {
+      const trigger = event.currentTarget;
+      return newTask({ parent_id: todoEdit.id }, trigger, previousTask(trigger));
+    });
     on("open-todo-source", "click", () => {
       const id = todoEdit?.source?.series_id;
       if (!id) return;
       io.drafts.autoSave("todo");
+      dialogTrigger = null;
       $("todo-dialog").close();
       return getRepeats().open(id);
     });
@@ -430,6 +484,16 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
       io.drafts.autoSave("todo");
       io.editSerial++;
     });
+    $("todo-dialog").addEventListener("close", () => {
+      if ($("todo-dialog").open) return;
+      if (dialogTrigger) {
+        const fallback = $("todos-panel").hidden
+          ? document.querySelector('[data-workspace-tab][aria-selected="true"]') : $("todo-heading");
+        restoreScheduleFocus(dialogTrigger, fallback);
+      }
+      dialogTrigger = null;
+      previousTasks.length = 0;
+    });
   }
   function readRelations() {
     const r = {
@@ -445,7 +509,7 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     $("open-parent-todo").hidden = !$("todo-parent").value;
     $("open-primary-project").hidden = !$("todo-primary-project").value;
   }
-  async function newTask(defaults = {}) {
+  async function newTask(defaults = {}, trigger = document.activeElement, from = null) {
     if (!io.session || io.session.baseline || io.pending || io.busy || io.preparing || io.loading)
       return;
     const own = io.session, ticket = ++io.editSerial;
@@ -453,7 +517,12 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     io.lock();
     try {
       await projects.load();
-      if (own === io.session && ticket === io.editSerial) openTodoForm(null, defaults);
+      if (own === io.session && ticket === io.editSerial) {
+        if (from) previousTasks.push(from);
+        if (!$("todo-dialog").open) dialogTrigger = trigger;
+        io.preparing = false;
+        openTodoForm(null, defaults);
+      }
     } finally {
       if (own === io.session) { io.preparing = false; io.lock(); }
     }

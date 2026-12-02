@@ -40,7 +40,7 @@
         </div>
       </details>
       <div class="page-heading">
-        <div><h1>记账</h1><p class="muted">流水、账户与每月计划，清楚掌握每一笔。</p></div>
+        <h1>记账</h1>
       </div>
       <nav data-workspace-tabs data-remember-tab role="tablist" aria-label="记账视图">
         <button type="button" data-workspace-tab="history" id="tab-history" role="tab" aria-controls="history" aria-selected="true">流水</button>
@@ -49,22 +49,24 @@
         <button type="button" data-workspace-tab="month" id="tab-month" role="tab" aria-controls="month" aria-selected="false" tabindex="-1">预算与汇总</button>
       </nav>
       <section id="history" class="finance-panel" data-workspace-panel role="tabpanel" aria-labelledby="tab-history">
-        <div class="section-heading"><div><h2>流水</h2><p class="muted">金额保留最多八位小数，不同币种分别核算。</p></div><button id="new-transaction" class="btn primary" data-write>＋ 记一笔</button></div>
-        <form id="filters" class="filter-panel">
-          <div class="grid">
-            <label>开始日期<input id="start" type="date" /></label>
-            <label>结束日期<input id="end" type="date" /></label>
-            <label>账户<select id="account-filter"><option value="">全部账户</option></select></label>
-            <label>备注搜索<input id="note" type="search" maxlength="256" placeholder="查找账单备注" /></label>
+        <div class="section-heading"><h2>流水</h2><button id="new-transaction" class="btn primary" type="button" data-write>＋ 记一笔</button></div>
+        <form id="filters" class="filter-panel history-filters" autocomplete="off">
+          <div class="history-range">
+            <label>开始日期<input id="start" name="start" type="date" /></label>
+            <label>结束日期<input id="end" name="end" type="date" /></label>
           </div>
-          <details class="filter-details">
-            <summary>分类、类型与精确金额筛选</summary>
+          <button id="toggle-history-filters" type="button" aria-expanded="false" aria-controls="history-more-filters"><span class="filter-short-label">筛选</span><span class="filter-wide-label">更多筛选</span></button>
+          <div class="history-quick-filters">
+            <label>账户<select id="account-filter" name="account"><option value="">全部账户</option></select></label>
+            <label>备注搜索<input id="note" name="note" type="search" maxlength="256" /></label>
+          </div>
+          <div id="history-more-filters" hidden>
             <div class="grid">
-              <label>分类<select id="category"><option value="__all__">全部</option></select></label>
-              <label>金额币种<select id="currency"></select></label>
-              <label>金额条件<select id="amount-mode"><option value="range">含边界范围</option><option value="exact">精确值</option></select></label>
-              <label>金额下限 / 精确值<input id="minimum" inputmode="decimal" /></label>
-              <label>金额上限<input id="maximum" inputmode="decimal" /></label>
+              <label>分类<select id="category" name="category"><option value="__all__">全部</option></select></label>
+              <label>金额币种<select id="currency" name="currency"></select></label>
+              <label>金额条件<select id="amount-mode" name="amount-mode"><option value="range">含边界范围</option><option value="exact">精确值</option></select></label>
+              <label>金额下限／精确值<input id="minimum" name="minimum" inputmode="decimal" /></label>
+              <label>金额上限<input id="maximum" name="maximum" inputmode="decimal" /></label>
             </div>
             <fieldset class="type-filter"><legend>交易类型</legend>
               <label><input type="checkbox" name="types" value="income" checked />收入</label>
@@ -72,11 +74,13 @@
               <label><input type="checkbox" name="types" value="transfer" checked />转账</label>
               <label><input type="checkbox" name="types" value="adjustment" checked />余额调整</label>
             </fieldset>
-          </details>
-          <button type="submit">应用筛选</button>
+          </div>
+          <button class="history-apply" type="submit">应用筛选</button>
         </form>
-        <p id="page-info" class="muted"></p>
-        <details class="query-details"><summary>筛选合计与读取依据</summary><div id="daily" aria-label="完整筛选结果每日合计"></div></details>
+        <div class="history-reading">
+          <p id="page-info" class="muted" role="status"></p>
+          <details id="history-reading-details" class="query-details"><summary>筛选合计与读取依据</summary><div id="daily"></div></details>
+        </div>
         <div id="transactions"></div>
         <div class="pagination"><button id="previous" type="button">上一页</button><button id="next" type="button">下一页</button></div>
       </section>
@@ -112,8 +116,9 @@
       </section>
     </main>
     <dialog id="editor" aria-labelledby="editor-title">
-      <h2 id="editor-title" tabindex="-1"></h2>
-      <form id="edit-form"><p id="draft-review" role="status"></p><div id="fields"></div>
+      <form id="edit-form" autocomplete="off">
+        <h2 id="editor-title" tabindex="-1"></h2>
+        <div class="editor-content"><p id="draft-review" role="status"></p><div id="fields"></div></div>
         <div class="editor-footer"><p id="save-progress" role="status"></p><p id="form-error" role="alert"></p><div class="editor-actions">
           <button id="save" class="btn primary" type="submit" data-write>保存</button><button id="save-draft" type="button">保存草稿</button>
           <button id="review-draft" type="button" hidden>核对当前版本</button><button id="delete" class="danger" type="button" data-write hidden>删除</button>

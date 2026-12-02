@@ -155,9 +155,8 @@ export function startFinancePage() {
       const dependencies = Promise.all([accountRead, categoryRead]);
       const views = [dependencies];
       if (panel === "history") {
-        const filtered = $("account-filter").value || $("category").value !== "__all__";
         views.push(read("流水", () => transactions.first({
-          beforeRead: filtered ? dependencies : null, beforeRender: dependencies,
+          beforeRender: dependencies,
         }), transactions.reset));
       }
       if (panel === "month") views.push(read("月汇总", async () => {

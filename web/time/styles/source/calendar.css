@@ -2,27 +2,27 @@
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 14px;
-  overflow: hidden;
 }
 .calendar-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 20px;
-  gap: 12px;
+  padding: 12px 14px;
+  gap: 8px 14px;
   flex-wrap: wrap;
 }
 .period-nav,
-.toolbar-right,
+.calendar-date-controls,
+.calendar-actions,
 .view-toggle {
   display: flex;
   gap: 7px;
   align-items: center;
 }
-.period-nav h2 {
-  margin-left: 12px;
-  min-width: 150px;
-}
+.period-nav h2 { margin-right: 4px; font-variant-numeric: tabular-nums; }
+.period-nav, .calendar-date-controls, .calendar-actions { min-width: 0; flex-wrap: wrap; }
+.calendar-actions { margin-inline-start: auto; }
+#toggle-calendar-options[aria-expanded="true"] { background: var(--accent); }
 .view-toggle {
   border: 1px solid var(--border);
   border-radius: 9px;
@@ -31,7 +31,7 @@
 }
 .view-toggle button {
   border: 0;
-  padding: 5px 16px;
+  padding: 4px 12px;
 }
 .view-toggle [aria-pressed="true"] {
   background: var(--primary);
@@ -76,14 +76,14 @@
 }
 .calendar-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 285px;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
   border-top: 1px solid var(--border);
 }
 .calendar-scroll {
-  overflow: auto;
+  min-width: 0;
   align-self: start;
-  max-height: 1000px;
 }
+.calendar-scroll.week-scroll { overflow-x: auto; overscroll-behavior-inline: contain; }
 .month-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -98,6 +98,7 @@
   background: var(--muted);
 }
 .day {
+  position: relative;
   width: 100%;
   aspect-ratio: 1;
   min-height: 0;
@@ -107,6 +108,8 @@
   padding: 6px;
   min-width: 0;
 }
+.month-date { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 5px; }
+.month-date .date-button::after { content: ""; position: absolute; inset: 0; }
 .day:nth-child(7n) {
   border-right: 0;
 }
@@ -161,11 +164,11 @@
   filter: brightness(0.96);
 }
 .month-items,
-.month-items .event-chip,
-.month-summary {
+.month-items .event-chip {
   display: none;
 }
 .month-items .event-chip {
+  position: relative;
   height: 18px;
   min-height: 0;
   margin: 0;
@@ -182,13 +185,9 @@
   line-height: 11px;
 }
 /* The cell is square, so its inline size also determines how many complete rows fit. */
-@container (min-width: 39px) {
-  .month-summary { display: block; }
-}
 @container (min-width: 64px) {
   .month-items { display: grid; gap: 3px; margin-top: 3px; }
   .month-items .event-chip:first-child { display: block; }
-  .month-summary { margin-top: 3px; }
 }
 @container (min-width: 85px) {
   .month-items .event-chip:nth-child(2) { display: block; }
@@ -197,6 +196,7 @@
   .month-items .event-chip:nth-child(3) { display: block; }
 }
 .agenda {
+  min-width: 0;
   border-left: 1px solid var(--border);
   padding: 22px 18px;
   background: var(--card);
@@ -212,6 +212,7 @@
 .agenda-heading .muted {
   font-size: 12px;
   margin-top: 6px;
+  overflow-wrap: anywhere;
 }
 .agenda-card {
   display: block;

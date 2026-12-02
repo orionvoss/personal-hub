@@ -3,10 +3,12 @@
 .projects-layout { display:grid; grid-template-columns:minmax(180px,1fr) minmax(0,2fr); gap:24px; }
 #projects-panel { scroll-margin-top:20px; }
 #project-list { max-height:520px; overflow:auto; min-width:0; }
-.project-row { display:block; width:100%; text-align:left; margin:4px 0; overflow-wrap:anywhere; }
+.project-row { display:block; width:100%; text-align:left; margin:4px 0; padding-inline-start:calc(12px + var(--project-depth, 0) * 12px); overflow-wrap:anywhere; }
 .project-row[aria-pressed="true"] { border-color:var(--primary); background:var(--muted); }
 #project-detail { min-width:0; overflow-wrap:anywhere; }
 #project-detail h3 { margin-top:0; }
+.project-list-return { display:none; }
+.project-task-return { margin:0 8px 10px 0; }
 .project-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
 .todo-relations { border:1px solid var(--border); border-radius:8px; padding:12px; margin:12px 0; min-width:0; }
 .todo-relations > label { display:block; font-size:12px; font-weight:600; margin:10px 0 5px; }
@@ -18,4 +20,10 @@
 .relation-options input { width:auto; margin-top:4px; flex:none; }
 #todo-children button { display:block; text-align:left; width:100%; margin:4px 0; overflow-wrap:anywhere; }
 #project-dialog input,#project-dialog select,#project-dialog textarea { max-width:100%; min-width:0; }
-@media(max-width:650px) { .projects-layout { grid-template-columns:1fr; gap:16px; } #project-list { max-height:240px; } }
+@media(max-width:650px) {
+  .projects-layout { grid-template-columns:minmax(0,1fr); gap:12px; }
+  #project-list { max-height:220px; padding-inline:4px; }
+  .project-row { padding-inline-start:calc(8px + var(--project-depth, 0) * 8px); }
+  .project-list-return { display:inline-flex; margin:0 8px 10px 0; }
+  #project-detail > button { max-width:100%; white-space:normal; text-align:start; }
+}

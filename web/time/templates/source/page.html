@@ -41,7 +41,7 @@
           </section>
         </div>
       </details>
-      <div class="page-heading"><div><h1>日程</h1><p class="muted">安排时间，推进任务与项目。</p></div></div>
+      <div class="page-heading"><h1>日程</h1></div>
       <div id="retry-panel" class="retry-panel" hidden>
         <span>上次保存结果尚未确认。保留了原请求，请先重试。</span
         ><button id="retry">重试原请求</button>
@@ -53,23 +53,27 @@
         <button type="button" data-workspace-tab="reminders-panel" id="tab-reminders-panel" role="tab" aria-controls="reminders-panel" aria-selected="false" tabindex="-1">提醒</button>
       </nav>
       <section id="calendar-panel" class="calendar-shell" data-workspace-panel role="tabpanel" aria-labelledby="tab-calendar-panel">
-        <div class="section-heading calendar-heading"><div><h2>日历</h2><p class="muted">事件、执行时段与截止日期。</p></div><div class="project-actions"><button id="manage-series" type="button">重复事件</button><button id="new-event" class="btn primary" data-write disabled>＋ 新建事件</button></div></div>
         <div class="calendar-toolbar">
           <div class="period-nav">
-            <button id="previous" aria-label="上一周期">‹</button><button id="today">今天</button
-            ><button id="next" aria-label="下一周期">›</button>
             <h2 id="period-title"></h2>
+            <button id="previous" type="button" aria-label="上一周期">‹</button><button id="today" type="button">今天</button
+            ><button id="next" type="button" aria-label="下一周期">›</button>
           </div>
-          <div class="toolbar-right">
+          <div class="calendar-date-controls">
             <label class="sr-only" for="selected-date">选择日期</label
             ><input id="selected-date" type="date" min="1900-01-01" max="9998-12-31" />
-            <div class="view-toggle" aria-label="日历视图">
-              <button id="month-view" aria-pressed="true">月</button
-              ><button id="week-view" aria-pressed="false">周</button>
+            <div class="view-toggle" role="group" aria-label="日历视图">
+              <button id="month-view" type="button" aria-pressed="true">月</button
+              ><button id="week-view" type="button" aria-pressed="false">周</button>
             </div>
           </div>
+          <div class="calendar-actions">
+            <button id="toggle-calendar-options" type="button" aria-expanded="false" aria-controls="calendar-options">筛选与时区</button>
+            <button id="manage-series" type="button">重复事件</button>
+            <button id="new-event" class="btn primary" type="button" data-write disabled>＋ 新建事件</button>
+          </div>
         </div>
-        <details class="calendar-options"><summary>筛选与显示时区</summary>
+        <div id="calendar-options" class="calendar-options" hidden>
         <div class="zone-bar">
           <label for="display-zone">显示时区</label
           ><input id="display-zone" list="zones" value="Asia/Hong_Kong" spellcheck="false" /><button
@@ -107,11 +111,10 @@
           </div>
           <p class="field-help">事件查标题、描述和地点；待办查标题。按字面查找，最多 256 UTF-8 字节。</p>
         </form>
-        </details>
         <p id="calendar-filter-state" class="field-help filter-summary" aria-live="polite"></p>
-        <p id="calendar-empty" class="empty" hidden>当前范围和筛选没有结果。可调整日期、类别或清除查找。</p>
+        </div>
         <div class="calendar-layout">
-          <div class="calendar-scroll" tabindex="0" aria-label="可横向滚动的日历视图">
+          <div class="calendar-scroll" id="calendar-scroll">
             <div id="calendar-grid"></div>
           </div>
           <aside class="agenda">
@@ -123,6 +126,7 @@
             <div id="agenda-list"></div>
           </aside>
         </div>
+        <p id="calendar-empty" class="empty" role="status" hidden>当前范围和筛选没有结果。可调整日期、类别或清除查找。</p>
       </section>
       <section id="reminders-panel" class="todo-panel" data-workspace-panel role="tabpanel" aria-labelledby="tab-reminders-panel" hidden>
         <div class="section-heading">
@@ -154,12 +158,11 @@
       <section id="todos-panel" class="todo-panel" data-workspace-panel role="tabpanel" aria-labelledby="tab-todos-panel" hidden>
         <div class="section-heading">
           <div>
-            <h2 id="todo-heading">待办与子任务</h2>
+            <h2 id="todo-heading" tabindex="-1">待办与子任务</h2>
           </div>
           <div class="project-actions"><button id="manage-todo-series" type="button">重复待办</button><button id="new-todo" class="primary" data-write disabled>＋ 新建待办</button></div>
         </div>
-        <p class="field-help">完成按钮直接保存当前状态；详细日期与完成时间可打开任务核对。视图与筛选会在本浏览器保留，重新打开从今天开始。</p>
-        <div class="todo-filters">
+        <details class="help-details todo-filter-details"><summary>筛选待办</summary><div class="todo-filters">
           <label for="todo-status">完成状态</label
           ><select id="todo-status">
             <option value="all">全部状态</option>
@@ -180,9 +183,9 @@
             <option value="today">今日计划（含已结束）</option>
             <option value="none">未安排</option>
           </select>
-        </div>
+        </div></details>
         <details class="help-details"><summary>计划、截止与重复任务的范围</summary><p class="field-help">
-          截止日期包含当天，以显示时区判断今天；具体时间到点即逾期。完成后保留截止信息和日历位置。计划、截止和完成独立。重复规则的未生成项只展开当前日历日期范围，并遵守本清单筛选；已建任务仍按本清单条件查询。已跳过项不计入未完成，也不触发提醒。
+          完成按钮直接保存当前状态。视图与筛选会在本浏览器保留，重新打开从今天开始。截止日期包含当天，以显示时区判断今天；具体时间到点即逾期。完成后保留截止信息和日历位置。计划、截止和完成独立。重复规则的未生成项只展开当前日历日期范围，并遵守本清单筛选；已建任务仍按本清单条件查询。已跳过项不计入未完成，也不触发提醒。
         </p></details>
         <details class="help-details"><summary>当前清单的读取依据</summary><p id="todo-reference" class="field-help">
           连接后取得服务器分类依据。每分钟、返回页面或手动刷新时更新；编辑期间保留当前依据。

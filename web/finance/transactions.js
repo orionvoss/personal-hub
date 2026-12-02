@@ -8,10 +8,11 @@ export function createTransactions({ io, editor, accounts }) {
     offset = 0,
     stamp = null,
     history = null,
+    readingLabel = "",
     activeFilter = null,
     openTicket = 0;
   function buildFilterQuery() {
-    const q = new URLSearchParams({ limit: "25", offset: String(offset) });
+    const q = new URLSearchParams({ limit: "25" });
     for (const [id, key] of [
       ["start", "start_date"],
       ["end", "end_date"],
@@ -32,49 +33,70 @@ export function createTransactions({ io, editor, accounts }) {
         if ($("maximum").value) q.set("max_amount", $("maximum").value);
       }
     }
-    if (stamp !== null) q.set("at_sequence", String(stamp));
     return q;
   }
   function filterQuery() {
-    if (stamp === null) activeFilter = buildFilterQuery();
+    activeFilter ??= buildFilterQuery();
     const q = new URLSearchParams(activeFilter);
     q.set("offset", String(offset));
     if (stamp !== null) q.set("at_sequence", String(stamp));
-    else q.delete("at_sequence");
     return q;
   }
-  async function loadHistory({ beforeRead, beforeRender } = {}) {
+  function renderReading() {
+    const daily = $("daily");
+    daily.replaceChildren();
+    if (!history || !$("history-reading-details").open) return;
+    const { reference, daily: totals } = history;
+    daily.append(node("p", "记账参考日期 " + reference.today + " · " + reference.time_zone +
+      " · " + readingLabel + " · 读取序号 " + stamp + "；并发变更后须刷新。"));
+    if (!totals.length) {
+      daily.append(node("p", "此范围没有可汇总的收支。"));
+      return;
+    }
+    const list = node("ul");
+    for (const { date, currencies } of totals) {
+      const row = node("li", date);
+      for (const { currency, income, expense } of currencies) {
+        const summary = [currency];
+        if (income) summary.push("收入 " + formatAmount(income.exact));
+        if (expense) summary.push("支出 " + formatAmount(expense.exact));
+        row.append(document.createTextNode(" · " + summary.join(" ")));
+      }
+      list.append(row);
+    }
+    daily.append(list);
+  }
+  async function loadHistory({ beforeRender } = {}) {
     const own = io.session;
-    if (beforeRead) await beforeRead;
     const r = await io.api("/finance/transactions?" + filterQuery(), "GET", undefined, own);
     if (beforeRender) await beforeRender;
     if (own !== io.session) return;
     safe(r.reference_sequence);
     stamp = r.reference_sequence;
     history = r;
+    readingLabel = io.cacheLabel("每日合计");
     io.reference = r.reference;
     $("page-info").textContent =
       "第 " +
       (offset / 25 + 1) +
       " 页 · 共 " +
       r.total +
-      " 笔 · 每日合计覆盖全部匹配记录";
+      " 笔";
     $("transactions").replaceChildren();
-    $("daily").textContent = "记账参考日期 " + r.reference.today + " · " + r.reference.time_zone + " · " + io.cacheLabel("每日合计") + " · 读取序号 " + stamp + "；并发变更后须刷新。";
-    let date = null;
+    renderReading();
+    let date = null, day = null;
     for (const s of r.transactions) {
       safe(s.version);
       const t = s.data;
       if (date !== t.date) {
         date = t.date;
-        const d = r.daily.find((d) => d.date === date);
-        let title = date;
-        for (const c of d?.currencies || []) {
-          title += " · " + c.currency;
-          if (c.income) title += " 收入 " + formatAmount(c.income.exact);
-          if (c.expense) title += " 支出 " + formatAmount(c.expense.exact);
-        }
-        $("transactions").append(node("h3", title));
+        day = node("section", undefined, "transaction-day");
+        const heading = node("h3");
+        const time = node("time", date);
+        time.dateTime = date;
+        heading.append(time);
+        day.append(heading);
+        $("transactions").append(day);
       }
       const card = node("div");
       card.className = "card transaction-row";
@@ -88,15 +110,21 @@ export function createTransactions({ io, editor, accounts }) {
       );
       for (const k of ["from", "to"])
         if (t[k]) {
-          const amount = node("span", (k === "from" ? "− " : "+ ") + formatAmount(t[k].amount));
-          amount.append(node("small", accounts.text(t[k].endpoint)));
-          amounts.append(amount);
+          const { amount, endpoint } = t[k];
+          const account = accounts.endpoint(endpoint);
+          const value = (k === "from" ? "−" : "+") + formatAmount(amount);
+          const leg = node("div");
+          leg.append(
+            node("bdi", account ? value + "\u00a0" + account.currency : value),
+            node("small", account?.account.data.name ?? endpoint),
+          );
+          amounts.append(leg);
         }
       const actions = node("div", undefined, "transaction-actions");
       actions.append(button("查看 / 编辑", () => openTransaction(s.id)));
       if (t.kind !== "adjustment") actions.append(button("再记一笔", () => openTransaction(s.id, undefined, true)));
       card.append(main, amounts, actions);
-      $("transactions").append(card);
+      day.append(card);
     }
     if (!r.total) $("transactions").append(node("p", "没有符合当前筛选的账单。"));
     io.lock();
@@ -120,14 +148,14 @@ export function createTransactions({ io, editor, accounts }) {
       accounts.field(box, k + "-endpoint", l + "账户币种", t?.[k]?.endpoint);
     }
     const basics = node("div", undefined, "grid");
-    f.append(basics);
+    const date = field(basics, "date", "业务日期", t?.date ?? io.reference.today, "date");
+    date.max = io.reference.today;
+    date.required = true;
     field(basics, "category-value", "分类（建议或自定义）", t?.category ?? "其他").setAttribute(
       "list",
       "suggestions",
     );
-    const date = field(basics, "date", "业务日期", t?.date ?? io.reference.today, "date");
-    date.max = io.reference.today;
-    date.required = true;
+    f.append(basics);
     const suggestions = node("datalist");
     suggestions.id = "suggestions";
     for (const x of new Set([...categories, "餐饮", "交通", "购物", "居住", "工资", "其他"]))
@@ -373,12 +401,26 @@ export function createTransactions({ io, editor, accounts }) {
   function mount() {
     selectCodes($("currency"));
     on("new-transaction", "click", () => openTransaction());
+    const filters = $("filters");
+    on("toggle-history-filters", "click", (event) => {
+      const expanded = filters.toggleAttribute("data-expanded");
+      $("history-more-filters").hidden = !expanded;
+      event.currentTarget.setAttribute("aria-expanded", String(expanded));
+    });
+    filters.addEventListener("input", () => filters.setAttribute("data-dirty", ""));
+    on("history-reading-details", "toggle", renderReading);
     on("filters", "submit", async (e) => {
       e.preventDefault();
-      if (io.busy || io.pending) return;
+      if (!io.session || io.busy || io.pending) return;
+      activeFilter = buildFilterQuery();
       offset = 0;
       stamp = null;
       await page(0);
+      filters.removeAttribute("data-dirty");
+      if (document.activeElement === document.body) {
+        const target = e.submitter?.getClientRects().length ? e.submitter : $("toggle-history-filters");
+        target.focus();
+      }
     });
     on("next", "click", () => page(25));
     on("previous", "click", () => page(-25));

@@ -1,18 +1,15 @@
 /* Schedule layout; shared/workspace.css owns tokens, forms and the global shell. */
 .calendar-shell, .todo-panel { min-width: 0; }
-.page-heading .muted, .calendar-heading .muted { font-size: 13px; }
 .calendar-shell h2, .todo-panel h2 { font-size: 18px; font-weight: 600; margin: 0; }
 .muted, .field-help { color: var(--muted-foreground); }
 .eyebrow { font-size: 11px; font-weight: 600; color: var(--muted-foreground); margin: 0 0 6px; }
 .field-help { font-size: 12px; line-height: 1.7; margin: 8px 0 14px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
-.calendar-heading { padding: 20px 20px 0; margin: 0; }
-.calendar-heading .project-actions { margin: 0; }
-.calendar-options { margin: 0 20px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); }
-.calendar-options > summary { padding: 10px 12px; cursor: pointer; font-size: 12px; font-weight: 500; }
-.calendar-options .zone-bar { padding: 8px 12px 12px; }
+.calendar-options { margin: 0 14px 8px; padding-top: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); }
+.calendar-options .zone-bar { padding: 8px 12px; }
 .calendar-options .calendar-filter { padding: 0 12px 12px; }
-.filter-summary { margin: 8px 20px 12px; }
+.filter-summary { margin: 0; padding: 0 12px 10px; overflow-wrap: anywhere; }
+#calendar-empty { padding: 6px 14px; margin: 0; }
 .help-details { margin: 12px 0; }
 .help-details > summary { font-size: 12px; color: var(--muted-foreground); cursor: pointer; padding: 5px 0; }
 .help-details .field-help { margin-bottom: 8px; }

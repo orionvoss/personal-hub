@@ -1,5 +1,5 @@
 import { $, node } from "/assets/shared/dom.js";
-import { on, showError, safeInteger, ApiFailure } from "./ui.js";
+import { on, showError, safeInteger, ApiFailure, restoreScheduleFocus } from "./ui.js";
 import { validateProject, validateTodo } from "./snapshot.js";
 import { fieldValues, restoreFields, bindDraftForm } from "./drafts.js";
 import { readPreference, writePreference } from "/assets/shared/preferences.js";
@@ -17,6 +17,8 @@ export function createProjects({ io, getTodos }) {
     taskById = new Map();
   let restoreSelection = true;
   let loading = null;
+  let dialogTrigger = null;
+  let returnToTask = null;
   const draftFields = [
     "project-title",
     "project-kind",
@@ -116,19 +118,25 @@ export function createProjects({ io, getTodos }) {
     const b = node("button", label);
     b.type = "button";
     if (write) b.dataset.write = "";
-    b.onclick = () => Promise.resolve().then(action).catch(showError);
+    b.onclick = () => Promise.resolve().then(() => action(b)).catch(showError);
     return b;
   }
-  function select(id) {
+  const selectedRow = () => $("project-list").querySelector('[aria-pressed="true"]');
+  function select(id, backToTask = null) {
     if (!projectById.has(id)) return;
     selected = id;
+    returnToTask = backToTask;
     writePreference("time-project", id);
     render();
     revealPanel("projects-panel");
-    $("projects-panel").scrollIntoView({ block: "start" });
+    $("project-detail-title")?.focus();
   }
   function render() {
     const list = $("project-list");
+    const detail = $("project-detail");
+    const active = document.activeElement;
+    const focused = (list.contains(active) || detail.contains(active)) && active.dataset.scheduleFocus
+      ? active : null;
     list.replaceChildren();
     const children = new Map();
     for (const p of projects) {
@@ -147,7 +155,8 @@ export function createProjects({ io, getTodos }) {
         () => select(p.id),
       );
       b.className = "project-row";
-      b.style.paddingInlineStart = 12 + Math.min(depth, 5) * 12 + "px";
+      b.style.setProperty("--project-depth", Math.min(depth, 5));
+      b.dataset.scheduleFocus = "project-" + p.id;
       b.setAttribute("aria-pressed", String(selected === p.id));
       b.setAttribute(
         "aria-label",
@@ -163,15 +172,30 @@ export function createProjects({ io, getTodos }) {
     }
     if (!projects.length)
       list.append(node("p", io.session ? "还没有项目／时期。" : "登录后查看项目／时期。", "empty"));
-    const detail = $("project-detail");
     detail.replaceChildren();
     const p = projects.find((p) => p.id === selected);
     if (!p) {
       detail.append(node("p", "选择一个项目或时期，查看任务。", "empty"));
       return;
     }
+    const heading = node("h3", p.data.title);
+    heading.id = "project-detail-title";
+    heading.dataset.scheduleFocus = "project-heading-" + p.id;
+    heading.tabIndex = -1;
+    const back = button("‹ 返回项目／时期列表", () => selectedRow()?.focus());
+    back.className = "project-list-return";
+    detail.append(heading);
+    if (returnToTask) {
+      const returnButton = button("‹ 返回任务", () => {
+        returnToTask?.();
+        returnToTask = null;
+        returnButton.remove();
+      });
+      returnButton.className = "project-task-return";
+      detail.append(returnButton);
+    }
     detail.append(
-      node("h3", p.data.title),
+      back,
       node(
         "p",
         (p.data.start_date || "未设开始") + " — " + (p.data.end_date || "未设结束"),
@@ -179,14 +203,18 @@ export function createProjects({ io, getTodos }) {
       ),
     );
     if (p.data.parent_id)
-      detail.append(button("父级：" + title(p.data.parent_id), () => select(p.data.parent_id)));
+      detail.append(button("父级：" + title(p.data.parent_id), () => select(p.data.parent_id, returnToTask)));
     if (p.data.description) detail.append(node("p", p.data.description));
     const actions = node("div", undefined, "project-actions");
-    actions.append(
-      button("编辑／移动", () => open(p.id), true),
-      button("新建下级", () => newProject(p.id), true),
-      button("在此新建任务", () => getTodos().newTask({ primary_project_id: p.id }), true),
-    );
+    for (const [label, key, action] of [
+      ["编辑／移动", "edit", (trigger) => open(p.id, trigger)],
+      ["新建下级", "child", (trigger) => newProject(p.id, trigger)],
+      ["在此新建任务", "task", (trigger) => getTodos().newTask({ primary_project_id: p.id }, trigger)],
+    ]) {
+      const control = button(label, action, true);
+      control.dataset.scheduleFocus = "project-action-" + key + "-" + p.id;
+      actions.append(control);
+    }
     detail.append(actions);
     const linked = tasks.filter(
       (t) => t.relations?.primary_project_id === p.id || t.relations?.project_ids.includes(p.id),
@@ -199,9 +227,10 @@ export function createProjects({ io, getTodos }) {
           t.title +
           " · " +
           (t.relations.primary_project_id === p.id ? "主要归属" : "关联"),
-        () => getTodos().open(t.id),
+        (trigger) => getTodos().open(t.id, trigger),
       );
       b.className = "project-row";
+      b.dataset.scheduleFocus = "project-task-" + t.id;
       const row = node("div", undefined, "todo-row");
       b.classList.add("todo-open");
       row.append(b);
@@ -211,9 +240,11 @@ export function createProjects({ io, getTodos }) {
     }
     if (!linked.length) detail.append(node("p", "暂无直接归属或关联的任务。", "empty"));
     io.lock();
+    if (focused) restoreScheduleFocus(focused, selectedRow());
   }
   function form(p = null, parent = null) {
     io.drafts.autoSave("project");
+    if (!$("project-dialog").open && !dialogTrigger) dialogTrigger = document.activeElement;
     createId = "p-" + uid();
     draftId = "project:" + uid();
     io.editSerial++;
@@ -237,7 +268,7 @@ export function createProjects({ io, getTodos }) {
     $("project-title").focus();
     io.drafts.begin("project");
   }
-  async function open(id) {
+  async function open(id, trigger = document.activeElement) {
     if (busy()) return;
     const own = io.session,
       ticket = ++io.editSerial;
@@ -248,6 +279,7 @@ export function createProjects({ io, getTodos }) {
       validateProject(project, safeInteger, (c) => new ApiFailure(c));
       if (own === io.session && ticket === io.editSerial) {
         io.preparing = false;
+        if (!$("project-dialog").open) dialogTrigger = trigger;
         form(project);
       }
     } finally {
@@ -257,14 +289,17 @@ export function createProjects({ io, getTodos }) {
       }
     }
   }
-  async function newProject(parent = null) {
+  async function newProject(parent = null, trigger = document.activeElement) {
     if (busy()) return;
     const own = io.session, ticket = ++io.editSerial;
     io.preparing = true;
     io.lock();
     try {
       await load();
-      if (own === io.session && ticket === io.editSerial) form(null, parent);
+      if (own === io.session && ticket === io.editSerial) {
+        dialogTrigger = trigger;
+        form(null, parent);
+      }
     } finally {
       if (own === io.session) { io.preparing = false; io.lock(); }
     }
@@ -348,7 +383,7 @@ export function createProjects({ io, getTodos }) {
       },
     });
     bindDraftForm(io, "project-form", "project");
-    on("new-project", "click", () => newProject());
+    on("new-project", "click", (event) => newProject(null, event.currentTarget));
     on("project-form", "submit", save);
     for (const id of ["close-project", "cancel-project"])
       on(id, "click", () => {
@@ -359,6 +394,11 @@ export function createProjects({ io, getTodos }) {
     $("project-dialog").addEventListener("cancel", () => {
       io.drafts.autoSave("project");
       io.editSerial++;
+    });
+    $("project-dialog").addEventListener("close", () => {
+      if ($("project-dialog").open || !dialogTrigger) return;
+      restoreScheduleFocus(dialogTrigger, selectedRow() || $("new-project"));
+      dialogTrigger = null;
     });
     on("retry-project", "click", io.sendPending);
     on("reload-project", "click", () => open(editing.id));
@@ -406,6 +446,8 @@ export function createProjects({ io, getTodos }) {
       selected = null;
       restoreSelection = true;
       editing = null;
+      dialogTrigger = null;
+      returnToTask = null;
       $("project-dialog").close();
       render();
     },

@@ -1,32 +1,39 @@
-@media (max-width: 1100px) {
+@media (max-width: 900px) {
   .calendar-layout { grid-template-columns: minmax(0, 1fr); }
   .agenda { border-left: 0; border-top: 1px solid var(--border); }
-  #agenda-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  #agenda-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .agenda-card { margin: 0; }
   .agenda-heading { padding-bottom: 10px; }
-  .calendar-scroll { max-height: none; }
 }
 @media (max-width: 600px) {
-  .calendar-heading { padding: 16px 12px 0; }
-  .calendar-toolbar { padding: 14px 12px; }
-  .period-nav { flex-wrap: wrap; }
-  .period-nav h2 { font-size: 16px; margin-left: 5px; min-width: 0; }
-  .toolbar-right { width: 100%; justify-content: space-between; }
-  .calendar-options { margin: 0 12px 10px; }
-  .filter-summary { margin: 8px 12px 12px; }
+  body[data-module="calendar"] .page-heading { margin-bottom: 14px; }
+  .calendar-toolbar { padding: 8px; gap: 6px; }
+  .calendar-toolbar > div { width: 100%; }
+  .period-nav h2 { flex: 1; font-size: 15px; }
+  .calendar-date-controls { justify-content: space-between; }
+  .calendar-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.15fr); }
+  .calendar-actions button { padding-inline: 2px; font-size: 12px; }
+  .calendar-options { margin: 0 8px 8px; }
   .zone-bar > span { width: 100%; }
   .section-heading { align-items: flex-start; flex-wrap: wrap; }
-  .calendar-heading .project-actions { width: 100%; }
   .todo-panel { padding: 16px 12px; }
+  .todo-panel .section-heading { margin-bottom: 10px; gap: 8px; }
+  .todo-panel .section-heading .project-actions { margin: 0; }
   .form-row { flex-direction: column; }
   .dialog-actions { flex-wrap: wrap; }
   .dialog-actions .spacer { display: none; }
   .dialog-actions .primary { margin-left: auto; }
-  .day { padding: 3px; }
-  .weekday { font-size: 10px; letter-spacing: 0; }
-  .calendar-scroll { max-height: 540px; }
+  .day { padding: 2px; }
+  .month-date { flex-direction: column; align-items: center; gap: 0; }
+  .month-date .date-button { width: 23px; height: 23px; }
+  .month-date .date-button:focus-visible { outline-offset: 0; }
+  .day .month-items { display: none; }
+  .weekday { font-size: 10px; letter-spacing: 0; padding-block: 7px; }
   .agenda { padding: 16px 12px; }
   .agenda-heading h2 { font-size: 18px; }
   .agenda-card { padding: 12px; }
   .todo-filters { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .todo-row { align-items: start; gap: 6px; }
+  .todo-row .todo-open { padding: 8px; }
+  .todo-row .todo-quick-action { max-width: 90px; white-space: normal; }
 }
