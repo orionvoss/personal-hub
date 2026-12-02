@@ -60,6 +60,22 @@ impl Installation {
         output
     }
 
+    fn github_control(&self, assets: &Path, arguments: &[&str]) -> Output {
+        let path = std::env::var_os("PATH").unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(assets.to_path_buf()).chain(std::env::split_paths(&path)),
+        )
+        .unwrap();
+        let output = Command::new(&self.ctl)
+            .args(arguments)
+            .env("PATH", path)
+            .env("PHUB_TEST_RELEASE_ASSETS", assets)
+            .output()
+            .unwrap();
+        self.record(arguments[0], &output);
+        output
+    }
+
     fn owner_init(&self) -> String {
         // Reuse the owner's PTY mechanism, targeting the installed CLI. Its
         // one-time simulated key stays in memory, never in the admin log.
@@ -124,6 +140,44 @@ fn snapshot_values(path: &Path) -> (String, String) {
         c.query_row("SELECT generation FROM sync_history", [], |r| r.get(0))
             .unwrap(),
     )
+}
+
+fn github_release_fixture(directory: &Path) -> (PathBuf, Vec<u8>) {
+    let assets = directory.join("release-assets");
+    fs::create_dir(&assets).unwrap();
+    let archive = "personal-hub-install-two.tar.gz";
+    let output = Command::new("bash")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/package-release.sh"))
+        .args(["--binary", BINARY, "--version", "install-two", "--output"])
+        .arg(assets.join(archive))
+        .output()
+        .unwrap();
+    successful(&output, "prepare GitHub release package");
+    let checksum = Command::new("sha256sum")
+        .current_dir(&assets)
+        .arg(archive)
+        .output()
+        .unwrap();
+    successful(&checksum, "hash GitHub release package");
+    let curl = assets.join("curl");
+    fs::write(
+        &curl,
+        r#"#!/usr/bin/env bash
+set -euo pipefail
+base=https://github.com/orionvoss/personal-hub/releases
+case "${!#}" in
+    "$base/latest/download/personal-hub-linux-x86_64.sha256"|"$base/download/install-two/personal-hub-linux-x86_64.sha256")
+        cat -- "$PHUB_TEST_RELEASE_ASSETS/personal-hub-linux-x86_64.sha256" ;;
+    "$base/download/install-two/personal-hub-install-two.tar.gz")
+        while [[ $1 != --output ]]; do shift; done
+        cp -- "$PHUB_TEST_RELEASE_ASSETS/personal-hub-install-two.tar.gz" "$2" ;;
+    *) exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&curl, fs::Permissions::from_mode(0o700)).unwrap();
+    (assets, checksum.stdout)
 }
 
 #[test]
@@ -250,8 +304,49 @@ fn installed_prefix_initialization_backup_restore_upgrade() {
         fs::read_link(install.prefix.join("current")).unwrap(),
         old_release
     );
+    let (assets, checksum) = github_release_fixture(f.directory.path());
+    let manifest = assets.join("personal-hub-linux-x86_64.sha256");
+    fs::write(&manifest, &checksum).unwrap();
+    let available = install.github_control(&assets, &["check-update"]);
+    successful(&available, "check GitHub release while running");
+    assert!(
+        String::from_utf8_lossy(&available.stdout)
+            .contains("github_release=install-two\nupdate=available")
+    );
     successful(&install.control(&["stop"]), "pre-upgrade stop");
-    successful(&install.install("install-two", true), "same-binary upgrade");
+    fs::write(
+        &manifest,
+        format!("{}  personal-hub-install-two.tar.gz\n", "0".repeat(64)),
+    )
+    .unwrap();
+    let rejected = install.github_control(&assets, &["upgrade-github"]);
+    assert!(!rejected.status.success());
+    let rejection_message = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        rejection_message.contains("archive checksum mismatch"),
+        "unexpected rejection: {rejection_message}"
+    );
+    assert_eq!(
+        fs::read_link(install.prefix.join("current")).unwrap(),
+        old_release
+    );
+    assert!(!install.prefix.join("run/upgrade-blocked").exists());
+    fs::write(&manifest, &checksum).unwrap();
+    successful(
+        &install.github_control(&assets, &["upgrade-github", "install-two"]),
+        "verified GitHub release upgrade",
+    );
+    let repeated = install.github_control(&assets, &["upgrade-github"]);
+    successful(&repeated, "same GitHub release is a no-op");
+    assert!(String::from_utf8_lossy(&repeated.stdout).contains("update=up_to_date"));
+    let run_entries = fs::read_dir(install.prefix.join("run")).unwrap();
+    assert!(run_entries.into_iter().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".github-release.")
+    }));
     assert_ne!(
         fs::read_link(install.prefix.join("current")).unwrap(),
         old_release

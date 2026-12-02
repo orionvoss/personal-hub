@@ -107,11 +107,15 @@ phub_stop() {
     fi
     rm -f -- "$prefix/run/process"
 }
+phub_release_checksums() (
+    cd -- "$1"
+    find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+)
 phub_payload() {
     local source=$1 dest=$2 executable=$3 doc
     install -d -m 700 "$dest/bin" "$dest/scripts" "$dest/deploy" "$dest/deploy/mail" "$dest/docs" "$dest/docs/android" "$dest/licenses"
     install -m 700 "$executable" "$dest/bin/personal-hub"
-    for doc in install.sh personal-hubctl package-release.sh check-install.sh mail-download-mox.sh; do
+    for doc in install.sh personal-hubctl github-release.sh package-release.sh check-install.sh mail-download-mox.sh; do
         install -m 700 "$source/scripts/$doc" "$dest/scripts/$doc"
     done
     for doc in common.sh personal-hub.env.example personal-hub.service Caddyfile; do

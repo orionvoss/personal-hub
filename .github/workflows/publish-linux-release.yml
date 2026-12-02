@@ -1,0 +1,41 @@
+name: Publish Linux release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: personal-hub-linux-release
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and package
+        id: package
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --release --bin personal-hub
+          label="$(TZ=UTC git show -s --format=%cd --date=format-local:%Y.%m.%d "$GITHUB_SHA")-${GITHUB_SHA:0:7}"
+          directory="$RUNNER_TEMP/personal-hub-release"
+          mkdir -- "$directory"
+          scripts/package-release.sh --binary "$PWD/target/release/personal-hub" \
+            --version "$label" --output "$directory/personal-hub-$label.tar.gz"
+          (cd -- "$directory"; sha256sum -- "personal-hub-$label.tar.gz" >personal-hub-linux-x86_64.sha256)
+          printf 'label=%s\n' "$label" >>"$GITHUB_OUTPUT"
+      - name: Publish binary and checksum
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_LABEL: ${{ steps.package.outputs.label }}
+        run: |
+          directory="$RUNNER_TEMP/personal-hub-release"
+          gh release create "$RELEASE_LABEL" "$directory/personal-hub-$RELEASE_LABEL.tar.gz" \
+            "$directory/personal-hub-linux-x86_64.sha256" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Personal Hub $RELEASE_LABEL" --generate-notes --latest

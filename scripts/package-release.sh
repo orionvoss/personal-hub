@@ -26,7 +26,7 @@ if command -v git >/dev/null && git -C "$source_root" rev-parse --is-inside-work
     [[ -z $(git -C "$source_root" status --porcelain) ]] || revision=$revision-dirty
 fi
 printf 'Source: https://github.com/orionvoss/personal-hub\nRevision: %s\nBuild on the target Linux architecture: cargo build --release --locked\nRuntime requires the matching OpenSSL libraries and CA certificates.\n' "$revision" >"$stage/$name/SOURCE.txt"
-(cd "$stage/$name"; find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >SHA256SUMS)
+phub_release_checksums "$stage/$name" >"$stage/$name/SHA256SUMS"
 temporary=$(mktemp "$(dirname -- "$output")/.personal-hub-release.XXXXXX")
 tar -C "$stage" -czf "$temporary" "$name"
 ln -- "$temporary" "$output" || phub_die 'release output appeared; not overwritten';

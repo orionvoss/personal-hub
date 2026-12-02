@@ -18,6 +18,8 @@ scripts/package-release.sh \
 
 在私有新目录解包，进入包内目录后执行 `sha256sum --check SHA256SUMS`。正式安装前确认包来自可信源码／发布渠道；不要运行来历不明的安装脚本。也可直接从源码目录安装刚构建的二进制。
 
+官方 Linux x86_64 发布包由 GitHub Actions 的 **Publish Linux release** 手动生成。选择 `main` 运行，工作流在 Ubuntu 24.04 构建并把预编译包和 `personal-hub-linux-x86_64.sha256` 发到公开 Release。手工发布使用相同约定，Release 标签、打包的 `--version` 和 `personal-hub-<标签>.tar.gz` 中的标签一致。在压缩包所在目录用 `sha256sum` 对压缩包文件名生成校验附件。每个标签发布一次，修订使用新标签。
+
 ## 首次安装与初始化
 
 选择一个规范绝对路径，其父目录已经存在，安装前该路径不存在。无需 root；以未来运行服务的同一 Linux 用户执行。目录默认 0700、配置和密钥 0600，不给组或其他用户读取权限，也不接受符号链接路径。系统服务使用专用用户时，先由主机管理员准备其可写父目录，再由该用户执行安装；不要把 root 所有的安装目录直接交给另一个服务用户。
@@ -82,6 +84,22 @@ Hub 同时处理 SIGINT 和 SIGTERM。收到信号后先停止接入，HTTP 连�
 
 schema 24 首发使用独立安装前缀、新 SQLite 路径与新世代。用旧版检查并保管旧库和备份，保留对应的密钥和原接入。五个现有 APK 使用 15／2，新服务要求 16／3。步骤和回退见[数据切换](mail.md#schema-24-数据切换)。下面的升级命令适用于处于同一可读数据库合同的版本。
 
+### 从 GitHub Releases 升级
+
+`check-update` 可在服务运行时检查官方公开 Release。报告当前安装版本、GitHub 目标标签和是否已安装该标签。默认取 GitHub 标记为 Latest 的正式版本，也可把目标标签作为参数传给两个命令。
+
+```sh
+/absolute/private/personal-hub/bin/personal-hubctl check-update
+# 使用安装所属用户。systemd 部署由管理员先停止对应的 unit。
+/absolute/private/personal-hub/bin/personal-hubctl upgrade-github
+```
+
+`upgrade-github` 把发布包暂存于安装前缀的私有 `run/` 目录。先按 GitHub 校验附件验证整个压缩包，再校验包内文件并调用原有升级入口，结束后清理暂存文件。VPS 只需 HTTPS 访问公开 Release，无需 GitHub 令牌、源码或 Rust。升级成功后按原方式启动服务。需要固定为刚检查的版本时，运行 `upgrade-github <标签>`。
+
+旧版控制脚本第一次接入时，从[公开 Release](https://github.com/orionvoss/personal-hub/releases)下载压缩包和 `personal-hub-linux-x86_64.sha256`。在同一私有目录执行 `sha256sum --check personal-hub-linux-x86_64.sha256`，再在解包目录核对包内 `SHA256SUMS`。按下节升级一次后即可使用上述命令。
+
+### 从本地发布包升级
+
 先取得并校验新发布包，在新目录解包。**明确停止当前服务**；systemd 实例先停止 unit，防止监督程序重启。用新包安装器升级，或通过当前控制入口指定新解包目录：
 
 ```sh
@@ -116,7 +134,7 @@ cargo test --locked --test device_sync \
   core::install::installed_prefix_initialization_backup_restore_upgrade -- --exact
 ```
 
-也可在源码工作区运行 `scripts/check-install.sh`，它只转交上述精确 Cargo 测试，不再自建另一套验收流程。发布版的安装、启动、升级和备份无需 Rust 工具链；Cargo 仅在源码构建／开发验收时使用。
+也可在源码工作区运行 `scripts/check-install.sh`，它转交上述精确 Cargo 测试。测试使用隔离安装，并模拟 GitHub 下载以验证检查版本、校验失败和成功升级。发布版的安装、启动、升级和备份无需 Rust 工具链，Cargo 仅用于源码构建和开发验收。
 
 单个场景位于 `tests/device_sync/core/install.rs`，复用 `Fixture`、真实 HTTP、Serde JSON、rusqlite 和受控命令，Rust 原生 socket 在服务所在 Linux／WSL 网络空间选择端口。只在私有 `TempDir` 内建立安装前缀、模拟访问密钥和合成资料，验证首次安装不建库、诊断不迁移、密钥不覆盖、实际初始化／启动／HTTP 登录、合成记录、一致备份和新路径恢复、运行中升级拒绝、同二进制升级保留配置／密钥／原数据及重启读取。内容／新世代比较读取稳定备份和恢复副本。失败仅报告检查阶段、退出状态及私有夹具路径，不打印密钥、令牌或环境正文；失败或无法确认停机时保留夹具，成功后清理自建目录。不操作 systemd、Caddy 或真实公网部署。
 

@@ -10,7 +10,8 @@ if [[ $command == help ]]; then
     printf '%s\n' 'personal-hubctl [--prefix ABS] start|stop|serve|status|diagnose' \
         '  owner init|convert|rotate|status|revoke-all' '  mail-key' \
         '  backup [NEW_ABSOLUTE_DIRECTORY] | check BACKUP | restore BACKUP NEW_DIRECTORY' \
-        '  upgrade EXTRACTED_RELEASE_DIRECTORY [NEW_LABEL]'
+        '  upgrade EXTRACTED_RELEASE_DIRECTORY [NEW_LABEL]' \
+        '  check-update [RELEASE_LABEL] | upgrade-github [RELEASE_LABEL]'
     exit 0
 fi
 phub_prefix
@@ -21,6 +22,11 @@ if [[ $command == upgrade ]]; then
     args=(--prefix "$prefix" --upgrade)
     [[ $# == 1 ]] || args+=(--version "$2")
     exec bash "$1/scripts/install.sh" "${args[@]}"
+fi
+if [[ $command == check-update || $command == upgrade-github ]]; then
+    source "$payload/scripts/github-release.sh"
+    phub_github_release "$command" "$@"
+    exit 0
 fi
 phub_lock; phub_config; phub_binary
 case $command in
