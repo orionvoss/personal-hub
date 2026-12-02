@@ -85,9 +85,9 @@ export function mountSearchDialog() {
     notice.textContent = !own ? "登录后可以搜索。" : own.offline ? offlineFields : "输入关键词，或选择一种类型浏览前 20 项。";
     submit.disabled = !own;
   }
-  function open() {
+  function open(trigger = document.activeElement) {
     if (dialog.open) { input.focus(); return; }
-    opener = document.activeElement;
+    opener = trigger;
     clear();
     describe();
     dialog.showModal();

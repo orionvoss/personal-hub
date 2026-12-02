@@ -7,9 +7,13 @@ export function registerOfflineShell() {
   panel.className = "offline-shell-status";
   panel.setAttribute("aria-label", "网页外壳与更新");
   const status = document.createElement("span");
+  status.id = "hub-shell-update-status";
   status.setAttribute("role", "status");
   const update = document.createElement("button");
   update.type = "button";
+  update.className = "primary";
+  update.textContent = "已保存，更新并重新载入";
+  update.setAttribute("aria-describedby", status.id);
   update.hidden = true;
   panel.append(status, " ", update);
   document.body.append(panel);
@@ -19,15 +23,16 @@ export function registerOfflineShell() {
     status.textContent = "网页外壳已可离线打开；登录验证需要联网，本地数据由各页面管理。";
   }
   function offer(worker) {
+    const firstOffer = update.hidden;
     status.textContent = "网页外壳有更新。请先保存本页及其他标签的编辑，再重新载入。";
-    update.textContent = "已保存，更新并重新载入";
     update.hidden = false;
     update.onclick = () => {
       reloadRequested = true;
       update.disabled = true;
       if (worker?.state === "installed") worker.postMessage({ type: "activate-saved-shell" });
-      else window.location.reload();
+      else if (worker?.state !== "activating") window.location.reload();
     };
+    if (firstOffer) document.dispatchEvent(new CustomEvent("personal-hub-shell-update", { detail: { confirmation: update } }));
   }
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (reloadRequested) window.location.reload();

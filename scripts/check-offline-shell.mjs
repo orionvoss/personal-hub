@@ -51,7 +51,7 @@ function runtime(source, store, version, options = {}) {
 }
 
 async function registrationRequiresExplicitReload(source) {
-  const events = new Map(), elements = [], messages = [];
+  const events = new Map(), elements = [], messages = [], announcements = [];
   let reloads = 0;
   const waiting = { state: "installed", postMessage: (message) => messages.push(message) };
   const result = { waiting, active: {}, installing: null, addEventListener() {}, update: async () => {} };
@@ -66,15 +66,22 @@ async function registrationRequiresExplicitReload(source) {
   } };
   const document = {
     createElement(tag) { const element = { tag, setAttribute() {}, append() {} }; elements.push(element); return element; },
+    dispatchEvent(event) { announcements.push(event); },
     body: { append() {} },
   };
-  const context = createContext({ isSecureContext: true, navigator, document, window: { location: { reload() { reloads++; } } } });
+  const context = createContext({
+    CustomEvent: class { constructor(type, { detail }) { this.type = type; this.detail = detail; } },
+    isSecureContext: true, navigator, document, window: { location: { reload() { reloads++; } } },
+  });
   new Script(source.replace("export function", "function")).runInContext(context);
   await context.registerOfflineShell();
   assert.equal(messages.length, 0);
   assert.equal(reloads, 0);
   const update = elements.find((element) => element.tag === "button");
   assert.equal(update.hidden, false);
+  assert.equal(announcements.length, 1);
+  assert.equal(announcements[0].type, "personal-hub-shell-update");
+  assert.equal(announcements[0].detail.confirmation, update);
   update.onclick();
   assert.equal(messages[0].type, "activate-saved-shell");
   assert.equal(reloads, 0);

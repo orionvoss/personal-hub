@@ -10,6 +10,9 @@ fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'stati
     for file in paths {
         let name = file.file_name().unwrap().to_str().unwrap();
         let relative = format!("{relative}{name}");
+        if relative == "shared/workspace-header.html" {
+            continue;
+        }
         if file.is_dir() {
             // These are Rust compile-time fragments, not additional HTTP resources.
             if matches!(
@@ -49,6 +52,43 @@ fn time_fragments(directory: &str, files: &[&str]) -> String {
         .iter()
         .map(|name| fs::read_to_string(root.join(name)).unwrap())
         .collect()
+}
+
+fn expected_workspace_page(path: &str, template: &str, header: &str) -> String {
+    let (title, refresh) = match path {
+        "/" => ("工作台", "刷新工作台"),
+        "/calendar" => ("日程", "刷新数据"),
+        "/finance" => ("记账", "刷新数据"),
+        "/materials" => ("资料", "刷新资料"),
+        "/mail" => ("邮件", "刷新 Hub 数据"),
+        "/vault" => ("密码库", "同步密文"),
+        _ => panic!("unreviewed workspace page: {path}"),
+    };
+    let (before, after) = template.split_once("<!-- workspace-header -->").unwrap();
+    let html = before
+        .split_once("<html ")
+        .unwrap()
+        .1
+        .split_once('>')
+        .unwrap()
+        .0;
+    assert!(
+        html.contains("class=\"dark\""),
+        "{path}: missing static dark root"
+    );
+    for meta in [
+        "name=\"color-scheme\" content=\"dark\"",
+        "name=\"theme-color\" content=\"#141821\"",
+    ] {
+        assert!(before.contains(meta), "{path}: missing {meta}");
+    }
+    let link = format!("href=\"{path}\" data-workspace-link");
+    assert!(header.contains(&link));
+    let header = header
+        .replace(&link, &format!("{link} aria-current=\"page\""))
+        .replace("{{title}}", title)
+        .replace("{{refresh}}", refresh);
+    format!("{before}{header}{after}")
 }
 
 #[test]
@@ -102,6 +142,15 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("web/finance/finance.css"))
             .unwrap(),
     ));
+    let header = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("web/shared/workspace-header.html"),
+    )
+    .unwrap();
+    for (path, mime, source) in &mut resources {
+        if *mime == "text/html; charset=utf-8" {
+            *source = expected_workspace_page(path, source, &header);
+        }
+    }
     let urls: std::collections::BTreeSet<_> =
         resources.iter().map(|(url, _, _)| url.as_str()).collect();
     let credential = fs::read_to_string(&a).unwrap();
@@ -142,9 +191,9 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
                     "/",
                     "/calendar",
                     "/finance",
-                    "/vault",
                     "/mail",
-                    "/materials"
+                    "/materials",
+                    "/vault"
                 ])
             );
             let files = manifest["files"].as_array().unwrap();
@@ -266,6 +315,18 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
     // Resource-only modules must not turn a typo into a successful JavaScript response.
     assert_eq!(
         request(&f, &s.address, None, "GET", "/assets/time/missing.js", None).status,
+        404
+    );
+    assert_eq!(
+        request(
+            &f,
+            &s.address,
+            None,
+            "GET",
+            "/assets/shared/workspace-header.html",
+            None
+        )
+        .status,
         404
     );
     s.stop();

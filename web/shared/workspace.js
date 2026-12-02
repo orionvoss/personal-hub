@@ -7,45 +7,35 @@ function mountWorkspace(main, sidebar) {
   const top = document.getElementById("hub-topbar");
   const shade = document.getElementById("hub-nav-shade");
   const menu = document.getElementById("hub-menu");
+  const closeNav = document.getElementById("hub-nav-close");
+  const skip = document.querySelector(".skip-link");
   const search = document.getElementById("hub-search");
-  const theme = document.getElementById("hub-theme");
   const openSearch = mountSearchDialog();
-  search.onclick = openSearch;
+  search.onclick = () => openSearch(search);
 
-  const media = matchMedia("(prefers-color-scheme: dark)");
-  let preference = null;
-  try { preference = localStorage.getItem("personal-hub-theme"); } catch (_) { /* storage optional */ }
-  function applyTheme() {
-    const dark = preference ? preference === "dark" : media.matches;
-    document.documentElement.classList.toggle("dark", dark);
-    document.documentElement.classList.toggle("light", !dark);
-    theme.setAttribute("aria-pressed", String(dark));
-  }
-  theme.onclick = () => {
-    preference = document.documentElement.classList.contains("dark") ? "light" : "dark";
-    try { localStorage.setItem("personal-hub-theme", preference); } catch (_) { /* storage optional */ }
-    applyTheme();
-  };
-  media.addEventListener("change", applyTheme);
-  applyTheme();
-
+  const currentPage = sidebar.querySelector('[aria-current="page"]');
+  const mobile = matchMedia("(max-width:760px)");
+  const navOpen = () => document.body.classList.contains("nav-open");
   function toggleNav(open) {
     document.body.classList.toggle("nav-open", open);
     menu.setAttribute("aria-expanded", String(open));
     shade.hidden = !open;
     main.inert = open;
     top.inert = open;
-    if (open) sidebar.querySelector('[aria-current="page"]').focus(); else menu.focus();
+    skip.inert = open;
+    (open || !mobile.matches ? currentPage : menu).focus();
   }
-  const mobile = matchMedia("(max-width:760px)");
-  const navOpen = () => document.body.classList.contains("nav-open");
   mobile.addEventListener("change", () => { if (!mobile.matches && navOpen()) toggleNav(false); });
-  menu.onclick = () => toggleNav(!navOpen());
+  menu.onclick = () => toggleNav(true);
+  closeNav.onclick = () => toggleNav(false);
   shade.onclick = () => toggleNav(false);
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && navOpen()) toggleNav(false);
+    if (event.key === "Escape" && navOpen()) {
+      event.preventDefault();
+      toggleNav(false);
+    }
     if (event.key === "Tab" && navOpen()) {
-      const links = [...sidebar.querySelectorAll("a")], first = links[0], last = links.at(-1);
+      const items = sidebar.querySelectorAll("a, button"), first = items[0], last = items[items.length - 1];
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }
@@ -55,8 +45,17 @@ function mountWorkspace(main, sidebar) {
       openSearch();
     }
   });
+  function keepBelowTopbar(target) {
+    const topbarBottom = top.getBoundingClientRect().bottom;
+    const clearance = target.getBoundingClientRect().top - topbarBottom - 10;
+    if (clearance < 0) window.scrollBy({ top: clearance, behavior: "instant" });
+  }
+  // Reverse tabbing can land on a control already in the viewport, behind the sticky bar.
+  main.addEventListener("focusin", ({ target }) => {
+    if (target.matches(":focus-visible") && !target.closest("dialog")) keepBelowTopbar(target);
+  });
 
-  mountStatus(main);
+  mountStatus(main, keepBelowTopbar);
   setupTabs();
   document.documentElement.classList.remove("workspace-tabs-restoring");
   window.addEventListener("hashchange", () => {
@@ -65,19 +64,56 @@ function mountWorkspace(main, sidebar) {
   document.addEventListener("invalid", (event) => revealPanel(event.target), true);
 }
 
-function mountStatus(main) {
+function mountStatus(main, keepBelowTopbar) {
   let connection = { mode: "connecting", pending: false };
   const details = document.getElementById("workspace-state");
+  const summary = details.querySelector("summary");
   const content = details.querySelector(".workspace-state-content");
   const badge = document.getElementById("hub-state-button");
+  const updateButton = document.getElementById("hub-update-button");
+  const announcement = document.getElementById("hub-update-announcement");
   const login = document.getElementById("workspace-login");
   const form = document.getElementById("login-form");
   const status = document.getElementById("status");
   const alert = document.getElementById("workspace-alert");
-  badge.onclick = () => {
-    details.open = !details.open;
-    if (details.open) details.scrollIntoView({ block: "start" });
-  };
+  let opener;
+  function showDetails(trigger, target) {
+    opener = trigger;
+    details.open = true;
+    const previousFocus = document.activeElement;
+    function focusTarget() {
+      target.scrollIntoView({ block: target === summary ? "start" : "nearest", inline: "nearest" });
+      keepBelowTopbar(target);
+      target.focus({ preventScroll: true });
+    }
+    focusTarget();
+    // An opened details can keep its contents unfocusable through the first rendering frame.
+    if (document.activeElement !== target)
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (details.open && opener === trigger && document.activeElement === previousFocus) focusTarget();
+      }));
+  }
+  function closeDetails() {
+    details.open = false;
+    (opener || summary).focus();
+    opener = null;
+  }
+  badge.onclick = () => details.open ? closeDetails() : showDetails(badge, summary);
+  summary.addEventListener("click", (event) => {
+    if (!details.open || !opener) return;
+    event.preventDefault();
+    closeDetails();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !details.open || (!details.contains(event.target) && event.target !== opener)) return;
+    event.preventDefault();
+    closeDetails();
+  });
+  document.addEventListener("personal-hub-shell-update", ({ detail: { confirmation } }) => {
+    updateButton.onclick = () => showDetails(updateButton, confirmation);
+    updateButton.hidden = false;
+    announcement.textContent = "网页有更新，可在状态与本机草稿中确认。";
+  });
   if (["home", "mail"].includes(document.body.dataset.module)) content.append(displayZoneForm());
   const refresh = document.getElementById("refresh");
   const mobileRefresh = node("button", "刷新当前页面数据", "hub-mobile-refresh");
@@ -116,7 +152,10 @@ function mountStatus(main) {
   new MutationObserver(update).observe(form, { attributes: true, attributeFilter: ["hidden"] });
   new MutationObserver(collect).observe(main, { childList: true });
   new MutationObserver(collect).observe(document.body, { childList: true });
-  details.addEventListener("toggle", update);
+  details.addEventListener("toggle", () => {
+    if (!details.open) opener = null;
+    update();
+  });
   document.addEventListener("personal-hub-access-state", (event) => { connection = event.detail; update(); });
   window.addEventListener("offline", update);
   window.addEventListener("online", update);
