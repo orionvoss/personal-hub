@@ -1,4 +1,3 @@
-@media (min-width: 1500px) { .day { min-height: 125px; } }
 @media (max-width: 1100px) {
   .calendar-layout { grid-template-columns: minmax(0, 1fr); }
   .agenda { border-left: 0; border-top: 1px solid var(--border); }
@@ -23,11 +22,8 @@
   .dialog-actions { flex-wrap: wrap; }
   .dialog-actions .spacer { display: none; }
   .dialog-actions .primary { margin-left: auto; }
-  .month-grid { min-width: 0; }
-  .day { min-height: 104px; height: 104px; max-height: 104px; padding: 3px; }
-  .event-chip { font-size: 10px; padding: 3px; }
+  .day { padding: 3px; }
   .weekday { font-size: 10px; letter-spacing: 0; }
-  .date-button { padding: 3px; min-width: 26px; min-height: 32px; }
   .calendar-scroll { max-height: 540px; }
   .agenda { padding: 16px 12px; }
   .agenda-heading h2 { font-size: 18px; }
