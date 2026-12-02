@@ -323,14 +323,18 @@ fn calendar_strict_inputs_gates_and_range_queries() {
     }
     let mut exact = standard();
     exact["title"] = json!("🦀".repeat(256));
-    exact["description"] = json!("x".repeat(8192));
-    exact["location"] = json!("a".repeat(1024));
+    let mixed = " A中🦀\n ";
+    exact["description"] = json!(format!("{mixed}{}", "x".repeat(8192 - mixed.len())));
+    exact["location"] = json!(format!("{mixed}{}", "a".repeat(1024 - mixed.len())));
     let initial = create("exact", "exact", exact.clone());
     assert_eq!(post(&f, &s, &a, &initial).status, 200);
-    assert!(
-        call(&f, &s, &a, "GET", "/events/exact", None).body["event"]["data"]["title"]
-            == exact["title"]
-    );
+    let saved = call(&f, &s, &a, "GET", "/events/exact", None).body;
+    for field in ["title", "description", "location"] {
+        assert!(
+            saved["event"]["data"][field] == exact[field],
+            "{field} changed"
+        );
+    }
     for time in [
         all_day("2026-02-29", "2026-03-01"),
         all_day("2026-10-24", "2026-10-24"),

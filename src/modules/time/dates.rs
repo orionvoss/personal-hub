@@ -99,8 +99,22 @@ pub(crate) struct Rule {
     pub(crate) weekdays: Vec<u32>,
     pub(crate) ending: Ending,
 }
+pub(crate) const MAX_NEW_INTERVAL: u32 = 11;
+pub(crate) const MAX_STORED_INTERVAL: u32 = 1000;
+
+impl Rule {
+    pub(crate) fn validate_write_interval(&self, prior: Option<&Self>) -> Result<(), &'static str> {
+        if self.interval > MAX_NEW_INTERVAL
+            && !prior.is_some_and(|old| old.interval == self.interval)
+        {
+            return Err("invalid_recurrence_interval");
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn normalize(anchor: NaiveDate, rule: &mut Rule) -> Result<(), &'static str> {
-    if !(1..=1000).contains(&rule.interval) {
+    if !(1..=MAX_STORED_INTERVAL).contains(&rule.interval) {
         return Err("invalid_recurrence_interval");
     }
     if matches!(rule.frequency, Frequency::Weekly) {

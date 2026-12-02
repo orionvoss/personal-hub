@@ -14,6 +14,29 @@
   width: 100%;
   margin-bottom: 14px;
 }
+#event-form > textarea {
+  display: block;
+  margin-bottom: 0;
+}
+.byte-feedback {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  margin: 4px 0 14px;
+}
+.byte-feedback > :last-child {
+  margin-inline-start: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#event-form > textarea[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+#event-form > textarea[aria-invalid="true"] + .byte-feedback {
+  color: var(--destructive);
+}
 .form-row {
   display: flex;
   gap: 12px;

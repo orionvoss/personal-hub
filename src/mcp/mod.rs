@@ -99,17 +99,23 @@ impl ServerHandler for Adapter {
                 Value::Null,
                 Some("read_only"),
             )
-        } else if !definition.validator.is_valid(&arguments) {
-            schema::envelope(
-                "failed",
-                "参数不符合工具 Schema；请按 tools/list 补齐必填字段，金额须为字符串，重复范围须明确。",
-                json!({"tool":request.name}),
-                Some("invalid_arguments"),
-            )
         } else if let Ok(mut session) = self.session.try_lock() {
-            tokio::select! { biased;
-                _=context.ct.cancelled()=>session.cancelled(),
-                result=session.dispatch(request.name.as_ref(),&arguments,definition.writes)=>result,
+            // An exact frozen request may predate a narrower input schema.
+            // Dispatch still checks live authorization before returning its outcome.
+            if !definition.validator.is_valid(&arguments)
+                && !(definition.writes && session.matches_frozen_request(&request.name, &arguments))
+            {
+                schema::envelope(
+                    "failed",
+                    "参数不符合工具 Schema；请按 tools/list 补齐必填字段，金额须为字符串，重复范围须明确。",
+                    json!({"tool":request.name}),
+                    Some("invalid_arguments"),
+                )
+            } else {
+                tokio::select! { biased;
+                    _=context.ct.cancelled()=>session.cancelled(),
+                    result=session.dispatch(request.name.as_ref(),&arguments,definition.writes)=>result,
+                }
             }
         } else {
             schema::envelope(

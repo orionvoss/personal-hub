@@ -1,9 +1,15 @@
 import { $ } from "/assets/shared/dom.js";
 import { ApiFailure, safeInteger, showError, on } from "./ui.js";
 import { calendarDate, addDays } from "./dates.js";
-import { ruleSummary } from "./recurrence.js";
+import { ruleSummary, setIntervalOptions } from "./recurrence.js";
 import { fieldValues, restoreFields, choiceState, restoreChoice, bindDraftForm } from "./drafts.js";
 const uid = () => crypto.randomUUID();
+const encoder = new TextEncoder();
+const byteFields = [
+  { name: "location", label: "地点", limit: 1024 },
+  { name: "description", label: "描述", limit: 8192 },
+];
+
 export function createEvents({ io, time, getCalendar }) {
   const calendar = {
     get zone() {
@@ -21,6 +27,28 @@ export function createEvents({ io, time, getCalendar }) {
     "event-start-date", "event-last-date", "event-start", "event-end", "event-repeat", "repeat-interval",
     "repeat-ending", "repeat-count", "repeat-until"];
   const choices = new Map();
+  function eventText(name) {
+    const value = $("event-" + name).value;
+    const original = editing?.data[name];
+    // A textarea displays CRLF and CR as LF. Keep stored text intact when its displayed value is unchanged.
+    return original?.replace(/\r\n?/g, "\n") === value ? original : value;
+  }
+  function updateByteFeedback() {
+    let firstInvalid = null;
+    for (const { name, label, limit } of byteFields) {
+      const id = "event-" + name;
+      const input = $(id), count = $(id + "-count");
+      const bytes = encoder.encode(eventText(name)).length;
+      const usage = bytes + "/" + limit;
+      const overLimit = bytes > limit;
+      count.textContent = usage;
+      count.setAttribute("aria-label", label + " " + usage + " 字节");
+      input.setAttribute("aria-invalid", String(overLimit));
+      $(id + "-error").textContent = overLimit ? label + "超过字节上限" : "";
+      if (overLimit && !firstInvalid) firstInvalid = input;
+    }
+    return firstInvalid;
+  }
   function currentRule() {
     const ending = $("repeat-ending").value;
     return {
@@ -39,6 +67,11 @@ export function createEvents({ io, time, getCalendar }) {
             ? { type: "until", date: $("repeat-until").value }
             : { type: "never" },
     };
+  }
+  function syncIntervalOptions(value) {
+    const frequency = $("event-repeat").value;
+    setIntervalOptions($("repeat-interval"), frequency === "none" ? "daily" : frequency,
+      editing?.rule?.interval, value);
   }
   function recurrenceChanged() {
     const repeat = $("event-repeat").value !== "none",
@@ -135,7 +168,7 @@ export function createEvents({ io, time, getCalendar }) {
     $("edit-scope").value = event?.scope || "instance";
     $("event-repeat").value = event?.rule?.frequency || "none";
     $("event-repeat").options[0].disabled = !!event?.series_id;
-    $("repeat-interval").value = event?.rule?.interval || 1;
+    syncIntervalOptions(event?.rule?.interval || 1);
     $("repeat-ending").value = event?.rule?.ending.type || "never";
     $("repeat-count").value = event?.rule?.ending.count || 10;
     $("repeat-until").value = event?.rule?.ending.date || calendar.selected;
@@ -185,6 +218,7 @@ export function createEvents({ io, time, getCalendar }) {
     $("event-title").value = event?.data.title || "";
     $("event-location").value = event?.data.location || "";
     $("event-description").value = event?.data.description || "";
+    updateByteFeedback();
     const t = event?.data.time;
     $("event-kind").value = t?.type || "timed";
     $("event-zone").value = t?.type === "timed" ? t.time_zone : calendar.zone;
@@ -277,6 +311,11 @@ export function createEvents({ io, time, getCalendar }) {
     e.preventDefault();
     if (io.pending || io.busy || io.preparing || !io.session || io.session.baseline) return;
     if (await io.saveOfflineDraft("event", () => $("event-dialog").close())) return;
+    const invalidText = updateByteFeedback();
+    if (invalidText) {
+      invalidText.focus();
+      return;
+    }
     const own = io.session,
       ticket = io.editSerial;
     io.preparing = true;
@@ -297,8 +336,8 @@ export function createEvents({ io, time, getCalendar }) {
       }
       const data = {
         title: $("event-title").value,
-        description: $("event-description").value || null,
-        location: $("event-location").value || null,
+        description: eventText("description") || null,
+        location: eventText("location") || null,
         time,
       };
       const body = { request_id: uid(), base_version: editing?.version || 0, data };
@@ -388,6 +427,8 @@ export function createEvents({ io, time, getCalendar }) {
       restore: (record) => {
         openForm(record.snapshot); draftId = record.id; createId = record.createId;
         restoreFields(draftFields, record.form.values); originalLocal = record.form.originalLocal;
+        syncIntervalOptions();
+        updateByteFeedback();
         choices.clear(); for (const [key, value] of record.form.choices) choices.set(key, value);
         restoreChoice($("start-choice"), record.form.startChoice); restoreChoice($("end-choice"), record.form.endChoice);
         document.querySelectorAll('[name="repeat-weekday"]').forEach((input) => { input.checked = record.form.weekdays.includes(input.value); });
@@ -395,6 +436,7 @@ export function createEvents({ io, time, getCalendar }) {
       },
     });
     bindDraftForm(io, "event-form", "event");
+    for (const { name } of byteFields) on("event-" + name, "input", updateByteFeedback);
     on("retry-event", "click", io.sendPending);
     on("new-event", "click", () => openForm());
     on("event-kind", "change", kindChanged);
@@ -417,8 +459,8 @@ export function createEvents({ io, time, getCalendar }) {
       editing?.scope === "series" ? changeScope() : openEvent(editing),
     );
     on("edit-scope", "change", changeScope);
+    on("event-repeat", "change", () => { syncIntervalOptions(); recurrenceChanged(); });
     for (const id of [
-      "event-repeat",
       "repeat-interval",
       "repeat-ending",
       "repeat-count",

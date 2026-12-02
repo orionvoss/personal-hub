@@ -485,3 +485,139 @@ async fn mcp_sdk_time_projects_subtasks_and_recurring_todos() {
     m.close().await;
     server.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recurrence_interval_write_limits_preserve_legacy_series_and_receipts() {
+    let f = Fixture::new();
+    let writer = f.add("legacy-writer");
+    let adapter = f.add("interval-mcp");
+    let mut server = Server::start(&f);
+    let config = mcp_config(&f, &server.address, &adapter, "intervals", true);
+    let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
+    m.baseline().await;
+
+    for (kind, path, tool, table) in [
+        ("series", "/event-series", "series", "calendar_series"),
+        ("todo_series", "/todo-series", "todo_series", "todo_series"),
+    ] {
+        let rule = |interval| json!({"frequency":"daily","interval":interval,"weekdays":[],"ending":{"type":"count","count":20}});
+        let create = |id: &str, interval| {
+            let mut body = json!({"request_id":id,"id":id,"base_version":0});
+            if kind == "series" {
+                body["data"] = json!({"title":id,"description":null,"location":null,"time":{"type":"all_day","start_date":"2026-11-01","end_date":"2026-11-02"}});
+                body["rule"] = rule(interval);
+            } else {
+                body["data"] = json!({"title":id,"start_date":"2026-11-01","rule":rule(interval),"relations":null,"ended_on":null});
+            }
+            body
+        };
+        for interval in [1, 11, 12] {
+            let id = format!("{tool}-{interval}");
+            let body = create(&id, interval);
+            let response = call(&f, &server, &writer, "POST", path, Some(&body));
+            assert_eq!(response.status, if interval == 12 { 400 } else { 200 });
+            if interval == 12 {
+                assert_eq!(response.body["error"], "invalid_recurrence_interval");
+            }
+            let mcp_id = format!("mcp-{id}");
+            let args = create(&mcp_id, interval);
+            let response = m.call(&format!("{tool}_create"), args.clone()).await;
+            if interval == 12 {
+                assert_eq!(response["error"], "invalid_arguments");
+            } else {
+                assert_eq!(response["outcome"], "confirmed");
+                let mut update =
+                    json!({"request_id":format!("failed-{mcp_id}"),"id":mcp_id,"base_version":1});
+                if kind == "series" {
+                    update["scope"] = json!("series");
+                }
+                update["patch"] = json!({"rule":rule(12)});
+                assert_eq!(
+                    m.call(&format!("{tool}_update"), update).await["error"],
+                    "invalid_recurrence_interval"
+                );
+            }
+        }
+
+        let id = format!("legacy-{tool}");
+        let target = format!("{path}/{id}");
+        let accepted = create(&id, 1);
+        assert_eq!(
+            call(&f, &server, &writer, "POST", path, Some(&accepted)).status,
+            200
+        );
+        // Reproduce a confirmed old write in the isolated database, including its exact receipt.
+        let interval_path = if kind == "series" {
+            "$.operation.rule.interval"
+        } else {
+            "$.operation.data.rule.interval"
+        };
+        f.connection().execute_batch(&format!(
+            "UPDATE {table} SET data=json_set(data,'$.rule.interval',12) WHERE id='{id}';
+             UPDATE sync_changes SET {kind}_data=json_set({kind}_data,'$.rule.interval',12) WHERE {kind}_id='{id}';
+             UPDATE {kind}_requests SET request_json=json_set(request_json,'{interval_path}',12),
+                 response_json=json_set(response_json,'$.{kind}.data.rule.interval',12) WHERE request_id='{id}';"
+        )).unwrap();
+        let replay = call(&f, &server, &writer, "POST", path, Some(&create(&id, 12)));
+        assert_eq!(replay.status, 200, "{}", replay.body);
+        assert_eq!(replay.body[kind]["version"], 1);
+        assert_eq!(replay.body[kind]["data"]["rule"]["interval"], 12);
+        if kind == "series" {
+            let occurrence = call(
+                &f,
+                &server,
+                &writer,
+                "GET",
+                &format!("{target}/instances/1"),
+                None,
+            );
+            assert_eq!(occurrence.body["instance"]["nominal_date"], "2026-11-13");
+        } else {
+            let occurrence = call(
+                &f,
+                &server,
+                &writer,
+                "GET",
+                "/todo-series/occurrences?start_date=2026-11-13&end_date=2026-11-14",
+                None,
+            );
+            assert!(
+                occurrence.body["occurrences"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["series_id"] == id)
+            );
+        }
+
+        let mut edit = json!({"request_id":format!("edit-{id}"),"id":id,"base_version":1});
+        if kind == "series" {
+            edit["scope"] = json!("series");
+            edit["patch"] = json!({"event":{"title":"saved legacy event"},"rule":rule(12)});
+        } else {
+            edit["patch"] = json!({"title":"saved legacy todo"});
+        }
+        let updated = m.ok(&format!("{tool}_update"), edit.clone()).await;
+        assert_eq!(updated[kind]["version"], 2);
+        assert_eq!(updated[kind]["data"]["rule"]["interval"], 12);
+        assert_eq!(m.ok(&format!("{tool}_update"), edit).await, updated);
+    }
+    m.close().await;
+    server.stop();
+    let artifact = f.directory.path().join("legacy-intervals");
+    backup_ok(&f, "create", &f.db, Some(&artifact));
+    backup_ok(&f, "check", &artifact, None);
+    let restored = restore_fixture(&artifact, "restored");
+    assert_eq!(
+        restored.count(
+            "SELECT count(*) FROM calendar_series WHERE json_extract(data,'$.rule.interval')=12"
+        ),
+        1
+    );
+    assert_eq!(
+        restored.count(
+            "SELECT count(*) FROM todo_series WHERE json_extract(data,'$.rule.interval')=12"
+        ),
+        1
+    );
+}

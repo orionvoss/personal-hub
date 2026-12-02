@@ -208,6 +208,8 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 
 ## 重复待办工具（从 schema 17／协议 11 引入）
 
+`series_create` 和 `todo_series_create` 的 `rule.interval` 为 1–11。修改间隔时同样使用 1–11。若当前系列已保存 12–1000 的历史间隔，更新时可省略整个 `rule`，或在完整规则中传回相同的间隔值。读取、快照和已确认请求的回执仍支持历史值。
+
 | 工具 | 正式能力 |
 |---|---|
 | todo_series_get | 读取模板和 rule_locked |

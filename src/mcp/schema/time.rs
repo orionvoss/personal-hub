@@ -1,5 +1,6 @@
 //! Schedule tool definitions, field schemas, and result contracts.
 use super::*;
+use crate::modules::time::dates::{MAX_NEW_INTERVAL, MAX_STORED_INTERVAL};
 
 fn plan() -> Value {
     object(
@@ -47,9 +48,9 @@ fn todo(patch: bool) -> Value {
     schema["minProperties"] = json!(1);
     schema
 }
-fn todo_series(patch: bool) -> Value {
+fn todo_series(patch: bool, interval: RuleInterval) -> Value {
     let mut schema = object(
-        json!({"start_date":date(),"rule":rule(),"title":string(),"relations":nullable(relations()),"ended_on":nullable(date())}),
+        json!({"start_date":date(),"rule":rule(interval),"title":string(),"relations":nullable(relations()),"ended_on":nullable(date())}),
         if patch {
             &[]
         } else {
@@ -59,9 +60,28 @@ fn todo_series(patch: bool) -> Value {
     schema["minProperties"] = json!(1);
     schema
 }
-fn rule() -> Value {
+enum RuleInterval {
+    Create,
+    Update,
+    Snapshot,
+}
+
+fn rule(mode: RuleInterval) -> Value {
+    let mut interval = integer(
+        1,
+        i64::from(match mode {
+            RuleInterval::Create => MAX_NEW_INTERVAL,
+            RuleInterval::Update | RuleInterval::Snapshot => MAX_STORED_INTERVAL,
+        }),
+    );
+    interval["description"] = json!(match mode {
+        RuleInterval::Create => "按频率选择 1–11 个周期。",
+        RuleInterval::Update =>
+            "改动间隔时须为 1–11；仅可原样沿用该系列已保存的 12–1000。可省略整个 rule 以沿用。",
+        RuleInterval::Snapshot => "已保存的间隔；历史系列可能为 12–1000。",
+    });
     object(
-        json!({"frequency":choices(&["daily","weekly","monthly","yearly"]),"interval":integer(1,1000),
+        json!({"frequency":choices(&["daily","weekly","monthly","yearly"]),"interval":interval,
         "weekdays":{"type":"array","items":integer(1,7),"uniqueItems":true,"maxItems":7},
         "ending":{"oneOf":[object(json!({"type":{"const":"never"}}), &["type"]),
             object(json!({"type":{"const":"count"},"count":integer(1,1_000_000)}), &["type","count"]),
@@ -178,7 +198,7 @@ fn add_write_tools(c: &mut Catalog) {
         c,
         "todo_series_create",
         "创建日期重复待办模板，每次处理会保存独立任务；不会批量写入任务。",
-        json!({"data":todo_series(false)}),
+        json!({"data":todo_series(false, RuleInterval::Create)}),
         &["data"],
         false,
         true,
@@ -187,7 +207,7 @@ fn add_write_tools(c: &mut Catalog) {
         c,
         "todo_series_update",
         "修改模板仅影响未物化实例；已有实例后起始日期和规则锁定，需结束旧系列并新建以换规则。",
-        json!({"patch":todo_series(true)}),
+        json!({"patch":todo_series(true, RuleInterval::Update)}),
         &["patch"],
         false,
         false,
@@ -302,12 +322,15 @@ fn add_write_tools(c: &mut Catalog) {
         c,
         "series_create",
         "创建现有 daily/weekly/monthly/yearly 重复系列。",
-        json!({"data":event(false),"rule":rule()}),
+        json!({"data":event(false),"rule":rule(RuleInterval::Create)}),
         &["data", "rule"],
         false,
         true,
     );
-    let mut series_patch = object(json!({"event":event(true),"rule":rule()}), &[]);
+    let mut series_patch = object(
+        json!({"event":event(true),"rule":rule(RuleInterval::Update)}),
+        &[],
+    );
     series_patch["minProperties"] = json!(1);
     write(
         c,
@@ -393,11 +416,11 @@ pub(super) fn time_snapshot(kind: &str) -> Value {
     } else {
         props["data"] = if kind == "series" {
             nullable(object(
-                json!({"event":event(false),"rule":rule(),"exceptions":array(object(json!({"position":integer(0,4_000_000),"cancelled":{"type":"boolean"},"data":nullable(event(false))}),&["position","cancelled","data"]))}),
+                json!({"event":event(false),"rule":rule(RuleInterval::Snapshot),"exceptions":array(object(json!({"position":integer(0,4_000_000),"cancelled":{"type":"boolean"},"data":nullable(event(false))}),&["position","cancelled","data"]))}),
                 &["event", "rule", "exceptions"],
             ))
         } else if kind == "todo_series" {
-            nullable(todo_series(false))
+            nullable(todo_series(false, RuleInterval::Snapshot))
         } else if kind == "project" {
             nullable(project(false))
         } else {
@@ -408,7 +431,7 @@ pub(super) fn time_snapshot(kind: &str) -> Value {
             props["position"] = integer(0, 4_000_000);
             props["nominal_date"] = date();
             props["exception"] = json!({"type":"boolean"});
-            props["rule"] = rule();
+            props["rule"] = rule(RuleInterval::Snapshot);
         }
         object(props, &["id", "version", "deleted", "data"])
     }
@@ -511,7 +534,7 @@ pub(super) fn output_read(name: &str) -> Option<Value> {
             &["series", "positions"],
         ),
         "series_list" => object(
-            json!({"series":array(object(json!({"id":id(),"version":integer(1,i64::MAX),"title":string(),"time":time(),"rule":rule(),"exception_count":seq}),&["id","version","title","time","rule","exception_count"])),"has_more":boolean,"next_after":string()}),
+            json!({"series":array(object(json!({"id":id(),"version":integer(1,i64::MAX),"title":string(),"time":time(),"rule":rule(RuleInterval::Snapshot),"exception_count":seq}),&["id","version","title","time","rule","exception_count"])),"has_more":boolean,"next_after":string()}),
             &["series", "has_more", "next_after"],
         ),
         _ => return None,

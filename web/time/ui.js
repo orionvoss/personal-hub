@@ -37,7 +37,7 @@ const messages = {
   invalid_series_page_limit: "系列列表每页须为 1–100 项。",
   series_schedule_locked:
     "已有单次例外，整组只能改标题、描述和地点；规则与时间不能变更。所有单次状态仍保留。",
-  invalid_recurrence_interval: "重复间隔必须为 1–1000 的整数。",
+  invalid_recurrence_interval: "新建或修改后的重复间隔必须为 1–11 的整数。已有历史间隔可以原样保留。",
   invalid_recurrence_weekdays: "每周至少选择一个发生日；其他频率不接受星期组合。",
   recurrence_start_weekday_required: "每周发生日必须包含起始日期的星期。",
   invalid_recurrence_count: "总次数必须为 1–1000000 的整数，包含起始实例。",

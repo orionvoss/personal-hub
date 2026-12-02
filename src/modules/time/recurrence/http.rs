@@ -325,6 +325,13 @@ pub(super) fn mutate(
     let current = queries::find(tx, &request.series_id)?;
     let reply = match request.apply(current.as_ref()) {
         Ok(series) => {
+            // Keep canonicalization and historical receipt verification on the stored range.
+            if let Some(data) = &series.data {
+                let prior = current.as_ref().and_then(|series| series.data.as_ref());
+                data.rule
+                    .validate_write_interval(prior.map(|data| &data.rule))
+                    .map_err(ApiError::bad_request)?;
+            }
             let data = series
                 .data
                 .as_ref()

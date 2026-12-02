@@ -139,6 +139,12 @@ impl Session {
         }
         Ok(me)
     }
+    pub fn matches_frozen_request(&self, tool: &str, arguments: &Value) -> bool {
+        arguments["request_id"]
+            .as_str()
+            .and_then(|key| self.journal.state.operations.get(key))
+            .is_some_and(|frozen| frozen.tool == tool && frozen.arguments == *arguments)
+    }
     pub fn cancelled(&self) -> Value {
         let pending = self.journal.state.pending.is_some();
         schema::envelope(

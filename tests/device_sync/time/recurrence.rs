@@ -105,6 +105,18 @@ fn recurrence_dates_boundaries_gates_and_limits() {
             json!({"frequency":"weekly","interval":2,"weekdays":[1,3,5],"ending":{"type":"count","count":4}}),
             vec!["2024-01-31", "2024-02-02", "2024-02-12", "2024-02-14"],
         ),
+        (
+            "four-weeks",
+            data("2024-01-31", "2024-02-01"),
+            json!({"frequency":"weekly","interval":4,"weekdays":[3],"ending":{"type":"count","count":3}}),
+            vec!["2024-01-31", "2024-02-28", "2024-03-27"],
+        ),
+        (
+            "two-months",
+            data("2024-01-31", "2024-02-01"),
+            rule("monthly", 2, json!({"type":"count","count":3})),
+            vec!["2024-01-31", "2024-03-31", "2024-05-31"],
+        ),
     ];
     for (id, event, r, dates) in cases {
         assert_eq!(post(&f, &s, &a, &create(id, id, event, r)).status, 200);

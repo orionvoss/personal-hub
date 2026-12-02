@@ -162,7 +162,7 @@ const MAX_POSITION: u32 = 4_000_000;
 
 fn normalize(event: &mut EventData, rule: &mut Rule) -> Result<(), &'static str> {
     event.normalize()?;
-    if !(1..=1000).contains(&rule.interval) {
+    if !(1..=dates::MAX_STORED_INTERVAL).contains(&rule.interval) {
         return Err("invalid_recurrence_interval");
     }
     if matches!(rule.frequency, Frequency::Weekly) {
