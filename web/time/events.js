@@ -1,7 +1,7 @@
 import { $ } from "/assets/shared/dom.js";
 import { ApiFailure, safeInteger, showError, on } from "./ui.js";
 import { calendarDate, addDays } from "./dates.js";
-import { ruleSummary, setIntervalOptions } from "./recurrence.js";
+import { canSaveInterval, ruleSummary, setIntervalOptions } from "./recurrence.js";
 import { fieldValues, restoreFields, choiceState, restoreChoice, bindDraftForm } from "./drafts.js";
 const uid = () => crypto.randomUUID();
 const encoder = new TextEncoder();
@@ -311,6 +311,13 @@ export function createEvents({ io, time, getCalendar }) {
     e.preventDefault();
     if (io.pending || io.busy || io.preparing || !io.session || io.session.baseline) return;
     if (await io.saveOfflineDraft("event", () => $("event-dialog").close())) return;
+    const repeated = $("event-repeat").value !== "none";
+    const writesRule = editing ? editing.scope === "series" : repeated;
+    const interval = $("repeat-interval");
+    if (writesRule && !canSaveInterval(interval.value, editing?.rule?.interval)) {
+      interval.focus();
+      throw new ApiFailure("invalid_recurrence_interval");
+    }
     const invalidText = updateByteFeedback();
     if (invalidText) {
       invalidText.focus();
@@ -344,13 +351,10 @@ export function createEvents({ io, time, getCalendar }) {
       let path = writePath(editing),
         method = editing ? "PUT" : "POST";
       if (!editing) {
-        const repeated = $("event-repeat").value !== "none";
         body.id = createId;
-        if (repeated) {
-          path = "/event-series";
-          body.rule = currentRule();
-        }
-      } else if (editing.scope === "series") body.rule = currentRule();
+        if (repeated) path = "/event-series";
+      }
+      if (writesRule) body.rule = currentRule();
       if (io.session !== own || ticket !== io.editSerial || !$("event-dialog").open)
         throw new ApiFailure("cancelled");
       const draft = await io.drafts.saveCurrent("event", { announce: false });
@@ -426,8 +430,9 @@ export function createEvents({ io, time, getCalendar }) {
           weekdays: [...document.querySelectorAll('[name="repeat-weekday"]:checked')].map((input) => input.value) } }),
       restore: (record) => {
         openForm(record.snapshot); draftId = record.id; createId = record.createId;
-        restoreFields(draftFields, record.form.values); originalLocal = record.form.originalLocal;
+        restoreFields(draftFields, record.form.values);
         syncIntervalOptions();
+        originalLocal = record.form.originalLocal;
         updateByteFeedback();
         choices.clear(); for (const [key, value] of record.form.choices) choices.set(key, value);
         restoreChoice($("start-choice"), record.form.startChoice); restoreChoice($("end-choice"), record.form.endChoice);
@@ -459,13 +464,9 @@ export function createEvents({ io, time, getCalendar }) {
       editing?.scope === "series" ? changeScope() : openEvent(editing),
     );
     on("edit-scope", "change", changeScope);
-    on("event-repeat", "change", () => { syncIntervalOptions(); recurrenceChanged(); });
-    for (const id of [
-      "repeat-interval",
-      "repeat-ending",
-      "repeat-count",
-      "repeat-until",
-    ])
+    for (const id of ["event-repeat", "repeat-interval"])
+      on(id, "change", () => { syncIntervalOptions(); recurrenceChanged(); });
+    for (const id of ["repeat-ending", "repeat-count", "repeat-until"])
       on(id, "change", recurrenceChanged);
     document
       .querySelectorAll('[name="repeat-weekday"]')

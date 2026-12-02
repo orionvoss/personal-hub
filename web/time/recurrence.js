@@ -14,8 +14,17 @@ export function setIntervalOptions(select, frequency, savedInterval, value = sel
   });
   if (savedInterval > maxNewInterval)
     options.push(new Option(intervalLabel(frequency, savedInterval) + "（历史间隔）", savedInterval));
+  const selected = String(value);
+  if (selected && !options.some((option) => option.value === selected))
+    options.push(new Option(intervalLabel(frequency, selected) + "（原草稿值）", selected));
   select.replaceChildren(...options);
-  select.value = value;
+  select.value = selected;
+}
+
+export function canSaveInterval(value, savedInterval) {
+  const interval = Number(value);
+  return Number.isInteger(interval) && interval >= 1 &&
+    (interval <= maxNewInterval || interval === savedInterval);
 }
 
 export function ruleSummary(rule) {
