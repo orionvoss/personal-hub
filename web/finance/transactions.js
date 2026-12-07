@@ -42,6 +42,10 @@ export function createTransactions({ io, editor, accounts }) {
     if (stamp !== null) q.set("at_sequence", String(stamp));
     return q;
   }
+  function transactionReturnFocus(id) {
+    const edit = id && $("transactions").querySelector(`[data-edit-transaction="${CSS.escape(id)}"]`);
+    return edit?.getClientRects().length && !edit.disabled ? edit : $("new-transaction");
+  }
   function renderReading() {
     const daily = $("daily");
     daily.replaceChildren();
@@ -121,8 +125,12 @@ export function createTransactions({ io, editor, accounts }) {
           amounts.append(leg);
         }
       const actions = node("div", undefined, "transaction-actions");
-      actions.append(button("查看 / 编辑", () => openTransaction(s.id)));
-      if (t.kind !== "adjustment") actions.append(button("再记一笔", () => openTransaction(s.id, undefined, true)));
+      const edit = button("查看 / 编辑", () => openTransaction(s.id, undefined, {
+        returnFocus: () => transactionReturnFocus(s.id),
+      }));
+      edit.dataset.editTransaction = s.id;
+      actions.append(edit);
+      if (t.kind !== "adjustment") actions.append(button("再记一笔", () => openTransaction(s.id, undefined, { reused: true })));
       card.append(main, amounts, actions);
       day.append(card);
     }
@@ -227,7 +235,7 @@ export function createTransactions({ io, editor, accounts }) {
     });
     roles();
   }
-  async function openTransaction(id, restored, reused = false) {
+  async function openTransaction(id, restored, { reused = false, returnFocus } = {}) {
     if (!io.session || io.busy || io.pending || io.preparing || io.session.syncing) return;
     const own = io.session, ticket = ++openTicket, previous = editor.current;
     io.preparing = true;
@@ -241,10 +249,11 @@ export function createTransactions({ io, editor, accounts }) {
       if (result?.reference) io.reference = result.reference;
       if (snapshot?.data.kind === "adjustment") {
         if (reused) throw new Error("余额调整须重新核对当前余额，不能复用为交易。");
-        return await openAdjust(snapshot, (snapshot.data.from || snapshot.data.to).endpoint);
+        return await openAdjust(snapshot, (snapshot.data.from || snapshot.data.to).endpoint, undefined, returnFocus);
       }
       const fresh = !restored && (!id || reused);
-      if (!editor.begin("transaction", reused ? null : snapshot, reused ? "再记一笔 · 请核对后保存" : id ? "编辑账单（整笔）" : "记一笔")) return;
+      const title = reused ? "再记一笔 · 请核对后保存" : id ? "编辑账单（整笔）" : "记一笔";
+      if (!editor.begin("transaction", reused ? null : snapshot, title, returnFocus)) return;
       const values = fresh ? entryDefaults({ generation: own.generation, reference: io.reference,
         offline: own.offline, endpoint: accounts.endpoint, source: reused ? snapshot.data : null }) : snapshot?.data;
       transactionFields(values, { fresh, reused });
@@ -258,13 +267,13 @@ export function createTransactions({ io, editor, accounts }) {
     if (!restored && editor.current?.mode === "transaction")
       $($("kind").value === "income" ? "to-amount" : "from-amount").focus();
   }
-  async function openAdjust(snapshot, id, restored) {
+  async function openAdjust(snapshot, id, restored, returnFocus) {
     const e = restored?.form.context.endpointContext[id] || accounts.endpoint(id);
     if (!e) throw new Error("请刷新账户清单。");
     const current = restored ? {finance: {version: restored.form.context.accountVersion}, balances: {[id]: {exact: restored.form.context.expected}}} : await io.api("/finance/entries/" + e.account.id);
     const b = current.balances?.[id];
     if (!b) throw new Error(io.session.offline ? "此账户的精确余额未缓存，不能离线发起调整。已保存的调整草稿仍可恢复。" : "起始日期之前余额未知，不能调整。");
-    if (!editor.begin("adjust", snapshot, "专用余额调整 · " + accounts.text(id))) return;
+    if (!editor.begin("adjust", snapshot, "专用余额调整 · " + accounts.text(id), returnFocus)) return;
     editor.current.endpoint = id;
     editor.current.accountVersion = current.finance.version;
     editor.current.expected = b.exact;
@@ -400,7 +409,7 @@ export function createTransactions({ io, editor, accounts }) {
   }
   function mount() {
     selectCodes($("currency"));
-    on("new-transaction", "click", () => openTransaction());
+    on("new-transaction", "click", () => openTransaction(undefined, undefined, { returnFocus: transactionReturnFocus }));
     const filters = $("filters");
     on("toggle-history-filters", "click", (event) => {
       const expanded = filters.toggleAttribute("data-expanded");

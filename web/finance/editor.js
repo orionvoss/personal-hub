@@ -13,7 +13,8 @@ const raw = (id) => $(id).type === "checkbox" ? $(id).checked : $(id).value;
 
 export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
   let editing = null, armed = false, restoring = false;
-  function begin(mode, snapshot, title) {
+  let returnFocus;
+  function begin(mode, snapshot, title, findReturnFocus) {
     if (!io.session || io.session.baseline || io.session.syncing || io.busy || io.pending || io.completion) return false;
     if (!io.reference) throw new Error("尚无记账参考日期缓存，请联网读取一次记账数据；已有草稿仍可从草稿面板恢复。");
     editing = { mode, snapshot: structuredClone(snapshot ?? null), title,
@@ -28,7 +29,10 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     $("editor-title").textContent = title;
     $("save").textContent = "保存";
     const dialog = $("editor");
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      returnFocus = findReturnFocus;
+      dialog.showModal();
+    }
     dialog.querySelector(".editor-content").scrollTop = 0;
     $("editor-title").focus();
     io.lock();
@@ -200,7 +204,13 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     on("retry-editor", "click", io.sendPending);
     on("retry-save-progress", "click", io.retryCompletion);
     $("editor").addEventListener("cancel", (e) => { if ($("close").disabled) e.preventDefault(); });
-    $("editor").addEventListener("close", () => { if (!$("editor").open) editing = null; });
+    $("editor").addEventListener("close", () => {
+      if ($("editor").open) return;
+      editing = null;
+      const target = returnFocus?.();
+      returnFocus = undefined;
+      target?.focus();
+    });
   }
   return { get current() {return editing;}, begin, close, lock, capture, restore, reset: close, mount };
 }

@@ -1,5 +1,5 @@
 import { $ } from "/assets/shared/dom.js";
-import { ApiFailure, safeInteger, notice, showError, on } from "./ui.js";
+import { ApiFailure, safeInteger, notice, showError, on, restoreScheduleFocus } from "./ui.js";
 import { calendarDate, iso, addDays } from "./dates.js";
 import { createCalendarView } from "./calendar-view.js";
 import { readTimeDisplay, saveTimeDisplay } from "./preferences.js";
@@ -164,6 +164,31 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     d.setUTCMonth(d.getUTCMonth() + direction);
     return selectDay(iso(d));
   }
+  async function switchView(nextView, trigger) {
+    const focus = document.activeElement === trigger ? new AbortController() : null;
+    if (focus) {
+      // The read lock disables the trigger. Yield to any intervening navigation.
+      const cancel = () => focus.abort();
+      const options = { capture: true, signal: focus.signal };
+      document.addEventListener("focusin", cancel, options);
+      document.addEventListener("pointerdown", cancel, options);
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Tab") cancel();
+      }, options);
+    }
+    try {
+      view = nextView;
+      rememberDisplay();
+      render();
+      io.lock();
+      if (io.session) await refresh({ sync: false });
+    } finally {
+      if (focus && !focus.signal.aborted) {
+        focus.abort();
+        if (document.activeElement === document.body) restoreScheduleFocus(trigger);
+      }
+    }
+  }
   function calendarFilterLabel() {
     const names = { events: "事件（含重复）", todo_plans: "待办计划", todo_deadlines: "待办截止" };
     const [start, end] = range();
@@ -278,20 +303,8 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     on("next", "click", () => navigate(1));
     on("today", "click", () => selectDay(todayDate()));
     on("selected-date", "change", () => selectDay($("selected-date").value));
-    on("month-view", "click", async () => {
-      view = "month";
-      rememberDisplay();
-      render();
-      io.lock();
-      if (io.session) await refresh({ sync: false });
-    });
-    on("week-view", "click", async () => {
-      view = "week";
-      rememberDisplay();
-      render();
-      io.lock();
-      if (io.session) await refresh({ sync: false });
-    });
+    on("month-view", "click", (event) => switchView("month", event.currentTarget));
+    on("week-view", "click", (event) => switchView("week", event.currentTarget));
     on("apply-zone", "click", async () => {
       const candidate = $("display-zone").value;
       try {
