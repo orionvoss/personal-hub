@@ -13,8 +13,8 @@ export function createMailReading(io) {
     if (view !== "text" && (!io.session || io.session.offline || io.session.baseline)) return showText();
     const hasHtml = Boolean(detail?.content.html), canPreview = hasHtml && !parsed?.oversize;
     $("message-reading-modes").hidden = !hasHtml;
-    preview.disabled = !io.online?.() || !canPreview || view !== "text";
-    plain.disabled = view === "text";
+    preview.setAttribute("aria-disabled", String(!io.online?.() || !canPreview || view !== "text"));
+    plain.setAttribute("aria-disabled", String(view === "text"));
     preview.setAttribute("aria-pressed", String(view !== "text"));
     plain.setAttribute("aria-pressed", String(view === "text"));
     choice.hidden = view !== "html";
@@ -28,6 +28,7 @@ export function createMailReading(io) {
     htmlPane.replaceChildren();
     htmlPane.hidden = true;
     textPane.hidden = false;
+    notice.classList.remove("error");
     notice.textContent = parsed?.oversize ? "HTML 超过预览大小上限，可以阅读纯文本。" : "";
     controls();
   }
@@ -79,17 +80,22 @@ export function createMailReading(io) {
       textPane.hidden = true;
       external.checked = images;
       view = "html";
+      notice.classList.remove("error");
       notice.textContent = "";
       controls();
+      if (document.activeElement === document.body && plain.getClientRects().length) plain.focus();
     } catch (error) {
       if (request !== serial || own !== io.session || selected !== detail) return;
       showText();
+      notice.textContent = "HTML 预览暂不可用。可继续阅读纯文本，或再次选择 HTML 预览。";
+      notice.classList.add("error");
+      if (document.activeElement === document.body && preview.getClientRects().length) preview.focus();
       throw error;
     }
   }
 
-  on("read-text", "click", showText);
-  on("read-html", "click", () => showHtml(false));
+  on("read-text", "click", () => { if (view !== "text") showText(); });
+  on("read-html", "click", () => { if (view === "text") return showHtml(false); });
   on("preview-external", "change", () => showHtml(external.checked));
   return { controls, render, showText };
 }

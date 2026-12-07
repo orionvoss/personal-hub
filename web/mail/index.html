@@ -32,9 +32,7 @@
       </section>
     </div>
   </details>
-  <div class="heading">
-    <div><p class="eyebrow">工作空间 / 邮件</p><h1>邮件</h1><p class="meta">阅读和整理已同步的邮件。</p></div>
-  </div>
+  <h1 class="heading">邮件</h1>
   <div class="module-tabs" data-workspace-tabs role="tablist" aria-label="邮件视图">
     <button id="mail-tab-inbox" data-workspace-tab="mail-inbox" type="button" role="tab" aria-controls="mail-inbox" aria-selected="true">邮件</button>
     <button id="mail-tab-operations" data-workspace-tab="mail-operations" type="button" role="tab" aria-controls="mail-operations" aria-selected="false" tabindex="-1">同步记录</button>
@@ -42,7 +40,7 @@
     <button id="mail-tab-conflicts" data-workspace-tab="mail-conflicts" type="button" role="tab" aria-controls="mail-conflicts" aria-selected="false" tabindex="-1">冲突处理</button>
   </div>
   <div id="mail-operation-alert" class="mail-operation-alert" role="status" hidden>
-    <span id="mail-operation-note"></span><button id="mail-review-operations" type="button">查看同步记录</button>
+    <span id="mail-operation-note"></span><button id="mail-review-operations" type="button">查看并重试</button>
   </div>
   <section id="mail-inbox" class="mail-workspace" data-workspace-panel data-mail-pane="list" role="tabpanel" aria-labelledby="mail-tab-inbox">
     <aside class="mail-folders" aria-label="邮箱与文件夹">
@@ -54,24 +52,28 @@
       <p class="meta mail-folder-help">显示已同步到 Hub 的内容。原邮箱同步在邮箱设置中明确执行。</p>
     </aside>
     <div class="mail-list-pane">
-      <div class="section-title mail-list-heading"><h2>邮件列表</h2><button id="mail-show-folders" type="button" class="mail-mobile">邮箱与文件夹</button></div>
+      <div class="section-title mail-list-heading"><h2 id="mail-list-heading" tabindex="-1">邮件列表</h2><button id="mail-show-folders" type="button" class="mail-mobile">邮箱与文件夹</button></div>
       <form id="search-form" class="mail-search">
-        <div class="mail-query"><label class="sr-only" for="query">搜索已同步内容</label><input id="query" type="search" maxlength="256" placeholder="搜索邮件、地址或正文"><button id="apply-search">查找</button></div>
+        <div class="mail-query"><label class="sr-only" for="query">搜索已同步内容</label><input id="query" name="q" type="search" maxlength="256" autocomplete="off" placeholder="搜索主题、地址或正文…"><button id="apply-search">查找</button></div>
         <details class="mail-filter-details"><summary>筛选邮件</summary><div class="mail-filters">
           <label>已读状态<select id="filter-read"><option value="">全部</option><option value="false">未读</option><option value="true">已读</option></select></label>
           <label>Hub 归档<select id="filter-archive"><option value="">全部</option><option value="false">未归档</option><option value="true">已归档</option></select></label>
           <label>精确标签<input id="filter-tag" maxlength="64"></label>
-        </div></details>
+        </div><p class="meta">最新优先。已发邮件按发送时间，其余按收件时间；主时间缺失时使用另一时间。</p></details>
       </form>
-      <details class="mail-filter-details"><summary>最新优先 · 时间规则</summary><p class="meta">发件地址与所属邮箱地址相同时按已发时间，其余按收件时间。主时间缺失时用另一时间，两种时间都缺失时排在末尾。同一时点按邮件 ID 排序。</p></details>
       <p id="list-status" class="meta" role="status"></p>
       <ul id="messages" class="messages"></ul>
       <button id="more-messages" hidden>下一页邮件</button>
     </div>
     <div class="mail-reading-pane">
-      <div id="mail-reading-empty" class="mail-reading-empty"><span class="mail-empty-icon" aria-hidden="true">✉</span><h2>选择一封邮件</h2><p>在左侧选择邮件，在这里阅读。</p></div>
+      <button id="mail-back-to-list" type="button" class="mail-mobile">返回邮件列表</button>
+      <div id="mail-reading-empty" class="mail-reading-empty"><h2>选择一封邮件</h2></div>
+      <section id="mail-reading-request" aria-labelledby="mail-request-heading" hidden>
+        <h2 id="mail-request-heading" tabindex="-1"></h2>
+        <p id="mail-request-status" role="status"></p>
+        <button id="mail-retry-body" type="button" hidden>重试读取正文</button>
+      </section>
       <section id="message-detail" hidden aria-label="邮件详情">
-        <button id="mail-back-to-list" type="button" class="mail-mobile">返回邮件列表</button>
         <h2 id="message-subject" tabindex="-1"></h2>
         <pre id="message-addresses"></pre>
         <div class="actions mail-message-actions"><button id="edit-local">整理</button><button id="toggle-local-read" type="button">标为已读</button></div>
@@ -97,11 +99,11 @@
     </div>
   </section>
   <section id="mail-operations" data-workspace-panel hidden role="tabpanel" aria-labelledby="mail-tab-operations">
-    <div class="section-title"><h2>同步记录</h2><button id="refresh-operations">刷新结果</button></div>
+    <div class="section-title"><h2 id="mail-operations-heading" tabindex="-1">同步记录</h2><button id="refresh-operations">刷新结果</button></div>
     <div id="operations"></div>
   </section>
   <section id="mail-settings" data-workspace-panel hidden role="tabpanel" aria-labelledby="mail-tab-settings">
-    <div class="section-title"><h2>来源邮箱</h2><button id="new-account" class="primary">添加邮箱</button></div>
+    <div class="section-title"><h2 id="mail-settings-heading" tabindex="-1">来源邮箱</h2><button id="new-account" class="primary">添加邮箱</button></div>
     <p id="config-status" class="meta"></p><div id="accounts-list" class="accounts"></div>
   </section>
   <section id="mail-conflicts" data-workspace-panel hidden role="tabpanel" aria-labelledby="mail-tab-conflicts">

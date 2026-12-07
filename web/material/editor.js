@@ -14,7 +14,8 @@ import { createReferencePicker } from "/assets/domains.js";
 export function createMaterialEditor({ io }) {
   let editing = null,
     file = null,
-    serial = 0;
+    serial = 0,
+    opener = null;
   const fields = [
     "title",
     "collection",
@@ -28,6 +29,8 @@ export function createMaterialEditor({ io }) {
   const references = createReferencePicker({ io, target: $("editor-links") });
   function reset() {
     serial++;
+    const dialog = $("editor-dialog"), target = opener;
+    opener = null;
     editing = null;
     file = null;
     for (const name of fields) $("editor-" + name).value = "";
@@ -35,13 +38,19 @@ export function createMaterialEditor({ io }) {
     $("editor-upload").value = "";
     $("editor-upload-progress").hidden = true;
     $("editor-meta").textContent = "";
-    $("editor-file-status").textContent = "";
-    if ($("editor-dialog").open) $("editor-dialog").close();
+    $("material-save-status").textContent = "";
+    fileNotice("");
+    if (dialog.open) {
+      dialog.close();
+      if (target?.getClientRects().length && !target.disabled) target.focus();
+      else if (io.session) $("query").focus();
+    }
   }
   function controls() {
     const enabled = io.available?.(),
       online = io.online?.();
-    for (const kind of Object.keys(kinds)) $("new-" + kind).disabled = !enabled;
+    for (const kind of Object.keys(kinds))
+      $("new-" + kind).setAttribute("aria-disabled", String(!enabled));
     for (const name of fields) $("editor-" + name).disabled = !enabled || !editing;
     $("editor-upload").disabled = !online || !editing;
     $("save-local").disabled = !enabled || !editing;
@@ -86,7 +95,10 @@ export function createMaterialEditor({ io }) {
       );
     return value;
   }
-  function install(kind, snapshot = null, record = null) {
+  function install(kind, snapshot = null, record = null, trigger = document.activeElement) {
+    if (!$("editor-dialog").open) {
+      opener = trigger === document.body ? $("new-" + kind) : trigger;
+    }
     editing = {
       id: record?.entityId || snapshot?.id || crypto.randomUUID(),
       kind,
@@ -120,7 +132,8 @@ export function createMaterialEditor({ io }) {
       (name) => $("editor-" + name).value.trim(),
     );
     if (record) file = structuredClone(record.form.file);
-    $("editor-heading").textContent = (snapshot ? "编辑" : "新建") + kinds[kind];
+    $("editor-heading").textContent = snapshot ? "编辑" + kinds[kind]
+      : { note: "新建笔记", file: "上传文件", bookmark: "添加书签" }[kind];
     $("editor-content-label").textContent = kind === "note" ? "正文" : "备注";
     $("editor-upload").value = "";
     const latest = current(io, editing.id);
@@ -139,7 +152,7 @@ export function createMaterialEditor({ io }) {
     controls();
     $("editor-title").focus();
   }
-  async function open(kind, snapshot = null) {
+  async function open(kind, snapshot = null, trigger = document.activeElement) {
     if (!io.available()) return;
     const own = io.session,
       ticket = ++serial;
@@ -154,7 +167,7 @@ export function createMaterialEditor({ io }) {
         io.lock();
       }
     }
-    if (own === io.session && ticket === serial && io.available()) install(kind, snapshot);
+    if (own === io.session && ticket === serial && io.available()) install(kind, snapshot, null, trigger);
   }
   function input() {
     if (editing) {
@@ -162,17 +175,22 @@ export function createMaterialEditor({ io }) {
       io.drafts.autoSave("material-entry");
     }
   }
+  function fileNotice(message, error = false) {
+    const notice = $("editor-file-status");
+    notice.textContent = message;
+    notice.classList.toggle("error", error);
+  }
   function renderFile() {
-    $("editor-file-status").textContent = file
-      ? "已上传文件内容 · " + fileSize(file.bytes) + " · " + file.hash
-      : "尚未上传文件。文件字节不会保存到浏览器离线草稿。";
+    fileNotice(file
+      ? "已上传 " + file.filename + "（" + fileSize(file.bytes) + "）"
+      : "尚未上传文件。文件字节不会保存到本机草稿。");
   }
   async function upload() {
     if (!io.online() || !editing) return;
     const selected = $("editor-upload").files[0];
     $("editor-upload").value = "";
     if (!selected) return;
-    if (selected.size > 33554432) throw new Error("单文件最多 32 MiB。");
+    if (selected.size > 33554432) return fileNotice("单文件最多 32 MiB，请重新选择。", true);
     const metadata = {
       hash: "0".repeat(64),
       bytes: selected.size,
@@ -180,24 +198,24 @@ export function createMaterialEditor({ io }) {
       content_type: selected.type || "application/octet-stream",
     };
     if (!validFile(metadata))
-      throw new Error("文件名须为有效名称，最多 255 字节，不能包含路径或控制字符。");
+      return fileNotice("文件名最多 255 字节，且不能包含路径或控制字符。请改名后重新选择。", true);
     const own = io.session,
       item = editing,
       ticket = serial,
-      progress = $("editor-upload-progress");
+      progress = $("editor-upload-progress"),
+      uploadFocused = document.activeElement === $("editor-upload");
     io.preparing = true;
     io.lock();
     progress.value = 0;
     progress.hidden = false;
-    $("editor-file-status").textContent = "正在上传文件…";
+    fileNotice("正在上传文件…");
     try {
       const response = await io.binary("/materials/blobs", {
         method: "POST", body: selected,
         progress(loaded, total) {
           if (own !== io.session || item !== editing || ticket !== serial) return;
           progress.value = total ? Math.min(100, Math.floor(100 * loaded / total)) : 100;
-          $("editor-file-status").textContent = progress.value === 100 ? "已发送，正在校验保存…"
-            : "已上传 " + progress.value + "%";
+          fileNotice(progress.value === 100 ? "已发送，正在校验保存…" : "已上传 " + progress.value + "%");
         },
       }),
         value = await response.json();
@@ -214,13 +232,18 @@ export function createMaterialEditor({ io }) {
       if (own === io.session && item === editing)
         status("文件内容已上传。核对元数据后明确保存资料。");
     } catch (error) {
-      if (own === io.session && item === editing && ticket === serial) renderFile();
-      throw error;
+      if (own === io.session && item === editing && ticket === serial) {
+        fileNotice("上传未完成。" + error.message +
+          (file ? " 当前仍引用 " + file.filename + "。" : "") +
+          " 请重新选择要上传的文件。", true);
+      }
     } finally {
       if (own === io.session) {
         progress.hidden = true;
         io.preparing = false;
         io.lock();
+        if (item === editing && uploadFocused && document.activeElement === document.body)
+          $("editor-upload").focus();
       }
     }
   }
@@ -229,12 +252,23 @@ export function createMaterialEditor({ io }) {
     const own = io.session,
       item = editing,
       revision = item.revision,
+      notice = $("material-save-status");
+    notice.textContent = "";
+    let value;
+    try {
       value = data();
+    } catch (error) {
+      notice.textContent = error.message;
+      return;
+    }
     io.preparing = true;
     io.lock();
     let record;
     try {
       record = await io.drafts.saveCurrent("material-entry", { announce: false });
+    } catch (error) {
+      if (own === io.session && item === editing) notice.textContent = error.message;
+      return;
     } finally {
       if (own === io.session) {
         io.preparing = false;
@@ -277,7 +311,8 @@ export function createMaterialEditor({ io }) {
         (kinds[record.form.kind] || "资料") + " · " + (record.form.values.title || "未命名草稿"),
     });
   }
-  for (const kind of Object.keys(kinds)) on("new-" + kind, "click", () => open(kind));
+  for (const kind of Object.keys(kinds))
+    on("new-" + kind, "click", (event) => open(kind, null, event.currentTarget));
   on("editor-upload", "change", upload);
   on("save-local", "click", () => io.drafts.saveCurrent("material-entry"));
   on("editor-form", "submit", (event) => {

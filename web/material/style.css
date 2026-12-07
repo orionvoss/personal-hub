@@ -8,9 +8,9 @@
   flex-wrap: wrap;
 }
 .heading {
-  margin-bottom: 1.5rem;
+  margin-bottom: 1rem;
 }
-.heading p,
+.heading h1,
 .section-title h2,
 .section-title p {
   margin-bottom: 0;
@@ -31,11 +31,8 @@ label > textarea {
   width: 100%;
 }
 dialog .section-title {
-  position: sticky;
-  top: -24px;
-  z-index: 1;
-  padding: 0.5rem 0;
-  background: var(--card);
+  padding-bottom: .65rem;
+  border-bottom: 1px solid var(--border);
 }
 .conflict-panel {
   padding-top: 1rem;
@@ -71,11 +68,39 @@ dialog .section-title {
 }
 .material-filters {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 0.6rem;
-  align-items: end;
-  margin: 1rem 0 0.75rem;
+  gap: .6rem;
+  margin: .7rem 0 .55rem;
 }
+#material-filter-options > summary {
+  display: list-item;
+  list-style: revert;
+  width: fit-content;
+  min-height: 32px;
+  padding-block: .35rem;
+}
+#material-filter-options[open] > summary { margin-bottom: .45rem; }
+#material-filter-options > p { margin: .5rem 0 0; }
+.material-filter-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+}
+.material-applied {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .6rem;
+  border-top: 1px solid var(--border);
+  padding-block: .5rem;
+}
+.material-applied .tags {
+  flex: 1 1 10rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.material-applied button { min-height: 32px; }
 .material-filters label {
   margin: 0;
   min-width: 0;
@@ -91,8 +116,13 @@ dialog .section-title {
   grid-column: 1 / -1;
 }
 #list-status {
-  min-height: 1.2em;
-  font-size: 0.75rem;
+  font-size: .75rem;
+  margin: .35rem 0;
+}
+#list-status:empty { display: none; }
+body[data-module="files"] button[aria-disabled="true"] {
+  opacity: .5;
+  cursor: not-allowed;
 }
 .materials {
   list-style: none;
@@ -183,7 +213,9 @@ dialog .section-title {
   flex-wrap: wrap;
   margin: 0.75rem 0;
 }
-.tags span {
+.tags > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 0.75rem;
   background: var(--muted);
   border: 1px solid var(--border);
@@ -214,6 +246,12 @@ dialog .section-title {
 #editor-dialog {
   width: min(740px, calc(100% - 2rem));
 }
+#editor-upload-progress {
+  width: 100%;
+  accent-color: var(--primary);
+}
+#editor-file-status, #material-save-status { overflow-wrap: anywhere; }
+#material-save-status:empty { display: none; }
 .editor-version {
   color: var(--muted-foreground);
   font-size: 0.75rem;

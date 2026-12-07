@@ -29,20 +29,23 @@
       </section>
     </div>
   </details>
-  <div class="home-heading"><div><p class="eyebrow">OVERVIEW</p><h1>工作台</h1><p id="today-label" class="muted">今天的安排，从这里开始。</p></div><a class="btn" href="/calendar?create=todo">＋ 新建待办</a></div>
-  <section class="quick-actions" aria-label="快捷新建">
-    <a href="/calendar?create=event"><span class="quick-symbol">＋</span><span>安排事件<small>在日历中留出时间</small></span><span class="quick-arrow">↗</span></a>
-    <a href="/finance?create=transaction"><span class="quick-symbol">￥</span><span>记一笔<small>收入、支出或转账</small></span><span class="quick-arrow">↗</span></a>
-    <a href="/materials?create=note"><span class="quick-symbol">≡</span><span>写笔记<small>记录想法与资料</small></span><span class="quick-arrow">↗</span></a>
-  </section>
+  <header class="home-heading">
+    <div><h1>工作台</h1><p id="today-label" class="meta"></p></div>
+    <nav class="quick-actions" aria-label="快捷新建">
+      <a class="btn" href="/calendar?create=todo">新建待办</a>
+      <a href="/calendar?create=event">安排事件</a>
+      <a href="/finance?create=transaction">记一笔</a>
+      <a href="/materials?create=note">写笔记</a>
+    </nav>
+  </header>
   <div class="home-columns">
     <section class="home-panel" aria-labelledby="today-heading">
-      <div class="panel-heading"><h2 id="today-heading">今日任务 <span id="today-count" class="count-badge"></span></h2><a href="/calendar#todos-panel">查看全部 →</a></div>
+      <div class="panel-heading"><h2 id="today-heading">今日任务 <span id="today-count" class="count-badge"></span></h2><a href="/calendar#todos-panel">全部任务</a></div>
       <p id="today-state" class="meta" role="status">登录后查看今日计划与截止。</p><ul id="today-tasks" class="home-list"></ul>
     </section>
     <section class="home-panel" aria-labelledby="recent-heading">
-      <div class="panel-heading"><h2 id="recent-heading">最近记录</h2><a href="/finance">全部流水 →</a></div>
-      <p id="recent-state" class="meta">最近更新的记账流水，按币种保留原金额。</p><ul id="recent-records" class="home-list"></ul>
+      <div class="panel-heading"><h2 id="recent-heading">最近记录</h2><a href="/finance">全部流水</a></div>
+      <p id="recent-state" class="meta" role="status">登录后查看最近更新的记账流水。</p><ul id="recent-records" class="home-list"></ul>
     </section>
   </div>
 </main></body></html>

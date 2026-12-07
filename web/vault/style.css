@@ -8,9 +8,9 @@
   flex-wrap: wrap;
 }
 .heading {
-  margin-bottom: 1.5rem;
+  margin-bottom: .75rem;
 }
-.heading p,
+.heading h1,
 .section-title h2,
 .section-title p {
   margin-bottom: 0;
@@ -34,11 +34,8 @@ label > textarea {
   width: 100%;
 }
 dialog .section-title {
-  position: sticky;
-  top: -24px;
-  z-index: 1;
-  padding: 0.5rem 0;
-  background: var(--card);
+  padding-bottom: .65rem;
+  border-bottom: 1px solid var(--border);
 }
 .conflict-panel {
   padding-top: 1rem;
@@ -61,17 +58,25 @@ dialog .section-title {
   justify-content: space-between;
   gap: 0.5rem 1rem;
   flex-wrap: wrap;
-  padding: 0.7rem 0;
-  margin-bottom: 0.75rem;
-  border-bottom: 1px solid var(--border);
+  padding: .65rem .85rem;
+  margin-bottom: .9rem;
+  border: 1px solid var(--border);
+  border-radius: .6rem;
+  background: var(--card);
 }
 .vault-state p {
   margin: 0;
   font-size: 0.8rem;
 }
-#lock-status {
-  font-weight: 500;
+#vault-state-label {
+  display: block;
+  margin-bottom: .15rem;
+  font-weight: 650;
 }
+.vault-state[data-state="unlocked"] #vault-state-label { color: var(--success); }
+#vault-unlocked button[aria-disabled="true"],
+#draft-list button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.vault-feedback:empty { display: none; }
 .vault-gate {
   width: min(100%, 480px);
   margin: 2rem auto;
@@ -83,15 +88,6 @@ dialog .section-title {
 }
 .vault-gate > p {
   line-height: 1.7;
-}
-.vault-gate-label {
-  display: inline-block;
-  border: 1px solid var(--border);
-  border-radius: 0.35rem;
-  padding: 0.15rem 0.5rem;
-  font-size: 0.75rem;
-  color: var(--muted-foreground);
-  background: var(--muted);
 }
 .compact-form {
   margin: 1.25rem 0;
@@ -231,20 +227,17 @@ dialog .section-title {
   color: var(--muted-foreground);
   margin: 0.75rem 0;
 }
-.password-actions {
-  margin: 0.5rem 0 1rem;
-}
-.password-actions button {
-  font-size: 0.8rem;
-}
-.password-actions .inline {
+.password-actions { margin: .5rem 0; }
+.password-generator { margin: .65rem 0; }
+.password-generator button, .password-actions button { font-size: .8rem; }
+.password-generator .inline {
   display: flex;
   align-items: center;
   gap: 0.4rem;
   margin: 0;
   font-size: 0.8rem;
 }
-.password-actions .inline input {
+.password-generator .inline input {
   width: 4.5rem;
 }
 .vault-entry-options {
@@ -261,6 +254,7 @@ dialog .section-title {
   flex-wrap: wrap;
   margin-top: 1rem;
 }
+#delete-entry[hidden] + .actions { margin-inline-start: auto; }
 #entry-save-state {
   min-height: 1.4em;
 }

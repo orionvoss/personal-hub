@@ -72,7 +72,7 @@ features.push(reference);
 createDraftManager({ io, area: "mail", show: status });
 messages.mountDrafts();
 reference.mount();
-mountMailWorkspace();
+mountMailWorkspace(messages.leaveReading);
 async function readJobs() {
   const own = io.session;
   try { await syncJobs.load(); }

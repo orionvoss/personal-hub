@@ -34,6 +34,17 @@ export function capture() {
     });
   return validatePlain({ format: 1, ...value });
 }
+export function entryFeedback(text, error = false) {
+  const status = $("entry-save-state");
+  status.textContent = text;
+  status.classList.toggle("error", error);
+}
+
+export function setPasswordVisible(visible) {
+  $("entry-password").type = visible ? "text" : "password";
+  $("reveal-password").textContent = visible ? "隐藏密码" : "显示密码";
+}
+
 export function fill(value) {
   for (const field of fields)
     $("entry-" + field).value =

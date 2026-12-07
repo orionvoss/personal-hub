@@ -6,7 +6,7 @@ import { createReferenceList } from "/assets/domains.js";
 import { createMessageContent, htmlText, saveFile } from "./content.js";
 import { createMailLocalEditor } from "./local-editor.js";
 import { createMailReading } from "./reading.js";
-import { showMailPane, selectMailRow, renderMailFolders, mailDisplayZone, mailTimestamp } from "./workspace.js";
+import { showMailPane, selectMailRow, renderMailFolders, mailRowButton, mailDisplayZone, mailTimestamp } from "./workspace.js";
 import { messageTime, orderMessages } from "./message-order.js";
 export { htmlText } from "./content.js";
 export { tags, links } from "./fields.js";
@@ -16,6 +16,8 @@ export function createMessages({ io, accountLabel }) {
     selectedAccount = "",
     next = null,
     detail = null,
+    requestSnapshot = null,
+    returnId = null,
     listMode = null,
     activeFilters = null,
     offlineRows = [],
@@ -35,6 +37,9 @@ export function createMessages({ io, accountLabel }) {
     offlineRows = [];
     listLoading = false;
     detail = null;
+    requestSnapshot = null;
+    returnId = null;
+    $("mail-reading-request").hidden = true;
     reading.render(null);
     selectedAccount = "";
     references.reset();
@@ -69,7 +74,7 @@ export function createMessages({ io, accountLabel }) {
       $(id).disabled = !available || listLoading;
     $("more-messages").hidden = !next;
     $("mail-folder-list").querySelectorAll("button").forEach((button) => {
-      button.disabled = !available || listLoading;
+      button.setAttribute("aria-disabled", String(!available || listLoading));
     });
     const online = io.online?.();
     $("edit-local").disabled = !available || !detail;
@@ -79,6 +84,7 @@ export function createMessages({ io, accountLabel }) {
       .forEach((b) => (b.disabled = !online));
     $("download-html").disabled = !detail?.content.html;
     $("download-mime").disabled = !online || !detail?.mail.data.mime;
+    $("mail-retry-body").disabled = !io.session || io.accessing;
     reading.controls();
     local.controls();
   }
@@ -101,7 +107,7 @@ export function createMessages({ io, accountLabel }) {
         new Option(a.data.label + (a.data.address ? " · " + a.data.address : ""), a.id),
       );
     select.value = old;
-    if (selectedAccount !== select.value) detailSerial++;
+    if (selectedAccount !== select.value) cancelReadingRequest();
     selectedAccount = select.value;
     renderFolders();
   }
@@ -137,7 +143,7 @@ export function createMessages({ io, accountLabel }) {
     renderMailFolders();
   }
   async function select(accountId) {
-    if (selectedAccount !== accountId) detailSerial++;
+    if (selectedAccount !== accountId) cancelReadingRequest();
     selectedAccount = accountId;
     $("filter-account").value = accountId;
     renderFolders();
@@ -234,6 +240,8 @@ export function createMessages({ io, accountLabel }) {
     }
     if (own !== io.session || ticket !== listSerial) return;
     if (!Array.isArray(response.items)) throw failure("invalid_mail_list");
+    const active = document.activeElement;
+    const focusedId = active.closest("#messages [data-message-id]")?.dataset.messageId;
     if (!append) $("messages").replaceChildren();
     activeFilters = f;
     listMode = own.offline ? "offline" : "online";
@@ -242,11 +250,18 @@ export function createMessages({ io, accountLabel }) {
       validateMail(s);
       const d = s.data,
         row = node("li"),
-        button = node("button", d.subject || "（无主题）");
+        button = node("button"),
+        subject = node("span", undefined, "mail-row-subject");
+      button.type = "button";
       row.dataset.messageId = s.id;
       row.dataset.unread = String(!d.local.read);
-      button.onclick = () => open(s).catch(show);
-      const metadata = node("div", undefined, "mail-row-meta"),
+      button.onclick = () => {
+        returnId = s.id;
+        open(s).catch(show);
+      };
+      if (!d.local.read) subject.append(node("span", "未读", "mail-unread"));
+      subject.append(d.subject || "（无主题）");
+      const metadata = node("span", undefined, "mail-row-meta"),
         sender = node("span", d.from?.name || d.from?.address || "未知发件人", "mail-row-sender"),
         { timestamp, label, fallback } = messageTime(d, current(io, d.account_id)?.data),
         time = node("time", timestamp ? label + " · " + mailTimestamp(timestamp) : "无时间", "mail-row-time");
@@ -254,14 +269,13 @@ export function createMessages({ io, accountLabel }) {
       time.title = timestamp ? label + " " + timestamp + " · " + mailDisplayZone() + (fallback ? " · 主时间缺失，使用备用时间" : "") : "收件与已发时间都缺失，排在列表末尾";
       if (timestamp) time.dateTime = timestamp;
       metadata.append(sender, time);
+      button.append(subject, metadata);
       row.append(
         button,
-        metadata,
         node(
           "small",
           [
             accountLabel(d.account_id),
-            d.local.read ? "已读" : "未读",
             d.remote_missing ? "原邮箱已不存在" : "",
             d.content_complete ? "" : "内容不完整",
             d.local.archived ? "Hub 已归档" : "",
@@ -275,32 +289,67 @@ export function createMessages({ io, accountLabel }) {
     }
     if (!$("messages").children.length) $("messages").append(node("li", "没有匹配的邮件。"));
     next = response.has_more ? response.next_after : null;
-    selectMailRow(detail?.mail.id);
+    selectMailRow(requestSnapshot?.id || detail?.mail.id);
+    if (focusedId && !append) (mailRowButton(focusedId) || $("mail-list-heading")).focus();
     $("list-status").textContent = own.offline
       ? notice + "离线副本 · 最新优先；未缓存正文不参与本机搜索。"
       : $("messages").querySelectorAll("[data-message-id]").length + " 封邮件 · 最新优先" + (response.has_more ? " · 可继续加载" : " · 已同步内容");
     controls();
   }
+  function cancelReadingRequest() {
+    if (!requestSnapshot) return;
+    detailSerial++;
+    requestSnapshot = null;
+    $("mail-reading-request").hidden = true;
+    $("message-detail").hidden = !detail;
+    $("mail-reading-empty").hidden = !!detail;
+    selectMailRow(detail?.mail.id);
+  }
+  function leaveReading() {
+    cancelReadingRequest();
+    showMailPane("list", mailRowButton(returnId || detail?.mail.id) || $("mail-list-heading"));
+  }
   async function open(snapshot) {
     if (!io.session) return;
     reading.showText();
     const own = io.session,
-      ticket = ++detailSerial;
+      ticket = ++detailSerial,
+      request = $("mail-reading-request"),
+      notice = $("mail-request-status"),
+      retry = $("mail-retry-body");
+    requestSnapshot = snapshot;
+    request.hidden = false;
+    $("message-detail").hidden = true;
+    $("mail-reading-empty").hidden = true;
+    $("mail-request-heading").textContent = snapshot.data.subject || "（无主题）";
+    notice.classList.remove("error");
+    notice.textContent = "正在读取正文…";
+    retry.hidden = true;
+    selectMailRow(snapshot.id);
+    showMailPane("reading", $("mail-request-heading"));
     let result;
     try {
       result = await content(snapshot);
+      if (own !== io.session || ticket !== detailSerial) return;
+      const latest = current(io, snapshot.id);
+      if (latest && (latest.deleted || latest.version > result.mail.version))
+        throw failure("mail_source_changed");
     } catch (error) {
       if (own !== io.session || ticket !== detailSerial) return;
-      if (error.code !== "mail_content_not_cached") throw error;
-      result = { mail: snapshot, content: { text: "此版本正文未缓存，请联网读取。", html: "" } };
+      notice.classList.add("error");
+      notice.textContent = error.code === "mail_content_not_cached"
+        ? "本机没有缓存这封邮件的正文。联网后可重新读取。"
+        : "正文读取失败。" + error.message;
+      retry.textContent = own.offline ? "联网并重试正文" : "重试读取正文";
+      retry.hidden = false;
+      return;
     }
-    if (own !== io.session || ticket !== detailSerial) return;
-    const latest = current(io, snapshot.id);
-    if (latest && (latest.deleted || latest.version > result.mail.version))
-      throw failure("mail_source_changed");
+    const moveFocus = request.contains(document.activeElement);
+    request.hidden = true;
+    requestSnapshot = null;
     detail = result;
     renderDetail();
-    showMailPane("reading", true);
+    if (moveFocus) $("message-subject").focus();
     if (!result.mail.data.local.read && io.online()) await setRead(true);
   }
   async function setRead(read) {
@@ -313,7 +362,7 @@ export function createMessages({ io, accountLabel }) {
     }
   }
   function renderDetail() {
-    if (!detail) return;
+    if (!detail || requestSnapshot) return;
     const d = detail.mail.data;
     const related = $("message-thread");
     related.replaceChildren();
@@ -391,7 +440,7 @@ export function createMessages({ io, accountLabel }) {
     controls();
   }
   on("filter-account", "change", () => {
-    if (selectedAccount !== $("filter-account").value) detailSerial++;
+    if (selectedAccount !== $("filter-account").value) cancelReadingRequest();
     selectedAccount = $("filter-account").value;
     renderFolders();
     return load();
@@ -402,6 +451,28 @@ export function createMessages({ io, accountLabel }) {
     return load();
   });
   on("more-messages", "click", () => load(true));
+  on("mail-retry-body", "click", async () => {
+    const snapshot = requestSnapshot;
+    if (!snapshot || !io.session) return;
+    if (io.session.offline) {
+      const opener = returnId;
+      await io.reconnectOnline();
+      if (!io.session || io.session.offline) {
+        if (requestSnapshot === snapshot)
+          $("mail-request-status").textContent = "联网核对未完成。请检查连接后再试。";
+        return;
+      }
+      returnId = opener;
+    }
+    const latest = current(io, snapshot.id);
+    if (latest?.deleted) {
+      $("mail-request-status").textContent = "这封邮件已删除。请返回列表选择其他邮件。";
+      $("mail-retry-body").hidden = true;
+      $("mail-request-heading").focus();
+      return;
+    }
+    return open(latest || snapshot);
+  });
   on("download-html", "click", () => {
     if (detail?.content.html)
       saveFile(new Blob([detail.content.html], { type: "text/plain" }), "original-message.html");
@@ -423,6 +494,7 @@ export function createMessages({ io, accountLabel }) {
     load,
     select,
     open,
+    leaveReading,
     content,
     download,
     mountDrafts: local.mountDrafts,

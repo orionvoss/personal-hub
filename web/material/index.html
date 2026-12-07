@@ -33,18 +33,25 @@
     </div>
   </details>
   <div class="heading">
-    <div><h1>资料</h1><p class="meta">笔记、文件与书签，集中查找与整理。</p></div>
+    <h1>资料</h1>
     <div class="actions"><button id="new-note" class="primary">新建笔记</button><button id="new-file">上传文件</button><button id="new-bookmark">添加书签</button></div>
   </div>
   <div id="material-workspace" class="material-workspace">
     <section class="material-library" aria-label="资料列表">
-      <div class="section-title"><h2>我的资料</h2><p id="collection-count" class="meta"></p></div>
-      <form id="search-form" class="material-filters">
-        <div class="material-search-row"><label class="material-query">搜索<input id="query" type="search" maxlength="256" placeholder="标题、正文、网址或文件名"></label><button id="apply-search" type="submit">查找</button></div>
-        <label>类型<select id="filter-kind"><option value="">全部类型</option><option value="note">笔记</option><option value="file">文件</option><option value="bookmark">书签</option></select></label>
-        <label>分类<select id="filter-collection"><option value="">全部分类</option></select></label>
-        <label class="material-tag">精确标签<input id="filter-tag" maxlength="64" list="material-tags" placeholder="留空显示全部"></label>
+      <div class="section-title"><h2>资料列表</h2><p id="collection-count" class="meta"></p></div>
+      <form id="search-form" class="material-filters" autocomplete="off">
+        <div class="material-search-row"><label class="material-query">关键词<input id="query" name="q" type="search" maxlength="256" placeholder="标题、正文、网址或文件名…"></label><button id="apply-search" type="submit">查找</button></div>
+        <details id="material-filter-options">
+          <summary>筛选条件</summary>
+          <div class="material-filter-fields">
+            <label>类型<select id="filter-kind" name="kind"><option value="">全部类型</option><option value="note">笔记</option><option value="file">文件</option><option value="bookmark">书签</option></select></label>
+            <label>分类<select id="filter-collection" name="collection"><option value="">全部分类</option></select></label>
+            <label class="material-tag">精确标签<input id="filter-tag" name="tag" maxlength="64" list="material-tags"></label>
+          </div>
+          <p class="meta">点击查找应用条件。搜索覆盖文字和元数据。</p>
+        </details>
       </form>
+      <div id="material-applied" class="material-applied" role="status" hidden><span class="meta">已应用</span><ul id="material-conditions" class="tags" aria-label="已应用条件"></ul><button id="clear-material-filters" type="button">清除</button></div>
       <p id="list-status" class="meta" aria-live="polite"></p>
       <ul id="materials" class="materials"></ul>
       <button id="more-materials" hidden>下一页资料</button>
@@ -67,12 +74,12 @@
   <form id="editor-form" autocomplete="off">
     <div class="section-title"><h2 id="editor-heading">编辑资料</h2><button id="editor-close" type="button">关闭</button></div>
     <details class="editor-version"><summary>版本信息</summary><p id="editor-meta" class="meta"></p></details>
-    <label>标题<input id="editor-title" maxlength="256" required></label>
+    <label>标题<input id="editor-title" name="title" maxlength="256" required></label>
     <label id="editor-url-row">书签网址<input id="editor-url" type="url" maxlength="4096" placeholder="输入完整网址"></label>
     <div id="editor-file-row">
-      <label>选择文件或替换内容<input id="editor-upload" type="file"></label>
+      <label>选择文件或替换内容<input id="editor-upload" name="file" type="file" aria-describedby="editor-file-status"></label>
       <progress id="editor-upload-progress" max="100" aria-label="上传进度" hidden></progress>
-      <p id="editor-file-status" class="meta"></p>
+      <p id="editor-file-status" class="meta" role="status"></p>
       <p class="meta">选取后上传文件，保存资料后建立引用；单文件最多 32 MiB。</p>
       <details><summary>文件信息</summary><label>下载文件名<input id="editor-filename" maxlength="255"></label><label>文件类型说明<input id="editor-content-type" maxlength="255" placeholder="application/octet-stream"></label></details>
     </div>
@@ -84,6 +91,7 @@
       <p class="meta">关联打开原对象，不复制数据。目标删除后保留引用。</p>
     </details>
     <p class="meta">正文与备注最多 64 KiB，以纯文本保存。</p>
+    <p id="material-save-status" class="meta error" role="status"></p>
     <div class="actions editor-actions"><button id="save-local" type="button">只保存本机草稿</button><button id="save-material" type="submit" class="primary">保存到服务器</button></div>
   </form>
 </dialog>

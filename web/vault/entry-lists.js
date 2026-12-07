@@ -45,6 +45,7 @@ export function createEntryLists({
     const records = await drafts.list();
     if (serial !== renderSerial || own !== io.session) return;
     const list = $("draft-list");
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset : null;
     list.replaceChildren();
     $("draft-count").textContent = own && records.length ? "（" + records.length + "）" : "";
     if (!own) return;
@@ -62,9 +63,13 @@ export function createEntryLists({
             new Date(record.savedAt).toLocaleString(),
         );
       row.append(label);
-      const restoreButton = node("button", "解锁后恢复草稿");
-      restoreButton.onclick = () => restore(record).catch(show);
+      const restoreButton = node("button", secrets.unlocked ? "恢复草稿" : "解锁后恢复草稿");
+      restoreButton.dataset.draftId = record.id;
+      restoreButton.dataset.draftAction = "restore";
+      restoreButton.onclick = () => restore(record, restoreButton).catch(show);
       const removeButton = node("button", "删除本机草稿");
+      removeButton.dataset.draftId = record.id;
+      removeButton.dataset.draftAction = "remove";
       removeButton.onclick = async () => {
         if (!available()) return;
         if (!confirm("只删除此本机加密草稿？服务器条目不变。")) return;
@@ -76,10 +81,16 @@ export function createEntryLists({
     }
     if (!records.length) list.append(node("li", "暂无本机加密草稿。"));
     controls();
+    if (focused?.draftId) {
+      const replacement = [...list.querySelectorAll("button")].find((button) =>
+        button.dataset.draftId === focused.draftId && button.dataset.draftAction === focused.draftAction);
+      (replacement || $("vault-drafts").querySelector("summary")).focus();
+    }
     changed?.();
   }
   function render() {
     const list = $("entry-list");
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset : null;
     list.replaceChildren();
     if (!secrets.unlocked) return;
     const query = $("search").value.toLocaleLowerCase(),
@@ -104,7 +115,9 @@ export function createEntryLists({
       const row = node("li"),
         button = node("button", p.title || "未命名条目");
       button.type = "button";
-      button.onclick = () => open(id).catch(show);
+      button.dataset.entryId = id;
+      button.dataset.entryAction = "open";
+      button.onclick = () => open(id, button).catch(show);
       row.append(
         button,
         node("span", [p.username, p.url, p.tags.join(" · ")].filter(Boolean).join(" · ")),
@@ -114,18 +127,24 @@ export function createEntryLists({
       if (p.username) {
         const copyUser = node("button", "复制用户名");
         copyUser.type = "button";
+        copyUser.dataset.entryId = id;
+        copyUser.dataset.entryAction = "copy-user";
         copyUser.onclick = () => copyField(id, "username", "用户名").catch(show);
         actions.append(copyUser);
       }
       if (p.password) {
         const copyPass = node("button", "复制密码");
         copyPass.type = "button";
+        copyPass.dataset.entryId = id;
+        copyPass.dataset.entryAction = "copy-password";
         copyPass.onclick = () => copyField(id, "password", "密码").catch(show);
         actions.append(copyPass);
       }
       const href = safeExternalUrl(p.url);
       if (href) {
         const openUrl = node("a", "打开网址");
+        openUrl.dataset.entryId = id;
+        openUrl.dataset.entryAction = "link";
         openUrl.href = href;
         openUrl.target = "_blank";
         openUrl.rel = "noopener noreferrer";
@@ -137,6 +156,11 @@ export function createEntryLists({
     }
     if (!count && !list.children.length) list.append(node("li", "没有匹配的条目。"));
     controls();
+    if (focused?.entryId) {
+      const replacement = [...list.querySelectorAll("[data-entry-id]")].find((control) =>
+        control.dataset.entryId === focused.entryId && control.dataset.entryAction === focused.entryAction);
+      (replacement || $("new-entry")).focus();
+    }
   }
   return {
     render,

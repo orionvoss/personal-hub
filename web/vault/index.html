@@ -32,22 +32,33 @@
       </section>
     </div>
   </details>
-  <div class="heading"><div><h1>密码库</h1><p class="meta">只在当前浏览器解密，服务器保存密文。</p></div><button id="lock-now" type="button">立即锁定</button></div>
-  <div class="vault-state" aria-label="密码库状态"><p id="lock-status" role="status">密码库保持锁定。</p><p id="vault-count" class="meta">登录后读取密文状态。</p></div>
+  <div class="heading"><h1>密码库</h1><button id="lock-now" type="button" hidden>立即锁定</button></div>
+  <div id="vault-state" class="vault-state" aria-label="密码库状态">
+    <div role="status"><span id="vault-state-label">等待登录</span><p id="lock-status" class="meta">登录后读取密文状态。</p></div>
+    <p id="vault-count" class="meta"></p>
+  </div>
   <section id="initialize-panel" class="vault-gate" hidden>
-    <span class="vault-gate-label">首次使用</span><h2>建立密码库</h2>
-    <p>设置独立的主密码，用于在此浏览器解密。请妥善保管，服务器无法找回。</p>
-    <form id="initialize-form" class="compact-form"><label>设置主密码<input id="initialize-password" type="password" autocomplete="new-password" required></label><label>再次输入主密码<input id="initialize-repeat" type="password" autocomplete="new-password" required></label><button id="initialize" type="submit" class="primary">加密并初始化密码库</button></form>
+    <h2>设置密码库</h2>
+    <p>主密码用于在此浏览器解密。请妥善保管，服务器无法找回。</p>
+    <form id="initialize-form" class="compact-form">
+      <label>主密码<input id="initialize-password" name="new-password" type="password" autocomplete="new-password" required></label>
+      <label>再次输入主密码<input id="initialize-repeat" name="confirm-password" type="password" autocomplete="new-password" required></label>
+      <p id="initialize-feedback" class="meta vault-feedback" role="status"></p>
+      <button id="initialize" type="submit" class="primary">加密并创建密码库</button>
+    </form>
     <p class="meta">首次初始化需要联网。主密码与站点访问密钥用途不同。</p>
   </section>
   <section id="unlock-panel" class="vault-gate" hidden>
-    <span class="vault-gate-label">已锁定</span><h2>解锁密码库</h2>
-    <p>输入主密码，查看与编辑已保存的条目。</p>
-    <form id="unlock-form" class="compact-form"><label>主密码<input id="master-password" type="password" autocomplete="off" required></label><button id="unlock" type="submit" class="primary">在本机解锁</button></form>
+    <h2 id="unlock-heading" tabindex="-1">解锁密码库</h2>
+    <form id="unlock-form" class="compact-form">
+      <label>主密码<input id="master-password" name="master-password" type="password" autocomplete="off" required></label>
+      <p id="unlock-feedback" class="meta vault-feedback" role="status"></p>
+      <button id="unlock" type="submit" class="primary">在本机解锁</button>
+    </form>
     <p class="meta">离线可解锁缓存密文，登录状态需联网核对。</p>
   </section>
   <section id="vault-unlocked" hidden>
-    <div class="section-title"><div><h2>密码条目</h2><p class="meta">搜索在本机进行。选择标题查看与编辑。</p></div><button id="new-entry" type="button" class="primary">新建条目</button></div>
+    <div class="section-title"><h2>密码条目</h2><button id="new-entry" type="button" class="primary">新建条目</button></div>
     <div class="vault-filters"><label>搜索<input id="search" type="search" placeholder="标题、用户名、网址、备注或标签" autocomplete="off"></label><label>精确标签<input id="tag-filter" placeholder="全部标签" autocomplete="off"></label></div>
     <ul id="entry-list" class="entries" aria-label="已解锁条目"></ul>
   </section>
@@ -80,7 +91,15 @@
     <label>标题<input id="entry-title" maxlength="512" required></label>
     <label>用户名<input id="entry-username" maxlength="2048" autocomplete="off"></label>
     <label>密码<input id="entry-password" type="password" maxlength="8192" autocomplete="new-password"></label>
-    <div class="actions password-actions"><button id="reveal-password" type="button">显示密码</button><button id="copy-password" type="button">复制密码</button><label class="inline">生成长度<input id="password-length" type="number" min="12" max="128" value="24"></label><button id="generate-password" type="button">生成密码</button></div>
+    <div class="actions password-actions">
+      <button id="reveal-password" type="button" aria-controls="entry-password">显示密码</button>
+      <button id="copy-password" type="button">复制密码</button>
+    </div>
+    <fieldset class="password-generator">
+      <legend>密码生成器</legend>
+      <div class="actions"><label class="inline">长度<input id="password-length" name="password-length" type="number" min="12" max="128" value="24"></label><button id="generate-password" type="button">生成密码</button></div>
+    </fieldset>
+    <p id="password-tool-status" class="meta vault-feedback" role="status"></p>
     <label>网址<input id="entry-url" type="url" maxlength="2048" autocomplete="off" placeholder="输入完整网址"></label>
     <label>标签（逗号分隔）<input id="entry-tags" autocomplete="off" placeholder="工作、个人…"></label>
     <details id="vault-entry-options" class="vault-entry-options">
@@ -90,7 +109,11 @@
       <p class="meta">类型：todo、event、project、finance、material、mail。关联保存在密文内，不将秘密标题复制到其他模块。</p>
     </details>
     <p id="entry-save-state" class="meta" role="status"></p>
-    <div class="vault-entry-footer"><button id="delete-entry" type="button" class="danger">删除条目</button><div class="actions"><button id="save-cipher-draft" type="button">只保存加密草稿</button><button id="submit-entry" type="submit" class="primary">明确提交到服务器</button></div></div>
+    <button id="retry-entry" type="button" hidden>原样重试密文提交</button>
+    <div class="vault-entry-footer">
+      <button id="delete-entry" type="button" class="danger">删除条目</button>
+      <div class="actions"><button id="save-cipher-draft" type="button">保存本机加密草稿</button><button id="submit-entry" type="submit" class="primary">提交到服务器</button></div>
+    </div>
   </form>
 </dialog>
 <dialog id="rewrap-dialog" aria-labelledby="rewrap-heading">

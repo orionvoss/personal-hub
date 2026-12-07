@@ -42,7 +42,7 @@ function showUnlocked() {
         ? "隐藏 " + hiddenGrace + " 秒后锁定"
         : "隐藏时立即锁定";
   $("lock-status").textContent =
-    "已解锁 · " + idleTimeout + " 分钟无操作会锁定 · " + hiddenText;
+    idleTimeout + " 分钟无操作会锁定 · " + hiddenText;
 }
 const io = createVaultSession({
   controls,
@@ -51,7 +51,8 @@ const io = createVaultSession({
   reset: () => {
     entries?.reset();
     conflicts?.reset();
-    $("vault-count").textContent = "登录后读取密文状态。";
+    $("vault-count").textContent = "";
+    $("lock-status").textContent = "登录后读取密文状态。";
   },
   async refreshed() {
     const own = io.session;
@@ -60,23 +61,19 @@ const io = createVaultSession({
     secrets.snapshotsChanged(own);
     if (secrets.unlocked) await secrets.reload();
     if (own !== io.session) return;
-    $("vault-count").textContent =
-      (state.header ? "已初始化 · 加密头版本 " + state.header.version : "尚未初始化") +
-      " · " +
-      state.items.filter((s) => !s.deleted).length +
-      " 个加密条目" +
-      (own.offline
-        ? " · 离线副本，缓存截至 " +
-          (own.cachedAt ? new Date(own.cachedAt).toLocaleString() : "未知") +
-          "，登录未验证"
-        : " · 已连接");
+    const count = state.header ? state.items.filter((s) => !s.deleted).length + " 个加密条目" : "";
+    const offline = own.offline
+      ? "离线副本，缓存截至 " + (own.cachedAt ? new Date(own.cachedAt).toLocaleString() : "未知") + "，登录未验证"
+      : "";
+    $("vault-count").textContent = [count, offline].filter(Boolean).join(" · ");
     await entries.renderDrafts();
     controls();
   },
   async confirmed(result, item) {
     entries.confirmed(result, item);
   },
-  rejected(error) {
+  rejected(error, item) {
+    entries.rejected(error, item);
     notice(
       error.code === "version_conflict"
         ? "并发修改已保留密文候选。请打开密码库冲突后手动比较。"
@@ -90,7 +87,11 @@ secrets = createSecrets(io, {
   idleMinutes: () => idleTimeout,
   show,
   cleared(reason) {
+    const active = document.activeElement;
+    const moveFocus = active === $("lock-now") || $("vault-unlocked").contains(active) ||
+      $("entry-dialog").contains(active);
     entries?.reset();
+    gateNotice("unlock", "");
     conflicts?.clearSecrets();
     rewrapConflict = null;
     for (const id of passwordFields) $(id).value = "";
@@ -98,6 +99,8 @@ secrets = createSecrets(io, {
     $("vault-unlocked").hidden = true;
     $("lock-status").textContent = reason;
     controls();
+    if (moveFocus && !$("unlock-panel").hidden)
+      ($("master-password").disabled ? $("unlock-heading") : $("master-password")).focus();
     entries?.renderDrafts().catch(show);
   },
   changed() {
@@ -116,12 +119,16 @@ function controls() {
     busy = transient || !!io.pending;
   const ready = !!own && !own.syncIncomplete,
     unlocked = !!secrets?.unlocked;
+  const state = !own ? "guest" : unlocked ? "unlocked" : header ? "locked" : "setup";
+  $("vault-state").dataset.state = state;
+  const label = { guest: "等待登录", setup: "首次设置", locked: "已锁定", unlocked: "已解锁" }[state];
+  if ($("vault-state-label").textContent !== label) $("vault-state-label").textContent = label;
   $("initialize-panel").hidden = !own || !!header;
   $("unlock-panel").hidden = !own || !header || unlocked;
   $("vault-unlocked").hidden = !unlocked;
   $("initialize").disabled = !ready || busy || !!own?.offline || !!own?.baseline;
   $("unlock").disabled = !ready || busy || !header;
-  $("lock-now").disabled = !own;
+  $("lock-now").hidden = !unlocked;
   $("change-master").disabled = !ready || busy || !header || !!own?.offline;
   $("reconnect-online").disabled = !own || transient;
   $("rewrap-submit").disabled = !ready || busy || !!own?.offline;
@@ -144,42 +151,69 @@ async function cryptoAction(action, { unlocked = false } = {}) {
     }
   }
 }
+function gateNotice(gate, text, error = false) {
+  const notice = $(gate + "-feedback");
+  notice.textContent = text;
+  notice.classList.toggle("error", error);
+}
+
 on("initialize-form", "submit", async (event) => {
   event.preventDefault();
   let password = $("initialize-password").value,
     repeat = $("initialize-repeat").value;
   $("initialize-password").value = "";
   $("initialize-repeat").value = "";
-  if (password !== repeat) throw new Error("两次主密码不一致。");
+  if (password !== repeat) {
+    gateNotice("initialize", "两次主密码不一致，请重新输入。", true);
+    $("initialize-password").focus();
+    return;
+  }
   repeat = "";
+  const own = io.session;
+  gateNotice("initialize", "正在生成加密信息…");
   let data;
-  await cryptoAction(async (token, own) => {
-    if (own.offline || own.syncIncomplete || own.baseline)
-      throw new Error("首次初始化必须在线且完整同步。");
-    const response = await io.api("/vault/header");
-    secrets.assert(token);
-    if (response.vault) {
-      await io.refresh();
-      throw new Error("远端已存在密码库，请刷新后输入其主密码。");
-    }
-    data = await initializeVault(password);
-    password = "";
-    secrets.assert(token);
-  });
-  password = "";
-  if (data)
-    await io.commit("/vault/header", "POST", {
-      request_id: crypto.randomUUID(),
-      base_version: 0,
-      data,
+  try {
+    await cryptoAction(async (token, session) => {
+      if (session.offline || session.syncIncomplete || session.baseline)
+        throw new Error("首次设置需要联网并完成同步。");
+      const response = await io.api("/vault/header");
+      secrets.assert(token);
+      if (response.vault) {
+        await io.refresh();
+        throw new Error("已有密码库，请使用原主密码解锁。");
+      }
+      data = await initializeVault(password);
+      secrets.assert(token);
     });
+    if (data && own === io.session) {
+      gateNotice("initialize", "正在提交加密信息…");
+      const result = await io.commit("/vault/header", "POST", {
+        request_id: crypto.randomUUID(),
+        base_version: 0,
+        data,
+      });
+      if (!result && own === io.session) gateNotice("initialize",
+        io.writeResultUnknown() ? "创建结果待确认，请原样重试未确认请求。" : "创建未完成，请查看状态后重试。", true);
+    }
+  } catch (error) {
+    if (own === io.session) gateNotice("initialize", error.message, true);
+    show(error);
+  } finally {
+    password = "";
+    if (own === io.session && document.activeElement === document.body) {
+      if (!$("unlock-panel").hidden) $("master-password").focus();
+      else if (!$("initialize-password").disabled) $("initialize-password").focus();
+    }
+  }
 });
 on("unlock-form", "submit", async (event) => {
   event.preventDefault();
   let password = $("master-password").value;
   $("master-password").value = "";
-  await cryptoAction(async (token, own) => {
-    try {
+  const session = io.session;
+  gateNotice("unlock", "正在本机解锁…");
+  try {
+    await cryptoAction(async (token, own) => {
       await secrets.unlock(password);
       if (own === io.session && secrets.valid(token) && secrets.unlocked)
         notice(
@@ -188,10 +222,15 @@ on("unlock-form", "submit", async (event) => {
             : "密码库已在本机解锁。",
           false,
         );
-    } finally {
-      password = "";
-    }
-  });
+    });
+    gateNotice("unlock", "");
+  } catch (error) {
+    if (session === io.session) gateNotice("unlock", "解锁未完成。" + error.message, true);
+  } finally {
+    password = "";
+    if (session === io.session && document.activeElement === document.body)
+      (secrets.unlocked ? $("new-entry") : $("master-password")).focus();
+  }
 });
 on("lock-now", "click", () => secrets.lock());
 on("vault-hidden-grace", "change", () => {

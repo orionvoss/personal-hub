@@ -4,8 +4,10 @@ import { on, show, status } from "./session.js";
 import { createReferenceList } from "/assets/domains.js";
 const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const lower = (value) => value.replace(/[A-Z]/g, (character) => character.toLowerCase());
+const allMaterials = { kind: "", collection: null, tag: "", q: "" };
 export function createMaterialList({ io, edit }) {
   let selected = null,
+    applied = allMaterials,
     next = null,
     serial = 0,
     detailSerial = 0,
@@ -16,6 +18,9 @@ export function createMaterialList({ io, edit }) {
     serial++;
     detailSerial++;
     selected = null;
+    applied = allMaterials;
+    renderConditions();
+    $("material-filter-options").open = false;
     next = null;
     busy = false;
     downloadBusy = false;
@@ -43,17 +48,12 @@ export function createMaterialList({ io, edit }) {
   function controls() {
     const enabled = io.available?.();
     for (const id of [
-      "filter-kind",
-      "filter-collection",
-      "filter-tag",
-      "query",
-      "apply-search",
-      "more-materials",
-    ])
-      $(id).disabled = !enabled || busy;
-    $("edit-material").disabled = !enabled || !selected;
-    $("delete-material").disabled = !io.online?.() || !selected;
-    for (const b of $("materials").querySelectorAll("button")) b.disabled = !enabled || busy;
+      "apply-search", "more-materials", "clear-material-filters",
+    ]) $(id).setAttribute("aria-disabled", String(!enabled || busy));
+    $("edit-material").setAttribute("aria-disabled", String(!enabled || !selected));
+    $("delete-material").setAttribute("aria-disabled", String(!io.online?.() || !selected));
+    for (const b of $("materials").querySelectorAll("button"))
+      b.setAttribute("aria-disabled", String(!enabled || busy));
     for (const b of $("detail-source").querySelectorAll("button"))
       b.disabled = !io.online?.() || downloadBusy;
   }
@@ -66,12 +66,10 @@ export function createMaterialList({ io, edit }) {
       new Option("全部分类", ""),
       new Option("未分类", "__unfiled__"),
     );
-    for (const c of collections) $("filter-collection").append(new Option(c, "collection:" + c));
-    $("filter-collection").value = [...$("filter-collection").options].some(
-      (v) => v.value === chosen,
-    )
-      ? chosen
-      : "";
+    const selectedCollection = chosen.startsWith("collection:") ? chosen.slice(11) : "";
+    for (const c of new Set([...collections, selectedCollection, applied.collection].filter(Boolean)))
+      $("filter-collection").append(new Option(c, "collection:" + c));
+    $("filter-collection").value = chosen;
     $("material-collections").replaceChildren(...collections.map((v) => new Option(v, v)));
     $("material-tags").replaceChildren(...tags.map((v) => new Option(v, v)));
     $("collection-count").textContent = all.length + " 项资料 · " + collections.length + " 个分类";
@@ -89,6 +87,19 @@ export function createMaterialList({ io, edit }) {
       tag: $("filter-tag").value.trim(),
       q: $("query").value.trim(),
     };
+  }
+  function renderConditions() {
+    const labels = [];
+    if (applied.q) labels.push("关键词 " + applied.q);
+    if (applied.kind) labels.push("类型 " + kinds[applied.kind]);
+    if (applied.collection !== null) labels.push("分类 " + (applied.collection || "未分类"));
+    if (applied.tag) labels.push("标签 " + applied.tag);
+    $("material-conditions").replaceChildren(...labels.map((label) => node("li", label)));
+    $("material-applied").hidden = !labels.length;
+  }
+  function rowButton(id) {
+    return [...$("materials").children].find((row) => row.dataset.materialId === id)
+      ?.querySelector("button");
   }
   function offlineList(f, after) {
     const q = lower(f.q);
@@ -113,7 +124,7 @@ export function createMaterialList({ io, edit }) {
       )
       .sort(byId);
   }
-  async function load(append = false) {
+  async function load({ append = false, conditions = applied } = {}) {
     const own = io.session;
     if (!own) return;
     const ticket = ++serial;
@@ -121,8 +132,7 @@ export function createMaterialList({ io, edit }) {
     controls();
     try {
       choices();
-      const f = filter(),
-        after = append ? next : null;
+      const f = conditions, after = append ? next : null;
       let items, hasMore, nextAfter;
       if (own.offline) {
         const matches = offlineList(f, after);
@@ -148,6 +158,10 @@ export function createMaterialList({ io, edit }) {
         for (const item of items) validateMaterial(item);
       }
       if (own !== io.session || ticket !== serial) return;
+      const active = document.activeElement;
+      const focusedRow = active.closest("#materials [data-material-id]")?.dataset.materialId;
+      const focusedMore = active === $("more-materials");
+      const focusedClear = active === $("clear-material-filters");
       if (!append) $("materials").replaceChildren();
       for (const s of items) {
         if (s.deleted) continue;
@@ -176,19 +190,29 @@ export function createMaterialList({ io, edit }) {
         );
       next = hasMore ? nextAfter : null;
       $("more-materials").hidden = !hasMore;
-      $("list-status").textContent =
-        (own.offline
-          ? "离线：搜索已同步的文字和元数据，文件字节不在本机缓存。"
-          : "搜索已保存的文字和元数据；不检索文件内部内容。") + (hasMore ? " 还有下一页。" : "");
+      applied = f;
+      renderConditions();
+      $("list-status").textContent = [
+        own.offline ? "离线副本" : "",
+        $("materials").querySelectorAll("[data-material-id]").length + " 项结果",
+        hasMore ? "还有下一页" : "",
+      ].filter(Boolean).join(" · ");
+      if (focusedRow && !append) (rowButton(focusedRow) || $("query")).focus();
+      if (focusedMore && !hasMore) (rowButton(items[0]?.id) || $("query")).focus();
+      if (focusedClear && $("material-applied").hidden) $("query").focus();
       if (selected) {
         const latest = current(io, selected.id);
         if (latest?.deleted) {
-          closeDetail(false);
+          closeDetail($("material-detail").contains(document.activeElement));
         } else if (latest && latest.version !== selected.version) {
           selected = structuredClone(latest);
           renderDetail();
         }
       }
+    } catch (error) {
+      if (own === io.session && ticket === serial)
+        $("list-status").textContent = "查找未完成，请重试。" + error.message;
+      throw error;
     } finally {
       if (own === io.session && ticket === serial) {
         busy = false;
@@ -227,10 +251,7 @@ export function createMaterialList({ io, edit }) {
       row.classList.remove("is-selected");
       row.querySelector("button")?.removeAttribute("aria-current");
     }
-    if (focus) {
-      const row = [...$("materials").children].find((item) => item.dataset.materialId === previous);
-      (row?.querySelector("button") || $("query")).focus();
-    }
+    if (focus) (rowButton(previous) || $("query")).focus();
   }
   function renderDetail() {
     const s = selected;
@@ -314,16 +335,18 @@ export function createMaterialList({ io, edit }) {
   }
   on("search-form", "submit", (event) => {
     event.preventDefault();
-    return load();
+    if (io.available() && !busy) return load({ conditions: filter() });
   });
-  on("more-materials", "click", () => load(true));
+  on("more-materials", "click", () => {
+    if (io.available() && !busy && next) return load({ append: true });
+  });
+  on("clear-material-filters", "click", () => {
+    if (!io.available() || busy) return;
+    for (const id of ["filter-kind", "filter-collection", "filter-tag", "query"]) $(id).value = "";
+    return load({ conditions: allMaterials });
+  });
   on("close-material", "click", () => closeDetail());
-  for (const event of ["input", "change"])
-    $("search-form").addEventListener(event, () => {
-      next = null;
-      $("more-materials").hidden = true;
-    });
-  on("edit-material", "click", () => selected && edit(selected.kind, selected));
+  on("edit-material", "click", (event) => selected && edit(selected.kind, selected, event.currentTarget));
   on("delete-material", "click", async () => {
     if (!io.online() || !selected) return;
     const s = selected;
