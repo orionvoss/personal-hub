@@ -86,7 +86,7 @@
 #editor { --editor-inset: 20px; width: min(520px, calc(100vw - 24px)); max-height: 90dvh; overflow: hidden; padding: var(--editor-inset); }
 #edit-form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: calc(90dvh - 2 * var(--editor-inset) - 2px); }
 #editor-title { margin: 0 0 10px; font-size: 20px; overflow-wrap: anywhere; }
-.editor-content { overflow: auto; overscroll-behavior: contain; padding: 4px; margin-inline: -4px; scroll-padding-block: 5px; }
+.editor-content { overflow: auto; overscroll-behavior: contain; padding: 4px 6px; margin-inline: -6px; scroll-padding-block: 6px; }
 #fields p { font-size: 12px; color: var(--muted-foreground); line-height: 1.7; margin: 12px 0; }
 #fields textarea { min-height: 90px; }
 #fields .grid { grid-template-columns: minmax(0, 1fr); gap: 0; }

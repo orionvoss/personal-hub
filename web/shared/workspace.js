@@ -19,13 +19,17 @@ function mountWorkspace(main, sidebar) {
   function toggleNav(open) {
     document.body.classList.toggle("nav-open", open);
     menu.setAttribute("aria-expanded", String(open));
-    shade.hidden = !open;
+    sidebar.inert = mobile.matches && !open;
     main.inert = open;
     top.inert = open;
     skip.inert = open;
     (open || !mobile.matches ? currentPage : menu).focus();
   }
-  mobile.addEventListener("change", () => { if (!mobile.matches && navOpen()) toggleNav(false); });
+  sidebar.inert = mobile.matches;
+  mobile.addEventListener("change", () => {
+    if (!mobile.matches && navOpen()) toggleNav(false);
+    else sidebar.inert = mobile.matches;
+  });
   menu.onclick = () => toggleNav(true);
   closeNav.onclick = () => toggleNav(false);
   shade.onclick = () => toggleNav(false);

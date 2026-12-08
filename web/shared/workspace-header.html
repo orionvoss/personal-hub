@@ -1,26 +1,54 @@
 <a class="skip-link" href="#main-content">跳到主要内容</a>
 <aside class="hub-sidebar" id="hub-sidebar">
   <div class="hub-brand-row">
-    <a class="hub-brand" href="/" translate="no"><span class="hub-mark" aria-hidden="true">P</span><span>Personal Hub</span></a>
-    <button type="button" class="hub-nav-close btn-icon-outline" id="hub-nav-close" aria-label="关闭模块导航"><span class="hub-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></span></button>
+    <a class="hub-brand" href="/" translate="no">
+      <span class="hub-mark"><svg class="hub-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 20V4h6a4.5 4.5 0 0 1 0 9H7"/></svg></span>
+      <span>Personal Hub</span>
+    </a>
+    <button type="button" class="hub-nav-close btn-icon-outline" id="hub-nav-close" aria-label="关闭模块导航">
+      <svg class="hub-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
   </div>
   <p class="hub-nav-label">工作空间</p>
   <nav class="hub-nav" aria-label="模块导航">
-    <a href="/" data-workspace-link><span class="hub-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10H3Z"/><path d="M9 20v-8h6v8"/></svg></span><span>工作台</span></a>
-    <a href="/calendar" data-workspace-link><span class="hub-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18M8 15h2M14 15h2"/></svg></span><span>日程</span></a>
-    <a href="/finance" data-workspace-link><span class="hub-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18M16 13h5v4h-5Z"/></svg></span><span>记账</span></a>
-    <a href="/materials" data-workspace-link><span class="hub-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16h16V8Z"/><path d="M14 2v6h6M8 12h8M8 16h6"/></svg></span><span>资料</span></a>
-    <a href="/mail" data-workspace-link><span class="hub-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 6 9 7 9-7"/></svg></span><span>邮件</span></a>
-    <a href="/vault" data-workspace-link><span class="hub-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></span><span>密码库</span></a>
+    <a href="/" data-workspace-link>
+      <svg class="hub-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m4 10 8-6 8 6v10H4Z"/><path d="M9 20v-7h6v7"/></svg>
+      <span>工作台</span>
+    </a>
+    <a href="/calendar" data-workspace-link>
+      <svg class="hub-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M16 3.5v4m-8-4v4M4 10h16M8 15h2m4 0h2"/></svg>
+      <span>日程</span>
+    </a>
+    <a href="/finance" data-workspace-link>
+      <svg class="hub-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 9h16m0 3h-4a2 2 0 0 0 0 4h4"/></svg>
+      <span>记账</span>
+    </a>
+    <a href="/materials" data-workspace-link>
+      <svg class="hub-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 4H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8Z"/><path d="M13 4v6h6M9 13h6m-6 3h4"/></svg>
+      <span>资料</span>
+    </a>
+    <a href="/mail" data-workspace-link>
+      <svg class="hub-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="m4.5 7 7.5 6 7.5-6"/></svg>
+      <span>邮件</span>
+    </a>
+    <a href="/vault" data-workspace-link>
+      <svg class="hub-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V8a4 4 0 0 1 8 0v2m-4 4v2"/></svg>
+      <span>密码库</span>
+    </a>
   </nav>
   <div class="hub-sidebar-foot"><span>个人工作空间</span><small>日常所需，有序归位</small></div>
 </aside>
-<div class="hub-nav-shade" id="hub-nav-shade" aria-hidden="true" hidden></div>
+<div class="hub-nav-shade" id="hub-nav-shade" aria-hidden="true"></div>
 <header class="hub-topbar" id="hub-topbar">
-  <button type="button" class="hub-menu btn-icon-outline" id="hub-menu" aria-label="打开模块导航" aria-controls="hub-sidebar" aria-expanded="false"><span class="hub-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></span></button>
+  <button type="button" class="hub-menu btn-icon-outline" id="hub-menu" aria-label="打开模块导航" aria-controls="hub-sidebar" aria-expanded="false">
+    <svg class="hub-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+  </button>
   <div class="hub-breadcrumb"><span>工作空间</span><span aria-hidden="true">/</span><strong>{{title}}</strong></div>
   <div class="hub-top-actions">
-    <button type="button" class="hub-search btn-outline" id="hub-search" aria-label="全局搜索"><span class="hub-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></span><span>搜索</span></button>
+    <button type="button" class="hub-search btn-outline" id="hub-search" aria-label="全局搜索">
+      <svg class="hub-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>
+      <span>搜索</span>
+    </button>
     <button type="button" class="hub-refresh btn-outline" id="refresh">{{refresh}}</button>
     <button type="button" class="hub-update-button btn-outline" id="hub-update-button" aria-controls="workspace-state" hidden>有更新</button>
     <button type="button" class="hub-state-button btn-ghost" id="hub-state-button" aria-controls="workspace-state" aria-expanded="false">正在接入</button>

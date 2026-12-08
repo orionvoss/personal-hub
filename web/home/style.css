@@ -9,9 +9,11 @@
 .home-heading .meta { margin: 0; font-variant-numeric: tabular-nums; }
 .quick-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .quick-actions a {
+  --hub-icon-size: 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: .3rem;
   min-height: 36px;
   padding: .375rem .65rem;
   border: 1px solid var(--border);
@@ -67,6 +69,8 @@
 @media (max-width: 900px) { .home-columns { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 520px) {
   .home-heading { align-items: start; flex-direction: column; }
+  .quick-actions { gap: .3rem; }
+  .quick-actions a { gap: .25rem; padding-inline: .4375rem; }
   .home-panel { padding: .85rem 1rem; }
   .record-row { flex-wrap: wrap; }
 }
