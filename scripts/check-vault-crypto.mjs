@@ -30,9 +30,9 @@ async function checkLateCipherPersistence(vault,header){
   }
   new Script("globalThis.create=createEntries;").runInContext(scope);
   entries=scope.create({io,secrets,drafts:createCipherDrafts(io)});
-  await handlers.get("new-entry:click")();$("entry-title").value="尚未保存的模拟标题";$("entry-password").value="never-persist-plain";
+  await handlers.get("new-entry:click")({currentTarget:$("new-entry")});$("entry-title").value="尚未保存的模拟标题";$("entry-password").value="never-persist-plain";
   $("entry-form").events.input();const saving=handlers.get("save-cipher-draft:click")();await entered;
-  epoch++;key=null;entries.reset();release();await assert.rejects(()=>saving);
+  epoch++;key=null;entries.reset();release();await saving;
   assert.equal(saved.drafts.length,0);assert.equal($("entry-title").value,"");assert.equal($("entry-password").value,"");
   assert.equal($("entry-dialog").open,false);
 }
