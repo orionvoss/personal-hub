@@ -209,7 +209,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   [data-workspace-tabs] [data-workspace-tab] { min-height: 40px; padding-inline: 12px; }
   input,select,textarea { font-size: 16px; }
 }
-@media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+@media(prefers-reduced-motion:reduce) {
+  *,*::before,*::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  details::details-content { transition: none !important; }
+}
 .hub-search-dialog { width: min(42rem, calc(100% - 1.5rem)); max-height: min(82dvh, 44rem); overflow: auto; padding: 1rem 1.25rem; }
 .hub-search-heading { display: flex; justify-content: space-between; align-items: center; gap: .75rem; margin-bottom: .75rem; }
 .hub-search-form { display: flex; gap: .65rem; align-items: end; flex-wrap: wrap; }
