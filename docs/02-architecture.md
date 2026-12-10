@@ -70,7 +70,7 @@ web/
   mail/                    # 连接、收信记录、阅读、本地整理和正文缓存
   shared/                  # DOM、全站访问门、持久上下文、冻结请求、基线与静态壳（无领域硬编码）
     basecoat-1.1.0.min.css # 锁定版本的预编译组件样式，本地内置；许可在 licenses/
-    workspace.css          # 共享设计变量、控件、侧栏、顶部工具区和明暗主题
+    workspace.css          # 共享深色设计变量、控件、侧栏和顶栏
     shell.js               # 公共导航、状态详情、标签页与可见区域展开；不拥有领域写入
     preferences.js         # 可选本机界面/录入偏好；不保存业务正文、凭据或写请求
 tests/android_recovery_fixture.rs # 独立 Android 空恢复夹具

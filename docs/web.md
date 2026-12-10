@@ -124,6 +124,10 @@ Service Worker 只缓存公开的 HTML、JavaScript 和 CSS 白名单。完整�
 
 白名单包含首页 `/`、`/calendar`、`/finance`、`/materials`、`/mail`、`/vault` 及有限本地资源。静态外壳可离线打开不等于离线认证，也不保证任意未访问数据已缓存。Service Worker 生命周期依据 [MDN 使用说明](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API/Using_Service_Workers)，显式更新使用 [skipWaiting](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerGlobalScope/skipWaiting)。
 
+### 2026-12-10 网页界面验收
+
+五批改动在隔离 Edge 的 1280 × 900 和 390 × 844 视口验收通过。核对了深色首屏、外壳更新后恢复旧草稿、日程与记账的键盘焦点、资料与邮件的窄屏阅读及返回路径，以及密码库锁定和加密草稿。系统启用「减少动态效果」时，共享抽屉、对话框和记账高级项直接展开或收起。[验收提交 `4350571`](https://github.com/orionvoss/personal-hub/commit/43505710740dd0193fdc1568f7009d82fd00cf83)
+
 ### 离线验证与边界
 
 资料隔离浏览器已验证：版本 1 的离线草稿独立保留，另一端修改到版本 2；重连后核对四份候选，逐字段合并生成版本 3。一个 121 字节自建文件完成实际上传与下载，SHA-256 一致；文件字节未作为本机草稿保存。目标删除后弱引用仍保留。首页搜索打开任务、项目、事件和精确金额记账对象，以及 390 像素窄屏和 Tab 操作均已核对。
