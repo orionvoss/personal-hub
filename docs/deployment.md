@@ -98,6 +98,22 @@ schema 24 首发使用独立安装前缀、新 SQLite 路径与新世代。用�
 
 旧版控制脚本第一次接入时，从[公开 Release](https://github.com/orionvoss/personal-hub/releases)下载压缩包和 `personal-hub-linux-x86_64.sha256`。在同一私有目录执行 `sha256sum --check personal-hub-linux-x86_64.sha256`，再在解包目录核对包内 `SHA256SUMS`。按下节升级一次后即可使用上述命令。
 
+#### systemd 实例的短更新命令
+
+升级到包含该脚本的版本后，以管理员身份安装一次。命令从 `personal-hub.service` 读取服务账号和安装路径，适用于以专用账号直接执行 `/安装路径/bin/personal-hubctl serve` 的系统级单元。
+
+```sh
+install -m 0755 /absolute/private/personal-hub/current/scripts/update-personal-hub /usr/local/sbin/update-personal-hub
+```
+
+此后，管理员可用短命令安装 GitHub 已发布的最新版。
+
+```sh
+update-personal-hub
+```
+
+已是目标版本时直接退出。有新版时先锁定目标标签，再停止服务，以服务账号执行升级，成功后启动单元并检查 systemd 状态。升级失败且没有迁移门禁时，尝试恢复先前正在运行的服务。可以用 `update-personal-hub <标签>` 安装指定版本。
+
 ### 从本地发布包升级
 
 先取得并校验新发布包，在新目录解包。**明确停止当前服务**；systemd 实例先停止 unit，防止监督程序重启。用新包安装器升级，或通过当前控制入口指定新解包目录：

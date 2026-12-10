@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Administrator command for the packaged systemd unit.
+set -euo pipefail
+
+die() {
+    printf 'update-personal-hub: %s\n' "$*" >&2
+    exit 1
+}
+
+(( EUID == 0 )) || die 'run as the system administrator'
+(( $# <= 1 )) || die 'usage: update-personal-hub [RELEASE_LABEL]'
+
+# Serialize invocations of the installed launcher.
+exec 9<"$0"
+flock -n 9 || die 'another update-personal-hub command is running'
+
+unit=personal-hub.service
+start=$(systemctl show --property=ExecStart --value "$unit")
+controller=${start#'{ path='}
+controller=${controller%%' ; '*}
+[[ $controller == /*/bin/personal-hubctl &&
+    $start == "{ path=$controller ; argv[]=$controller serve ; "* ]] \
+    || die 'personal-hub.service must use the packaged personal-hubctl serve entry'
+prefix=${controller%/bin/personal-hubctl}
+
+account=$(systemctl show --property=User --value "$unit")
+[[ -n $account ]] || die 'personal-hub.service must use a dedicated service account'
+account_uid=$(id -u -- "$account")
+(( account_uid != 0 )) || die 'personal-hub.service must use a non-root account'
+
+hubctl() {
+    runuser -u "$account" -- "$controller" "$@"
+}
+
+status=$(hubctl check-update "$@")
+printf '%s\n' "$status"
+if grep -qx 'update=up_to_date' <<< "$status"; then
+    [[ ! -e $prefix/run/upgrade-blocked ]] \
+        || die 'unfinished upgrade; inspect it with personal-hubctl diagnose'
+    exit 0
+fi
+grep -qx 'update=available' <<< "$status" || die 'unexpected update status'
+tag=$(sed -n 's/^github_release=//p' <<< "$status")
+[[ -n $tag ]] || die 'GitHub release label is missing'
+
+was_active=false
+if systemctl is-active --quiet "$unit"; then
+    was_active=true
+fi
+systemctl stop "$unit"
+if ! hubctl upgrade-github "$tag"; then
+    if [[ $was_active == true && ! -e $prefix/run/upgrade-blocked ]]; then
+        systemctl start "$unit"
+    fi
+    exit 1
+fi
+
+systemctl start "$unit"
+systemctl is-active "$unit"

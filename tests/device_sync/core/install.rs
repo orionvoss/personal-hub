@@ -336,6 +336,13 @@ fn installed_prefix_initialization_backup_restore_upgrade() {
         &install.github_control(&assets, &["upgrade-github", "install-two"]),
         "verified GitHub release upgrade",
     );
+    assert!(
+        install
+            .prefix
+            .join("current/scripts/update-personal-hub")
+            .is_file(),
+        "upgraded release must include the systemd update command"
+    );
     let repeated = install.github_control(&assets, &["upgrade-github"]);
     successful(&repeated, "same GitHub release is a no-op");
     assert!(String::from_utf8_lossy(&repeated.stdout).contains("update=up_to_date"));
