@@ -4,8 +4,10 @@ import { button } from "../forms.js";
 import { labels } from "../presentation.js";
 export function createBillPeriods({ io, editor, accounts, transactions }) {
   let billPeriods = null,
-    cursors = [null],
-    billFilter = null;
+    applied = null,
+    returnTo = null;
+  const defaults = { filter: { status: "pending" }, pages: [null] };
+  const fields = [["plan_id", "bill-plan-id"], ["start_date", "bill-start"], ["end_date", "bill-end"]];
   const billLabels = {
     future: "未来计划",
     due: "今天到期",
@@ -39,43 +41,42 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
     select.value = selected;
   }
   function showProcessed(plan) {
-    return io.readView(async () => {
-      if (![...$("bill-plan-id").options].some((option) => option.value === plan.id))
-        populatePlans(plan.id, plan);
-      $("bill-plan-id").value = plan.id;
-      $("bill-status").value = "processed";
-      $("bill-start").value = $("bill-end").value = "";
-      await loadBillPeriods(0, plan);
-    });
+    return io.readView(() => loadBillPeriods(0, {
+      filter: { status: "processed", plan_id: plan.id },
+      source: returnTo ?? applied ?? defaults,
+      plan,
+    }));
   }
-  async function loadBillPeriods(direction = 0, extra) {
+  async function loadBillPeriods(direction = 0, {
+    filter = applied?.filter ?? defaults.filter, source = returnTo, plan, resume,
+  } = {}) {
     const own = io.session;
-    const pages = direction > 0 ? [...cursors, billPeriods.next] : direction < 0 ? cursors.slice(0, -1) : [null];
-    const filter = direction ? billFilter : { status: $("bill-status").value };
-    const fields = [["plan_id", "bill-plan-id"], ["start_date", "bill-start"], ["end_date", "bill-end"]];
-    if (!direction) for (const [key, id] of fields) if ($(id).value) filter[key] = $(id).value;
+    const pages = direction > 0 ? [...applied.pages, billPeriods.next] :
+      direction < 0 ? applied.pages.slice(0, -1) : resume?.pages ?? defaults.pages;
     const q = new URLSearchParams({ ...filter, limit: "25" });
-    if (direction) {
+    const basis = direction ? applied : resume;
+    if (basis) {
       const cursor = pages.at(-1);
       if (cursor) {
         q.set("after_date", cursor.after_date);
         q.set("after_id", cursor.after_id);
       }
-      q.set("at_sequence", billPeriods.reference_sequence);
-      q.set("at_today", billPeriods.reference.today);
+      q.set("at_sequence", basis.sequence);
+      q.set("at_today", basis.today);
     }
     try {
       const r = await io.api("/finance/bill-periods?" + q);
       if (own !== io.session) return;
       billPeriods = r;
-      billFilter = filter;
-      cursors = pages;
+      applied = { filter, pages, sequence: r.reference_sequence, today: r.reference.today };
+      returnTo = source;
       io.reference = r.reference;
-      if (!direction) populatePlans(filter.plan_id || "", extra);
+      if (!direction) populatePlans(filter.plan_id || "", plan);
       $("bill-status").value = filter.status;
       for (const [key, id] of fields) $(id).value = filter[key] || "";
       $("bill-applied").textContent = $("bill-plan-id").selectedOptions[0].text + " · " + $("bill-status").selectedOptions[0].text;
-      $("bill-clear").hidden = !filter.plan_id;
+      $("bill-clear").hidden = !returnTo && !filter.plan_id;
+      $("bill-clear").textContent = returnTo ? "返回原账期列表" : "恢复全部待处理";
       $("bill-periods").replaceChildren();
       for (const p of r.periods) {
         const card = node("div");
@@ -107,20 +108,17 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
       $("bill-page-info").textContent = "第 " + pages.length + " 页 · " + r.periods.length + " 期" +
         (r.has_more ? " · 还有下一页" : " · 末页") + " · 参考日期 " + r.reference.today + range;
       if (!r.periods.length) $("bill-periods").append(node("p", "此范围没有账期。"));
-      if (!$("bills").hidden && (direction || extra)) {
+      if (!$("bills").hidden && (direction || plan)) {
         $("bill-applied").focus({ preventScroll: true });
         $("bill-applied").scrollIntoView({ block: "start" });
       }
     } catch (e) {
       if (own !== io.session) return;
-      if (direction && e.code === "finance_refresh_required") {
-        $("bill-status").value = filter.status;
-        for (const [key, id] of fields) $(id).value = filter[key] || "";
-        return loadBillPeriods();
-      }
+      if (basis && e.code === "finance_refresh_required")
+        return loadBillPeriods(0, { filter, source });
       billPeriods = null;
       $("bill-applied").textContent = "";
-      $("bill-clear").hidden = !$("bill-plan-id").value;
+      $("bill-clear").hidden = !returnTo && !applied?.filter.plan_id;
       $("bill-periods").replaceChildren();
       $("bill-page-info").textContent = "账期查询失败，请读取第一页；未显示旧结果。";
       throw e;
@@ -273,13 +271,12 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
   }
   function reset() {
     billPeriods = null;
-    cursors = [null];
+    applied = returnTo = null;
     $("bill-filter").reset();
     $("bill-filter").querySelector("details").open = false;
     $("bill-plan-id").replaceChildren(new Option("全部计划", ""));
     $("bill-applied").textContent = "";
     $("bill-clear").hidden = true;
-    billFilter = null;
     $("bill-periods").replaceChildren();
     $("bill-page-info").textContent = "";
   }
@@ -288,19 +285,22 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
       .querySelectorAll("#bill-filter input,#bill-filter select,#bill-filter button")
       .forEach((n) => (n.disabled = !io.session || io.busy || !!io.pending));
     $("bill-clear").disabled = !io.session || io.accessing || io.busy || !!io.pending || !!io.completion;
-    $("bill-periods-prev").disabled = !billPeriods || io.busy || !!io.pending || cursors.length < 2;
+    $("bill-periods-prev").disabled = !billPeriods || io.busy || !!io.pending || applied.pages.length < 2;
     $("bill-periods-next").disabled =
       !io.session || io.busy || !!io.pending || !billPeriods?.has_more;
   }
   function mount() {
     on("bill-filter", "submit", (e) => {
       e.preventDefault();
-      return io.readView(() => loadBillPeriods(false));
+      const filter = { status: $("bill-status").value };
+      for (const [key, id] of fields) if ($(id).value) filter[key] = $(id).value;
+      return io.readView(() => loadBillPeriods(0, { filter, source: null }));
     });
-    on("bill-clear", "click", () => {
-      $("bill-plan-id").value = "";
-      return io.readView(() => loadBillPeriods());
-    });
+    on("bill-clear", "click", () => io.readView(() => loadBillPeriods(0, {
+      filter: returnTo?.filter ?? defaults.filter,
+      resume: returnTo?.pages.length > 1 ? returnTo : null,
+      source: null,
+    })));
     for (const [id, delta] of [["bill-periods-next", 1], ["bill-periods-prev", -1]])
       on(id, "click", () => io.readView(() => loadBillPeriods(delta)));
   }
