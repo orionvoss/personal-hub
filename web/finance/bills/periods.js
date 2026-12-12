@@ -64,7 +64,8 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
             if (leg)
               card.append(node("p", side + " " + leg.amount + " · " + accounts.text(leg.endpoint)));
         }
-        card.append(button("单期详情 / 手动确认", () => openBillPeriod(p.plan_id, p.month)));
+        card.append(button("单期详情 / 手动确认", () =>
+          editor.read((check) => openBillPeriod(p.plan_id, p.month, undefined, check))));
         $("bill-periods").append(card);
       }
       $("bill-page-info").textContent =
@@ -85,10 +86,11 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
       throw e;
     }
   }
-  async function openBillPeriod(id, month, restored) {
-    if (!restored) await accounts.load();
+  async function openBillPeriod(id, month, restored, check) {
+    if (!restored) await accounts.load(check);
     const r = restored ? {period: restored.form.context.period, reference: restored.form.reference} : await io.api("/finance/bills/" + id + "/periods/" + month),
       p = r.period;
+    check?.();
     if (
       !editor.begin(
         "bill-period",
@@ -150,11 +152,7 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
       }
       $("save").textContent = "手动确认并入账";
       const skip = button("跳过这一期", async () => {
-        if (!editor.current.skipArmed) {
-          editor.current.skipArmed = true;
-          skip.textContent = "确认跳过（不能撤销）";
-          return;
-        }
+        if (!editor.confirmAction(skip, "确认跳过（不能撤销）")) return;
         await io.submit({
           type: "skip_bill",
           plan_id: p.plan_id,
@@ -212,7 +210,7 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
       }
     }
     io.lock();
-    io.drafts?.begin("finance-editor");
+    editor.ready();
   }
   function operation() {
     const p = editor.current.period;

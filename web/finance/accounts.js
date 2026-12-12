@@ -12,12 +12,13 @@ export function createAccounts({ io, editor, openAdjust }) {
     const e = endpoint(id);
     return e ? e.account.data.name + " / " + e.currency : id;
   }
-  async function loadAccounts() {
+  async function loadAccounts(check) {
     const own = io.session, nextAccounts = [], nextBalances = {};
     let after = "", sequence = null, reference, more;
     do {
       const r = await io.api("/finance/accounts?limit=100&after=" + encodeURIComponent(after), "GET", undefined, own);
       if (own !== io.session) return;
+      check?.();
       safe(r.reference_sequence);
       if (sequence !== null && sequence !== r.reference_sequence)
         throw failure("finance_refresh_required");
@@ -54,7 +55,7 @@ export function createAccounts({ io, editor, openAdjust }) {
       const heading = node("div", undefined, "account-heading");
       heading.append(
         node("strong", a.data.name),
-        button("编辑账户", () => openAccount(a.id)),
+        button("编辑账户", () => editor.read((check) => openAccount(a.id, undefined, check))),
       );
       card.append(heading);
       for (const c of a.data.currencies) {
@@ -97,13 +98,15 @@ export function createAccounts({ io, editor, openAdjust }) {
     remove.type = "button";
     remove.dataset.editControl = "";
     remove.addEventListener("click", () => {
-      if (!io.busy && !io.pending) { row.remove(); io.drafts?.autoSave("finance-editor"); }
+      if (!io.busy && !io.pending) { row.remove(); editor.changed(); }
     });
     row.append(remove);
     $("currencies").append(row);
   }
-  async function openAccount(id, restored) {
+  async function openAccount(id, restored, check) {
     const snapshot = restored ? restored.snapshot : id ? (await io.api("/finance/entries/" + id)).finance : null;
+    check?.();
+    if (snapshot?.deleted) throw failure("finance_deleted");
     if (!editor.begin("account", snapshot, id ? "编辑账户" : "新建账户")) return;
     field($("fields"), "account-name", "账户名称", restored?.form.values.name ?? snapshot?.data.name ?? "").required = true;
     $("fields").append(
@@ -120,11 +123,11 @@ export function createAccounts({ io, editor, openAdjust }) {
     add.type = "button";
     add.dataset.editControl = "";
     add.addEventListener("click", () => {
-      if (!io.busy && !io.pending && rows.children.length < 8) { currencyRow(null); io.drafts?.autoSave("finance-editor"); }
+      if (!io.busy && !io.pending && rows.children.length < 8) { currencyRow(null); editor.changed(); }
     });
     $("fields").append(add);
     io.lock();
-    io.drafts?.begin("finance-editor");
+    editor.ready();
   }
   function endpointField(parent, id, label, value) {
     const s = field(parent, id, label, "", "select");

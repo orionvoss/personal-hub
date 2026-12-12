@@ -49,7 +49,7 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
                 " · " +
                 labels[latest.terms.kind],
             ),
-            button("查看 / 编辑计划", () => openBill(s.id)),
+            button("查看 / 编辑计划", () => editor.read((check) => openBill(s.id, undefined, check))),
           );
         }
         card.append(
@@ -75,8 +75,10 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
       throw e;
     }
   }
-  async function openBill(id, restored) {
+  async function openBill(id, restored, check) {
     const s = restored ? restored.snapshot : id ? (await io.api("/finance/entries/" + id)).finance : null;
+    check?.();
+    if (s?.deleted) throw new Error("计划已删除。");
     if (!editor.begin("bill", s, id ? "周期计划详情与编辑" : "新建周期计划")) return;
     const f = $("fields"),
       p = s?.data,
@@ -134,11 +136,7 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
         );
       if (!p.ended_on) {
         const end = button("结束计划", async () => {
-          if (!editor.current.endArmed) {
-            editor.current.endArmed = true;
-            end.textContent = "确认结束（保留今天及以前待处理）";
-            return;
-          }
+          if (!editor.confirmAction(end, "确认结束（保留今天及以前待处理）")) return;
           await io.submit({ type: "end_bill" });
         });
         end.dataset.onlineAction = "";
@@ -146,7 +144,7 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
       }
     }
     io.lock();
-    io.drafts?.begin("finance-editor");
+    editor.ready();
   }
   function operation() {
     const selected = $("bill-endpoint").value;

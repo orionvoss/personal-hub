@@ -82,7 +82,59 @@ async function localRuntime(seed = initial(), options = {}) {
   return { env, io, access, offline, requests, draftsModule, get releases() { return releases; } };
 }
 
+async function checkFinanceEditor() {
+  const controls = new Map();
+  const $ = (id) => {
+    if (!controls.has(id)) controls.set(id, element("input"));
+    return controls.get(id);
+  };
+  const { createEditor } = await module("../finance/editor", ["createEditor"], { $ });
+  const io = { session: {}, lock() {} }, editor = createEditor({ io });
+  const remove = { textContent: "删除" }, end = { textContent: "结束计划" };
+  assert.equal(editor.confirmAction(remove, "确认删除"), false);
+  assert.equal(editor.confirmAction(end, "确认结束"), false);
+  assert.equal(remove.textContent, "删除");
+  editor.changed();
+  assert.equal(end.textContent, "结束计划");
+  assert.equal(editor.confirmAction(end, "确认结束"), false);
+  assert.equal(editor.confirmAction(end, "确认结束"), true);
+
+  // Closing during a read must invalidate its result without unlocking the next read.
+  $("editor").close = () => {};
+  let releaseOld, releaseNext, applied = false;
+  const old = editor.read(async (check) => {
+    await new Promise((resolve) => { releaseOld = resolve; });
+    check();
+    applied = true;
+  });
+  editor.close();
+  const next = editor.read(() => new Promise((resolve) => { releaseNext = resolve; }));
+  releaseOld();
+  await old;
+  assert.equal(applied, false);
+  assert.equal(io.preparing, true);
+  releaseNext();
+  await next;
+  assert.equal(io.preparing, false);
+
+  const { createTransactions } = await module("../finance/transactions", ["createTransactions"], { $ });
+  const transactions = createTransactions({ editor: { current: { mode: "transaction" } } });
+  $("from-amount").value = "12.12345678";
+  $("to-amount").value = "7";
+  $("budget-flag").checked = true;
+  $("kind").value = "income";
+  const income = transactions.operation().data;
+  assert.equal(income.from, null);
+  assert.equal(income.to.amount, "7");
+  assert.equal(income.included_in_budget, false);
+  $("kind").value = "expense";
+  const expense = transactions.operation().data;
+  assert.equal(expense.to, null);
+  assert.equal(expense.from.amount, "12.12345678");
+}
+
 export async function checkOfflineState() {
+  await checkFinanceEditor();
   // Whole-state read/modify/write calls must compose, even before the first transaction completes.
   const serial = await localRuntime();
   const receiptHelpers = { validVersionReceipt: serial.requests.validVersionReceipt };

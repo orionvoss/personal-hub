@@ -216,22 +216,23 @@ export function startFinancePage() {
     panelRequested = true;
     loadRequestedPanel();
   });
-  async function reload(editing) {
+  async function reload(editing, check) {
     const s = editing.snapshot;
-    if (editing.mode === "account") return accounts.open(s?.id);
-    if (editing.mode === "transaction") return transactions.open(s?.id);
+    if (editing.mode === "account") return accounts.open(s.id, undefined, check);
+    if (editing.mode === "transaction") return transactions.open(s.id, undefined, { check });
     if (editing.mode === "bill") {
-      await accounts.load();
-      return plans.open(s?.id);
+      await accounts.load(check);
+      return plans.open(s.id, undefined, check);
     }
     if (editing.mode === "bill-period")
-      return periods.open(editing.period.plan_id, editing.period.month);
-    if (editing.mode === "adjust")
-      return transactions.openAdjust(
-        s ? (await io.api("/finance/entries/" + s.id)).finance : null,
-        editing.endpoint,
-      );
-    if (editing.mode === "budget") return budgets.reload();
+      return periods.open(editing.period.plan_id, editing.period.month, undefined, check);
+    if (editing.mode === "adjust") {
+      const latest = s ? (await io.api("/finance/entries/" + s.id)).finance : null;
+      check();
+      if (latest?.deleted) throw new Error("原余额调整已删除。");
+      return transactions.openAdjust(latest, editing.endpoint, undefined, undefined, check);
+    }
+    if (editing.mode === "budget") return budgets.reload(check);
   }
   for (const feature of features) feature.mount();
   mountFinanceWorkspace(io);
