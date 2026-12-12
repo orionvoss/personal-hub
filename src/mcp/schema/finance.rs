@@ -369,8 +369,8 @@ pub(super) fn output_read(name: &str) -> Value {
     let balances = json!({"type":"object","additionalProperties":nullable(money.clone())});
     match name {
         "finance_get" => object(
-            json!({"finance":finance_snapshot(),"balances":balances,"reference_sequence":seq}),
-            &["finance", "balances", "reference_sequence"],
+            json!({"finance":finance_snapshot(),"balances":balances,"reference":reference(),"reference_sequence":seq}),
+            &["finance", "balances", "reference", "reference_sequence"],
         ),
         "finance_accounts" => object(
             json!({"accounts":array(finance_snapshot()),"balances":balances,"has_more":boolean,"next_after":nullable(id()),"reference":reference(),"reference_sequence":seq}),

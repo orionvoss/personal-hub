@@ -163,7 +163,7 @@ outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 AP
 | series_instance_restore | W、C、scope=instance、position | POST 单次 /restore；移除该位置例外 |
 | series_delete | W、C、scope=series | DELETE 整组；永久父 tombstone |
 | finance_accounts | after/limit 可选 | GET /finance/accounts；accounts/balances/读取基准 |
-| finance_get | id | GET /finance/entries/{id}；finance、账户 balances |
+| finance_get | id | GET /finance/entries/{id}；finance、账户 balances、reference、reference_sequence |
 | transaction_query | 可选日期、类型、分类、备注、账户、币种金额、offset/limit/at_sequence | GET /finance/transactions；本页、完整 total/daily、读取基准 |
 | finance_month | month | GET /finance/month；完整八币种月/分类/预算与 reference |
 | finance_categories | 无 | GET /finance/categories；实际分类建议 |
