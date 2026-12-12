@@ -58,8 +58,14 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
     $("login-form").hidden = true;
     $("logout").hidden = false;
     lock();
-    if (!io.pending && !io.completion) await refresh({ sync: false, invalidate: true });
-    else if (io.writeResultUnknown()) status("上次保存结果尚未确认，请先原样重试。", true);
+    if (!io.pending && !io.completion) {
+      // Authentication and sync have succeeded. A failed view can be retried in this session.
+      try { await refresh({ sync: false, invalidate: true }); }
+      catch (error) {
+        if (own !== io.session) throw error;
+        show(error);
+      }
+    } else if (io.writeResultUnknown()) status("上次保存结果尚未确认，请先原样重试。", true);
   }
 
   async function baseline() {

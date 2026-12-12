@@ -546,6 +546,25 @@ fn finance_filters_totals_pages_endpoints_and_query_limit() {
     );
     let r = call(&f, &s, &a, "GET", "/finance/accounts?limit=1", None);
     assert!(r.body["balances"]["ep"].is_null());
+    let directory = call(
+        &f,
+        &s,
+        &a,
+        "GET",
+        "/finance/accounts?limit=1&directory_only=true",
+        None,
+    );
+    assert_eq!(directory.body["accounts"], r.body["accounts"]);
+    assert_eq!(
+        directory.body["reference_sequence"],
+        r.body["reference_sequence"]
+    );
+    assert!(directory.body.get("balances").is_none());
+    let entry = call(&f, &s, &a, "GET", "/finance/entries/future", None);
+    assert_eq!(
+        entry.body["reference"]["today"],
+        r.body["reference"]["today"]
+    );
     assert_eq!(removed(&f, &s, &a, "del", "future", 1).status, 200);
     assert_eq!(
         save(

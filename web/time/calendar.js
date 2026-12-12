@@ -267,6 +267,9 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     calendarOccurrences = []; listOccurrences = [];
     todos = [];
     reference = null;
+    $("calendar-keyword").value = calendarFilter.q = "";
+    $("selected-date").value = selected = todayDate();
+    calendarFilterLabel();
     loaded = todosLoaded = false;
     panelRequested = false;
     reminders.update(null);

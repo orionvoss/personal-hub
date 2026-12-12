@@ -1,5 +1,6 @@
 import { $, node } from "/assets/shared/dom.js";
-import { show, safe, on, status } from "./ui.js";
+import { transactionLines } from "./reference.js";
+import { show, safe, on, status, readMessage } from "./ui.js";
 import { field, moneyField, option, selectCodes, button } from "./forms.js";
 import { formatAmount, labels } from "./presentation.js";
 import { entryDefaults, entryEndpointAvailable, rememberEntryPreference } from "./entry-defaults.js";
@@ -9,7 +10,50 @@ export function createTransactions({ io, editor, accounts }) {
     stamp = null,
     history = null,
     readingLabel = "",
-    activeFilter = null;
+    activeFilter = null, defaults, prepareDirectory;
+  const filtered = () => activeFilter.toString() !== defaults.toString();
+  function renderFilters() {
+    const q = activeFilter, area = $("active-filters"), toggle = $("toggle-history-filters");
+    area.replaceChildren();
+    toggle.textContent = filtered() ? "筛选（已启用）" : "筛选";
+    toggle.toggleAttribute("data-active", filtered());
+    if (!filtered()) return;
+    function chip(text, ...keys) {
+      const remove = button(text + " ×", () => {
+        const next = new URLSearchParams(q);
+        for (const key of keys) {
+          if (defaults.has(key)) next.set(key, defaults.get(key));
+          else next.delete(key);
+        }
+        return apply(next);
+      });
+      remove.setAttribute("aria-label", "移除" + text);
+      area.append(remove);
+    }
+    if (q.has("start_date") || q.has("end_date"))
+      chip((q.get("start_date") || "不限") + " 至 " + (q.get("end_date") || "不限"), "start_date", "end_date");
+    if (q.has("account")) chip("账户 " + (accounts.name(q.get("account")) || "原账户"), "account");
+    if (q.has("category")) chip("分类 " + (q.get("category") || "未分类"), "category");
+    if (q.has("note")) chip("备注 " + q.get("note"), "note");
+    if (q.has("currency"))
+      chip(q.get("currency") + " " + (q.get("exact_amount") ??
+        (q.get("min_amount") || "不限") + " 至 " + (q.get("max_amount") || "不限")),
+        "currency", "min_amount", "max_amount", "exact_amount");
+    if (q.get("types") !== defaults.get("types"))
+      chip("类型 " + (q.get("types") === "none" ? "未选择" : q.get("types").split(",").map((k) => labels[k]).join("、")), "types");
+    area.append(button("清除全部", () => apply(defaults)));
+  }
+  async function apply(candidate) {
+    const own = io.session;
+    await io.readView(() => loadHistory(candidate));
+    if (own !== io.session || activeFilter !== candidate) return;
+    restoreFilters(activeFilter);
+    $("filters").hidden = true;
+    const toggle = $("toggle-history-filters");
+    toggle.setAttribute("aria-expanded", "false");
+    status(io.cacheLabel(filtered() ? "已应用流水筛选" : "已恢复全部流水"));
+    toggle.focus();
+  }
   const filterFields = [
     ["start", "start_date"],
     ["end", "end_date"],
@@ -56,9 +100,12 @@ export function createTransactions({ io, editor, accounts }) {
   function updateAmountMode() {
     $("maximum").parentElement.hidden = $("amount-mode").value === "exact";
   }
-  function transactionReturnFocus(id) {
+  function transactionReturnFocus(id, index) {
     const edit = id && $("transactions").querySelector(`[data-edit-transaction="${CSS.escape(id)}"]`);
-    return edit?.getClientRects().length && !edit.disabled ? edit : $("new-transaction");
+    if (edit?.getClientRects().length && !edit.disabled) return edit;
+    if (index === undefined) return $("new-transaction");
+    const rows = $("transactions").querySelectorAll("[data-edit-transaction]");
+    return rows[Math.min(index, rows.length - 1)] || $("new-transaction");
   }
   function renderReading() {
     const daily = $("daily");
@@ -84,19 +131,46 @@ export function createTransactions({ io, editor, accounts }) {
     }
     daily.append(list);
   }
-  async function loadHistory(prepareDirectory, filter = activeFilter, start = 0, sequence = null) {
+  function unavailable() {
+    if (history) return;
+    const offline = io.session?.offline;
+    $("transactions").replaceChildren(node("p", offline ? "当前离线，此范围未缓存。" : "流水查询失败。"),
+      button(offline ? "重新连接" : "重新读取", () => offline ? io.reconnectOnline() : io.refresh()));
+  }
+  async function loadHistory(filter = activeFilter, start = 0, sequence = null, retry = true) {
     const own = io.session;
     const q = new URLSearchParams(filter);
-    q.set("offset", String(start));
+    q.set("offset", String(sequence === null ? 0 : start));
     if (sequence !== null) q.set("at_sequence", String(sequence));
-    const r = await io.api("/finance/transactions?" + q, "GET", undefined, own);
+    let r;
+    try {
+      r = await io.api("/finance/transactions?" + q, "GET", undefined, own);
+    } catch (error) {
+      if (own !== io.session) return;
+      if (retry && sequence !== null && error.code === "finance_refresh_required")
+        return loadHistory(filter, start, null, false);
+      unavailable();
+      throw new Error(readMessage(error), { cause: error });
+    }
     if (own !== io.session) return;
     safe(r.reference_sequence);
-    const directory = prepareDirectory?.(r.reference_sequence);
-    if (r.transactions.length && directory) await directory;
+    if (start && (sequence === null || !r.transactions.length)) {
+      const last = Math.max(0, Math.ceil(r.total / 25) - 1) * 25;
+      if (last || (sequence !== null && r.total))
+        return loadHistory(filter, Math.min(start, last), r.reference_sequence, false);
+      start = 0;
+    }
+    if (stamp !== r.reference_sequence || accounts.sequence !== r.reference_sequence) {
+      try { await prepareDirectory?.(r.reference_sequence); }
+      catch (error) {
+        if (own === io.session) unavailable();
+        throw error;
+      }
+    }
     if (own !== io.session) return;
     activeFilter = filter;
     offset = start;
+    $("history").dataset.offset = start;
     stamp = r.reference_sequence;
     history = r;
     readingLabel = io.cacheLabel("每日合计");
@@ -108,9 +182,10 @@ export function createTransactions({ io, editor, accounts }) {
       r.total +
       " 笔";
     $("transactions").replaceChildren();
+    renderFilters();
     renderReading();
     let date = null, day = null;
-    for (const s of r.transactions) {
+    for (const [index, s] of r.transactions.entries()) {
       safe(s.version);
       const t = s.data;
       if (date !== t.date) {
@@ -144,19 +219,31 @@ export function createTransactions({ io, editor, accounts }) {
           );
           amounts.append(leg);
         }
-      const edit = button("", () => openTransaction(s.id, undefined, {
-        returnFocus: () => transactionReturnFocus(s.id),
-      }));
+      const returnFocus = () => transactionReturnFocus(s.id, index);
+      const reuse = () => openTransaction(s.id, undefined, { reused: true, returnFocus });
+      const edit = button("", () => {
+        if (!editor.begin("detail", s, "账单详情 · 版本 " + s.version, returnFocus)) return;
+        const fields = $("fields");
+        for (const line of transactionLines(accounts, t)) fields.append(node("p", line, "transaction-detail"));
+        fields.append(button(t.kind === "adjustment" ? "专用余额调整" : "编辑", () =>
+          openTransaction(s.id, undefined, { returnFocus })));
+        if (t.kind !== "adjustment") fields.append(button("再记一笔", reuse));
+      });
       edit.dataset.editTransaction = s.id;
-      edit.title = "查看 / 编辑";
+      edit.title = "查看账单详情";
       edit.append(main, amounts);
       card.append(edit);
-      if (t.kind !== "adjustment") card.append(button("再记一笔", () => openTransaction(s.id, undefined, { reused: true })));
+      if (t.kind !== "adjustment") card.append(button("再记一笔", reuse));
       day.append(card);
     }
-    if (!r.total) $("transactions").append(node("p", "没有符合当前筛选的账单。"));
+    if (!r.total) {
+      const empty = $("transactions");
+      if (filtered()) empty.append(node("p", "没有符合当前筛选的账单。"), button("清除筛选", () => apply(defaults)));
+      else if (accounts.sequence !== null && !accounts.endpoints().length)
+        empty.append(node("p", "先建立账户，再记录第一笔收支。"), button("新建账户", () => accounts.open()));
+      else empty.append(node("p", "还没有账单。"), button("记一笔", () => openTransaction()));
+    }
     io.lock();
-    if (!r.transactions.length) await directory;
   }
   function transactionFields(t, { fresh = false, reused = false, restoredKind } = {}) {
     const f = $("fields"),
@@ -192,11 +279,11 @@ export function createTransactions({ io, editor, accounts }) {
     f.append(suggestions);
     const options = node("details", undefined, "finance-editor-options");
     options.append(node("summary", "时间、备注与预算设置"));
-    options.open = !fresh || !!t?.note || t?.included_in_budget === false;
+    options.open = !!t?.note || (kind.value === "expense" && t?.included_in_budget === false);
     f.append(options);
     field(options, "minute", "分钟时间（与业务日期分开）", t?.minute || "12:00", "time").required = true;
     field(options, "note-value", "备注", t?.note || "", "textarea");
-    const budget = field(options, "budget-flag", "计入预算（只适用于普通支出）", "", "checkbox");
+    const budget = field(options, "budget-flag", "计入预算", "", "checkbox");
     budget.checked = t?.included_in_budget ?? true;
     const guidance = node("p", fresh
       ? (reused ? "正在再记一笔：仅复用类型、可用账户币种、分类和预算设置。金额与备注已清空。" : "账户币种沿用本浏览器同类型的上次成功录入；请填写本次实际金额。") +
@@ -227,6 +314,8 @@ export function createTransactions({ io, editor, accounts }) {
     date.addEventListener("input", checkEndpoints);
     date.addEventListener("change", checkEndpoints);
     function roles() {
+      budget.parentElement.hidden = kind.value !== "expense";
+      options.firstChild.textContent = kind.value === "expense" ? "时间、备注与预算设置" : "时间与备注";
       $("from-box").hidden = kind.value === "income";
       $("to-box").hidden = kind.value === "expense";
       $("from-amount").required = kind.value !== "income";
@@ -270,18 +359,24 @@ export function createTransactions({ io, editor, accounts }) {
   async function openTransaction(id, restored, { reused = false, returnFocus, check } = {}) {
     if (!restored && !check) {
       const opened = await editor.read((guard) => openTransaction(id, null, { reused, returnFocus, check: guard }));
-      if (opened && editor.current === opened)
+      if (opened?.mode === "transaction" && editor.current === opened)
         $($("kind").value === "income" ? "to-amount" : "from-amount").focus();
       return;
     }
     const own = io.session;
-    // Refresh accounts and the server reference date before choosing defaults.
-    if (!restored && !own.offline) await accounts.load(check);
     const result = !restored && id ? await io.api("/finance/entries/" + id) : null,
       snapshot = restored ? restored.snapshot : result?.finance;
     check?.();
     if (snapshot?.deleted) throw new Error("原账单已删除。");
-    if (result?.reference) io.reference = result.reference;
+    if (!restored && !own.offline) {
+      // A single entry includes the server date and watermark. New entries only need a lightweight probe.
+      const latest = result || await io.api("/finance/accounts?limit=1&directory_only=true");
+      check();
+      if (!own.offline && latest.reference_sequence !== accounts.sequence) {
+        await accounts.load(check, true);
+        check();
+      } else if (!own.offline) io.reference = latest.reference;
+    }
     if (snapshot?.data.kind === "adjustment") {
       if (reused) throw new Error("余额调整须重新核对当前余额，不能复用为交易。");
       return openAdjust(snapshot, (snapshot.data.from || snapshot.data.to).endpoint, undefined, returnFocus, check);
@@ -298,8 +393,9 @@ export function createTransactions({ io, editor, accounts }) {
   async function readBalance(id, check) {
     const e = accounts.endpoint(id) || editor.current?.endpointContext[id];
     if (!e) throw new Error("请刷新账户清单。");
-    const { finance, balances } = await io.api("/finance/entries/" + e.account.id);
+    const { finance, balances, reference } = await io.api("/finance/entries/" + e.account.id);
     check();
+    if (reference) io.reference = reference;
     const currency = finance.data?.currencies.find((c) => c.id === id);
     if (!currency || !balances?.[id]) throw new Error(io.session.offline
       ? "此账户的精确余额未缓存，不能离线发起调整。已保存的调整草稿仍可恢复。"
@@ -363,7 +459,7 @@ export function createTransactions({ io, editor, accounts }) {
     editor.ready();
   }
   function page(delta) {
-    return io.readView(() => loadHistory(undefined, activeFilter, offset + delta, stamp));
+    return io.readView(() => loadHistory(activeFilter, offset + delta, stamp));
   }
   function setCategories(list) {
     categories = list;
@@ -421,17 +517,30 @@ export function createTransactions({ io, editor, accounts }) {
     $("next").disabled = io.busy || !!io.pending || !history?.has_more;
   }
   function reset() {
-    history = null;
+    history = stamp = prepareDirectory = null;
+    offset = 0;
+    delete $("history").dataset.offset;
+    setCategories([]);
+    activeFilter = defaults;
+    restoreFilters(defaults);
+    renderFilters();
+    $("filters").hidden = true;
+    $("toggle-history-filters").setAttribute("aria-expanded", "false");
+    $("history-reading-details").open = false;
     $("transactions").replaceChildren();
     $("daily").replaceChildren();
     $("page-info").textContent = "";
   }
   function first(readiness) {
-    return loadHistory(readiness);
+    const resume = Number($("history").dataset.resume);
+    delete $("history").dataset.resume;
+    if (resume > 0 && resume <= 100000 && resume % 25 === 0 && !filtered()) offset = resume;
+    prepareDirectory = readiness;
+    return loadHistory(activeFilter, offset, offset && !io.session.syncIncomplete ? io.session.cursor : null);
   }
   function mount() {
     selectCodes($("currency"));
-    const defaults = buildFilterQuery();
+    defaults = buildFilterQuery();
     activeFilter = defaults;
     on("amount-mode", "change", updateAmountMode);
     on("new-transaction", "click", () => openTransaction(undefined, undefined, { returnFocus: transactionReturnFocus }));
@@ -450,20 +559,7 @@ export function createTransactions({ io, editor, accounts }) {
     on("filters", "submit", async (e) => {
       e.preventDefault();
       if (!io.session || io.busy || io.pending) return;
-      const candidate = buildFilterQuery();
-      const own = io.session;
-      await io.readView(() => loadHistory(undefined, candidate));
-      if (own !== io.session || activeFilter !== candidate) return;
-      restoreFilters(activeFilter);
-      filters.hidden = true;
-      const toggle = $("toggle-history-filters");
-      toggle.setAttribute("aria-expanded", "false");
-      const filtered = [...activeFilter.keys()].some((k) => !["types", "limit"].includes(k))
-        || document.querySelectorAll('[name="types"]:not(:checked)').length > 0;
-      toggle.textContent = filtered ? "筛选（已启用）" : "筛选";
-      toggle.toggleAttribute("data-active", filtered);
-      status(io.cacheLabel(filtered ? "已应用流水筛选" : "已恢复全部流水"));
-      toggle.focus();
+      await apply(buildFilterQuery());
     });
     on("next", "click", () => page(25));
     on("previous", "click", () => page(-25));
@@ -476,6 +572,7 @@ export function createTransactions({ io, editor, accounts }) {
     operation,
     setCategories,
     first,
+    unavailable,
     lock,
     reset,
     mount,

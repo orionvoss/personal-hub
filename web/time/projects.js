@@ -449,6 +449,8 @@ export function createProjects({ io, getTodos }) {
       dialogTrigger = null;
       returnToTask = null;
       $("project-dialog").close();
+      $("project-form").reset();
+      $("project-parent").replaceChildren();
       render();
     },
     conflict(error, item) {

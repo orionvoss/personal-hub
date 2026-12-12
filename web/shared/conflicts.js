@@ -242,6 +242,7 @@ export function mountConflicts(io, { adapters = [], redirects = {}, openTodo } =
     for (const conflict of result.conflicts) {
       const button = node("button", conflict.entity_type + " · " + conflict.entity_id + "：查看双方候选");
       button.onclick = () => run((session) => open(session, conflict.id));
+      button.dataset.conflict = "";
       list.append(button);
     }
     message.textContent = result.conflicts.length ? "所有并发修改均需手动处理。" : "没有待处理冲突。";

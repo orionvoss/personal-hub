@@ -61,11 +61,61 @@ function mountWorkspace(main, sidebar) {
 
   mountStatus(main, keepBelowTopbar);
   setupTabs();
+  mountReadingPosition();
   document.documentElement.classList.remove("workspace-tabs-restoring");
   window.addEventListener("hashchange", () => {
     try { revealPanel(decodeURIComponent(location.hash.slice(1))); } catch (_) { /* malformed fragment */ }
   });
   document.addEventListener("invalid", (event) => revealPanel(event.target), true);
+}
+
+// Keep only geometry, the active panel and an unfiltered page offset in this tab.
+function mountReadingPosition() {
+  const key = "personal-hub-reading-v1", path = location.pathname;
+  let positions;
+  try { positions = JSON.parse(sessionStorage.getItem(key) || "{}"); }
+  catch { return; }
+  if (!positions || typeof positions !== "object") positions = {};
+  const panel = () => document.querySelector('[data-workspace-tab][aria-selected="true"]')?.dataset.workspaceTab;
+  const list = document.getElementById("messages") || document.getElementById("materials");
+  const historyPanel = document.getElementById("history");
+  let saved = !location.search && !location.hash && positions?.[path];
+  if (saved?.panel && path === "/mail" && document.getElementById(saved.panel)?.hasAttribute("data-workspace-panel"))
+    revealPanel(saved.panel);
+  if (saved?.panel !== panel()) saved = null;
+  if (historyPanel && saved?.panel === "history") historyPanel.dataset.resume = saved.offset;
+  let leaving = false, ready = false;
+  document.addEventListener("personal-hub-panel-change", () => {
+    saved = null;
+    if (historyPanel) delete historyPanel.dataset.resume;
+  });
+  document.addEventListener("personal-hub-access-state", ({ detail: { mode, pending } }) => {
+    if (leaving) return;
+    if (mode === "signed-out") {
+      saved = null;
+      ready = false;
+      positions = {};
+      if (historyPanel) delete historyPanel.dataset.resume;
+      try { sessionStorage.removeItem(key); } catch { /* optional */ }
+    }
+    if (!["online", "offline"].includes(mode) || pending) return;
+    ready = true;
+    if (!saved) return;
+    requestAnimationFrame(() => {
+      if (!saved || saved.panel !== panel() || document.querySelector("dialog[open], #workspace-state[open]")) return;
+      window.scrollTo(0, saved.y);
+      if (list) list.scrollTop = saved.list;
+      saved = null;
+    });
+  });
+  window.addEventListener("pagehide", () => {
+    leaving = true;
+    if (!ready || path === "/vault") return;
+    const filtered = panel() === "history" && document.getElementById("active-filters").childElementCount;
+    positions[path] = { panel: panel(), y: filtered ? 0 : window.scrollY, list: list?.scrollTop,
+      offset: filtered ? 0 : Number(historyPanel?.dataset.offset || 0) };
+    try { sessionStorage.setItem(key, JSON.stringify(positions)); } catch { /* optional */ }
+  }, { capture: true });
 }
 
 function mountStatus(main, keepBelowTopbar) {
@@ -99,7 +149,7 @@ function mountStatus(main, keepBelowTopbar) {
   }
   function closeDetails() {
     details.open = false;
-    (opener || summary).focus();
+    (opener || badge).focus();
     opener = null;
   }
   badge.onclick = () => details.open ? closeDetails() : showDetails(badge, summary);
@@ -137,11 +187,17 @@ function mountStatus(main, keepBelowTopbar) {
     const offline = connection.mode === "offline" || connection.mode === "online" && !navigator.onLine;
     if (form.hidden || connection.mode !== "connecting") login.hidden = form.hidden;
     const mode = offline ? "offline" : connection.mode;
-    const label = attention ? "需要处理" : {
+    const drafts = content.querySelectorAll(".offline-draft-row").length;
+    const conflicts = content.querySelector("[data-conflict], #conflict-list button");
+    const label = attention ? "需要处理" : mode === "online" && conflicts ? "有冲突" :
+      mode === "online" && drafts ? "草稿 " + drafts : {
       connecting: "正在加载", baseline: "待重建基线", "signed-out": "未登录", online: "已连接", offline: "离线副本",
     }[mode];
     if (badge.textContent !== label) badge.textContent = label;
     badge.dataset.mode = mode;
+    badge.title = "状态与本机草稿";
+    badge.setAttribute("aria-label", label + "，状态与本机草稿");
+    badge.classList.toggle("has-items", !!drafts || !!conflicts);
     badge.classList.toggle("needs-attention", !!attention);
     badge.setAttribute("aria-expanded", String(details.open));
     alert.hidden = !attention && !offline && connection.mode !== "baseline";
@@ -152,7 +208,8 @@ function mountStatus(main, keepBelowTopbar) {
   }
   collect();
   update();
-  new MutationObserver(update).observe(status, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  new MutationObserver(update).observe(content, { childList: true, subtree: true });
+  new MutationObserver(update).observe(status, { attributes: true, attributeFilter: ["class"] });
   new MutationObserver(update).observe(form, { attributes: true, attributeFilter: ["hidden"] });
   new MutationObserver(collect).observe(main, { childList: true });
   new MutationObserver(collect).observe(document.body, { childList: true });
@@ -160,7 +217,14 @@ function mountStatus(main, keepBelowTopbar) {
     if (!details.open) opener = null;
     update();
   });
-  document.addEventListener("personal-hub-access-state", (event) => { connection = event.detail; update(); });
+  document.addEventListener("personal-hub-access-state", (event) => {
+    connection = event.detail;
+    if (connection.mode === "signed-out" && details.open) {
+      details.open = false;
+      opener = null;
+    }
+    update();
+  });
   window.addEventListener("offline", update);
   window.addEventListener("online", update);
 }

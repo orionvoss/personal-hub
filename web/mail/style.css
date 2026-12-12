@@ -53,6 +53,7 @@ main > .mail-workspace { padding: 0; }
 .mail-query input { min-width: 0; flex: 1; }
 .mail-filter-details { margin-top: .35rem; font-size: .8rem; }
 .mail-filter-details > summary { padding-block: .3rem; }
+#mail-applied { padding-inline: .9rem; }
 .mail-filters { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem .7rem; }
 .mail-filters label:last-child { grid-column: 1 / -1; }
 .mail-filters label { font-size: .8rem; }

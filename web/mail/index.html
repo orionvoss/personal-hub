@@ -61,6 +61,8 @@
           <label>精确标签<input id="filter-tag" maxlength="64"></label>
         </div><p class="meta">最新优先。已发邮件按发送时间，其余按收件时间；主时间缺失时使用另一时间。</p></details>
       </form>
+      <div class="applied-filters" id="mail-applied" hidden><span id="mail-conditions"></span>
+        <button type="button" id="clear-mail-filters">清除筛选</button></div>
       <p id="list-status" class="meta" role="status"></p>
       <ul id="messages" class="messages"></ul>
       <button id="more-messages" hidden>下一页邮件</button>

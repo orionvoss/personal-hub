@@ -87,7 +87,7 @@ export function startFinancePage() {
     io,
     editor,
     accounts,
-    loadPeriods: (...args) => periods.load(...args),
+    showProcessed: (plan) => periods.showProcessed(plan),
   });
   periods = createBillPeriods({ io, editor, accounts, transactions });
   function featureFor(mode) {
@@ -125,7 +125,7 @@ export function startFinancePage() {
     accountsReady = categoriesReady = false;
   }
   async function loadAccountsForReference() {
-    if (!accountsReady) await accounts.load();
+    if (accounts.sequence !== io.session.cursor || io.session.syncIncomplete) await accounts.load(undefined, true);
   }
   const activePanel = () => document.querySelector('.finance-panel[data-workspace-panel]:not([hidden])')?.id || "history";
 
@@ -147,22 +147,28 @@ export function startFinancePage() {
     while (io.session === own) {
       const panel = activePanel();
       if (loadedViews.has(panel)) break;
-      const needsAccounts = panel === "accounts" || panel === "bills" || (panel === "month" && !io.reference);
+      const needsAccounts = panel === "accounts";
       const readAccounts = () => !accountsReady ? read("账户", () => accounts.load(), accounts.reset)
         .then((loaded) => { accountsReady = loaded; return loaded; }) : null;
       const readCategories = () => !categoriesReady
         ? read("分类", async () => transactions.setCategories((await io.api("/finance/categories")).categories))
           .then((loaded) => { categoriesReady = loaded; return loaded; }) : null;
-      const dependencies = Promise.all([needsAccounts && readAccounts(), panel === "bills" && readCategories()]);
+      const directoryNeeded = panel === "bills" || (panel === "month" && !io.reference);
+      const dependencies = Promise.all([needsAccounts && readAccounts(), panel === "bills" && readCategories(),
+        directoryNeeded && !accountsReady && (accounts.sequence !== own.cursor || !io.reference) &&
+          read("账户目录", () => accounts.load(undefined, true), accounts.reset)]);
       const views = [dependencies];
       if (panel === "history") {
         views.push(read("流水", () => transactions.first((sequence) => {
           const directory = historyDirectory(own, sequence);
-          if (!directory) return Promise.all([readAccounts(), readCategories()]);
-          if (!accountsReady) accounts.setDirectory(directory.accounts);
+          if (!directory) {
+            accountsReady = categoriesReady = false;
+            return Promise.all([read("账户目录", () => accounts.load(undefined, true), accounts.reset), readCategories()]);
+          }
+          accounts.setDirectory(directory.accounts, sequence);
           transactions.setCategories(directory.categories);
           categoriesReady = true;
-        }), transactions.reset));
+        }), transactions.unavailable));
       }
       if (panel === "month") views.push(read("月汇总", async () => {
         await dependencies;
@@ -221,7 +227,7 @@ export function startFinancePage() {
     if (editing.mode === "account") return accounts.open(s.id, undefined, check);
     if (editing.mode === "transaction") return transactions.open(s.id, undefined, { check });
     if (editing.mode === "bill") {
-      await accounts.load(check);
+      await accounts.load(check, true);
       return plans.open(s.id, undefined, check);
     }
     if (editing.mode === "bill-period")

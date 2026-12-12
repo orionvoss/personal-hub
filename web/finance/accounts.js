@@ -4,7 +4,7 @@ import { field, moneyField, option, selectCodes, button } from "./forms.js";
 import { formatAmount } from "./presentation.js";
 
 export function createAccounts({ io, editor, openAdjust }) {
-  let accounts = [], balances = {};
+  let accounts = [], balances = {}, directorySequence = null;
   const endpoints = () =>
     accounts.flatMap((a) => a.data.currencies.map((c) => ({ ...c, account: a })));
   const endpoint = (id) => endpoints().find((e) => e.id === id);
@@ -12,11 +12,11 @@ export function createAccounts({ io, editor, openAdjust }) {
     const e = endpoint(id);
     return e ? e.account.data.name + " / " + e.currency : id;
   }
-  async function loadAccounts(check) {
+  async function loadAccounts(check, directoryOnly = false) {
     const own = io.session, nextAccounts = [], nextBalances = {};
     let after = "", sequence = null, reference, more;
     do {
-      const r = await io.api("/finance/accounts?limit=100&after=" + encodeURIComponent(after), "GET", undefined, own);
+      const r = await io.api("/finance/accounts?limit=100&after=" + encodeURIComponent(after) + (directoryOnly ? "&directory_only=true" : ""), "GET", undefined, own);
       if (own !== io.session) return;
       check?.();
       safe(r.reference_sequence);
@@ -31,14 +31,16 @@ export function createAccounts({ io, editor, openAdjust }) {
       more = r.has_more;
       if (nextAccounts.length > 10000) throw new Error("账户超过页面一万项上限。");
     } while (more);
-    setDirectory(nextAccounts);
-    balances = nextBalances;
+    setDirectory(nextAccounts, sequence);
     io.reference = reference;
+    if (directoryOnly) return;
+    balances = nextBalances;
     $("more-accounts").hidden = true;
     renderAccounts();
     $("account-cache").textContent = io.cacheLabel("余额与账户");
   }
-  function setDirectory(entries) {
+  function setDirectory(entries, sequence = null) {
+    directorySequence = sequence;
     accounts = entries;
     const filter = $("account-filter"),
       old = filter.value;
@@ -108,7 +110,7 @@ export function createAccounts({ io, editor, openAdjust }) {
     check?.();
     if (snapshot?.deleted) throw failure("finance_deleted");
     if (!editor.begin("account", snapshot, id ? "编辑账户" : "新建账户")) return;
-    field($("fields"), "account-name", "账户名称", restored?.form.values.name ?? snapshot?.data.name ?? "").required = true;
+    field($("fields"), "account-name", "账户名称", snapshot?.data.name ?? "").required = true;
     $("fields").append(
       node(
         "p",
@@ -118,7 +120,7 @@ export function createAccounts({ io, editor, openAdjust }) {
     const rows = node("div");
     rows.id = "currencies";
     $("fields").append(rows);
-    for (const c of restored?.form.values.currencies || snapshot?.data.currencies || [null]) currencyRow(c, restored ? c.locked : !!c);
+    for (const c of snapshot?.data.currencies || [null]) currencyRow(c);
     const add = node("button", "添加币种");
     add.type = "button";
     add.dataset.editControl = "";
@@ -128,6 +130,12 @@ export function createAccounts({ io, editor, openAdjust }) {
     $("fields").append(add);
     io.lock();
     editor.ready();
+    if (restored) {
+      $("account-name").value = restored.form.values.name;
+      rows.replaceChildren();
+      for (const c of restored.form.values.currencies) currencyRow(c, c.locked);
+      io.lock();
+    }
   }
   function endpointField(parent, id, label, value) {
     const s = field(parent, id, label, "", "select");
@@ -164,6 +172,8 @@ export function createAccounts({ io, editor, openAdjust }) {
   }
   return {
     load: loadAccounts,
+    get sequence() { return directorySequence; },
+    name: (id) => accounts.find((a) => a.id === id)?.data.name,
     setDirectory,
     open: openAccount,
     endpoint,

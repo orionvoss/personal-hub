@@ -216,6 +216,9 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
   function reset() {
     listSerial++; loadingList = false;
     rows = []; editing = null; occurrence = null; previous = []; after = null; nextAfter = null;
+    $("todo-repeat-form").reset();
+    for (const id of ["todo-repeat-parent", "todo-repeat-project", "todo-repeat-links", "todo-occurrence-title", "todo-occurrence-date"])
+      $(id).replaceChildren();
     $("todo-repeat-dialog").close(); $("todo-occurrence-dialog").close(); $("todo-repeat-form").hidden = true; renderList();
   }
   function mount() {

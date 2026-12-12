@@ -276,6 +276,12 @@ export function createSeries({ io, time, openForm }) {
   function reset() {
     seriesSerial++;
     seriesSelection = null;
+    seriesQuery = seriesNext = $("series-keyword").value = "";
+    seriesCursors = [""];
+    seriesIndex = 0;
+    seriesMore = false;
+    for (const id of ["series-detail-title", "series-rule", "series-default", "series-page-label", "series-error"])
+      $(id).textContent = "";
     $("series-list").replaceChildren();
     $("series-exceptions").replaceChildren();
     $("series-detail").hidden = true;

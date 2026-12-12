@@ -2,28 +2,25 @@ import { $, node } from "/assets/shared/dom.js";
 import { on } from "../ui.js";
 import { field, moneyField, option, button } from "../forms.js";
 import { labels } from "../presentation.js";
-export function createBillPlans({ io, editor, accounts, loadPeriods }) {
+export function createBillPlans({ io, editor, accounts, showProcessed }) {
   let billPlans = null,
-    billPlanCursor = "",
-    billPlanStamp = null,
+    cursors = [""],
     billDeleted = false;
-  async function loadBillPlans(next = false) {
-    if (!next) {
-      billPlanCursor = "";
-      billPlanStamp = null;
-      billDeleted = $("bill-deleted").checked;
-    } else billPlanCursor = billPlans.next_after;
-    const q = new URLSearchParams({
-      limit: "25",
-      include_deleted: String(billDeleted),
-      after: billPlanCursor,
-    });
-    if (next) q.set("at_sequence", billPlanStamp);
+  async function loadBillPlans(direction = 0) {
+    const own = io.session;
+    const pages = direction > 0 ? [...cursors, billPlans.next_after] : direction < 0 ? cursors.slice(0, -1) : [""];
+    const deleted = direction ? billDeleted : $("bill-deleted").checked;
+    if (direction) $("bill-deleted").checked = deleted;
+    const q = new URLSearchParams({ limit: "25", include_deleted: String(deleted), after: pages.at(-1) });
+    if (direction) q.set("at_sequence", billPlans.reference_sequence);
     try {
       const r = await io.api("/finance/bills?" + q);
+      if (io.session !== own) return;
+      if (direction && r.reference.today !== billPlans.reference.today) return loadBillPlans();
+      cursors = pages;
+      billDeleted = $("bill-deleted").checked = deleted;
       billPlans = r;
       io.reference = r.reference;
-      billPlanStamp = r.reference_sequence;
       $("bill-plans").replaceChildren();
       for (const s of r.plans) {
         const card = node("div");
@@ -53,23 +50,19 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
           );
         }
         card.append(
-          button("查看已处理期", async () => {
-            $("bill-plan-id").value = s.id;
-            $("bill-status").value = "processed";
-            await loadPeriods(false);
-            io.lock();
-            $("bill-filter").scrollIntoView({ block: "start" });
-          }),
+          button("查看已处理期", () => showProcessed(s)),
         );
         $("bill-plans").append(card);
       }
       $("bill-plans").append(
         node(
           "p",
-          "本页 " + r.plans.length + " 个计划" + (r.has_more ? "，还有下一页。" : "，已到末页。"),
+          "第 " + pages.length + " 页 · " + r.plans.length + " 个计划" + (r.has_more ? "，还有下一页。" : "，已到末页。"),
         ),
       );
     } catch (e) {
+      if (io.session !== own) return;
+      if (direction && e.code === "finance_refresh_required") return loadBillPlans();
       billPlans = null;
       $("bill-plans").replaceChildren(node("p", "计划查询失败，请读取第一页。"));
       throw e;
@@ -118,6 +111,10 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
     field(f, "bill-note", "默认备注", t?.note || "", "textarea");
     const budget = field(f, "bill-budget", "普通支出计入预算", "", "checkbox");
     budget.checked = t?.included_in_budget ?? true;
+    editor.current.updateBudget = () => { budget.parentElement.hidden = kind.value !== "expense"; };
+    kind.addEventListener("change", editor.current.updateBudget);
+    editor.current.updateBudget();
+    if (p?.ended_on) for (const control of f.querySelectorAll("input,select,textarea")) control.dataset.immutable = "true";
     if (p) {
       f.append(node("h3", "保留的规则版本"));
       for (const rev of p.revisions)
@@ -159,7 +156,7 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
       amount: $("bill-amount").value,
       category: $("bill-category").value,
       note: $("bill-note").value,
-      included_in_budget: $("bill-budget").checked,
+      included_in_budget: $("bill-kind").value === "expense" && $("bill-budget").checked,
     };
     const op = {
       type: editor.current.snapshot ? "edit_bill" : "create_bill",
@@ -171,12 +168,15 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
   }
   function reset() {
     billPlans = null;
+    cursors = [""];
+    billDeleted = $("bill-deleted").checked = false;
     $("bill-plans").replaceChildren();
   }
   function lock() {
     document
       .querySelectorAll("#bill-plans-filter input,#bill-plans-filter button")
       .forEach((n) => (n.disabled = !io.session || io.busy || !!io.pending));
+    $("bill-plans-prev").disabled = !billPlans || io.busy || !!io.pending || cursors.length < 2;
     $("bill-plans-next").disabled = !io.session || io.busy || !!io.pending || !billPlans?.has_more;
   }
   function mount() {
@@ -185,7 +185,12 @@ export function createBillPlans({ io, editor, accounts, loadPeriods }) {
       e.preventDefault();
       return io.readView(() => loadBillPlans(false));
     });
-    on("bill-plans-next", "click", () => io.readView(() => loadBillPlans(true)));
+    for (const [id, delta] of [["bill-plans-next", 1], ["bill-plans-prev", -1]])
+      on(id, "click", async () => {
+        await io.readView(() => loadBillPlans(delta));
+        $("bill-plans").scrollIntoView({ block: "start" });
+        $("bill-plans").querySelector("button")?.focus({ preventScroll: true });
+      });
   }
   return { load: loadBillPlans, open: openBill, operation, lock, reset, mount,
     restore: (r) => openBill(r.snapshot?.id, r) };

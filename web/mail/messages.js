@@ -47,6 +47,7 @@ export function createMessages({ io, accountLabel }) {
     $("messages").replaceChildren();
     $("message-detail").hidden = true;
     $("attachments").replaceChildren();
+    $("message-thread").replaceChildren();
     $("message-subject").textContent = "";
     $("message-source").textContent = "";
     $("message-addresses").textContent = "";
@@ -55,6 +56,10 @@ export function createMessages({ io, accountLabel }) {
     $("filter-folder").replaceChildren(new Option("全部文件夹", ""));
     for (const id of ["query", "filter-tag", "filter-read", "filter-archive"]) $(id).value = "";
     $("list-status").textContent = "";
+    $("mail-request-heading").textContent = $("mail-request-status").textContent = "";
+    $("mail-conditions").textContent = "";
+    $("mail-applied").hidden = true;
+    document.querySelector(".mail-filter-details").open = false;
     renderMailFolders();
     $("mail-reading-empty").hidden = false;
     $("mail-inbox").dataset.mailPane = "list";
@@ -63,6 +68,7 @@ export function createMessages({ io, accountLabel }) {
     const available = io.available?.();
     for (const id of [
       "apply-search",
+      "clear-mail-filters",
       "more-messages",
       "filter-account",
       "filter-folder",
@@ -88,12 +94,12 @@ export function createMessages({ io, accountLabel }) {
     reading.controls();
     local.controls();
   }
-  function filters() {
+  function filters(includeText) {
     return {
       account_id: $("filter-account").value,
       folder_id: $("filter-folder").value,
-      q: $("query").value.trim(),
-      tag: $("filter-tag").value.trim(),
+      q: includeText ? $("query").value.trim() : activeFilters?.q || "",
+      tag: includeText ? $("filter-tag").value.trim() : activeFilters?.tag || "",
       archived: $("filter-archive").value,
       is_read: $("filter-read").value,
     };
@@ -189,13 +195,13 @@ export function createMessages({ io, accountLabel }) {
       next_after: rows.length > offset + 25 ? offset + 25 : null,
     };
   }
-  async function load(more = false) {
+  async function load(more = false, includeText = false) {
     if (!io.session || io.pending) return;
     const ticket = ++listSerial;
     listLoading = true;
     controls();
     try {
-      await loadPage(more, ticket);
+      await loadPage(more, ticket, includeText);
     } finally {
       if (ticket === listSerial) {
         listLoading = false;
@@ -203,9 +209,9 @@ export function createMessages({ io, accountLabel }) {
       }
     }
   }
-  async function loadPage(more, ticket) {
+  async function loadPage(more, ticket, includeText) {
     const own = io.session,
-      f = more && activeFilters ? activeFilters : filters();
+      f = more && activeFilters ? activeFilters : filters(includeText);
     let append = more && listMode === (own.offline ? "offline" : "online"),
       after = append ? next : null,
       notice = "";
@@ -244,6 +250,14 @@ export function createMessages({ io, accountLabel }) {
     const focusedId = active.closest("#messages [data-message-id]")?.dataset.messageId;
     if (!append) $("messages").replaceChildren();
     activeFilters = f;
+    const conditions = [];
+    for (const [key, id] of [["account_id", "filter-account"], ["folder_id", "filter-folder"],
+      ["is_read", "filter-read"], ["archived", "filter-archive"]])
+      if (f[key]) conditions.push($(id).selectedOptions[0]?.text || "原筛选项");
+    if (f.q) conditions.push("关键词 " + f.q);
+    if (f.tag) conditions.push("标签 " + f.tag);
+    $("mail-conditions").textContent = conditions.join(" · ");
+    $("mail-applied").hidden = !conditions.length;
     listMode = own.offline ? "offline" : "online";
     if (response.offlineRows) offlineRows = response.offlineRows;
     for (const s of response.items) {
@@ -350,7 +364,6 @@ export function createMessages({ io, accountLabel }) {
     detail = result;
     renderDetail();
     if (moveFocus) $("message-subject").focus();
-    if (!result.mail.data.local.read && io.online()) await setRead(true);
   }
   async function setRead(read) {
     if (!detail || !io.online()) return;
@@ -445,10 +458,18 @@ export function createMessages({ io, accountLabel }) {
     renderFolders();
     return load();
   });
-  on("filter-folder", "change", () => load());
+  for (const id of ["filter-folder", "filter-read", "filter-archive"]) on(id, "change", () => load());
+  on("clear-mail-filters", "click", async () => {
+    for (const id of ["query", "filter-tag", "filter-read", "filter-archive", "filter-folder"]) $(id).value = "";
+    if (selectedAccount) cancelReadingRequest();
+    selectedAccount = $("filter-account").value = "";
+    renderFolders();
+    await load(false, true);
+    $("query").focus();
+  });
   on("search-form", "submit", (e) => {
     e.preventDefault();
-    return load();
+    return load(false, true);
   });
   on("more-messages", "click", () => load(true));
   on("mail-retry-body", "click", async () => {

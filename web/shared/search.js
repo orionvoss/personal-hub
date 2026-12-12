@@ -96,6 +96,10 @@ export function mountSearchDialog() {
   dialog.addEventListener("close", () => { clear(); opener?.focus(); opener = null; });
   document.addEventListener("personal-hub-access-state", (event) => {
     const own = workspace?.session;
+    if (event.detail.mode === "signed-out") {
+      clear();
+      dialog.close();
+    }
     if (dialog.open && own !== resultOwner) {
       clear(); describe();
     }

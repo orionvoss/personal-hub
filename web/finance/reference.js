@@ -4,6 +4,17 @@ import { mountDeepLink } from "/assets/shared/references.js";
 import { validateFinance } from "./snapshot.js";
 import { formatAmount, labels } from "./presentation.js";
 
+const amount = (value) => formatAmount(typeof value === "string" ? value : value.exact);
+export function transactionLines(accounts, value) {
+  const lines = [labels[value.kind] + " · " + value.date + " " + value.minute];
+  for (const [label, leg] of [["付款", value.from], ["收款", value.to]])
+    if (leg) lines.push(label + "：" + accounts.text(leg.endpoint) + " · " + amount(leg.amount));
+  lines.push("分类：" + (value.category || "未分类"));
+  if (value.kind === "expense") lines.push("计入预算：" + (value.included_in_budget ? "是" : "否"));
+  lines.push("备注：" + (value.note || "无"));
+  return lines;
+}
+
 // Read-only navigation into a finance object never opens a write operation.
 export function mountFinanceReference({ io, accounts, targetPanel, loadAccountsForReference }) {
   mountDeepLink(io, {
@@ -26,21 +37,7 @@ export function mountFinanceReference({ io, accounts, targetPanel, loadAccountsF
       }
       const data = snapshot.data,
         lines = [];
-      const amount = (value) => formatAmount(typeof value === "string" ? value : value.exact),
-        leg = (label, value) => {
-          if (value)
-            lines.push(label + "：" + accounts.text(value.endpoint) + " · " + amount(value.amount));
-        };
-      const transaction = (value) => {
-        lines.push((labels[value.kind] || value.kind) + " · " + value.date + " " + value.minute);
-        leg("付款", value.from);
-        leg("收款", value.to);
-        lines.push(
-          "分类：" + (value.category || "未分类"),
-          "计入预算：" + (value.included_in_budget ? "是" : "否"),
-          "备注：" + (value.note || "无"),
-        );
-      };
+      const transaction = (value) => lines.push(...transactionLines(accounts, value));
       const terms = (value) => {
         lines.push(
           value.name + " · " + (labels[value.kind] || value.kind),

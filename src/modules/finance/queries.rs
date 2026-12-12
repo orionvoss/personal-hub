@@ -41,14 +41,14 @@ pub(super) fn read(c: &Connection, id: &str) -> Result<Reply, ApiError> {
         .map_err(|_| ApiError::internal())?
         .filter(|s| !s.deleted)
         .ok_or_else(|| ApiError::not_found("finance_not_found"))?;
+    let reference = reference();
     let mut balances = BTreeMap::new();
     if let Some(Data::Account { currencies, .. }) = &s.data {
-        let today =
-            rules::today(reference()["as_of"].as_str().unwrap()).map_err(ApiError::bad_request)?;
+        let today = reference["today"].as_str().unwrap();
         for cfg in currencies {
             balances.insert(
                 cfg.id.clone(),
-                if cfg.start_date > today {
+                if cfg.start_date.as_str() > today {
                     Value::Null
                 } else {
                     amount(
@@ -63,7 +63,7 @@ pub(super) fn read(c: &Connection, id: &str) -> Result<Reply, ApiError> {
         }
     }
     Ok(Reply::ok(
-        json!({"finance":s,"balances":balances,"reference_sequence":high(c)?}),
+        json!({"finance":s,"balances":balances,"reference":reference,"reference_sequence":high(c)?}),
     ))
 }
 
@@ -72,6 +72,8 @@ pub(super) fn read(c: &Connection, id: &str) -> Result<Reply, ApiError> {
 pub(super) struct Accounts {
     #[serde(default)]
     after: String,
+    #[serde(default)]
+    directory_only: bool,
     #[serde(default = "page_size")]
     limit: usize,
 }
@@ -89,6 +91,13 @@ pub(super) fn accounts(c: &Connection, q: Accounts) -> Result<Reply, ApiError> {
         .collect::<rusqlite::Result<_>>()?;
     let more = entries.len() > q.limit;
     entries.truncate(q.limit);
+    let mut page = json!({
+        "accounts": entries, "has_more": more, "next_after": entries.last().map(|s| &s.id),
+        "reference": reference, "reference_sequence": high(c)?
+    });
+    if q.directory_only {
+        return Ok(Reply::ok(page));
+    }
     let mut balances = BTreeMap::new();
     let book = SqlBook(c);
     for s in &entries {
@@ -106,9 +115,8 @@ pub(super) fn accounts(c: &Connection, q: Accounts) -> Result<Reply, ApiError> {
             }
         }
     }
-    Ok(Reply::ok(
-        json!({"accounts":entries,"balances":balances,"has_more":more,"next_after":entries.last().map(|s|&s.id),"reference":reference,"reference_sequence":high(c)?}),
-    ))
+    page["balances"] = json!(balances);
+    Ok(Reply::ok(page))
 }
 
 #[derive(Deserialize)]

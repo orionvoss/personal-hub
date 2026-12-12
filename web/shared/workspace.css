@@ -138,6 +138,16 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .hub-menu, .hub-nav-close, .hub-nav-shade { display: none; }
 .skip-link { position: fixed; top: -60px; left: calc(var(--hub-sidebar-width) + 24px); z-index: 100; padding: 10px; background: var(--card); border: 1px solid var(--primary); }
 .skip-link:focus { top: 8px; }
+.workspace-state:not([open]) { display: none; }
+.hub-top-actions .hub-state-button.has-items[data-mode="online"] { color: var(--warning); }
+body:not([data-module="home"]) main h1,
+body:not([data-module="home"]) main .page-heading:has(> h1:only-child),
+.finance-panel .section-heading h2 {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.applied-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.applied-filters:not(:empty) { margin-block: 8px; }
+.applied-filters button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; font-size: 13px; }
 .workspace-state { margin-bottom: 18px; font-size: 12px; color: var(--muted-foreground); }
 .workspace-state > summary { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: 12px; }
 .workspace-state > summary:hover { color: var(--foreground); }

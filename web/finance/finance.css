@@ -17,7 +17,7 @@
 .type-filter { border: 0; padding: 0; margin: 14px 0 0; display: flex; flex-wrap: wrap; gap: 12px; }
 .type-filter legend { font-size: 12px; margin-bottom: 6px; }
 .type-filter label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
-#history .section-heading { margin-bottom: 10px; }
+#history .section-heading { justify-content: flex-end; margin-bottom: 10px; }
 #history h2 { margin: 0; }
 .history-filters {
   display: grid;
@@ -73,6 +73,9 @@
 .account-balance small { display: block; color: var(--muted-foreground); font-size: 11px; }
 .account-balance > button { align-self: center; }
 .bills-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(270px, 1fr); gap: 28px; }
+.bills-layout .card { gap: 4px; }
+.bills-layout select { min-width: 0; }
+.bill-period-workspace, .bill-plan-workspace, #bill-filter label { min-width: 0; }
 .bill-plan-workspace { border-left: 1px solid var(--border); padding-left: 24px; }
 .inline-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
 .inline-form label { margin: 0; }
@@ -81,8 +84,15 @@
 #month-list .card { border: 1px solid var(--border); border-radius: 10px; padding: 16px; background: var(--card); gap: 0; }
 .budget-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .budget-heading strong { font-size: 16px; }
-.budget-progress { width: 100%; height: 8px; accent-color: var(--success); }
-.budget-progress.over { accent-color: var(--destructive); }
+.budget-progress { --bar: var(--success); width: 100%; height: 8px; appearance: none; accent-color: var(--bar); }
+.budget-progress.over { --bar: var(--destructive); }
+.budget-progress.near { --bar: var(--warning); }
+.budget-progress::-webkit-progress-bar { background: var(--border); border-radius: 4px; }
+.budget-progress::-webkit-progress-value { background: var(--bar); border-radius: 4px; }
+.budget-progress::-moz-progress-bar { background: var(--bar); }
+.budget-progress + p { color: var(--muted-foreground); }
+.budget-progress.over + p { color: var(--destructive); }
+.budget-progress.near + p { color: var(--warning); }
 #month .section-heading { flex-wrap: wrap; }
 #month-cache { margin-bottom: 12px; }
 @media (max-width: 600px) {
@@ -92,8 +102,14 @@
 .summary-values { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 16px 0; margin: 0; }
 .summary-values dt { font-size: 11px; color: var(--muted-foreground); }
 .summary-values dd { margin: 4px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-#category-totals { margin-top: 24px; }
-#category-totals p { border-bottom: 1px solid var(--border); padding: 10px 0; font-variant-numeric: tabular-nums; }
+#fields .transaction-detail { font-size: 15px; color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
+#fields > button { margin-right: 8px; }
+#month-form { align-items: center; gap: 6px; }
+#month-value { width: auto; min-width: 0; }
+@media (min-width: 480px) {
+  #edit-form #fields .grid, #from-box, #to-box { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  #from-box, #to-box { grid-column: 1 / -1; }
+}
 #editor { --editor-inset: 20px; width: min(520px, calc(100vw - 24px)); max-height: 90dvh; overflow: hidden; padding: var(--editor-inset); }
 #edit-form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: calc(90dvh - 2 * var(--editor-inset) - 2px); }
 #editor-title { margin: 0 0 10px; font-size: 20px; overflow-wrap: anywhere; }
@@ -130,7 +146,9 @@
   .transaction-amounts > span { font-size: 13px; }
   .account-balance .balance-amount { font-size: 18px; }
   #month-form { width: 100%; }
-  #month-form label { flex: 1; }
+  #month-form { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  #month-current { grid-column: 1 / -1; }
+  #month-value { width: 100%; }
   .summary-values { grid-template-columns: 1fr; gap: 10px; }
   .summary-values > div { display: flex; justify-content: space-between; gap: 16px; }
   .summary-values dd { margin: 0; }

@@ -79,6 +79,7 @@
             <button class="btn primary" type="submit">应用筛选</button>
           </div>
         </form>
+        <div id="active-filters" class="applied-filters" aria-label="已应用流水筛选"></div>
         <div class="history-reading">
           <p id="page-info" class="muted" role="status"></p>
           <details id="history-reading-details" class="query-details"><summary>筛选合计与读取依据</summary><div id="daily"></div></details>
@@ -98,23 +99,28 @@
             <form id="bill-filter" class="filter-panel">
               <label>状态<select id="bill-status"><option value="pending">全部待处理（到期与逾期）</option><option value="due">今天到期</option><option value="overdue">逾期待处理</option><option value="future">未来计划</option><option value="processed">已处理（含跳过及交易已删除）</option></select></label>
               <details class="filter-details"><summary>按计划与到期日筛选</summary><div class="grid">
-                <label>计划 ID（可留空）<input id="bill-plan-id" maxlength="64" /></label>
+                <label>周期计划<select id="bill-plan-id"><option value="">全部计划</option></select></label>
                 <label>到期日起（包含）<input id="bill-start" type="date" /></label>
                 <label>到期日止（包含）<input id="bill-end" type="date" /></label>
               </div></details><button type="submit">查询账期</button>
             </form>
-            <p id="bill-page-info" class="muted"></p><div id="bill-periods"></div><button id="bill-periods-next" type="button">下一页账期</button>
+            <div class="applied-filters"><strong id="bill-applied" tabindex="-1"></strong>
+              <button type="button" id="bill-clear" hidden>返回全部账期</button></div>
+            <p id="bill-page-info" class="muted"></p><div id="bill-periods"></div><button id="bill-periods-prev" type="button">上一页账期</button><button id="bill-periods-next" type="button">下一页账期</button>
           </section>
           <section class="bill-plan-workspace" aria-label="周期计划">
             <h3>周期计划</h3><form id="bill-plans-filter" class="inline-form"><label><input id="bill-deleted" type="checkbox" />包含已删除</label><button type="submit">查询计划</button></form>
-            <div id="bill-plans"></div><button id="bill-plans-next" type="button">下一页计划</button>
+            <div id="bill-plans"></div><button id="bill-plans-prev" type="button">上一页计划</button><button id="bill-plans-next" type="button">下一页计划</button>
           </section>
         </div>
       </section>
       <section id="month" class="finance-panel" data-workspace-panel role="tabpanel" aria-labelledby="tab-month" hidden>
         <div class="section-heading"><div><h2>预算与汇总</h2><p class="muted">收支与预算按月、按币种独立计算。</p></div>
-          <div id="month-form" class="inline-form"><label>月份<input id="month-value" type="month" required /></label></div><button id="new-budget" class="btn primary" type="button" data-write disabled>＋ 新建预算</button>
-        </div><p id="month-cache" class="muted"></p><div id="month-list"></div><div id="category-totals"></div>
+          <div id="month-form" class="inline-form"><button type="button" id="month-prev">上个月</button>
+            <input id="month-value" aria-label="月份" type="month" min="0001-01" max="9999-12" required />
+            <button type="button" id="month-next">下个月</button>
+            <button type="button" id="month-current">回到本月</button></div><button id="new-budget" class="btn primary" type="button" data-write disabled>＋ 新建预算</button>
+        </div><p id="month-cache" class="muted"></p><div id="month-list"></div>
       </section>
     </main>
     <dialog id="editor" aria-labelledby="editor-title">

@@ -36,7 +36,12 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     return JSON.stringify([capture()?.form.values, editing.currency]);
   }
   function ready() {
-    editing.initial = signature();
+    // The restored type may already control field visibility. Compare against the original transaction.
+    if (restoring && editing.mode === "transaction" && editing.snapshot) {
+      const values = capture().form.values;
+      values.kind = editing.snapshot.data.kind;
+      editing.initial = JSON.stringify([values, editing.currency]);
+    } else editing.initial = signature();
     io.drafts?.begin("finance-editor");
   }
   function finishRead() {
@@ -59,7 +64,7 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     try {
       return await action(() => {
         if (!current()) throw Object.assign(new Error(), { code: "cancelled" });
-        if (original && own.offline) throw new Error("未能联网读取最新版本，原输入已保留。");
+        if (original && original.mode !== "detail" && own.offline) throw new Error("未能联网读取最新版本，原输入已保留。");
       });
     } catch (error) {
       if (reading !== current || own !== io.session) return;
@@ -79,7 +84,7 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     $("fields").replaceChildren();
     $("form-error").textContent = "";
     $("draft-review").textContent = "";
-    $("reload").hidden = !snapshot && !["adjust", "bill-period", "budget"].includes(mode);
+    $("reload").hidden = mode === "detail" || (!snapshot && !["adjust", "bill-period", "budget"].includes(mode));
     $("editor-title").textContent = title;
     $("save").textContent = "保存";
     const dialog = $("editor");
@@ -99,7 +104,7 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     finishRead();
   }
   function editable() {
-    return editing && !(editing.mode === "bill-period" && !["due", "overdue"].includes(editing.period?.status)) &&
+    return editing && editing.mode !== "detail" && !(editing.mode === "bill-period" && !["due", "overdue"].includes(editing.period?.status)) &&
       !(editing.mode === "bill" && editing.snapshot?.data.ended_on);
   }
   function capture() {
@@ -150,6 +155,7 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     }
     const options = $("fields").querySelector(".finance-editor-options");
     if (options) options.open = true;
+    editing.updateBudget?.();
     restoring = false;
     $("draft-review").textContent = "已恢复原基准草稿（版本 " + (saved.snapshot?.version || 0) + "）。联网后先核对当前版本，再明确提交。";
     io.lock();
@@ -166,7 +172,7 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     } catch (e) { if (e.status !== 404) throw e; description = "；服务器尚无此记录"; }
     check();
     // A new/deleted record has no entry response; still refresh the date after an overnight draft.
-    if (!latestReference) latestReference = (await io.api("/finance/accounts?limit=1")).reference;
+    if (!latestReference) latestReference = (await io.api("/finance/accounts?limit=1&directory_only=true")).reference;
     check();
     let related = "";
     if (original.mode === "adjust") {
@@ -201,8 +207,8 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     const progress = io.saveProgress || (io.pending?.phase === "sending" ? "正在保存"
       : io.busy && io.completion ? io.completion.stage === "sync" ? "正在同步" : "正在刷新当前视图" : "");
     if ($("save-progress").textContent !== progress) $("save-progress").textContent = progress;
-    $("delete").hidden = !editing?.snapshot || editing?.mode === "bill-period";
-    $("delete").disabled = blocked || !!io.session?.offline || !!editing?.needsReview;
+    $("delete").hidden = editing?.mode === "detail" || !editing?.snapshot || editing?.mode === "bill-period";
+    $("delete").disabled = $("delete").hidden || blocked || !!io.session?.offline || !!editing?.needsReview;
     document.querySelectorAll("[data-online-action]").forEach((n) => { n.disabled = blocked || !!io.session?.offline || !!editing?.needsReview; });
     $("save").hidden = !editable();
     $("save").disabled = blocked || (!io.session?.offline && !!editing?.needsReview);
@@ -254,7 +260,7 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     });
     on("review-draft", "click", () => read(review));
     on("delete", "click", async () => {
-      if (!confirmAction($("delete"), "确认永久删除整项")) return;
+      if ($("delete").disabled || !confirmAction($("delete"), "确认永久删除整项")) return;
       await io.submit({type: "delete"});
     });
     on("reload", "click", () => {
@@ -280,5 +286,9 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
     });
   }
   return { get current() {return editing;}, begin, ready, read, changed, confirmAction,
-    close, lock, capture, restore, reset: close, mount };
+    close, lock, capture, restore, reset() {
+      returnFocus = undefined;
+      close();
+      for (const id of ["fields", "editor-title", "draft-review", "form-error"]) $(id).replaceChildren();
+    }, mount };
 }
