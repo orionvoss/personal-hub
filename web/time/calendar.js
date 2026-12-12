@@ -22,6 +22,20 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     todosLoaded = false,
     reference = null;
   let panelRequested = false;
+  let dateNotice = null;
+  function showDateNotice(text, error = false) {
+    const status = $("status");
+    // Restore only our own transient notice, never a newer sync or save error.
+    if (!dateNotice || status.firstChild !== dateNotice.node)
+      dateNotice = { text: status.textContent, error: status.classList.contains("error") };
+    notice(text, error);
+    dateNotice.node = status.firstChild;
+  }
+  function finishDateNotice() {
+    if (dateNotice && $("status").firstChild === dateNotice.node)
+      notice(dateNotice.text, dateNotice.error);
+    dateNotice = null;
+  }
   let calendarFilter = { categories: preference.categories.join(",") || "none", q: "" };
   $("display-zone").value = zone;
   for (const [id, key] of [["todo-status", "status"], ["todo-due", "due"],
@@ -159,6 +173,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     if (day < "1900-01-01" || day > "9998-12-31")
       throw new Error("页面支持 1900–9998 年，请选择范围内日期。");
     const previousStart = range()[0];
+    finishDateNotice();
     selected = day;
     // The calendar response covers the entire visible week/month.
     if (loaded && previousStart === range()[0]) {
@@ -274,6 +289,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       $(id).disabled = !io.session || io.loading || io.busy || io.preparing || !!io.pending;
   }
   function reset() {
+    dateNotice = null;
     events = [];
     calendarTodos = [];
     calendarPlans = [];
@@ -322,10 +338,10 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     bindDateNavigation(date, on, () => {
       if (!date.validity.valid) {
         date.value = selected;
-        throw new Error("页面支持 1900–9998 年，已恢复原日期。");
+        return showDateNotice("页面支持 1900–9998 年，已恢复原日期。", true);
       }
       return selectDay(date.value);
-    }, () => notice("按 Enter 或离开日期框后跳转。"));
+    }, () => showDateNotice("按 Enter 或离开日期框后跳转。"));
     on("month-view", "click", (event) => switchView("month", event.currentTarget));
     on("week-view", "click", (event) => switchView("week", event.currentTarget));
     on("apply-zone", "click", async () => {
