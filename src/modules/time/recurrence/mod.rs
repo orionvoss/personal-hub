@@ -397,6 +397,17 @@ impl<'a> Schedule<'a> {
                     end - start,
                 )
             }
+            EventTime::Instant { at, time_zone } => {
+                let start = dates::instant(at)?;
+                let tz = dates::zone(time_zone)?;
+                (
+                    start.with_timezone(&tz).date_naive(),
+                    Some(start),
+                    Some(tz),
+                    Duration::zero(),
+                )
+            }
+            EventTime::Date { date } => (dates::date(date)?, None, None, Duration::zero()),
             EventTime::AllDay {
                 start_date,
                 end_date,
@@ -407,7 +418,7 @@ impl<'a> Schedule<'a> {
             }
         };
         if !(1..=9999).contains(&anchor.year())
-            || duration <= Duration::zero()
+            || duration < Duration::zero()
             || duration > Duration::days(366)
         {
             return Err("invalid_recurrence_duration");
@@ -462,6 +473,16 @@ impl<'a> Schedule<'a> {
             if upper.is_some_and(|limit| actual >= limit) {
                 return Ok(None);
             }
+            if matches!(self.event.time, EventTime::Instant { .. }) {
+                if !(1..=9999).contains(&actual.year()) {
+                    return Err("recurrence_out_of_range");
+                }
+                result.time = EventTime::Instant {
+                    at: dates::utc(actual),
+                    time_zone: tz.name().to_owned(),
+                };
+                return Ok(Some(result));
+            }
             let end = actual
                 .checked_add_signed(self.duration)
                 .ok_or("recurrence_out_of_range")?;
@@ -472,6 +493,10 @@ impl<'a> Schedule<'a> {
                 start_at: dates::utc(actual),
                 end_at: dates::utc(end),
                 time_zone: tz.name().to_owned(),
+            }
+        } else if matches!(self.event.time, EventTime::Date { .. }) {
+            EventTime::Date {
+                date: day.to_string(),
             }
         } else {
             let end = day

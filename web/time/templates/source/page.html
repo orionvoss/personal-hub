@@ -80,7 +80,7 @@
             id="apply-zone"
           >
             应用时区</button
-          ><span>全天事件与日期型截止保持原日期</span>
+          ><span>只填日期的安排与截止按原日期显示</span>
         </div>
         <datalist id="zones">
           <option value="Asia/Hong_Kong"></option>
@@ -140,7 +140,7 @@
           <button type="submit">保存提前时间</button>
           <button id="reminder-permission" type="button">允许系统通知</button>
         </form>
-        <p id="reminder-help" class="field-help">例如 15, 5, 0；0 表示到点提醒，每项为 0–10080 分钟。提醒事件开始、未完成任务每个计划开始及截止。全天事件和日期型截止按日历显示时区当天 09:00 提醒。</p>
+        <p id="reminder-help" class="field-help">例如 15, 5, 0；0 表示到点提醒，每项为 0–10080 分钟。提醒事件开始、未完成任务每个计划开始及截止。只填日期的节点、截止和原有全天安排在显示时区当天 09:00 提醒。</p>
         <details class="help-details"><summary>提醒范围与浏览器限制</summary><p class="field-help">仅检查当前日历范围、类别和关键词筛选中的内容；未显示的日期与类别不保证提醒。页面关闭后不提醒，后台定时可能受浏览器限制；回到页面最多补查最近 5 分钟。启用或更改提前时间不补历史提醒。设置仅对本浏览器生效，暂不提供逐项覆盖。</p><p class="field-help">系统通知需要单独允许；不支持或拒绝权限时仍显示页内提醒。浏览器存储被清理后设置与去重记录会重置。</p></details>
         <p id="reminder-error" class="form-error" role="alert"></p>
         <div class="reminder-list-heading"><span id="reminder-count" class="muted"></span><button id="reminder-clear" type="button" disabled>清除已显示提醒</button></div>

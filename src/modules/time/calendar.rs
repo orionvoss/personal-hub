@@ -74,12 +74,14 @@ pub(super) fn list(tx: &Transaction<'_>, range: Range) -> Result<Reply, ApiError
     if categories.events {
         let singles = tx.prepare("SELECT id,version,deleted,data FROM events WHERE deleted=0 AND (
             (json_extract(data,'$.time.type')='timed' AND json_extract(data,'$.time.start_at')<?2 AND json_extract(data,'$.time.end_at')>?1)
+            OR (json_extract(data,'$.time.type')='instant' AND json_extract(data,'$.time.at')>=?1 AND json_extract(data,'$.time.at')<?2)
+            OR (json_extract(data,'$.time.type')='date' AND json_extract(data,'$.time.date')>=?3 AND json_extract(data,'$.time.date')<?4)
             OR (json_extract(data,'$.time.type')='all_day' AND json_extract(data,'$.time.start_date')<?4 AND json_extract(data,'$.time.end_date')>?3))
             AND (instr(lower(json_extract(data,'$.title')),?5)>0
               OR instr(lower(coalesce(json_extract(data,'$.description'),'')),?5)>0
               OR instr(lower(coalesce(json_extract(data,'$.location'),'')),?5)>0)
-            ORDER BY CASE json_extract(data,'$.time.type') WHEN 'all_day' THEN 0 ELSE 1 END,
-            coalesce(json_extract(data,'$.time.start_date'),json_extract(data,'$.time.start_at')) COLLATE BINARY,id COLLATE BINARY LIMIT 10001")?
+            ORDER BY CASE json_extract(data,'$.time.type') WHEN 'all_day' THEN 0 WHEN 'date' THEN 0 ELSE 1 END,
+            coalesce(json_extract(data,'$.time.start_date'),json_extract(data,'$.time.date'),json_extract(data,'$.time.start_at'),json_extract(data,'$.time.at')) COLLATE BINARY,id COLLATE BINARY LIMIT 10001")?
             .query_map((&from,&until,&range.start_date,&range.end_date,search.text()),Event::from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         if singles.len() > 10_000 {
@@ -104,10 +106,16 @@ pub(super) fn list(tx: &Transaction<'_>, range: Range) -> Result<Reply, ApiError
             let key = |v: &Value| {
                 let t = &v["data"]["time"];
                 (
-                    if t["type"] == "all_day" { 0 } else { 1 },
+                    if t["type"] == "all_day" || t["type"] == "date" {
+                        0
+                    } else {
+                        1
+                    },
                     t["start_date"]
                         .as_str()
+                        .or(t["date"].as_str())
                         .or(t["start_at"].as_str())
+                        .or(t["at"].as_str())
                         .unwrap_or("")
                         .to_owned(),
                     v["id"].as_str().unwrap_or("").to_owned(),

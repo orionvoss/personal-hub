@@ -190,6 +190,8 @@ fn overlaps(data: &EventData, start: &str, end: &str, from: &str, until: &str) -
         EventTime::Timed {
             start_at, end_at, ..
         } => start_at.as_str() < until && end_at.as_str() > from,
+        EventTime::Instant { at, .. } => from <= at.as_str() && at.as_str() < until,
+        EventTime::Date { date } => start <= date.as_str() && date.as_str() < end,
         EventTime::AllDay {
             start_date,
             end_date,
@@ -222,7 +224,7 @@ pub(in crate::modules::time) fn instances(
         let data = series.data.as_ref().ok_or_else(ApiError::internal)?;
         let schedule = Schedule::new(&data.event, &data.rule).map_err(|_| ApiError::internal())?;
         let (low, high) = match &data.event.time {
-            EventTime::Timed { time_zone, .. } => {
+            EventTime::Timed { time_zone, .. } | EventTime::Instant { time_zone, .. } => {
                 let tz = dates::zone(time_zone).map_err(|_| ApiError::internal())?;
                 (
                     dates::instant(from)
@@ -235,7 +237,7 @@ pub(in crate::modules::time) fn instances(
                         .date_naive(),
                 )
             }
-            EventTime::AllDay { .. } => (
+            EventTime::AllDay { .. } | EventTime::Date { .. } => (
                 dates::date(start).map_err(ApiError::bad_request)?,
                 dates::date(end).map_err(ApiError::bad_request)?,
             ),
@@ -244,11 +246,14 @@ pub(in crate::modules::time) fn instances(
             .checked_sub_signed(Duration::days(schedule.lookback_days()))
             .filter(|d| d.year() > 0)
             .unwrap_or(schedule.anchor().min(low));
-        let all_day = matches!(data.event.time, EventTime::AllDay { .. });
+        let date_based = matches!(
+            data.event.time,
+            EventTime::AllDay { .. } | EventTime::Date { .. }
+        );
         let mut position = schedule.seek(low);
         while schedule
             .nominal(position)
-            .is_some_and(|d| if all_day { d < high } else { d <= high })
+            .is_some_and(|d| if date_based { d < high } else { d <= high })
         {
             work += 1;
             if work > WORK_LIMIT {

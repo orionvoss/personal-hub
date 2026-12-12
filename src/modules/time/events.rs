@@ -33,6 +33,13 @@ pub(crate) enum EventTime {
         end_at: String,
         time_zone: String,
     },
+    Instant {
+        at: String,
+        time_zone: String,
+    },
+    Date {
+        date: String,
+    },
     AllDay {
         start_date: String,
         end_date: String,
@@ -150,6 +157,8 @@ fn search_project(
     let detail = crate::core::search::join(&[
         crate::core::search::text(&data["time"], "start_at"),
         crate::core::search::text(&data["time"], "start_date"),
+        crate::core::search::text(&data["time"], "at"),
+        crate::core::search::text(&data["time"], "date"),
         crate::core::search::text(&data, "location"),
         &crate::core::search::excerpt(crate::core::search::text(&data, "description")),
     ]);
@@ -183,6 +192,13 @@ impl EventTime {
                 time_zone,
             } => {
                 dates::timed_interval(start_at, end_at, time_zone)?;
+            }
+            Self::Instant { at, time_zone } => {
+                dates::zone(time_zone)?;
+                *at = dates::utc(dates::instant(at)?);
+            }
+            Self::Date { date } => {
+                dates::date(date)?;
             }
             Self::AllDay {
                 start_date,

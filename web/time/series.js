@@ -83,6 +83,11 @@ export function createSeries({ io, time, openForm }) {
     await seriesPage();
   }
   function managedTimeLabel(eventTime) {
+    if (eventTime.type === "date") return eventTime.date + " · 关键节点";
+    if (eventTime.type === "instant") {
+      const local = time.parts(eventTime.at, eventTime.time_zone);
+      return local.date + " " + local.time + " " + local.offset + " · " + eventTime.time_zone;
+    }
     if (eventTime.type === "all_day")
       return eventTime.start_date + " 至 " + addDays(eventTime.end_date, -1) + "（全天，日期包含）";
     const a = time.parts(eventTime.start_at, eventTime.time_zone),

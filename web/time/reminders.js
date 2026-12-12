@@ -117,6 +117,8 @@ export function createReminders({ io, time, openTodo, openEvent, openOccurrence,
     for (const event of source.events) {
       const t = event.data.time, identity = ["event", event.id];
       if (t.type === "all_day") await dateItem(t.start_date, identity, "全天事件", event.data.title, { event });
+      else if (t.type === "date") await dateItem(t.date, identity, "关键节点", event.data.title, { event });
+      else if (t.type === "instant") add(identity, Date.parse(t.at), "关键节点", event.data.title, { event });
       else add(identity, Date.parse(t.start_at), "事件开始", event.data.title, { event });
     }
     for (const todo of source.plans) {

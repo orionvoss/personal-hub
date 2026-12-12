@@ -143,12 +143,28 @@ export function createEvents({ io, time, getCalendar }) {
     );
   }
   function kindChanged() {
-    const all = $("event-kind").value === "all_day";
-    $("all-day-fields").hidden = !all;
-    $("timed-fields").hidden = all;
-    $("event-zone-field").hidden = all;
-    for (const id of ["event-start", "event-end", "event-zone"]) $(id).required = !all;
-    for (const id of ["event-start-date", "event-last-date"]) $(id).required = all;
+    const kind = $("event-kind").value;
+    const milestone = kind === "milestone";
+    const clock = kind === "timed" || (milestone && $("milestone-clock").checked);
+    $("event-title").placeholder = milestone ? "例如：报名截止" : "例如：项目讨论会";
+    $("milestone-clock-field").hidden = !milestone;
+    $("timed-fields").hidden = !clock;
+    $("event-zone-field").hidden = !clock;
+    $("all-day-fields").hidden = clock;
+    $("event-end-field").hidden = kind !== "timed";
+    $("event-last-date-field").hidden = kind !== "all_day";
+    $("event-start-label").textContent = milestone ? "发生时间" : "开始时间";
+    $("event-date-label").textContent = milestone ? "日期" : "开始日期（包含）";
+    $("event-start").required = $("event-zone").required = clock;
+    $("event-end").required = kind === "timed";
+    $("event-start-date").required = !clock;
+    $("event-last-date").required = kind === "all_day";
+  }
+  function legacyKind(enabled) {
+    const select = $("event-kind");
+    const option = select.querySelector('option[value="all_day"]');
+    if (enabled && !option) select.add(new Option("原有全天安排", "all_day"));
+    if (!enabled) option?.remove();
   }
   function openForm(event = null) {
     io.drafts.autoSave("event");
@@ -220,23 +236,27 @@ export function createEvents({ io, time, getCalendar }) {
     $("event-description").value = event?.data.description || "";
     updateByteFeedback();
     const t = event?.data.time;
-    $("event-kind").value = t?.type || "timed";
-    $("event-zone").value = t?.type === "timed" ? t.time_zone : calendar.zone;
-    $("event-start-date").value = t?.type === "all_day" ? t.start_date : calendar.selected;
+    legacyKind(t?.type === "all_day");
+    const milestone = t?.type === "instant" || t?.type === "date";
+    $("event-kind").value = milestone ? "milestone" : t?.type || "timed";
+    $("milestone-clock").checked = t?.type === "instant";
+    $("event-zone").value = t?.time_zone || calendar.zone;
+    const day = t?.date || t?.start_date || calendar.selected;
+    $("event-start-date").value = day;
     $("event-last-date").value =
       t?.type === "all_day" ? addDays(t.end_date, -1) : calendar.selected;
     $("event-start").value =
-      t?.type === "timed"
-        ? time.localInput(t.start_at, t.time_zone)
-        : calendar.selected + "T09:00:00";
+      t?.time_zone
+        ? time.localInput(t.start_at ?? t.at, t.time_zone)
+        : day + "T09:00:00";
     $("event-end").value =
       t?.type === "timed"
         ? time.localInput(t.end_at, t.time_zone)
-        : calendar.selected + "T10:00:00";
-    if (t?.type === "timed")
+        : day + "T10:00:00";
+    if (t?.time_zone)
       originalLocal = {
         start: $("event-start").value,
-        end: $("event-end").value,
+        end: t.type === "timed" ? $("event-end").value : null,
         zone: t.time_zone,
         time: t,
       };
@@ -260,6 +280,10 @@ export function createEvents({ io, time, getCalendar }) {
     safeInteger(event.version);
     openForm(event);
   }
+  function originalInstant(which) {
+    const t = originalLocal.time;
+    return which === "start" ? t.start_at ?? t.at : t.end_at;
+  }
   function eventZoneChanged() {
     const tz = $("event-zone").value;
     try {
@@ -270,7 +294,7 @@ export function createEvents({ io, time, getCalendar }) {
     if (!originalLocal || originalLocal.zone === tz) return;
     for (const which of ["start", "end"]) {
       if (originalLocal[which] !== null && $("event-" + which).value === originalLocal[which]) {
-        $("event-" + which).value = time.localInput(originalLocal.time[which + "_at"], tz);
+        $("event-" + which).value = time.localInput(originalInstant(which), tz);
         originalLocal[which] = $("event-" + which).value;
       }
       choices.delete(which);
@@ -283,7 +307,7 @@ export function createEvents({ io, time, getCalendar }) {
     const local = $("event-" + which).value,
       tz = $("event-zone").value;
     if (originalLocal && local === originalLocal[which] && tz === originalLocal.zone)
-      return originalLocal.time[which + "_at"];
+      return originalInstant(which);
     const key = local + "|" + tz,
       select = $(which + "-choice");
     if (choices.get(which)?.key === key && select.value) return select.value;
@@ -330,13 +354,21 @@ export function createEvents({ io, time, getCalendar }) {
     $("form-error").textContent = "";
     try {
       let time;
-      if ($("event-kind").value === "timed") eventZoneChanged();
-      if ($("event-kind").value === "all_day") {
+      const kind = $("event-kind").value;
+      if (kind === "milestone") {
+        if ($("milestone-clock").checked) {
+          eventZoneChanged();
+          time = { type: "instant", at: await resolveField("start"), time_zone: $("event-zone").value };
+        } else {
+          time = { type: "date", date: $("event-start-date").value };
+        }
+      } else if (kind === "all_day") {
         const start = $("event-start-date").value,
           last = $("event-last-date").value;
         if (!start || !last || last < start) throw new ApiFailure("invalid_event_interval");
         time = { type: "all_day", start_date: start, end_date: addDays(last, 1) };
       } else {
+        eventZoneChanged();
         const start_at = await resolveField("start"),
           end_at = await resolveField("end");
         time = { type: "timed", start_at, end_at, time_zone: $("event-zone").value };
@@ -382,6 +414,7 @@ export function createEvents({ io, time, getCalendar }) {
     const scheduleLocked = editing?.scope === "series" && editing.exceptions?.length > 0;
     for (const id of [
       "event-kind",
+      "milestone-clock",
       "event-zone",
       "event-start",
       "event-end",
@@ -425,12 +458,14 @@ export function createEvents({ io, time, getCalendar }) {
       label: (record) => "事件 · " + (record.form.values["event-title"] || "未命名"),
       capture: () => !$("event-dialog").open ? null : ({ id: draftId,
         entityId: editing?.series_id || editing?.id || createId, createId, snapshot: editing,
-        form: { values: fieldValues(draftFields), originalLocal, choices: [...choices],
+        form: { values: fieldValues(draftFields), milestoneClock: $("milestone-clock").checked, originalLocal, choices: [...choices],
           startChoice: choiceState($("start-choice")), endChoice: choiceState($("end-choice")),
           weekdays: [...document.querySelectorAll('[name="repeat-weekday"]:checked')].map((input) => input.value) } }),
       restore: (record) => {
         openForm(record.snapshot); draftId = record.id; createId = record.createId;
+        if (record.form.values["event-kind"] === "all_day") legacyKind(true);
         restoreFields(draftFields, record.form.values);
+        $("milestone-clock").checked = !!record.form.milestoneClock;
         syncIntervalOptions();
         originalLocal = record.form.originalLocal;
         updateByteFeedback();
@@ -444,7 +479,17 @@ export function createEvents({ io, time, getCalendar }) {
     for (const { name } of byteFields) on("event-" + name, "input", updateByteFeedback);
     on("retry-event", "click", io.sendPending);
     on("new-event", "click", () => openForm());
-    on("event-kind", "change", kindChanged);
+    function changeTimeFields() {
+      const wasTimed = !$("timed-fields").hidden;
+      kindChanged();
+      const start = $("event-start"), date = $("event-start-date");
+      const isTimed = !$("timed-fields").hidden;
+      if (isTimed && !wasTimed && date.value)
+        start.value = date.value + "T" + (start.value.split("T")[1] || "09:00");
+      if (!isTimed && wasTimed && start.value) date.value = start.value.split("T")[0];
+    }
+    on("event-kind", "change", changeTimeFields);
+    on("milestone-clock", "change", changeTimeFields);
     on("event-zone", "change", eventZoneChanged);
     for (const which of ["start", "end"])
       on("event-" + which, "input", () => {

@@ -11,6 +11,7 @@ fn plan() -> Value {
 fn time() -> Value {
     json!({"oneOf":[
         object(json!({"type":{"const":"timed"},"start_at":string(),"end_at":string(),"time_zone":string()}), &["type","start_at","end_at","time_zone"]),
+        deadline(),
         object(json!({"type":{"const":"all_day"},"start_date":date(),"end_date":date()}), &["type","start_date","end_date"])
     ]})
 }
@@ -285,7 +286,7 @@ fn add_write_tools(c: &mut Catalog) {
     write(
         c,
         "event_create",
-        "创建定时或全天单次事件。",
+        "创建活动安排或关键节点。活动填写起止时间，节点填写日期或具体时刻。",
         json!({"data":event(false)}),
         &["data"],
         false,

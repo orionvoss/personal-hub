@@ -56,6 +56,53 @@ fn ids(r: &Response) -> Vec<&str> {
 }
 
 #[test]
+fn milestones_share_event_creation_and_include_only_their_calendar_day() {
+    let f = Fixture::new();
+    let a = f.add("A");
+    let s = Server::start(&f);
+    let local = json!({"type":"date","date":"2026-10-25"});
+    let instant =
+        json!({"type":"instant","at":"2026-10-25T00:00:00+08:00","time_zone":"Asia/Hong_Kong"});
+    for (id, time) in [("day", local), ("clock", instant)] {
+        let body = create(id, id, data(time.clone()));
+        let saved = post(&f, &s, &a, &body);
+        assert_eq!(saved.status, 200);
+        assert_eq!(post(&f, &s, &a, &body).body, saved.body);
+        let series_id = format!("repeat-{id}");
+        let series = super::recurrence::create(
+            &series_id,
+            &series_id,
+            data(time),
+            super::recurrence::daily(),
+        );
+        assert_eq!(
+            call(&f, &s, &a, "POST", "/event-series", Some(&series)).status,
+            200
+        );
+    }
+    let day = |from, until, zone| query(&f, &s, &a, from, until, zone);
+    assert!(ids(&day("2026-10-24", "2026-10-25", "Asia/Hong_Kong")).is_empty());
+    assert_eq!(
+        ids(&day("2026-10-25", "2026-10-26", "Asia/Hong_Kong")),
+        ["day", "s:repeat-day:0", "clock", "s:repeat-clock:0"]
+    );
+    assert_eq!(
+        ids(&day("2026-10-24", "2026-10-25", "UTC")),
+        ["clock", "s:repeat-clock:0"]
+    );
+    let following = day("2026-10-26", "2026-10-27", "Asia/Hong_Kong");
+    assert_eq!(ids(&following), ["s:repeat-day:1", "s:repeat-clock:1"]);
+    assert_eq!(
+        following.body["events"][0]["data"]["time"],
+        json!({"type":"date","date":"2026-10-26"})
+    );
+    assert_eq!(
+        following.body["events"][1]["data"]["time"]["at"],
+        "2026-10-25T16:00:00.000000000Z"
+    );
+}
+
+#[test]
 fn calendar_two_terminals_crud_moves_conversions_conflicts_and_three_type_isolation() {
     let f = Fixture::new();
     let a = f.add("A");

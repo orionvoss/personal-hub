@@ -17,6 +17,55 @@
           </select>
           <p class="field-help">切换范围会重新载入对应表单。没有“这一次及以后”操作。</p>
         </div>
+        <div class="form-row">
+          <div>
+            <label for="event-kind">事件类型</label
+            ><select id="event-kind">
+              <option value="timed">活动安排</option>
+              <option value="milestone">关键节点</option>
+            </select>
+            <label id="milestone-clock-field" hidden><input id="milestone-clock" type="checkbox" /> 指定具体时间</label>
+          </div>
+          <div id="event-zone-field">
+            <label for="event-zone">事件时区</label
+            ><input id="event-zone" list="zones" spellcheck="false" />
+          </div>
+        </div>
+        <div id="timed-fields">
+          <div class="form-row">
+            <div>
+              <label id="event-start-label" for="event-start">开始时间</label
+              ><input id="event-start" type="datetime-local" step="1" /><select
+                id="start-choice"
+                aria-label="开始时间歧义偏移选择"
+                hidden
+              ></select>
+            </div>
+            <div id="event-end-field">
+              <label for="event-end">结束时间</label
+              ><input id="event-end" type="datetime-local" step="1" /><select
+                id="end-choice"
+                aria-label="结束时间歧义偏移选择"
+                hidden
+              ></select>
+            </div>
+          </div>
+          <p class="field-help">
+            按事件时区输入。遇到夏令时歧义需选择偏移；不存在的时间会拒绝。未改动的时间保留原精度。
+          </p>
+        </div>
+        <div id="all-day-fields" hidden>
+          <div class="form-row">
+            <div>
+              <label id="event-date-label" for="event-start-date">开始日期（包含）</label
+              ><input id="event-start-date" type="date" />
+            </div>
+            <div id="event-last-date-field">
+              <label for="event-last-date">结束日期（包含）</label
+              ><input id="event-last-date" type="date" />
+            </div>
+          </div>
+        </div>
         <div class="recurrence-panel">
           <label for="event-repeat">重复</label
           ><select id="event-repeat">
@@ -63,61 +112,10 @@
           <p id="repeat-summary" class="field-help"></p>
           <p id="repeat-policy" class="field-help" hidden>
             起始计次，取消不补次；月末取当月最后一天。按事件时区重复，持续时长固定；未来 DST
-            缺口跳过并计次，折叠取较早时间点。全天日期不随显示时区移动。
+            缺口跳过并计次，折叠取较早时间点。
           </p>
           <p id="schedule-lock" class="field-help" hidden>
             已有单次例外：整组仅可修改标题、描述和地点。规则与时间已锁定，单次修改和取消均保留。
-          </p>
-        </div>
-        <div class="form-row">
-          <div>
-            <label for="event-kind">事件类型</label
-            ><select id="event-kind">
-              <option value="timed">定时事件</option>
-              <option value="all_day">全天事件</option>
-            </select>
-          </div>
-          <div id="event-zone-field">
-            <label for="event-zone">事件时区</label
-            ><input id="event-zone" list="zones" spellcheck="false" />
-          </div>
-        </div>
-        <div id="timed-fields">
-          <div class="form-row">
-            <div>
-              <label for="event-start">开始时间</label
-              ><input id="event-start" type="datetime-local" step="1" /><select
-                id="start-choice"
-                aria-label="开始时间歧义偏移选择"
-                hidden
-              ></select>
-            </div>
-            <div>
-              <label for="event-end">结束时间</label
-              ><input id="event-end" type="datetime-local" step="1" /><select
-                id="end-choice"
-                aria-label="结束时间歧义偏移选择"
-                hidden
-              ></select>
-            </div>
-          </div>
-          <p class="field-help">
-            按事件时区输入。遇到夏令时歧义需选择偏移；不存在的时间会拒绝。未改动的时间保留原精度。
-          </p>
-        </div>
-        <div id="all-day-fields" hidden>
-          <div class="form-row">
-            <div>
-              <label for="event-start-date">开始日期（包含）</label
-              ><input id="event-start-date" type="date" />
-            </div>
-            <div>
-              <label for="event-last-date">结束日期（包含）</label
-              ><input id="event-last-date" type="date" />
-            </div>
-          </div>
-          <p class="field-help">
-            单日事件选择相同日期。保存时自动将最后一天的次日作为 API 排他结束日期。
           </p>
         </div>
         <label for="event-location">地点</label>

@@ -7,7 +7,9 @@ export const labels = {
   title: "标题",
   description: "描述",
   location: "地点",
-  time: "时间区间",
+  time: "事件时间",
+  at: "发生时间",
+  date: "日期",
   start_at: "开始",
   end_at: "结束",
   time_zone: "时区",
@@ -50,7 +52,7 @@ const fieldGroups = {
     ["标题", ["title"]],
     ["描述", ["description"]],
     ["地点", ["location"]],
-    ["完整时间区间与时区", ["time"]],
+    ["事件时间与时区", ["time"]],
   ],
 };
 

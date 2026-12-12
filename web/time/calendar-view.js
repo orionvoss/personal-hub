@@ -7,6 +7,8 @@ import { ruleSummary } from "./recurrence.js";
 export function createCalendarView({ time, todoFeature, todoSeries, openEvent, selectDay, todayDate }) {
   const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
   function coversDay(t, day) {
+    if (t.type === "instant") return time.parts(t.at).date === day;
+    if (t.type === "date") return t.date === day;
     if (t.type === "all_day") return t.start_date <= day && t.end_date > day;
     const start = time.parts(t.start_at),
       end = time.parts(t.end_at);
@@ -98,17 +100,7 @@ export function createCalendarView({ time, todoFeature, todoSeries, openEvent, s
       else cell.append(date);
       const items = dayEvents(day, events);
       const entries = view === "month" ? node("div", undefined, "month-items") : cell;
-      if (view === "month") items.forEach((e) => entries.append(eventButton(e)));
-      else
-        for (const [type, label] of [
-          ["all_day", "全天"],
-          ["timed", "定时 · 可重叠"],
-        ]) {
-          cell.append(node("p", label, "week-section-label"));
-          const list = items.filter((e) => e.data.time.type === type);
-          list.forEach((e) => cell.append(eventButton(e)));
-          if (list.length === 0) cell.append(node("p", "—", "empty"));
-        }
+      items.forEach((e) => entries.append(eventButton(e)));
       const plans = dayPlans(day, calendarPlans);
       if (view === "week") cell.append(node("p", "待办计划 · 执行区间", "week-section-label"));
       plans.forEach((t) => entries.append(todoFeature.planButton(t)));

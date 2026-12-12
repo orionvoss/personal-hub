@@ -46,6 +46,11 @@ export function createTimeDisplay(getZone) {
   }
   function timeLabel(e, full = false) {
     const t = e.data.time;
+    if (t.type === "date") return full ? t.date + " · 关键节点" : "关键节点";
+    if (t.type === "instant") {
+      const local = parts(t.at);
+      return (full ? local.date + " " : "") + local.time.slice(0, 5) + " · 关键节点";
+    }
     if (t.type === "all_day")
       return t.end_date === addDays(t.start_date, 1)
         ? "全天"

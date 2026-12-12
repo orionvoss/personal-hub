@@ -50,6 +50,15 @@
 .form-row select {
   width: 100%;
 }
+#milestone-clock-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+#milestone-clock {
+  width: auto;
+}
 .field-help {
   font-size: 11px;
   margin: -2px 0 15px;
