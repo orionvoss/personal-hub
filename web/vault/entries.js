@@ -74,8 +74,13 @@ export function createEntries({ io, secrets, drafts, changed }) {
     }
     $("close-entry").disabled = !!io.preparing;
     for (const id of ["entry-list", "draft-list"])
-      for (const button of $(id).querySelectorAll("button"))
+      for (const button of $(id).querySelectorAll("button")) {
         button.setAttribute("aria-disabled", String(!enabled));
+        if (button.dataset.draftAction === "restore") {
+          const label = secrets.unlocked ? "恢复草稿" : "解锁后恢复草稿";
+          if (button.textContent !== label) button.textContent = label;
+        }
+      }
   }
   function install(snapshot, plain, draft, trigger) {
     if (!available()) return;

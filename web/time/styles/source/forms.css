@@ -60,7 +60,7 @@
   width: auto;
 }
 .field-help {
-  font-size: 11px;
+  font-size: 12px;
   margin: -2px 0 15px;
 }
 .dialog-actions {
@@ -71,7 +71,8 @@
   position: sticky;
   bottom: 0;
   z-index: 1;
-  background: var(--card);
+  box-shadow: 0 24px var(--popover);
+  background: var(--popover);
   border-top: 1px solid var(--border);
   padding: 12px 0 0;
 }

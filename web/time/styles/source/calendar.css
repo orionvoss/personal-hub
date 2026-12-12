@@ -252,7 +252,7 @@
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   min-width: 720px;
-  min-height: 560px;
+  min-height: clamp(240px, 45dvh, 500px);
 }
 .week-day {
   border-right: 1px solid var(--border);
@@ -271,11 +271,12 @@
   color: var(--muted-foreground);
 }
 .week-section-label {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted-foreground);
   border-top: 1px solid var(--border);
   padding: 12px 0 5px;
 }
+.week-day.selected .event-chip { background: var(--card); }
 .week-day .event-chip {
   font-size: 12px;
   padding: 9px 6px;

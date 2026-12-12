@@ -214,7 +214,7 @@ export function createTransactions({ io, editor, accounts }) {
           const value = (k === "from" ? "−" : "+") + formatAmount(amount);
           const leg = node("span");
           leg.append(
-            node("bdi", account ? value + "\u00a0" + account.currency : value),
+            node("bdi", account ? value + " " + account.currency : value),
             node("small", account?.account.data.name ?? endpoint),
           );
           amounts.append(leg);

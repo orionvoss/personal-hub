@@ -45,11 +45,16 @@
 #repeat-until-field {
   margin-top: 10px;
 }
+#todo-repeat-count-field label,
+#todo-repeat-until-field label,
 #repeat-count-field label,
 #repeat-until-field label {
   display: block;
   font-size: 12px;
   margin-bottom: 4px;
+}
+#repeat-count, #repeat-until, #todo-repeat-count, #todo-repeat-until, #todo-repeat-end-date {
+  width: 100%;
 }
 #schedule-lock {
   color: var(--foreground);

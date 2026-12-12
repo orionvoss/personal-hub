@@ -1,3 +1,4 @@
+import { mountDatePicker } from "/assets/shared/date-picker.js";
 import { createTimeSession } from "./session.js";
 import { createTimeDisplay } from "./dates.js";
 import { createCalendar } from "./calendar.js";
@@ -60,6 +61,20 @@ export function startCalendarPage() {
   });
   series = createSeries({ io, time, openForm: (event) => events.openForm(event) });
   for (const feature of [calendar, todos, events, series, projects, reminders, todoSeries]) feature.mount();
+  mountDatePicker((field) => {
+    let zone = calendar.zone;
+    if (field.type === "datetime-local" || (field.id === "repeat-until" && !document.getElementById("event-zone-field").hidden)) {
+      const id = field.id === "repeat-until" ? "event-zone" : field.id.replace(/-(start|end|at|local)$/, "-zone");
+      zone = document.getElementById(id).value.trim() || zone;
+    }
+    if (zone === calendar.zone && calendar.reference) return calendar.reference.today;
+    try {
+      return time.parts(new Date().toISOString(), zone).date;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      return time.parts(new Date().toISOString(), calendar.zone).date;
+    }
+  });
   mountTimeWorkspace(io);
   mountDeepLink(io,{allowed:["todo","project","event"],open:(kind,id)=>{
     if(io.session.state.get(kind+":"+id)?.deleted)throw new Error("这个日程对象已删除，原引用仍保留。");

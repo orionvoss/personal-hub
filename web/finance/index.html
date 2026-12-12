@@ -9,6 +9,7 @@
     <script src="/assets/shared/theme-init.js"></script>
     <link rel="stylesheet" href="/assets/shared/basecoat-1.1.0.min.css" />
     <link rel="stylesheet" href="/assets/shared/workspace.css" />
+    <link rel="stylesheet" href="/assets/shared/date-picker.css" />
     <link rel="stylesheet" href="/assets/finance.css" />
     <link rel="stylesheet" href="/assets/shared/access.css" />
     <script type="module" src="/assets/shared/workspace.js"></script>
@@ -53,7 +54,7 @@
         <form id="filters" class="filter-panel history-filters" autocomplete="off" hidden>
           <div class="history-range">
             <label>开始日期<input id="start" name="start" type="date" /></label>
-            <label>结束日期<input id="end" name="end" type="date" /></label>
+            <label>结束日期<input id="end" data-range-start="start" name="end" type="date" /></label>
           </div>
           <div class="history-quick-filters">
             <label>账户<select id="account-filter" name="account"><option value="">全部账户</option></select></label>
@@ -101,16 +102,18 @@
               <details class="filter-details"><summary>按计划与到期日筛选</summary><div class="grid">
                 <label>周期计划<select id="bill-plan-id"><option value="">全部计划</option></select></label>
                 <label>到期日起（包含）<input id="bill-start" type="date" /></label>
-                <label>到期日止（包含）<input id="bill-end" type="date" /></label>
+                <label>到期日止（包含）<input id="bill-end" data-range-start="bill-start" type="date" /></label>
               </div></details><button type="submit">查询账期</button>
             </form>
             <div class="applied-filters"><strong id="bill-applied" tabindex="-1"></strong>
               <button type="button" id="bill-clear" hidden>返回原账期列表</button></div>
-            <p id="bill-page-info" class="muted"></p><div id="bill-periods"></div><button id="bill-periods-prev" type="button">上一页账期</button><button id="bill-periods-next" type="button">下一页账期</button>
+            <p id="bill-page-info" class="muted"></p><div id="bill-periods"></div>
+            <div class="pagination"><button id="bill-periods-prev" type="button">上一页账期</button><button id="bill-periods-next" type="button">下一页账期</button></div>
           </section>
           <section class="bill-plan-workspace" aria-label="周期计划">
             <h3>周期计划</h3><form id="bill-plans-filter" class="inline-form"><label><input id="bill-deleted" type="checkbox" />包含已删除</label><button type="submit">查询计划</button></form>
-            <div id="bill-plans"></div><button id="bill-plans-prev" type="button">上一页计划</button><button id="bill-plans-next" type="button">下一页计划</button>
+            <div id="bill-plans"></div>
+            <div class="pagination"><button id="bill-plans-prev" type="button">上一页计划</button><button id="bill-plans-next" type="button">下一页计划</button></div>
           </section>
         </div>
       </section>

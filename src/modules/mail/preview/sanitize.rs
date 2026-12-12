@@ -265,9 +265,13 @@ pub(super) fn document(source: Source, external_images: bool) -> String {
             },
         );
     let body = builder.clean(&Zeroizing::new(source.html));
+    // Preserve the light canvas for messages that supply their own foreground or background colors.
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <title>邮件 HTML 预览</title><style>body{{margin:12px;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}}\
+         body{{background:white;color:black}}\
+         body:not(:has([style*='color' i])){{color-scheme:dark;background:#1D2532;color:#E8EDF6}}\
+         body:not(:has([style*='color' i])) a{{color:#A7AEFF}}\
          img{{max-width:100%;height:auto}} table{{max-width:100%}} pre{{white-space:pre-wrap}}</style></head><body>{body}</body></html>"
     )
 }

@@ -3,7 +3,7 @@ import { readPreference, writePreference } from "/assets/shared/preferences.js";
 const kinds = ["expense", "income", "transfer"];
 const preferenceKey = (generation) => "finance-entry:" + generation;
 
-function hongKongClock(value = new Date()) {
+export function hongKongClock(value = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Hong_Kong", year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", hourCycle: "h23",

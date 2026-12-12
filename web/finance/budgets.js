@@ -1,3 +1,4 @@
+import { bindDateNavigation } from "/assets/shared/date-picker.js";
 import { $, node } from "/assets/shared/dom.js";
 import { on, readMessage } from "./ui.js";
 import { field, moneyField, option, button } from "./forms.js";
@@ -15,7 +16,10 @@ export function createBudgets({ io, editor }) {
     reset();
     lock();
     const month = $("month-value").value, ticket = request, own = io.session;
-    if (!month || !$("month-value").validity.valid) return;
+    if (!month || !$("month-value").validity.valid) {
+      $("month-cache").textContent = "请选择有效月份，或点击回到本月。";
+      return;
+    }
     const current = () => own === io.session && ticket === request && month === $("month-value").value;
     $("month-cache").textContent = "正在读取 " + month + "…";
     loading = month;
@@ -136,7 +140,11 @@ export function createBudgets({ io, editor }) {
     $("month-current").disabled ||= !io.reference;
   }
   function mount() {
-    on("month-value", "input", () => loadMonth(true));
+    bindDateNavigation($("month-value"), on, () => loadMonth(true), () => {
+      reset();
+      lock();
+      $("month-cache").textContent = "按 Enter 或离开月份框后查看汇总。";
+    });
     for (const [id, delta] of [["month-prev", -1], ["month-next", 1], ["month-current", 0]])
       on(id, "click", () => {
         const input = $("month-value");

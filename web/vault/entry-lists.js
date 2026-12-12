@@ -63,7 +63,7 @@ export function createEntryLists({
             new Date(record.savedAt).toLocaleString(),
         );
       row.append(label);
-      const restoreButton = node("button", secrets.unlocked ? "恢复草稿" : "解锁后恢复草稿");
+      const restoreButton = node("button");
       restoreButton.dataset.draftId = record.id;
       restoreButton.dataset.draftAction = "restore";
       restoreButton.onclick = () => restore(record, restoreButton).catch(show);

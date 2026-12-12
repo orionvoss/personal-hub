@@ -185,12 +185,15 @@ export function createMaterialEditor({ io }) {
       ? "已上传 " + file.filename + "（" + fileSize(file.bytes) + "）"
       : "尚未上传文件。文件字节不会保存到本机草稿。");
   }
+  function uploadFailed(message) {
+    fileNotice(message + (file ? " 当前仍引用 " + file.filename + "。" : ""), true);
+  }
   async function upload() {
     if (!io.online() || !editing) return;
     const selected = $("editor-upload").files[0];
     $("editor-upload").value = "";
     if (!selected) return;
-    if (selected.size > 33554432) return fileNotice("单文件最多 32 MiB，请重新选择。", true);
+    if (selected.size > 33554432) return uploadFailed("单文件最多 32 MiB，请重新选择。");
     const metadata = {
       hash: "0".repeat(64),
       bytes: selected.size,
@@ -198,7 +201,7 @@ export function createMaterialEditor({ io }) {
       content_type: selected.type || "application/octet-stream",
     };
     if (!validFile(metadata))
-      return fileNotice("文件名最多 255 字节，且不能包含路径或控制字符。请改名后重新选择。", true);
+      return uploadFailed("文件名最多 255 字节，且不能包含路径或控制字符。请改名后重新选择。");
     const own = io.session,
       item = editing,
       ticket = serial,
@@ -228,14 +231,18 @@ export function createMaterialEditor({ io }) {
       if (!$("editor-title").value) $("editor-title").value = file.filename;
       renderFile();
       input();
-      await io.drafts.flush();
+      try {
+        await io.drafts.flush();
+      } catch (error) {
+        if (own === io.session && item === editing && ticket === serial)
+          fileNotice("文件已上传，但本机草稿保存失败。" + error.message + " 请核对后保存资料。", true);
+        return;
+      }
       if (own === io.session && item === editing)
         status("文件内容已上传。核对元数据后明确保存资料。");
     } catch (error) {
       if (own === io.session && item === editing && ticket === serial) {
-        fileNotice("上传未完成。" + error.message +
-          (file ? " 当前仍引用 " + file.filename + "。" : "") +
-          " 请重新选择要上传的文件。", true);
+        uploadFailed("上传未完成。" + error.message + " 请重新选择要上传的文件。");
       }
     } finally {
       if (own === io.session) {

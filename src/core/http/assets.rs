@@ -19,6 +19,14 @@ pub(crate) const ASSETS: &[StaticAsset] = &[
         include_str!("../../../web/shared/workspace.css"),
     ),
     (
+        "/assets/shared/date-picker.js",
+        include_str!("../../../web/shared/date-picker.js"),
+    ),
+    (
+        "/assets/shared/date-picker.css",
+        include_str!("../../../web/shared/date-picker.css"),
+    ),
+    (
         "/assets/shared/shell.js",
         include_str!("../../../web/shared/shell.js"),
     ),

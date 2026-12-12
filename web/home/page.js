@@ -13,7 +13,7 @@ const status = (text, error = false) => {
 const failure = (code, status = 0) =>
     Object.assign(
       new Error(
-        { unauthorized: "请登录后搜索。", network: "网络暂不可用，可打开已缓存的模块。" }[code] ||
+        { unauthorized: "请登录后搜索。", invalid_response: "服务器响应异常，请刷新重试。", network: "网络暂不可用，可打开已缓存的模块。" }[code] ||
           "操作未完成：" + code,
       ),
       { code, status },

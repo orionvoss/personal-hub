@@ -109,6 +109,12 @@ export function mountSearchDialog() {
     }
   });
   window.addEventListener("hashchange", () => { if (location.hash === "#search-query") open(); });
+  form.addEventListener("input", () => {
+    // The displayed links and any late response belong to the previous query.
+    serial++;
+    results.replaceChildren();
+    describe();
+  });
   form.onsubmit = async (event) => {
     event.preventDefault();
     const io = workspace, own = io?.session, ticket = ++serial;

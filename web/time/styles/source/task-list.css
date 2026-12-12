@@ -67,6 +67,8 @@
   min-width: 0;
   margin: 0;
 }
+.todo-row .todo-open strong { font-size: 14px; }
+.todo-row .todo-open small { font-size: 12px; line-height: 1.55; }
 .todo-row .todo-quick-action {
   flex: none;
   min-height: 40px;

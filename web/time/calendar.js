@@ -1,3 +1,4 @@
+import { bindDateNavigation } from "/assets/shared/date-picker.js";
 import { $ } from "/assets/shared/dom.js";
 import { ApiFailure, safeInteger, notice, showError, on, restoreScheduleFocus } from "./ui.js";
 import { calendarDate, iso, addDays } from "./dates.js";
@@ -140,23 +141,31 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       }
     }
   }
-  function render() {
+  function render(changingView = false) {
     time.clear();
     calendarFilterLabel();
     const [start, end] = range();
     drawCalendar({
-      start, end, selected, view, zone, loaded,
-      events, calendarTodos, calendarPlans, calendarOccurrences,
+      start, end, selected, view, zone, loaded, unavailable: !io.session ? "登录后查看日程。" :
+        changingView ? "正在加载日程…" : "未能读取日程，请刷新重试。",
+      events: loaded ? events : [],
+      calendarTodos: loaded ? calendarTodos : [],
+      calendarPlans: loaded ? calendarPlans : [],
+      calendarOccurrences: loaded ? calendarOccurrences : [],
     });
     todoFeature.render(todosLoaded ? todos : [], reference, todosLoaded, todosLoaded ? listOccurrences : []);
   }
   async function selectDay(day) {
     if (day < "1900-01-01" || day > "9998-12-31")
       throw new Error("页面支持 1900–9998 年，请选择范围内日期。");
+    const previousStart = range()[0];
     selected = day;
-    render();
-    io.lock();
-    if (io.session) await refresh({ sync: false });
+    // The calendar response covers the entire visible week/month.
+    if (loaded && previousStart === range()[0]) {
+      render();
+      return;
+    }
+    await refreshView(document.activeElement);
   }
   async function navigate(direction) {
     if (view === "week") return selectDay(addDays(selected, direction * 7));
@@ -164,8 +173,13 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     d.setUTCMonth(d.getUTCMonth() + direction);
     return selectDay(iso(d));
   }
-  async function switchView(nextView, trigger) {
-    const focus = document.activeElement === trigger ? new AbortController() : null;
+  function switchView(nextView, trigger) {
+    view = nextView;
+    rememberDisplay();
+    return refreshView(trigger);
+  }
+  async function refreshView(trigger) {
+    const focus = trigger !== document.body && document.activeElement === trigger ? new AbortController() : null;
     if (focus) {
       // The read lock disables the trigger. Yield to any intervening navigation.
       const cancel = () => focus.abort();
@@ -177,9 +191,8 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       }, options);
     }
     try {
-      view = nextView;
-      rememberDisplay();
-      render();
+      loaded = false;
+      render(true);
       io.lock();
       if (io.session) await refresh({ sync: false });
     } finally {
@@ -305,7 +318,14 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     on("previous", "click", () => navigate(-1));
     on("next", "click", () => navigate(1));
     on("today", "click", () => selectDay(todayDate()));
-    on("selected-date", "change", () => selectDay($("selected-date").value));
+    const date = $("selected-date");
+    bindDateNavigation(date, on, () => {
+      if (!date.validity.valid) {
+        date.value = selected;
+        throw new Error("页面支持 1900–9998 年，已恢复原日期。");
+      }
+      return selectDay(date.value);
+    }, () => notice("按 Enter 或离开日期框后跳转。"));
     on("month-view", "click", (event) => switchView("month", event.currentTarget));
     on("week-view", "click", (event) => switchView("week", event.currentTarget));
     on("apply-zone", "click", async () => {
@@ -318,9 +338,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       zone = candidate;
       rememberDisplay();
       reference = null;
-      render();
-      io.lock();
-      if (io.session) await refresh({ sync: false });
+      await refreshView($("apply-zone"));
     });
     for (const id of ["todo-status", "todo-due", "todo-plan-filter", "todo-include-recurring"])
       on(id, "change", () => { rememberDisplay(); return refresh({ sync: false }); });
@@ -330,6 +348,8 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       !io.busy &&
       !io.preparing &&
       !io.loading &&
+      document.activeElement !== date &&
+      !document.querySelector(".hub-picker") &&
       !$("event-dialog").open &&
       !$("todo-dialog").open &&
       !$("series-dialog").open &&

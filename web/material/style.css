@@ -72,8 +72,7 @@ dialog .section-title {
   margin: .7rem 0 .55rem;
 }
 #material-filter-options > summary {
-  display: list-item;
-  list-style: revert;
+  display: block;
   width: fit-content;
   min-height: 32px;
   padding-block: .35rem;
@@ -139,6 +138,7 @@ dialog .section-title {
 .materials li.is-selected {
   background: var(--muted);
 }
+.materials li.is-selected { box-shadow: inset 3px 0 var(--primary); }
 .materials button {
   width: 100%;
   justify-content: flex-start;
@@ -241,7 +241,20 @@ dialog .section-title {
 }
 #editor-dialog {
   width: min(740px, calc(100% - 2rem));
+  scroll-padding-bottom: 76px;
 }
+.upload-control {
+  position: relative;
+  width: fit-content;
+  padding: 8px 12px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  background: var(--card);
+}
+.upload-control:focus-within { outline: 3px solid var(--ring); outline-offset: 3px; }
+.upload-control:has(:disabled) { opacity: .55; }
+.upload-control:hover:has(:enabled) { background: var(--accent); }
+.upload-control #editor-upload { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
 #editor-upload-progress {
   width: 100%;
   accent-color: var(--primary);
@@ -265,7 +278,14 @@ dialog .section-title {
   gap: 1rem;
 }
 .editor-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  box-shadow: 0 24px var(--popover);
   justify-content: flex-end;
+  border-top: 1px solid var(--border);
+  padding-top: .75rem;
+  background: var(--popover);
 }
 .reference-picker {
   margin: 0.75rem 0;

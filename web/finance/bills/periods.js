@@ -285,6 +285,7 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
       .querySelectorAll("#bill-filter input,#bill-filter select,#bill-filter button")
       .forEach((n) => (n.disabled = !io.session || io.busy || !!io.pending));
     $("bill-clear").disabled = !io.session || io.accessing || io.busy || !!io.pending || !!io.completion;
+    $("bill-periods-prev").parentElement.hidden = !billPeriods || (applied.pages.length < 2 && !billPeriods.has_more);
     $("bill-periods-prev").disabled = !billPeriods || io.busy || !!io.pending || applied.pages.length < 2;
     $("bill-periods-next").disabled =
       !io.session || io.busy || !!io.pending || !billPeriods?.has_more;

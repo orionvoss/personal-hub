@@ -1,0 +1,72 @@
+/* Only suppress the native indicator's action when the JS picker is installed. */
+@media (pointer: fine) {
+  .has-date-picker input:is([type=date],[type=month],[type=time],[type=datetime-local])::-webkit-calendar-picker-indicator { pointer-events: none; opacity: .82; }
+  .has-date-picker input:is([type=date],[type=month],[type=time],[type=datetime-local]):enabled:not([readonly]) { cursor: pointer; }
+}
+
+.hub-picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(336px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  border: 1px solid var(--hub-overlay-border);
+  border-radius: 12px;
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: 0 4px 12px #06091166, 0 16px 40px #06091199;
+  font-variant-numeric: tabular-nums;
+}
+.hub-picker button:not(.primary) { border-color: transparent; background: transparent; padding: 4px 9px; }
+.hub-picker button:hover:not(:disabled,.primary) { background: var(--border); color: var(--foreground); }
+.hub-picker button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.picker-head, .picker-clock, .picker-actions { display: flex; align-items: center; gap: 4px; }
+.picker-head { margin-bottom: 8px; font-weight: 600; }
+.picker-head input[type=number] { width: 84px; font-size: 15px; padding: 4px 8px; }
+.picker-head button:first-child, .picker-head button:last-child { font-size: 22px; line-height: 1; width: 36px; }
+.picker-head button:first-child { margin-right: auto; }
+.picker-head button:last-child { margin-left: auto; }
+.picker-days, .picker-months { display: grid; gap: 2px; }
+.picker-days { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.picker-days span { color: var(--muted-foreground); text-align: center; font-size: 12px; line-height: 28px; }
+.picker-months { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.picker-months button { min-height: 46px; }
+.hub-picker .adjacent { color: var(--muted-foreground); }
+.hub-picker button:disabled { opacity: .36; }
+.hub-picker button[aria-current=date] { border-color: var(--primary); color: var(--primary); }
+.hub-picker button[aria-pressed=true]:not(:disabled) {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 650;
+  outline-color: var(--primary-foreground);
+  outline-offset: -4px;
+}
+.picker-range { margin-top: 8px; font-size: 12px; color: var(--muted-foreground); }
+.picker-clock { justify-content: center; gap: 6px; font-size: 13px; color: var(--muted-foreground); }
+.picker-clock select { flex: 1; font-size: 15px; }
+.picker-days + .picker-clock, .picker-months + .picker-clock, .picker-actions {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hub-overlay-border);
+}
+.picker-actions button:first-child:not(:last-child) { color: var(--primary); }
+.picker-actions .picker-cancel { margin-left: auto; }
+@media (max-height: 470px) {
+  .hub-picker { padding: 7px 10px; }
+  .hub-picker .picker-head { margin-bottom: 2px; }
+  .hub-picker button, .hub-picker input[type=number], .hub-picker select { min-height: 30px; padding-block: 2px; }
+  .picker-days span { line-height: 20px; }
+  .picker-days + .picker-clock, .picker-months + .picker-clock, .picker-actions {
+    margin-top: 5px;
+    padding-top: 5px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hub-picker:popover-open { animation: picker-enter 120ms ease-out; }
+  .hub-picker button { transition: background-color 100ms, color 100ms, transform 100ms; }
+  .hub-picker button:enabled:active { transform: scale(.96); }
+}
+@keyframes picker-enter { from { opacity: .45; transform: translateY(3px); } }

@@ -176,6 +176,7 @@ export function createBillPlans({ io, editor, accounts, showProcessed }) {
     document
       .querySelectorAll("#bill-plans-filter input,#bill-plans-filter button")
       .forEach((n) => (n.disabled = !io.session || io.busy || !!io.pending));
+    $("bill-plans-prev").parentElement.hidden = !billPlans || (cursors.length < 2 && !billPlans.has_more);
     $("bill-plans-prev").disabled = !billPlans || io.busy || !!io.pending || cursors.length < 2;
     $("bill-plans-next").disabled = !io.session || io.busy || !!io.pending || !billPlans?.has_more;
   }

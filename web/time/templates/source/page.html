@@ -9,6 +9,7 @@
     <script src="/assets/shared/theme-init.js"></script>
     <link rel="stylesheet" href="/assets/shared/basecoat-1.1.0.min.css" />
     <link rel="stylesheet" href="/assets/shared/workspace.css" />
+    <link rel="stylesheet" href="/assets/shared/date-picker.css" />
     <link rel="stylesheet" href="/assets/calendar.css" />
     <link rel="stylesheet" href="/assets/shared/access.css" />
     <script type="module" src="/assets/shared/workspace.js"></script>
@@ -61,7 +62,7 @@
           </div>
           <div class="calendar-date-controls">
             <label class="sr-only" for="selected-date">选择日期</label
-            ><input id="selected-date" type="date" min="1900-01-01" max="9998-12-31" />
+            ><input id="selected-date" type="date" required min="1900-01-01" max="9998-12-31" />
             <div class="view-toggle" role="group" aria-label="日历视图">
               <button id="month-view" type="button" aria-pressed="true">月</button
               ><button id="week-view" type="button" aria-pressed="false">周</button>

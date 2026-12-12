@@ -11,6 +11,7 @@ export const status = (text, error = false) => {
 export const show = (error) => status(error.message || "操作未完成。", true);
 export const on = bindErrors(show);
 const words = {
+  invalid_response: "服务器响应异常，请稍后重试。",
   network: "连接失败，Hub 未确认请求仍保留。同步结果请查看同步记录。",
   unauthorized: "请重新登录。",
   sync_generation_mismatch: "服务器已切换数据库世代。请重新接入后再下载。",

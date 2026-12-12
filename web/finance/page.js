@@ -1,3 +1,5 @@
+import { hongKongClock } from "./entry-defaults.js";
+import { mountDatePicker } from "/assets/shared/date-picker.js";
 import { $, node } from "/assets/shared/dom.js";
 import { readMessage, status, show } from "./ui.js";
 import { createDraftManager } from "/assets/shared/drafts.js";
@@ -104,6 +106,11 @@ export function startFinancePage() {
   }
   features = [editor, accounts, transactions, budgets, plans, periods];
   createDraftManager({ io, area: "finance", show: status });
+  mountDatePicker((field) => {
+    if (io.session?.offline) return hongKongClock().date;
+    if (field.id === "date" && field.max) return field.max;
+    return io.reference?.today || hongKongClock().date;
+  });
   io.drafts.register("finance-editor", {
     capture: editor.capture,
     restore: editor.restore,

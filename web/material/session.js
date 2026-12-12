@@ -11,12 +11,14 @@ export const status = (text, error = false) => {
 export const show = (error) => status(error.message || "操作未完成。", true);
 export const on = bindErrors(show);
 const words = {
+  invalid_response: "服务器响应异常，请稍后重试。",
   network: "连接失败。结果未知的请求已保留，请原样重试；本机草稿不会自动提交。",
   unauthorized: "请重新登录。",
   sync_generation_mismatch: "服务器已切换数据库世代。请重新接入后再下载。",
   baseline_required: "请重建同步基线后再上传或下载。",
   version_conflict: "资料已有并发修改，请查看资料冲突并核对完整候选。",
   offline_unavailable: "文件上传下载需要联网，文字和元数据可保存为本机草稿。",
+  material_file_unavailable: "文件服务暂不可用，请稍后重试。",
   material_blob_not_found: "文件内容不可用，请重新上传或恢复包含文件的备份。",
 };
 export const failure = (code, http = 0) =>

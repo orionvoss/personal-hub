@@ -126,6 +126,7 @@ main > .mail-workspace { padding: 0; }
   border-radius: .5rem;
   background: var(--popover);
 }
+#save-local { margin-top: .8rem; }
 #message-html iframe {
   display: block;
   width: 100%;
@@ -133,7 +134,7 @@ main > .mail-workspace { padding: 0; }
   min-height: 18rem;
   border: 0;
   border-radius: .25rem;
-  background: #fff;
+  background: var(--card);
 }
 .mail-text-links { margin: 0 0 1rem; overflow-wrap: anywhere; }
 .mail-reading-pane pre, #mail-reference-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; }

@@ -64,7 +64,7 @@ export function createCalendarView({ time, todoFeature, todoSeries, openEvent, s
     return button;
   }
   return function render({
-    start, end, selected, view, zone, loaded,
+    start, end, selected, view, zone, loaded, unavailable,
     events, calendarTodos, calendarPlans, calendarOccurrences,
   }) {
     $("selected-date").value = selected;
@@ -85,6 +85,7 @@ export function createCalendarView({ time, todoFeature, todoSeries, openEvent, s
     } else {
       for (const attribute of ["tabindex", "role", "aria-label"]) scroll.removeAttribute(attribute);
     }
+    const revealDay = view === "week" && !grid.querySelector(`.week-day.selected [data-date="${selected}"]`);
     const focusedDay = grid.contains(document.activeElement) && document.activeElement.dataset.date;
     grid.replaceChildren();
     grid.className = view + "-grid";
@@ -102,13 +103,13 @@ export function createCalendarView({ time, todoFeature, todoSeries, openEvent, s
       const entries = view === "month" ? node("div", undefined, "month-items") : cell;
       items.forEach((e) => entries.append(eventButton(e)));
       const plans = dayPlans(day, calendarPlans);
-      if (view === "week") cell.append(node("p", "待办计划 · 执行区间", "week-section-label"));
+      if (!month && plans.length) cell.append(node("p", "执行计划", "week-section-label"));
       plans.forEach((t) => entries.append(todoFeature.planButton(t)));
       const dueItems = calendarTodos.filter((t) => todoFeature.day(t) === day);
-      if (view === "week") cell.append(node("p", "到期待办 · 截止点", "week-section-label"));
+      const occurrences = calendarOccurrences.filter((item) => item.nominal_date === day);
+      if (!month && (dueItems.length || occurrences.length)) cell.append(node("p", "到期待办", "week-section-label"));
       dueItems.forEach((t) => entries.append(todoFeature.button(t)));
-      calendarOccurrences.filter((item) => item.nominal_date === day)
-        .forEach((item) => entries.append(todoSeries.occurrenceButton(item)));
+      occurrences.forEach((item) => entries.append(todoSeries.occurrenceButton(item)));
       if (month) {
         const count = entries.childElementCount;
         date.append(dateButton(day, selected, count));
@@ -120,6 +121,13 @@ export function createCalendarView({ time, todoFeature, todoSeries, openEvent, s
         }
       }
       grid.append(cell);
+    }
+    if (revealDay && scroll.scrollWidth > scroll.clientWidth) {
+      // Move only the week strip, keeping the page and toolbar in place.
+      const cell = grid.querySelector(".selected");
+      const left = cell.getBoundingClientRect().left - scroll.getBoundingClientRect().left;
+      if (left < 0 || left + cell.offsetWidth > scroll.clientWidth)
+        scroll.scrollLeft += left - (scroll.clientWidth - cell.offsetWidth) / 2;
     }
     if (focusedDay) grid.querySelector(`[data-date="${focusedDay}"]`)?.focus({ preventScroll: true });
     $("agenda-title").textContent =
@@ -138,7 +146,7 @@ export function createCalendarView({ time, todoFeature, todoSeries, openEvent, s
         selectedPlans.length +
         " 项待办计划 · " + dayOccurrences.length + " 项未生成的重复待办 · " +
         zone
-      : "连接后加载";
+      : "";
     dayList.forEach((e) => agenda.append(eventButton(e, true)));
     if (selectedPlans.length) {
       agenda.append(node("p", "待办计划 · 执行区间", "week-section-label"));
@@ -154,7 +162,7 @@ export function createCalendarView({ time, todoFeature, todoSeries, openEvent, s
     }
     if (dayList.length + dayTodos.length + selectedPlans.length + dayOccurrences.length === 0)
       agenda.append(
-        node("p", loaded ? "这一天还没有安排，留点空白也很好。" : "登录后查看日程。", "empty"),
+        node("p", loaded ? "这一天还没有安排，留点空白也很好。" : unavailable, "empty"),
       );
   };
 }
