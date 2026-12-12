@@ -89,7 +89,18 @@ export async function checkOfflineState() {
   const { timeOffline, timeSync, validTimeReceipt } = await module("../time/snapshot",
     ["timeOffline", "timeSync", "validTimeReceipt"], receiptHelpers);
   const { validMailReceipt } = await module("../mail/snapshot", ["validMailReceipt"], receiptHelpers);
-  const { financeOffline } = await module("../finance/snapshot", ["financeOffline"], receiptHelpers);
+  const { financeOffline, historyDirectory } = await module("../finance/snapshot", ["financeOffline", "historyDirectory"], receiptHelpers);
+  const ledger = { cursor: 5, syncIncomplete: false, state: new Map([
+    ["finance:a", { kind: "account", id: "a" }],
+    ["finance:t", { kind: "transaction", data: { category: "餐饮" } }],
+    ["finance:old", { kind: "transaction", deleted: true }],
+    ["mail:m", { kind: "account", id: "m" }],
+  ]) };
+  const directory = historyDirectory(ledger, 5);
+  assert.deepEqual(Array.from(directory.accounts, (a) => a.id), ["a"]);
+  assert.deepEqual([...directory.categories], ["餐饮"]);
+  assert.equal(historyDirectory(ledger, 6), null);
+  assert.equal(historyDirectory({ ...ledger, syncIncomplete: true }, 5), null);
   await Promise.all([
     serial.access.save({ cursor: 1, snapshots: [["todo:t", { id: "t", version: 1 }]] }, client.id),
     serial.access.updateState((saved) => ({ ...saved, drafts: [...saved.drafts, { id: "kept" }] }), client.id),
@@ -255,6 +266,24 @@ export async function checkOfflineState() {
     ...returningState, checkedDevice: { ...checkedDevice, sync_generation: "c".repeat(64) },
   }, () => {}, failure), (error) => error.code === "sync_generation_mismatch");
   assert.equal(returningCalls.length, 1, "A new generation cannot use a previous baseline");
+  const current = { ...returningState, checkedDevice: { ...checkedDevice, high_watermark: 0 } };
+  const unchanged = await activateSync(returning.io, returning.access, current, () => {}, failure);
+  assert.equal(unchanged.baseline, false);
+  assert.equal(returningCalls.length, 1, "Live discovery covers an unchanged, fully confirmed baseline");
+  for (const changed of [
+    { checkedDevice: { ...checkedDevice, high_watermark: 1 } },
+    { pending: { path: "/finance/commands" } },
+    { baselinePending: true },
+  ]) {
+    const before = returningCalls.length;
+    returning.io.api = async (path) => {
+      returningCalls.push(path);
+      throw failure("test_pull");
+    };
+    await assert.rejects(activateSync(returning.io, returning.access, { ...current, ...changed }, () => {}, failure),
+      (error) => error.code === "test_pull");
+    assert.deepEqual(returningCalls.slice(before), ["/sync/changes?after=0&limit=200"]);
+  }
   for (const type of ["constructor", ["todo"]]) {
     const change = { entity_type: type, sequence: 1, [type]: { id: "shape", version: 1, deleted: false } };
     assert.throws(() => applyChanges({ changes: [change], has_more: false }, new Map(), () => {}, failure, undefined, timeSync),
@@ -395,7 +424,7 @@ export async function checkOfflineState() {
   const connected = async (path) => {
     calls.push(path);
     const data = ["/auth/session", "/auth/login"].includes(path)
-      ? { authenticated: true, csrf: "test-csrf", sync_protocol: 16,
+      ? { authenticated: true, csrf: "test-csrf", sync_protocol: 16, client,
         device: { device_id: client.id, sync_generation: generation, baseline_required: false, acknowledged_cursor: 0 } }
       : path === "/auth/client" ? { client } : {};
     return Response.json(data);
@@ -403,6 +432,11 @@ export async function checkOfflineState() {
   time.env.fetch = connected;
   await assert.rejects(time.access.restore(), (error) => error.code === "unauthorized");
   assert.deepEqual(calls, ["/auth/session", "/auth/logout"], "An existing cookie cannot bypass a blocked shared gate");
+  const fresh = await localRuntime({ ...initial(), client: null, generation: null });
+  fresh.env.fetch = connected;
+  const loggedIn = await fresh.access.login("synthetic-test-key");
+  assert.equal(loggedIn.client.id, client.id);
+  assert.deepEqual(calls.slice(2), ["/auth/login"], "First login already registered a client");
   assert.equal(shared.database.values.get("shared:access-gate").logoutPending, false);
   await time.access.invalidateLocal("sync_generation_mismatch");
   finance.env.fetch = connected; await finance.access.login("synthetic-test-key");

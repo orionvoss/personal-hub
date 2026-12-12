@@ -49,18 +49,17 @@
         <button type="button" data-workspace-tab="month" id="tab-month" role="tab" aria-controls="month" aria-selected="false" tabindex="-1">预算与汇总</button>
       </nav>
       <section id="history" class="finance-panel" data-workspace-panel role="tabpanel" aria-labelledby="tab-history">
-        <div class="section-heading"><h2>流水</h2><button id="new-transaction" class="btn primary" type="button" data-write>＋ 记一笔</button></div>
-        <form id="filters" class="filter-panel history-filters" autocomplete="off">
+        <div class="section-heading"><h2>流水</h2><div class="history-actions"><button id="toggle-history-filters" type="button" aria-expanded="false" aria-controls="filters">筛选</button><button id="new-transaction" class="btn primary" type="button" data-write>＋ 记一笔</button></div></div>
+        <form id="filters" class="filter-panel history-filters" autocomplete="off" hidden>
           <div class="history-range">
             <label>开始日期<input id="start" name="start" type="date" /></label>
             <label>结束日期<input id="end" name="end" type="date" /></label>
           </div>
-          <button id="toggle-history-filters" type="button" aria-expanded="false" aria-controls="history-more-filters"><span class="filter-short-label">筛选</span><span class="filter-wide-label">更多筛选</span></button>
           <div class="history-quick-filters">
             <label>账户<select id="account-filter" name="account"><option value="">全部账户</option></select></label>
             <label>备注搜索<input id="note" name="note" type="search" maxlength="256" /></label>
           </div>
-          <div id="history-more-filters" hidden>
+          <div id="history-more-filters">
             <div class="grid">
               <label>分类<select id="category" name="category"><option value="__all__">全部</option></select></label>
               <label>金额币种<select id="currency" name="currency"></select></label>
@@ -75,14 +74,17 @@
               <label><input type="checkbox" name="types" value="adjustment" checked />余额调整</label>
             </fieldset>
           </div>
-          <button class="history-apply" type="submit">应用筛选</button>
+          <div class="history-actions history-apply">
+            <button id="reset-filters" type="button">重置筛选</button>
+            <button class="btn primary" type="submit">应用筛选</button>
+          </div>
         </form>
         <div class="history-reading">
           <p id="page-info" class="muted" role="status"></p>
           <details id="history-reading-details" class="query-details"><summary>筛选合计与读取依据</summary><div id="daily"></div></details>
         </div>
         <div id="transactions"></div>
-        <div class="pagination"><button id="previous" type="button">上一页</button><button id="next" type="button">下一页</button></div>
+        <div class="pagination" hidden><button id="previous" type="button">上一页</button><button id="next" type="button">下一页</button></div>
       </section>
       <section id="accounts" class="finance-panel" data-workspace-panel role="tabpanel" aria-labelledby="tab-accounts" hidden>
         <div class="section-heading"><div><h2>账户</h2><p class="muted">每个账户的余额按币种分别展示。</p></div><button id="new-account" class="btn primary" data-write>＋ 新建账户</button></div>
@@ -111,7 +113,7 @@
       </section>
       <section id="month" class="finance-panel" data-workspace-panel role="tabpanel" aria-labelledby="tab-month" hidden>
         <div class="section-heading"><div><h2>预算与汇总</h2><p class="muted">收支与预算按月、按币种独立计算。</p></div>
-          <form id="month-form" class="inline-form"><label>月份<input id="month-value" type="month" required /></label><button type="submit">查看月份</button></form>
+          <form id="month-form" class="inline-form"><label>月份<input id="month-value" type="month" required /></label><button type="submit">查看月份</button></form><button id="new-budget" class="btn primary" type="button" data-write disabled>＋ 新建预算</button>
         </div><p id="month-cache" class="muted"></p><div id="month-list"></div><div id="category-totals"></div>
       </section>
     </main>

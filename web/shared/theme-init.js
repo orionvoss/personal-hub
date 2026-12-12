@@ -1,5 +1,6 @@
 (() => {
   const root = document.documentElement, firstPanel = root.dataset.defaultPanel;
+  root.classList.add("workspace-starting");
   if (firstPanel && location.hash && location.hash !== "#main-content")
     root.classList.add("workspace-tabs-restoring");
   try {

@@ -1,6 +1,6 @@
 import { $, node } from "/assets/shared/dom.js";
 import { on } from "./ui.js";
-import { moneyField, button } from "./forms.js";
+import { field, moneyField, option, button } from "./forms.js";
 import { formatAmount, labels } from "./presentation.js";
 export function createBudgets({ io, editor }) {
   let summary = null;
@@ -14,9 +14,11 @@ export function createBudgets({ io, editor }) {
     }
     summary = r;
     io.reference = r.reference || io.reference;
-    $("month-cache").textContent = io.cacheLabel("本月汇总与预算");
+    $("month-cache").textContent = io.cacheLabel(r.month + " 汇总与预算");
     $("month-list").replaceChildren();
+    const usedCurrencies = new Set(r.categories.map((entry) => entry.currency));
     for (const c of r.currencies) {
+      if (!c.budget && !usedCurrencies.has(c.currency)) continue;
       const card = node("div");
       card.className = "card";
       const values = node("dl", undefined, "summary-values");
@@ -25,21 +27,28 @@ export function createBudgets({ io, editor }) {
         item.append(node("dt", label), node("dd", formatAmount(amount.exact)));
         values.append(item);
       }
-      card.append(
-        node("strong", c.currency), values,
-        node(
-          "p",
-          "预算 " +
-            (c.budget ? formatAmount(c.budget.data.limit) : "未设置") +
-            " · 已用 " +
-            formatAmount(c.budget_used.exact) +
-            (c.remaining ? " · 剩余 " + formatAmount(c.remaining.exact) : ""),
-        ),
-        button(c.budget ? "编辑预算" : "设置预算", () => openBudget(c)),
-      );
+      const heading = node("div", undefined, "budget-heading");
+      heading.append(node("strong", c.currency),
+        button(c.budget ? "编辑预算" : "设置预算", () => openBudget(c, r.month)));
+      card.append(heading, values);
+      if (c.budget) {
+        // Approximation is limited to the bar. Display the server's exact amounts.
+        const bar = node("progress", undefined, "budget-progress");
+        bar.setAttribute("aria-label", c.currency + " 预算使用进度");
+        bar.max = Number(c.budget.data.limit);
+        bar.value = Number(c.budget_used.exact);
+        const over = c.remaining.exact.startsWith("-");
+        bar.classList.toggle("over", over);
+        card.append(bar, node("p", "已用 " + formatAmount(c.budget_used.exact) +
+          " / " + formatAmount(c.budget.data.limit)),
+          node("strong", (over ? "超出 " : "剩余 ") + formatAmount(c.remaining.exact.replace(/^-/, ""))));
+      }
       $("month-list").append(card);
     }
-    $("category-totals").replaceChildren(node("h3", "本月分类汇总"));
+    if (!$("month-list").childElementCount)
+      $("month-list").append(node("p", "本月还没有收支或预算。", "muted"));
+    $("category-totals").replaceChildren();
+    if (r.categories.length) $("category-totals").append(node("h3", "本月分类汇总"));
     for (const c of r.categories)
       $("category-totals").append(
         node(
@@ -54,10 +63,19 @@ export function createBudgets({ io, editor }) {
         ),
       );
   }
-  function openBudget(c, month = summary.month) {
-    if (!editor.begin("budget", c.budget, "月预算 · " + month + " / " + c.currency)) return;
+  function openBudget(c, month, available = summary?.month === month ? summary.currencies : []) {
+    const title = c.budget ? "编辑预算 · " + month + " / " + c.currency : "新建预算 · " + month;
+    if (!editor.begin("budget", c.budget, title)) return;
     editor.current.month = month;
     editor.current.currency = c.currency;
+    if (!c.budget) {
+      const select = field($("fields"), "budget-currency", "币种", "", "select");
+      const choices = new Set(available.filter((item) => !item.budget).map((item) => item.currency));
+      choices.add(c.currency);
+      for (const code of choices) option(select, code, code);
+      select.value = c.currency;
+      select.addEventListener("change", () => { editor.current.currency = select.value; });
+    }
     moneyField($("fields"), "budget-limit", "正数上限", c.budget?.data.limit || "");
     io.lock();
     io.drafts?.begin("finance-editor");
@@ -74,9 +92,9 @@ export function createBudgets({ io, editor }) {
     };
   }
   async function reload() {
-    const code = editor.current.currency;
-    await loadMonth();
-    return openBudget(summary.currencies.find((c) => c.currency === code));
+    const { month, currency } = editor.current;
+    const data = await io.api("/finance/month?month=" + month);
+    return openBudget(data.currencies.find((c) => c.currency === currency), month, data.currencies);
   }
   function reset() {
     summary = null;
@@ -84,11 +102,18 @@ export function createBudgets({ io, editor }) {
     for (const id of ["month-list", "category-totals"]) $(id).replaceChildren();
   }
   function lock() {
+    $("new-budget").disabled = $("new-transaction").disabled || summary?.month !== $("month-value").value ||
+      !summary?.currencies.some((item) => !item.budget);
     document
       .querySelectorAll("#month-form input,#month-form button")
       .forEach((n) => (n.disabled = !io.session || io.busy || !!io.pending));
   }
   function mount() {
+    on("month-value", "input", lock);
+    on("new-budget", "click", () => {
+      const available = summary?.currencies.find((item) => !item.budget);
+      if (available) openBudget(available, summary.month);
+    });
     on("month-form", "submit", async (e) => {
       e.preventDefault();
       await io.readView(loadMonth);

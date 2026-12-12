@@ -120,10 +120,6 @@ dialog .section-title {
   margin: .35rem 0;
 }
 #list-status:empty { display: none; }
-body[data-module="files"] button[aria-disabled="true"] {
-  opacity: .5;
-  cursor: not-allowed;
-}
 .materials {
   list-style: none;
   margin: 0.75rem -0.45rem 0;

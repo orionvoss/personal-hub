@@ -229,6 +229,7 @@ async fn session(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let credential = Credential::discovery(&headers)?;
+    let browser = !credential.program;
     let digest = credential.digest;
     auth::authorized_read(db, credential, move |tx, device| {
         let csrf: String = tx.query_row(
@@ -239,6 +240,9 @@ async fn session(
         let mut body = json!({"authenticated":true,"csrf":csrf,"device":device,"sync_protocol":sync::PROTOCOL});
         if !device.sync_scope.is_all() {
             body["module_sync_protocol"] = json!(sync::MODULE_PROTOCOL);
+        } else if browser {
+            // Read progress in the same snapshot as the authenticated device.
+            body["high_watermark"] = json!(sync::high_watermark(tx)?);
         }
         Ok(response(body, None))
     }).await

@@ -70,12 +70,14 @@ export function createTransactions({ io, editor, accounts }) {
     }
     daily.append(list);
   }
-  async function loadHistory({ beforeRender } = {}) {
+  async function loadHistory(prepareDirectory) {
     const own = io.session;
     const r = await io.api("/finance/transactions?" + filterQuery(), "GET", undefined, own);
-    if (beforeRender) await beforeRender;
     if (own !== io.session) return;
     safe(r.reference_sequence);
+    const directory = prepareDirectory?.(r.reference_sequence);
+    if (r.transactions.length && directory) await directory;
+    if (own !== io.session) return;
     stamp = r.reference_sequence;
     history = r;
     readingLabel = io.cacheLabel("每日合计");
@@ -103,39 +105,39 @@ export function createTransactions({ io, editor, accounts }) {
         $("transactions").append(day);
       }
       const card = node("div");
-      card.className = "card transaction-row";
+      card.className = "transaction-row";
       card.dataset.kind = t.kind;
-      const main = node("div", undefined, "transaction-main"),
-        amounts = node("div", undefined, "transaction-amounts");
+      const main = node("span", undefined, "transaction-main"),
+        amounts = node("span", undefined, "transaction-amounts");
       main.append(
         node("strong", t.category || labels[t.kind]),
-        node("small", labels[t.kind] + " · " + t.minute),
-        node("p", t.note),
+        node("small", [labels[t.kind], t.minute, t.note].filter(Boolean).join(" · ")),
       );
       for (const k of ["from", "to"])
         if (t[k]) {
           const { amount, endpoint } = t[k];
           const account = accounts.endpoint(endpoint);
           const value = (k === "from" ? "−" : "+") + formatAmount(amount);
-          const leg = node("div");
+          const leg = node("span");
           leg.append(
             node("bdi", account ? value + "\u00a0" + account.currency : value),
             node("small", account?.account.data.name ?? endpoint),
           );
           amounts.append(leg);
         }
-      const actions = node("div", undefined, "transaction-actions");
-      const edit = button("查看 / 编辑", () => openTransaction(s.id, undefined, {
+      const edit = button("", () => openTransaction(s.id, undefined, {
         returnFocus: () => transactionReturnFocus(s.id),
       }));
       edit.dataset.editTransaction = s.id;
-      actions.append(edit);
-      if (t.kind !== "adjustment") actions.append(button("再记一笔", () => openTransaction(s.id, undefined, { reused: true })));
-      card.append(main, amounts, actions);
+      edit.title = "查看 / 编辑";
+      edit.append(main, amounts);
+      card.append(edit);
+      if (t.kind !== "adjustment") card.append(button("再记一笔", () => openTransaction(s.id, undefined, { reused: true })));
       day.append(card);
     }
     if (!r.total) $("transactions").append(node("p", "没有符合当前筛选的账单。"));
     io.lock();
+    if (!r.transactions.length) await directory;
   }
   function transactionFields(t, { fresh = false, reused = false } = {}) {
     const f = $("fields"),
@@ -389,9 +391,12 @@ export function createTransactions({ io, editor, accounts }) {
     };
   }
   function lock() {
+    const locked = !io.session || io.accessing || io.busy || !!io.pending || !!io.completion;
     document
       .querySelectorAll("#filters input,#filters select,#filters button")
-      .forEach((n) => (n.disabled = !io.session || io.busy || !!io.pending));
+      .forEach((n) => (n.disabled = locked));
+    $("toggle-history-filters").disabled = locked;
+    $("previous").parentElement.hidden = !history || (!offset && !history.has_more);
     $("previous").disabled = io.busy || !!io.pending || offset === 0;
     $("next").disabled = io.busy || !!io.pending || !history?.has_more;
   }
@@ -411,12 +416,15 @@ export function createTransactions({ io, editor, accounts }) {
     selectCodes($("currency"));
     on("new-transaction", "click", () => openTransaction(undefined, undefined, { returnFocus: transactionReturnFocus }));
     const filters = $("filters");
+    on("reset-filters", "click", () => {
+      filters.reset();
+      filters.requestSubmit();
+    });
     on("toggle-history-filters", "click", (event) => {
-      const expanded = filters.toggleAttribute("data-expanded");
-      $("history-more-filters").hidden = !expanded;
+      const expanded = filters.hidden;
+      filters.hidden = !expanded;
       event.currentTarget.setAttribute("aria-expanded", String(expanded));
     });
-    filters.addEventListener("input", () => filters.setAttribute("data-dirty", ""));
     on("history-reading-details", "toggle", renderReading);
     on("filters", "submit", async (e) => {
       e.preventDefault();
@@ -424,12 +432,17 @@ export function createTransactions({ io, editor, accounts }) {
       activeFilter = buildFilterQuery();
       offset = 0;
       stamp = null;
+      const own = io.session;
       await page(0);
-      filters.removeAttribute("data-dirty");
-      if (document.activeElement === document.body) {
-        const target = e.submitter?.getClientRects().length ? e.submitter : $("toggle-history-filters");
-        target.focus();
-      }
+      if (own !== io.session) return;
+      filters.hidden = true;
+      const toggle = $("toggle-history-filters");
+      toggle.setAttribute("aria-expanded", "false");
+      const filtered = [...activeFilter.keys()].some((k) => !["types", "limit"].includes(k))
+        || document.querySelectorAll('[name="types"]:not(:checked)').length > 0;
+      toggle.textContent = filtered ? "筛选（已启用）" : "筛选";
+      toggle.toggleAttribute("data-active", filtered);
+      toggle.focus();
     });
     on("next", "click", () => page(25));
     on("previous", "click", () => page(-25));

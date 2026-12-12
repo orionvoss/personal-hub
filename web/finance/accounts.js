@@ -30,21 +30,25 @@ export function createAccounts({ io, editor, openAdjust }) {
       more = r.has_more;
       if (nextAccounts.length > 10000) throw new Error("账户超过页面一万项上限。");
     } while (more);
-    accounts = nextAccounts;
+    setDirectory(nextAccounts);
     balances = nextBalances;
     io.reference = reference;
     $("more-accounts").hidden = true;
     renderAccounts();
     $("account-cache").textContent = io.cacheLabel("余额与账户");
   }
-  function renderAccounts() {
-    $("account-list").replaceChildren();
+  function setDirectory(entries) {
+    accounts = entries;
     const filter = $("account-filter"),
       old = filter.value;
     filter.replaceChildren();
     option(filter, "", "全部账户");
+    for (const a of accounts) option(filter, a.id, a.data.name);
+    if ([...filter.options].some((o) => o.value === old)) filter.value = old;
+  }
+  function renderAccounts() {
+    $("account-list").replaceChildren();
     for (const a of accounts) {
-      option(filter, a.id, a.data.name);
       const card = node("div");
       card.className = "card";
       const heading = node("div", undefined, "account-heading");
@@ -64,7 +68,6 @@ export function createAccounts({ io, editor, openAdjust }) {
       $("account-list").append(card);
     }
     if (!accounts.length) $("account-list").append(node("p", "还没有账户。先新建账户与币种，再记录收支。", "empty"));
-    if ([...filter.options].some((o) => o.value === old)) filter.value = old;
   }
   function currencyRow(c, locked = !!c) {
     const row = node("div");
@@ -144,7 +147,7 @@ export function createAccounts({ io, editor, openAdjust }) {
     return { type: "put", data: { type: "account", name: $("account-name").value, currencies } };
   }
   function reset() {
-    accounts = [];
+    setDirectory([]);
     balances = {};
     $("account-list").replaceChildren();
     $("account-cache").textContent = "";
@@ -158,6 +161,7 @@ export function createAccounts({ io, editor, openAdjust }) {
   }
   return {
     load: loadAccounts,
+    setDirectory,
     open: openAccount,
     endpoint,
     endpoints,

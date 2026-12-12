@@ -33,7 +33,10 @@ button:hover:not(:disabled) { background: var(--muted); }
 button.primary, .btn, .btn-primary { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
 button.primary:hover:not(:disabled), button.btn:hover:not(:disabled), button.btn-primary:hover:not(:disabled) { filter: brightness(.95); background: var(--primary); }
 button.danger, .danger { color: var(--destructive); }
-button:disabled, input:disabled, select:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
+/* Keep native and ARIA locks functional while the initial view settles. */
+.workspace-starting { --disabled-opacity: 1; }
+button:disabled, input:disabled, select:disabled, textarea:disabled,
+button[aria-disabled="true"]:not([aria-pressed="true"]) { opacity: var(--disabled-opacity, .5); cursor: not-allowed; }
 input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { min-height: 36px; min-width: 0; max-width: 100%; padding: 7px 10px; border: 1px solid var(--input); border-radius: 6px; background-color: var(--card); color: var(--foreground); box-shadow: 0 1px 2px #00000004; }
 /* Basecoat's bundled SVG data backgrounds are replaced by native controls under img-src self. */
 select, .select, input, .input { background-image: none !important; }

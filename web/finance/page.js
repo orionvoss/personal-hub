@@ -2,6 +2,7 @@ import { $, node } from "/assets/shared/dom.js";
 import { readMessage, status, show } from "./ui.js";
 import { createDraftManager } from "/assets/shared/drafts.js";
 import { createFinanceSession } from "./session.js";
+import { historyDirectory } from "./snapshot.js";
 import { createEditor } from "./editor.js";
 import { createAccounts } from "./accounts.js";
 import { createTransactions } from "./transactions.js";
@@ -146,17 +147,21 @@ export function startFinancePage() {
     while (io.session === own) {
       const panel = activePanel();
       if (loadedViews.has(panel)) break;
-      const needsAccounts = panel !== "month" || !$("month-value").value;
-      const accountRead = needsAccounts && !accountsReady ? read("账户", () => accounts.load(), accounts.reset)
+      const needsAccounts = panel === "accounts" || panel === "bills" || (panel === "month" && !io.reference);
+      const readAccounts = () => !accountsReady ? read("账户", () => accounts.load(), accounts.reset)
         .then((loaded) => { accountsReady = loaded; return loaded; }) : null;
-      const categoryRead = (panel === "history" || panel === "bills") && !categoriesReady
+      const readCategories = () => !categoriesReady
         ? read("分类", async () => transactions.setCategories((await io.api("/finance/categories")).categories))
           .then((loaded) => { categoriesReady = loaded; return loaded; }) : null;
-      const dependencies = Promise.all([accountRead, categoryRead]);
+      const dependencies = Promise.all([needsAccounts && readAccounts(), panel === "bills" && readCategories()]);
       const views = [dependencies];
       if (panel === "history") {
-        views.push(read("流水", () => transactions.first({
-          beforeRender: dependencies,
+        views.push(read("流水", () => transactions.first((sequence) => {
+          const directory = historyDirectory(own, sequence);
+          if (!directory) return Promise.all([readAccounts(), readCategories()]);
+          if (!accountsReady) accounts.setDirectory(directory.accounts);
+          transactions.setCategories(directory.categories);
+          categoriesReady = true;
         }), transactions.reset));
       }
       if (panel === "month") views.push(read("月汇总", async () => {

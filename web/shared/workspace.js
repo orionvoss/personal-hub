@@ -138,7 +138,7 @@ function mountStatus(main, keepBelowTopbar) {
     if (form.hidden || connection.mode !== "connecting") login.hidden = form.hidden;
     const mode = offline ? "offline" : connection.mode;
     const label = attention ? "需要处理" : {
-      connecting: "正在接入", baseline: "待重建基线", "signed-out": "未登录", online: "已连接", offline: "离线副本",
+      connecting: "正在加载", baseline: "待重建基线", "signed-out": "未登录", online: "已连接", offline: "离线副本",
     }[mode];
     if (badge.textContent !== label) badge.textContent = label;
     badge.dataset.mode = mode;

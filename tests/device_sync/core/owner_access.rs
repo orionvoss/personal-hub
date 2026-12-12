@@ -39,10 +39,9 @@ fn owner_key_initialization_cookie_csrf_independent_contexts_logout_and_expiry()
             && headers.contains("path=/")
     );
     let without_csrf = cookie_header(&f, &login, false, None);
-    assert_eq!(
-        call(&f, &s, &without_csrf, "GET", "/auth/session", None).status,
-        200
-    );
+    let discovery = call(&f, &s, &without_csrf, "GET", "/auth/session", None);
+    assert_eq!(discovery.status, 200);
+    assert_eq!(discovery.body["high_watermark"], 0);
     assert_eq!(
         call(&f, &s, &without_csrf, "GET", "/devices/me", None).status,
         401

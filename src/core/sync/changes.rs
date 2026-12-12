@@ -60,7 +60,7 @@ pub(crate) fn module_select_sql(entities: &[&EntityAdapter], scope: Scope) -> St
     )
 }
 
-fn high_watermark(transaction: &Transaction<'_>) -> Result<i64, ApiError> {
+pub(crate) fn high_watermark(transaction: &Transaction<'_>) -> Result<i64, ApiError> {
     Ok(transaction.query_row(
         "SELECT coalesce(max(sequence), 0) FROM sync_changes",
         [],

@@ -245,7 +245,7 @@ export function createAccess(area) {
     useSessionProof(await raw("/auth/session"));
   }
 
-  async function restoreUnlocked({ allowOffline = true, sessionVerified = false } = {}) {
+  async function restoreUnlocked({ allowOffline = true, sessionVerified = false, loginClient } = {}) {
     let saved = await load();
     const gate = await readGate(); blocked = gate.blocked;
     if (gate.blocked) {
@@ -266,11 +266,14 @@ export function createAccess(area) {
           if (proof.authenticated !== true) throw authFailure("invalid_session_response");
           useSessionProof(proof);
           if ((await readGate()).blocked) throw authFailure("unauthorized", 401);
-          return { ...await load(), checkedDevice: { ...proof.device, sync_protocol: proof.sync_protocol }, requireOnline: !allowOffline };
+          return { ...await load(), checkedDevice: { ...proof.device, sync_protocol: proof.sync_protocol,
+            high_watermark: proof.high_watermark }, requireOnline: !allowOffline };
         }
       }
       if (!sessionVerified) await sessionProof();
-      const { client } = await raw("/auth/client", "POST", saved.client);
+      // Only a new context may adopt the client just registered by this login.
+      const client = !saved.client && validClient(loginClient)
+        ? loginClient : (await raw("/auth/client", "POST", saved.client)).client;
       if (!validClient(client) || (saved.client && (saved.client.id !== client.id || saved.client.secret !== client.secret))) {
         throw new Error("同步身份发生变化，已停止接入。");
       }
@@ -291,14 +294,18 @@ export function createAccess(area) {
       await load();
       if ((await readGate()).logoutPending) await finishLogout();
       const before = await readGate();
-      try { useSessionProof(await raw("/auth/login", "POST", { access_key: key })); }
+      let session;
+      try {
+        session = await raw("/auth/login", "POST", { access_key: key });
+        useSessionProof(session);
+      }
       catch (error) { if (error.status === 401) await blockGate(false); throw error; }
       await updateGate((current) => {
         if (current.revision !== before.revision) throw authFailure("cancelled");
         return { ...current, blocked: false, logoutPending: false, revision: current.revision + 1 };
       });
       blocked = false;
-      return restoreUnlocked({ sessionVerified: true });
+      return restoreUnlocked({ sessionVerified: true, loginClient: session.client });
     });
   }
 
@@ -452,10 +459,11 @@ export function bindAccessControls(io, access, activate, on, show) {
   io.reconnectOnline = () => run(async () => activate(await access.restore({ allowOffline: false })));
   window.addEventListener("online", () => { if (io.session?.offline) io.reconnectOnline(); });
   window.addEventListener("pagehide", () => io.disconnect());
-  setTimeout(() => {
+  // Let the page finish binding its features, then restore before the next paint.
+  queueMicrotask(() => {
     restoring = false;
     return run(async () => activate(await access.restore()), {
       connecting: true, silentUnauthorized: true,
-    });
-  }, 0);
+    }).finally(() => document.documentElement.classList.remove("workspace-starting"));
+  });
 }

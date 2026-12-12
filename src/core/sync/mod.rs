@@ -3,9 +3,9 @@ mod changes;
 pub(crate) mod conflicts;
 pub(crate) mod http;
 
-pub(crate) use changes::MODULE_PROTOCOL;
 #[cfg(test)]
 pub(crate) use changes::module_select_sql;
+pub(crate) use changes::{MODULE_PROTOCOL, high_watermark};
 
 use crate::core::{
     http::{ApiError, Reply},

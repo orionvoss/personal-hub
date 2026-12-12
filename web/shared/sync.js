@@ -86,7 +86,13 @@ export async function activateSync(io, access, saved, safe, failure, schema = {}
       own.generation = me.sync_generation;
       await access.save({ generation: own.generation }, own.clientId);
     }
-    await rebuildBaseline(io, access, own, safe, failure, schema, me);
+    if (saved.checkedDevice && me.high_watermark === own.cursor &&
+        confirmed(saved, own, io, me.baseline_required, me.acknowledged_cursor)) {
+      // Only live discovery can certify an unchanged context. Never persist this hint.
+      own.baseline = false;
+    } else {
+      await rebuildBaseline(io, access, own, safe, failure, schema, me);
+    }
     if (own !== io.session) throw failure("cancelled");
     previous?.controller.abort(); offlineChanged(own, false); return own;
   } catch (error) {
@@ -125,6 +131,14 @@ export function rebuildBaseline(io, access, own, safe, failure, schema = {}, che
   return own.syncPromise;
 }
 
+function confirmed(saved, own, io, baselineRequired, acknowledged) {
+  return own.syncIncomplete === false
+    && saved.baselinePending === false && saved.localAccess === true && saved.invalidReason === null
+    && saved.client?.id === own.clientId && saved.generation === own.generation
+    && saved.cursor === own.cursor && saved.pending === null && io.pending === null
+    && !baselineRequired && acknowledged === own.cursor;
+}
+
 async function pullBaseline(io, access, own, safe, failure, schema, checkedDevice) {
   const me = checkedDevice ?? await device(io, own, safe, failure);
   let acknowledged = me.acknowledged_cursor, baselineRequired = me.baseline_required;
@@ -143,12 +157,7 @@ async function pullBaseline(io, access, own, safe, failure, schema, checkedDevic
     const saved = await access.load();
     try {
       applyChanges(page, own.state, safe, failure, own.cursor, schema);
-      const alreadyConfirmed = own.syncIncomplete === false
-        && saved.baselinePending === false && saved.localAccess === true && saved.invalidReason === null
-        && saved.client?.id === own.clientId && saved.generation === own.generation
-        && saved.cursor === own.cursor && saved.pending === null && io.pending === null
-        && !baselineRequired && acknowledged === own.cursor;
-      if (alreadyConfirmed && !page.changes.length) {
+      if (!page.changes.length && confirmed(saved, own, io, baselineRequired, acknowledged)) {
         // The pull already rechecked session, scope and generation after the live cursor check.
         own.baseline = false;
         return;

@@ -74,8 +74,6 @@ dialog .section-title {
   font-weight: 650;
 }
 .vault-state[data-state="unlocked"] #vault-state-label { color: var(--success); }
-#vault-unlocked button[aria-disabled="true"],
-#draft-list button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
 .vault-feedback:empty { display: none; }
 .vault-gate {
   width: min(100%, 480px);

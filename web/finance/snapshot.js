@@ -96,6 +96,21 @@ export function validateFinanceLinks(state) {
   }
 }
 
+// History needs account names and categories, not calculated balances.
+export function historyDirectory(own, sequence) {
+  if (own.syncIncomplete || sequence !== own.cursor) return null;
+  const accounts = [], categories = new Set();
+  for (const [key, entry] of own.state) {
+    if (!key.startsWith("finance:") || entry.deleted) continue;
+    if (entry.kind === "account") accounts.push(entry);
+    if (entry.kind === "transaction") categories.add(entry.data.category);
+    // Let the normal queries report their limits rather than silently truncating.
+    if (accounts.length > 10000 || categories.size > 1000) return null;
+  }
+  accounts.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  return { accounts, categories: [...categories].sort() };
+}
+
 export const financeSync = {
   entities: { finance: (snapshot) => validateFinance(snapshot) },
   linkValidators: [validateFinanceLinks],
