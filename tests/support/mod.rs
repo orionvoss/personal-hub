@@ -22,6 +22,10 @@ pub(crate) const SYNC_PROTOCOL: &str = "16";
 #[allow(dead_code)]
 pub(crate) const MODULE_SYNC_PROTOCOL: i64 = 3;
 
+#[path = "../../src/core/identity/key.rs"]
+mod key;
+pub(crate) use key::auth_key;
+
 mod backup;
 mod http;
 pub(crate) mod mail_provider;

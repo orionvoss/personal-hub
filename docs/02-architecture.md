@@ -105,7 +105,7 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 ## 数据权威和依赖方向
 
-系统只有一个所有者，各端共享同一份逻辑数据。`identity/http.rs` 管理登录标记、Origin、Cookie 和 HTTP 响应，`identity/auth.rs` 校验访问密钥、会话、客户端证明与认证事务，`identity/mod.rs` 维护上下文、范围与期限规则，`identity/owner.rs` 承载本机 `owner` 命令（初始化、旧库转换、轮换与撤销）。`devices` 承载各客户端游标与幂等身份，完整规则见[认证与冲突合同](26-owner-access-sync-design.md)。
+系统只有一个所有者，各端共享同一份逻辑数据。`identity/http.rs` 管理登录标记、Origin、Cookie 和 HTTP 响应，`identity/key.rs` 为所有者命令和 MCP 派生登录凭证，`identity/auth.rs` 校验会话、客户端证明与认证事务，`identity/mod.rs` 维护上下文、范围与期限规则，`identity/owner.rs` 承载本机 `owner` 命令（初始化、旧库转换、轮换与撤销）。`devices` 承载各客户端游标与幂等身份，完整规则见[认证与冲突合同](26-owner-access-sync-design.md)。
 
 `sync/conflicts/` 在正式领域产生持久 409 时保存共同基准、本地候选和冲突时远端；`apply` 再次核对查看版本后在传入事务内调用领域 `EntityAdapter` 执行正式规则。`core/sync/mod.rs`、`core/search/mod.rs` 与 `core/backup/mod.rs` 只定义编译期静态适配描述（`EntityAdapter`、`SearchSource`、`BackupDomain`），在 `modules/mod.rs` 统一汇总；旧 `/sync/push` 仍只写 `sync_records`。
 
@@ -160,7 +160,7 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 ## 密码库架构边界
 
-`vault_objects` 保存不可删除的加密头与独立版本条目，`vault_requests` 保存规范请求与原收据。浏览器使用标准 Web Crypto 派生密钥与加解密，服务端仅验证有限密文外壳，主密码、明文密钥和条目明文永不进入服务端、同步、备份或 MCP。专用冲突入口在 `/vault` 进行密文比对与重新加密。详细安全模型与 API 见[密码库与安全模型](vault.md#安全算法与威胁边界)。
+`vault_objects` 保存不可删除的加密头与独立版本条目，`vault_requests` 保存规范请求与原收据。浏览器使用标准 Web Crypto 派生密钥与加解密，服务端仅验证有限密文外壳，密码库派生材料、解密密钥和条目明文不进入服务端、同步、备份或 MCP。专用冲突入口在 `/vault` 进行密文比对与重新加密。详细安全模型与 API 见[密码库与安全模型](vault.md#安全算法与威胁边界)。
 
 ## 邮件架构边界
 

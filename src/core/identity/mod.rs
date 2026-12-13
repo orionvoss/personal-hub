@@ -1,14 +1,15 @@
 //! Single-owner login; client progress, sync scopes and idempotency outlive access sessions.
 mod auth;
 pub(crate) mod http;
+mod key;
 mod owner;
 
 pub(crate) use auth::{
     BrowserBinding, Credential, authorize_oauth_session, authorized, authorized_read,
 };
 use auth::{digest, now};
-pub(crate) use owner::{Command, read_access_key, run};
-use owner::{random_hex, valid_key};
+use owner::random_hex;
+pub(crate) use owner::{Command, read_auth_key, run};
 
 use crate::core::http::ApiError;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};

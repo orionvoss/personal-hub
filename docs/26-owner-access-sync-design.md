@@ -26,13 +26,15 @@
 
 ## 认证与同步身份
 
-`owner init` 与 `owner rotate` 要求显式 `PERSONAL_HUB_DB_PATH` 与本机输出终端。密钥由系统 CSPRNG 生成 32 字节随机数，带 `phubk1_` 前缀和 64 个小写十六进制字符。服务器持久保存 SHA-256 验证值并以固定长度比较。原始密钥在本机初始化或轮换时显示一次，登录通过 POST 正文传输。旧账号库的 `owner convert` 须使用对应旧版。
+本机所有者命令要求显式 `PERSONAL_HUB_DB_PATH` 和输出终端。`owner init` 由系统 CSPRNG 生成 32 字节随机数，显示一次完整的 `phubk2_` 加 64 个小写十六进制字符的访问密钥。初始化终端和执行主机必须可信。
 
-POST /auth/login 接收 `access_key`，检查 Origin 和唯一的 `X-Personal-Hub-Login: 1` 标记后签发随机会话。网页 Cookie 为 HttpOnly、SameSite=Strict、Path=/，绝对 30 天、闲置 7 天。HTTPS 使用独立的 `__Host-phub_session` Secure Cookie。GET /auth/session 返回会话绑定的 CSRF。网页业务请求验证会话、CSRF 和 Fetch Metadata，拒绝重复或混合 Cookie/Bearer，接口不开放 CORS。每库固定一分钟窗口最多 30 次登录尝试，每进程最多两个登录工作槽。密钥校验与签发使用同一写事务。
+网页、所有者命令与 `mcp login` 使用 HKDF-SHA256，输入为包含前缀的完整 ASCII 访问密钥，salt 为空，info 为 ASCII 的 `personal-hub/auth/v1`。将 32 字节结果编码为 64 个小写十六进制字符，前置 `phuba1_` 得到认证凭证。数据库只保存该凭证完整 ASCII 串的 SHA-256 校验值，登录时固定长度比较。凭证本身足以登录，须按秘密保护。只有网页同时以 `personal-hub/vault/v1` 派生密码库材料，详见[密码库](vault.md#安全算法与威胁边界)。
+
+`POST /auth/login` 接收 `auth_key`，拒绝原始访问密钥与旧字段 `access_key`，检查 Origin 和唯一的 `X-Personal-Hub-Login: 1` 标记后签发随机会话。网页 Cookie 为 HttpOnly、SameSite=Strict、Path=/，绝对 30 天、闲置 7 天。HTTPS 使用独立的 `__Host-phub_session` Secure Cookie。GET /auth/session 返回会话绑定的 CSRF。网页业务请求验证会话、CSRF 和 Fetch Metadata，拒绝重复或混合 Cookie/Bearer，接口不开放 CORS。每库固定一分钟窗口最多 30 次登录尝试，每进程最多两个登录工作槽。密钥校验与签发使用同一写事务。
 
 后端只允许回环监听。回环 HTTP 校验网页的同源 Origin，本机程序请求可省略 Origin。配置 PERSONAL_HUB_PUBLIC_ORIGIN 后，登录必须匹配 HTTPS 入口的 Host 和 Origin，反向代理保留这两个请求头。部署模板见[运行指南](operations.md)。
 
-退出立即撤销当前会话。`owner rotate` 在同一事务更换验证值、推进密钥 epoch 并撤销全部会话。`owner revoke-all` 只撤销会话。纯只读 HTTP 请求使用 `DEFERRED` 事务；认证层仅当 `now - last_seen >= 300`（5 分钟）时才在同一事务内原子更新 `owner_sessions.last_seen`，降低纯读请求写放大与 `fsync`，同时仍即时验证撤销、到期与 epoch。缓存与重试先重新认证。重新登录恢复原同步身份、游标、幂等空间和未知请求。`device revoke <client-id>` 永久撤销指定上下文及直接会话，保留原历史供核对。
+退出立即撤销当前会话。`owner rotate` 在同一事务更换验证值、推进密钥 epoch 并撤销全部会话，不更新已有密码库密文或其密钥。`owner revoke-all` 只撤销会话。纯只读 HTTP 请求使用 `DEFERRED` 事务；认证层仅当 `now - last_seen >= 300`（5 分钟）时才在同一事务内原子更新 `owner_sessions.last_seen`，降低纯读请求写放大与 `fsync`，同时仍即时验证撤销、到期与 epoch。缓存与重试先重新认证。重新登录恢复原同步身份、游标、幂等空间和未知请求。`device revoke <client-id>` 永久撤销指定上下文及直接会话，保留原历史供核对。
 
 网页 Cookie 跨页面保持。首页和五个模块分别用 `/auth/client` 管理 ID 与随机恢复证明，各有独立游标和未确认槽。服务器先验证所有者会话，再校验恢复证明。Web Locks 防止两个标签争用同一页面上下文。
 
@@ -107,11 +109,11 @@ bill_period 永久处理事实不得改写或重开；确认/跳过竞争保留�
 
 账户收信须明确触发，原请求键重放原受理结果。Graph 按无失败文件夹即时持久化游标、隔离单封非致命错误，任务结束提交运行状态与账户状态；Gmail/Mox 仅在整轮无失败时推进游标。重启后可查看中断状态，并由用户明确触发继续从原游标读取。[邮件合同](mail.md)
 
-备份包含实际 BLOB、用户收据和外部效果收据，按历史水位重放并核对当前副本。邮件凭据密钥与访问密钥、浏览器密码库主密码相互独立，不包含在备份中；恢复原连接须另行提供对应密钥。无密钥时仍可验证备份结构及已存邮件，不能声称验证了凭据 AEAD 标签。完整配置与行为见[邮件合同](mail.md)。
+备份包含实际 BLOB、用户收据和外部效果收据，按历史水位重放并核对当前副本。邮件凭据密钥独立于 Hub 访问密钥和密码库派生材料，不包含在备份中；恢复原连接须另行提供对应密钥。无密钥时仍可验证备份结构及已存邮件，不能声称验证了凭据 AEAD 标签。完整配置与行为见[邮件合同](mail.md)。
 
 ## 密码库同步与手动决定
 
-协议12追加 `vault` 密文快照；header 与 item 各自独立版本，不整库覆盖。普通冲突详情仅返回身份／版本及 `browser_required=true`，普通决定和应用拒绝密码库。专用 `/vault/conflicts/{id}` 返回加密候选，由网页本机认证解密；item 另建必须新ID重新加密，header 只能保留当前或用当前可解锁头重新包装。有限检查拒绝复用已知候选密文，不宣称服务端可检验 AEAD。主密码变更不是 DEK 轮换。MCP仅提供非秘密状态，验证同步快照后仅持久化所需元数据，详情见[密码库安全模型](vault.md#安全算法与威胁边界)。
+协议12追加 `vault` 密文快照；header 与 item 各自独立版本，不整库覆盖。普通冲突详情仅返回身份／版本及 `browser_required=true`，普通决定和应用拒绝密码库。专用 `/vault/conflicts/{id}` 返回加密候选，由网页本机认证解密；item 另建必须新ID重新加密，header 只能保留当前或用当前可解锁头重新包装。有限检查拒绝复用已知候选密文，不宣称服务端可检验 AEAD。网页只提供保留当前头的操作。MCP仅提供非秘密状态，验证同步快照后仅持久化所需元数据，详情见[密码库安全模型](vault.md#安全算法与威胁边界)。
 
 ## 资料同步（在 schema 20／协议 14 引入）
 

@@ -28,12 +28,14 @@
 
 每个 App 的每次安装拥有独立的客户端身份、恢复证明、游标和未确认请求。本机偏好及业务缓存也分别保存，不能五个 App 共用一个可竞争的请求槽。
 
-1. `POST /auth/login` 使用 `program:true`、`access_key`、本 App 固定的 `sync_scope` 和 `X-Personal-Hub-Login: 1`。范围只取 `time/finance/material/mail/vault`；省略范围的旧端仍是 `all`，网页与 MCP 保持全量上下文。生产 HTTPS 登录的 Host／Origin 必须与配置的服务入口一致；不为原生 App 放宽 CORS 或网页 CSRF。
+**当前开发版的登录协议已经更新。** 下列步骤描述新服务端要求。仓库中的 Android 源码和已安装的 APK 尚未适配，会原样发送输入内容，不能用于新密钥登录。请勿向旧客户端输入 `phubk2_` 密钥。
+
+1. `POST /auth/login` 使用 `program:true`、[本机派生的 `auth_key`](26-owner-access-sync-design.md#认证与同步身份)、本 App 固定的 `sync_scope` 和 `X-Personal-Hub-Login: 1`。范围只取 `time/finance/material/mail/vault`；省略范围的旧端仍是 `all`，网页与 MCP 保持全量上下文。生产 HTTPS 登录的 Host／Origin 必须与配置的服务入口一致；不为原生 App 放宽 CORS 或网页 CSRF。
 2. 服务返回 `session_token` 与 `client:{id,secret}`。后续用 `Authorization: Bearer …`，不混用网页 Cookie、CSRF 或网页 client-proof 请求头。程序会话绝对 90 天、闲置 30 天；客户端使用平台安全存储保存会话和恢复证明，避免写入日志、URL和普通备份。
 3. 普通重登带回原 `client` 和同一 `sync_scope`，保留本地游标和原请求。同身份更换范围会被拒绝。读取 `/devices/me` 获取世代、游标、基线门禁及同步协议，模块身份另返回 `sync_scope` 和 `module_sync_protocol:3`。业务请求携带 `X-Personal-Hub-Sync-Protocol: 16` 与 `X-Personal-Hub-Generation: <返回的世代>`。
 4. 写入前持久保存实体 ID、`request_id`、原版本、世代、路径和完整请求正文。成功以完整有效回执为准；断网、超时、取消、500 或缺失回执都是尚待核对，原身份、原键和原正文重试，不能新建请求碰碰运气。
 5. 同一对象竞争保存候选，由用户明确决定；不自动合并同对象不同字段。密码库使用 `/vault/conflicts/...` 专用密文接口；普通详情中的历史字段名 `browser_required` 表示须有本地解密与专用通道能力，并非原生程序被禁止使用该专用 API。
-6. 整库恢复是运维行为，会更换世代并撤销所有旧端；各 App 保留原草稿及未知请求供核对，不能在新世代自动重放旧请求。密码库主密码与站点访问密钥独立。
+6. 整库恢复是运维行为，会更换世代并撤销所有旧端；各 App 保留原草稿及未知请求供核对，不能在新世代自动重放旧请求。网页版使用同一访问密钥独立派生密码库材料，详见[密码库](vault.md#安全算法与威胁边界)。
 
 模块身份首次接入及备份恢复后的新接入均须完成本模块基线，期间允许读取，正式命令、上传及邮件授权保持锁定；不能仅凭读取了一个列表绕过门禁。旧 `all` 身份的规则不变：普通未恢复库不额外强制初始基线，恢复库仍要求全量基线。
 

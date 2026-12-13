@@ -95,20 +95,23 @@ export function createVaultSession(callbacks) {
       }
     }
   }
-  async function activate(saved) {
+  async function activate(saved, loginKey) {
     callbacks.clearSecrets("页面重新接入，密码库保持锁定。");
     const own = await activateSync(io, access, saved, safe, failure, syncSchema);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("login-form").hidden = true;
     $("logout").hidden = false;
     lock();
+    if (!own.offline && !own.syncIncomplete) await callbacks.afterLogin(own, loginKey);
+    if (own !== io.session) return;
     await callbacks.refreshed();
+    if (own !== io.session) return;
     if (io.pending) notice("上次密文提交结果尚未确认，请先原样重试。", true);
     else
       notice(
         own.offline
           ? "正在查看离线密文副本。登录未验证；可在本机解锁并保存加密草稿。"
-          : "已接入。密码库仍保持锁定。",
+          : "密码库已接入。条目只在本机解密。",
       );
   }
   Object.assign(io, {

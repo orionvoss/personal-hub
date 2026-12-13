@@ -10,7 +10,7 @@ const fields = [
   ["tags", "标签"],
   ["links", "关联"],
 ];
-export function createVaultConflicts({ io, secrets, beginRewrap }) {
+export function createVaultConflicts({ io, secrets }) {
   let current = null,
     plain = null,
     serial = 0,
@@ -121,15 +121,7 @@ export function createVaultConflicts({ io, secrets, beginRewrap }) {
     keep.onclick = () => run(() => decide("keep_remote")).catch(show);
     detail.append(keep);
     if (conflict.entity_id === "vault-header") {
-      detail.append(
-        node(
-          "p",
-          "主密码变更冲突不允许直接采用旧包装密钥。你可以保留当前头，或用当前可解锁的头重新设置主密码。",
-        ),
-      );
-      const rewrap = node("button", "用当前头重新设置主密码");
-      rewrap.onclick = () => beginRewrap(conflict);
-      detail.append(rewrap);
+      detail.append(node("p", "加密头冲突不能直接覆盖。请核对当前密码库可解锁后，再决定是否保留服务器值。"));
       pendingDecisions(conflict);
       return;
     }
@@ -322,15 +314,6 @@ export function createVaultConflicts({ io, secrets, beginRewrap }) {
       $("conflict-detail").append(button);
     }
   }
-  async function submitRewrap(conflict, data) {
-    // The caller derived this new wrap from a just-fetched, current decryptable header.
-    if (current !== conflict) throw new Error("冲突页面已变化，请重新读取。");
-    return decide(
-      "submit",
-      { vault_object_id: "vault-header", operation: { type: "rewrap", data } },
-      conflict,
-    );
-  }
   on("load-conflicts", "click", () =>
     run(async () => {
       $("conflict-list").replaceChildren();
@@ -338,5 +321,5 @@ export function createVaultConflicts({ io, secrets, beginRewrap }) {
       await list();
     }),
   );
-  return { reset, clearSecrets, controls, submitRewrap, open };
+  return { reset, clearSecrets, controls, open };
 }

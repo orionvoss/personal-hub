@@ -36,7 +36,7 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, idleMinutes =
     if (key) snapshotsChanged(io.session);
     if (key && document.hidden && !hiddenUntil && hidesLock()) beginHidden();
     if (key && (Date.now() >= deadline || (hiddenUntil && Date.now() >= hiddenUntil)))
-      lock("密码库已自动锁定；请重新输入主密码。");
+      lock("密码库已自动锁定；请重新输入 Hub 访问密钥。");
     return !!key;
   }
   function ticket(requireUnlocked = true) {
@@ -91,11 +91,11 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, idleMinutes =
     entries = local;
     changed();
   }
-  async function unlock(password) {
+  async function unlock(material) {
     const token = ticket(false),
       snapshot = vaultState(io.session).header;
     if (!snapshot) throw new Error("请先在线初始化密码库。");
-    let unlocked = await unlockVault(password, snapshot.data);
+    let unlocked = await unlockVault(material, snapshot.data);
     if (!valid(token)) {
       unlocked = null;
       throw new Error("解锁已取消，请保持页面可见后重试。");
@@ -109,7 +109,7 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, idleMinutes =
   }
   function snapshotsChanged(own) {
     if (key && (own !== owner || own?.state.get("vault:vault-header")?.version !== header?.version))
-      lock("加密头已变化，密码库立即锁定。请用当前主密码重新解锁。");
+      lock("加密头已变化，密码库立即锁定。请用 Hub 访问密钥重新解锁。");
   }
   function beginHidden() {
     if (hiddenUntil) return;

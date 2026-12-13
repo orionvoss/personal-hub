@@ -54,7 +54,9 @@ async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after
     assert!(login_command(&f, &args, &key).status.success());
     let login_path = f.directory.path().join("account-state/login.json");
     let login: Value = serde_json::from_slice(&fs::read(&login_path).unwrap()).unwrap();
-    assert!(!fs::read_to_string(&login_path).unwrap().contains(&key));
+    let saved_login = fs::read_to_string(&login_path).unwrap();
+    assert!(!saved_login.contains(&key));
+    assert!(!saved_login.contains(&auth_key(&key)));
     let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
     m.baseline().await;
     m.ok(

@@ -1,4 +1,6 @@
 // Cookie access is shared across pages. Each page holds one durable sync context.
+import { deriveLoginKeys } from "/assets/shared/hub-key.js";
+import { readPreference } from "/assets/shared/preferences.js";
 import { $ } from "/assets/shared/dom.js";
 import { requestJSON, writeResultUnknown } from "/assets/shared/requests.js";
 import { isNetworkFailure } from "/assets/shared/offline.js";
@@ -29,13 +31,51 @@ function authFailure(code, status = 0) {
   return Object.assign(new Error(text), { status, code });
 }
 
+// A worker may not survive navigation in every browser. In that case the vault
+// asks for the same Hub key locally. Never fall back to storing it on disk.
+function vaultHandoff() {
+  if (typeof SharedWorker !== "function") return null;
+  try {
+    return new SharedWorker("/assets/shared/vault-handoff.js", { extendedLifetime: true }).port;
+  } catch (error) {
+    if (error.name !== "SecurityError") throw error;
+    return null;
+  }
+}
+
+export function vaultIdleMinutes() {
+  const value = Number(readPreference("vault-idle-minutes", 15));
+  return [5, 15, 30, 60].includes(value) ? value : 15;
+}
+
 export function createAccess(area) {
+  const handoff = vaultHandoff();
+  function offerVaultKey(key) {
+    if (!csrf || blocked || !handoff) return;
+    handoff.postMessage({ type: "offer", session: csrf, key, expires: Date.now() + vaultIdleMinutes() * 60000 });
+  }
+  async function takeVaultKey() {
+    if (!handoff || area !== "vault" || blocked || !csrf || closing) return null;
+    const session = csrf;
+    return new Promise((resolve) => {
+      const { port1, port2 } = new MessageChannel();
+      const timer = setTimeout(() => finish(null), 1500);
+      function finish(key) {
+        clearTimeout(timer);
+        port1.close();
+        resolve(!closing && !blocked && session === csrf ? key : null);
+      }
+      port1.onmessage = ({ data }) => finish(data);
+      handoff.postMessage({ type: "take", session }, [port2]);
+    });
+  }
   let csrf = null, state = null, release = null, held = false, loading = null, closing = false, writing = 0;
   let blocked = false, blockedHandler = null;
   let updates = Promise.resolve();
   let splitMailBodies = null;
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("personal-hub-access") : null;
   function notifyBlocked() {
+    handoff?.postMessage({ type: "clear" });
     blocked = true; csrf = null; blockedHandler?.();
   }
   if (channel) channel.onmessage = (event) => {
@@ -294,9 +334,11 @@ export function createAccess(area) {
       await load();
       if ((await readGate()).logoutPending) await finishLogout();
       const before = await readGate();
+      const { authKey, vaultKey } = await deriveLoginKeys(key);
+      key = "";
       let session;
       try {
-        session = await raw("/auth/login", "POST", { access_key: key });
+        session = await raw("/auth/login", "POST", { auth_key: authKey });
         useSessionProof(session);
       }
       catch (error) { if (error.status === 401) await blockGate(false); throw error; }
@@ -305,7 +347,12 @@ export function createAccess(area) {
         return { ...current, blocked: false, logoutPending: false, revision: current.revision + 1 };
       });
       blocked = false;
-      return restoreUnlocked({ sessionVerified: true, loginClient: session.client });
+      const saved = await restoreUnlocked({ sessionVerified: true, loginClient: session.client });
+      if (closing || saved.offline || csrf !== session.csrf) return { saved };
+      // Pass direct login material separately. It must never become part of a saved context.
+      if (area === "vault") return { saved, vaultKey };
+      offerVaultKey(vaultKey);
+      return { saved };
     });
   }
 
@@ -339,6 +386,7 @@ export function createAccess(area) {
   }
 
   async function invalidateLocal(reason) {
+    handoff?.postMessage({ type: "clear" });
     csrf = null;
     if (["sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(reason))
       await updateState((saved) => ({ ...saved, localAccess: false, invalidReason: reason }));
@@ -379,7 +427,7 @@ export function createAccess(area) {
 
   window.addEventListener("focus", () => { readGate().then((gate) => { if (gate.blocked) notifyBlocked(); }).catch(() => {}); });
   return { restore, login, save, updateState, load, loadCache, updateCache, headers, logout, invalidateLocal, reconnect, exportRetained,
-    assertAccess, onBlocked: (handler) => { blockedHandler = handler; } };
+    assertAccess, takeVaultKey, offerVaultKey, onBlocked: (handler) => { blockedHandler = handler; } };
 }
 
 export function bindAccessControls(io, access, activate, on, show) {
@@ -436,14 +484,16 @@ export function bindAccessControls(io, access, activate, on, show) {
     }
   }
 
+  io.login = (key) => run(async () => {
+    const { saved, vaultKey } = await access.login(key);
+    await activate(saved, vaultKey);
+  }, { connecting: true });
   on("login-form", "submit", (event) => {
     event.preventDefault();
-    return run(async () => {
-      const field = $("login-key");
-      const key = field.value.trim();
-      field.value = "";
-      await activate(await access.login(key));
-    }, { connecting: true });
+    const field = $("login-key");
+    const key = field.value.trim();
+    field.value = "";
+    return io.login(key);
   });
   on("logout", "click", () => { io.beforeLogout?.(); return run(async () => {
     io.drafts?.autoSave(); await io.drafts?.flush();

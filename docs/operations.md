@@ -18,7 +18,7 @@
 
 以下示例使用 `/root/Project/data/key-preview/personal-hub.sqlite3`，只监听 `127.0.0.1:3001`；不表示该实例当前正在运行。已有此路径时先核对其归属和所有者状态，不覆盖数据。启动后从[首页](http://127.0.0.1:3001/)进入五模块，也可直接打开 `/calendar`、`/finance`、`/materials`、`/mail` 或 `/vault`。
 
-首次使用时，在实例主机的交互式 PowerShell 终端执行以下命令。`owner init` 只用于尚未初始化所有者的库；已初始化时使用原访问密钥，不重复初始化。若目标服务已运行，不再启动第二个进程。启动前核对端口空闲。
+首次使用时，在实例主机的交互式 PowerShell 终端执行以下命令。`owner init` 只用于尚未初始化所有者的库；已按新协议初始化时使用原访问密钥，不重复初始化。若目标服务已运行，不再启动第二个进程。启动前核对端口空闲。
 
 ~~~powershell
 $previewDb = '/root/Project/data/key-preview/personal-hub.sqlite3'
@@ -28,9 +28,11 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "P
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u PERSONAL_HUB_PUBLIC_ORIGIN "PERSONAL_HUB_DB_PATH=$previewDb" PERSONAL_HUB_BIND=127.0.0.1:3001 /root/Project/target/debug/personal-hub
 ~~~
 
-`owner init` 生成带前缀的 256 位随机访问密钥，仅在命令提交成功后向本机终端显示一次。直接复制整串到页面的「访问密钥」输入框，并由所有者保管。避免录制终端或将密钥重定向到日志。服务端只保存验证值。网页刷新和模块切换共用 Cookie 会话，各领域页面分别维护自己的同步上下文。
+`owner init` 生成带 `phubk2_` 前缀的 256 位随机访问密钥，仅在命令提交成功后向本机终端显示一次。直接复制整串到页面的「访问密钥」输入框，并由所有者保管。避免录制终端或将密钥重定向到日志。服务端只保存验证值。网页刷新和模块切换共用 Cookie 会话，各领域页面分别维护自己的同步上下文。
 
 ## 本机密钥管理与旧库转换
+
+**开发版不兼容旧登录协议。** 该版本适用于新初始化的实例。旧版登录校验值和独立主密码库不会自动迁移，原数据库、备份、密钥及对应旧程序需保留。旧网页外壳、旧 MCP 和现有 Android App 会直接提交原始密钥，请勿向它们输入新密钥。所有网页登录都需要 Web Crypto，请使用 HTTPS 或本机回环地址。
 
 管理命令均要求显式 `PERSONAL_HUB_DB_PATH`。将上例可执行文件后的参数替换为所需命令。
 
@@ -39,7 +41,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 | `owner status` | 打开当前可读数据库并报告密钥状态。schema 24 拒绝既有 schema 23 及更早数据库 |
 | `owner init` | 为尚无所有者的库生成密钥 |
 | `owner convert` | 在旧账号留下待转换标记的库生成首把访问密钥 |
-| `owner rotate` | 更换密钥、撤销全部会话、保留原同步上下文与收据 |
+| `owner rotate` | 更换登录密钥、撤销全部会话、保留原同步上下文与收据。已有密码库仍须原密钥解密，切勿把该命令当作密码库恢复操作 |
 | `owner revoke-all` | 撤销全部会话，继续使用同一密钥登录 |
 | `device revoke <client-id>` | 永久撤销指定同步上下文与直接会话，保留历史 |
 
@@ -174,9 +176,9 @@ categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重�
 
 写入成功返回 200 和对应快照、sequence。新键同状态仍 version+1；同键同规范内容重放首次收据，同键不同内容为 409 idempotency_key_reused。版本竞争只有一个成功；删除留下永久标记，新键不能复活。系列、单次事件、待办、旧记录的 ID/幂等命名空间隔离；系列和单次操作共享系列 version，每次都原子推进。状态、变更、版本、收据、序号同事务提交。
 
-程序访问使用 POST /auth/login（`access_key`、`program:true`）取得不透明 session_token 与独立 client，后续以 Bearer 发送，重登时带原 client 恢复同一幂等空间。`mcp login` 自动管理该流程，原始密钥只在登录请求正文中传输。
+程序访问使用 POST /auth/login（`auth_key`、`program:true`）取得不透明 session_token 与独立 client，后续以 Bearer 发送，重登时带原 client 恢复同一幂等空间。`mcp login` 自动管理该流程，原始密钥只在本机用于[派生认证凭证](26-owner-access-sync-design.md#认证与同步身份)。
 
-网页登录提交 `access_key`，program 缺省 false，返回 HttpOnly Cookie。GET /auth/session 返回会话绑定 csrf，POST /auth/client 由已登录页面建立／恢复独立同步上下文。后续使用 Cookie、X-Personal-Hub-CSRF，以及独立上下文的 X-Personal-Hub-Client / X-Personal-Hub-Client-Proof。恢复证明必须配合有效会话。POST /auth/logout 撤销会话。
+网页登录提交派生凭证 `auth_key`，program 缺省 false，返回 HttpOnly Cookie。GET /auth/session 返回会话绑定 csrf，POST /auth/client 由已登录页面建立／恢复独立同步上下文。后续使用 Cookie、X-Personal-Hub-CSRF，以及独立上下文的 X-Personal-Hub-Client / X-Personal-Hub-Client-Proof。恢复证明必须配合有效会话。POST /auth/logout 撤销会话。
 
 每个客户端逐页按 sequence 应用所有类型/删除标记，持久保存后 POST /sync/ack {"cursor":next_cursor}，再用 next_cursor 继续；不能拿 high_watermark 跳页。终端键为（类型，ID）。远端快照不能覆盖本地未上传修改。旧 /sync/push 只服务独立 record 载体，不是全部业务通用写入口。
 
@@ -186,7 +188,7 @@ categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重�
 
 同一对象的不同字段、同字段增补或删除与编辑竞争均持久保留候选，由用户手动选择。网页底部“并发修改待确认”可比较共同旧值、本地、冲突时及当前服务端值，并展开“查看原操作”。决定先保存，提交时校验查看版本。逐项选择支持待办、单次事件、账户、普通交易，关联字段成组选择。API、决定重试和另建条件见[完整合同](26-owner-access-sync-design.md)。
 
-页面源码按 web/time、web/finance、web/vault、web/mail 组织，由正常二进制内置；需要支持 ES modules、BigInt、IndexedDB 和 Web Locks 的浏览器，无额外前端服务或构建系统。静态壳和领域本机草稿支持有限离线使用，重连不自动提交；具体见[离线合同](web.md#网页本地草稿与离线使用)。密码库需要安全上下文的原生 Web Crypto，入口为 `/vault`，使用、API和主密码边界见[密码库](vault.md)。
+页面源码按 web/time、web/finance、web/vault、web/mail 组织，由正常二进制内置；需要支持 ES modules、BigInt、IndexedDB 和 Web Locks 的浏览器，无额外前端服务或构建系统。静态壳和领域本机草稿支持有限离线使用，重连不自动提交；具体见[离线合同](web.md#网页本地草稿与离线使用)。密码库需要安全上下文的原生 Web Crypto，入口为 `/vault`，使用、API 和访问密钥边界见[密码库](vault.md)。
 项目／时期与子任务从日程页“项目／时期”和任务详情进入。日期不推移任务；完成各自独立，删除前须明确移动或解除引用，不级联丢失任务。完整日期、层次、归属／关联、API 与限制只在[日程关系合同](time.md#项目时期与子任务)维护。
 
 ## 本机备份、校验和恢复
@@ -204,7 +206,7 @@ personal-hub backup restore <backup-directory> <new-restore-directory>
 
 SQLite Backup API 包含已提交 WAL 状态；快照时点是首笔成功读取。固定快照之后的写入不在备份内。目录 0700、快照/清单 0600；私有准备、拒绝覆盖的安全发布。check 不迁移或修改原件，restore 使用实际校验的同一份私有内容。
 
-必须显式选择已存在来源和新目标，目标父目录须存在。恢复在新路径建立新世代，撤销全部会话和旧客户端，并清零确认。先在明确的恢复库路径执行 `owner status`。按状态使用 `owner init`、`owner convert` 或备份对应的访问密钥。有效密钥遗失时在本机执行 `owner rotate`。网页登录后明确「重新接入此页面」，MCP 选新状态目录登录，从零完成全类型基线。旧世代候选只供核对。
+必须显式选择已存在来源和新目标，目标父目录须存在。恢复在新路径建立新世代，撤销全部会话和旧客户端，并清零确认。先在明确的恢复库路径执行 `owner status`。按状态使用 `owner init`、`owner convert` 或备份对应的访问密钥。密钥遗失时，`owner rotate` 只能恢复 Hub 登录权限，无法恢复已有密码库的解密能力。网页登录后明确「重新接入此页面」，MCP 选新状态目录登录，从零完成全类型基线。旧世代候选只供核对。
 
 Windows 示例（由所有者选择实际已存在来源）：
 

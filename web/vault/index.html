@@ -32,30 +32,20 @@
       </section>
     </div>
   </details>
-  <div class="heading"><h1>密码库</h1><button id="lock-now" type="button" hidden>立即锁定</button></div>
+  <h1 class="sr-only">密码库</h1>
   <div id="vault-state" class="vault-state" aria-label="密码库状态">
     <div role="status"><span id="vault-state-label">等待登录</span><p id="lock-status" class="meta">登录后读取密文状态。</p></div>
     <p id="vault-count" class="meta"></p>
+    <button id="lock-now" type="button" hidden>立即锁定</button>
   </div>
-  <section id="initialize-panel" class="vault-gate" hidden>
-    <h2>设置密码库</h2>
-    <p>主密码用于在此浏览器解密。请妥善保管，服务器无法找回。</p>
-    <form id="initialize-form" class="compact-form">
-      <label>主密码<input id="initialize-password" name="new-password" type="password" autocomplete="new-password" required></label>
-      <label>再次输入主密码<input id="initialize-repeat" name="confirm-password" type="password" autocomplete="new-password" required></label>
-      <p id="initialize-feedback" class="meta vault-feedback" role="status"></p>
-      <button id="initialize" type="submit" class="primary">加密并创建密码库</button>
-    </form>
-    <p class="meta">首次初始化需要联网。主密码与站点访问密钥用途不同。</p>
-  </section>
   <section id="unlock-panel" class="vault-gate" hidden>
     <h2 id="unlock-heading" tabindex="-1">解锁密码库</h2>
+    <p id="unlock-description"></p>
     <form id="unlock-form" class="compact-form">
-      <label>主密码<input id="master-password" name="master-password" type="password" autocomplete="off" required></label>
+      <label id="unlock-key-field">Hub 访问密钥<input id="unlock-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
       <p id="unlock-feedback" class="meta vault-feedback" role="status"></p>
       <button id="unlock" type="submit" class="primary">在本机解锁</button>
     </form>
-    <p class="meta">离线可解锁缓存密文，登录状态需联网核对。</p>
   </section>
   <section id="vault-unlocked" hidden>
     <div class="section-title"><h2>密码条目</h2><button id="new-entry" type="button" class="primary">新建条目</button></div>
@@ -76,13 +66,12 @@
     <div class="vault-settings-row"><label for="vault-idle-timeout">无操作自动锁定</label>
       <select id="vault-idle-timeout"><option value="5">5 分钟</option><option value="15">15 分钟（默认）</option><option value="30">30 分钟</option><option value="60">60 分钟</option></select>
     </div>
-    <div class="vault-settings-row"><div><h3>主密码</h3><p class="meta">修改主密码需要联网，并核对当前主密码。</p></div><button id="change-master" type="button">修改主密码</button></div>
-    <p>主密码仅用于包装随机数据密钥。修改主密码会重新包装同一个数据密钥，不是数据密钥轮换，不能撤销曾持有旧主密码和旧包装密钥的人对未来密文的解密能力，也不能撤销已解锁设备。</p>
-    <p>备份包含加密头与密文，恢复时需要它当时对应的主密码。访问密钥重置不能解密密码库；没有恢复码、服务端托管密钥或管理员解密后门。</p>
+    <p>登录和密码库共用一把 Hub 访问密钥。浏览器在本机分别派生认证凭证和密码库密钥。保持登录不代表密码库一直解锁。</p>
+    <p>请妥善保管访问密钥。密钥泄露会同时影响登录和密码库。备份只包含加密头与密文，遗失原密钥后服务器无法找回密码。</p>
     <p>HTTPS 无法防御被控制的服务器发送恶意页面、同源脚本漏洞、扩展或系统级恶意软件。锁定清除可控页面内容和密钥引用，不承诺可证明的内存擦除。复制无法撤回系统剪贴板历史。</p>
-    <p>本网页不提供系统或跨网站自动填充，也不会通过 MCP 暴露主密码、密码明文、解锁或秘密搜索。清理站点数据会删除本机加密草稿。</p>
+    <p>本网页不提供系统或跨网站自动填充，也不会通过 MCP 暴露访问密钥、密码明文、解锁或秘密搜索。清理站点数据会删除本机加密草稿。</p>
   </details>
-  <footer>密码库 · 明确提交后保存到服务器 · 主密码由你保管</footer>
+  <footer>密码库 · 明确提交后保存到服务器 · 访问密钥由你保管</footer>
 </main>
 <dialog id="entry-dialog" aria-labelledby="entry-heading">
   <form id="entry-form" autocomplete="off">
@@ -114,17 +103,6 @@
       <button id="delete-entry" type="button" class="danger">删除条目</button>
       <div class="actions"><button id="save-cipher-draft" type="button">保存本机加密草稿</button><button id="submit-entry" type="submit" class="primary">提交到服务器</button></div>
     </div>
-  </form>
-</dialog>
-<dialog id="rewrap-dialog" aria-labelledby="rewrap-heading">
-  <form id="rewrap-form" autocomplete="off">
-    <div class="section-title"><h2 id="rewrap-heading">修改主密码</h2><button id="rewrap-close" type="button">关闭</button></div>
-    <p id="rewrap-context"></p>
-    <p>这会重包同一个数据密钥，不撤销持有旧主密码与旧包装密钥的人的解密能力。旧备份仍需原主密码。</p>
-    <label>当前主密码<input id="current-password" type="password" autocomplete="off" required></label>
-    <label>新主密码<input id="next-password" type="password" autocomplete="new-password" required></label>
-    <label>再次输入新主密码<input id="next-repeat" type="password" autocomplete="new-password" required></label>
-    <button id="rewrap-submit" type="submit" class="primary">重新包装并提交</button>
   </form>
 </dialog>
 </body>

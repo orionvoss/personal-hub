@@ -1,5 +1,5 @@
 //! Owner access key generation, CLI provisioning and device/session revocation.
-use super::{digest, valid_id};
+use super::{digest, key::auth_key, valid_id};
 use crate::core::storage::Database;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use std::{
@@ -7,15 +7,16 @@ use std::{
     io::{self, IsTerminal, Read, Write},
     path::Path,
 };
+use zeroize::Zeroizing;
 
-const PREFIX: &str = "phubk1_";
+const PREFIX: &str = "phubk2_";
 const LENGTH: usize = PREFIX.len() + 64;
 
 fn generate_key() -> Result<String, String> {
     Ok(format!("{PREFIX}{}", random_hex()?))
 }
 
-pub(super) fn valid_key(key: &str) -> bool {
+fn valid_key(key: &str) -> bool {
     key.strip_prefix(PREFIX).is_some_and(|secret| {
         secret.len() == 64
             && secret
@@ -24,8 +25,8 @@ pub(super) fn valid_key(key: &str) -> bool {
     })
 }
 
-pub(crate) fn read_access_key(stdin: bool) -> Result<String, String> {
-    let key = if stdin {
+pub(crate) fn read_auth_key(stdin: bool) -> Result<String, String> {
+    let key = Zeroizing::new(if stdin {
         let mut text = String::new();
         let limit = (LENGTH + 3) as u64; // A complete key, optional CRLF, and an overflow byte.
         let read = io::stdin()
@@ -38,13 +39,13 @@ pub(crate) fn read_access_key(stdin: bool) -> Result<String, String> {
         text
     } else {
         rpassword::prompt_password("Access key: ").map_err(|_| "access_key_input_unavailable")?
-    };
+    });
     let key = key.strip_suffix('\n').unwrap_or(&key);
     let key = key.strip_suffix('\r').unwrap_or(key);
     if !valid_key(key) {
         return Err("invalid_access_key_input".into());
     }
-    Ok(key.to_owned())
+    Ok(auth_key(key))
 }
 
 pub(super) fn random_hex() -> Result<String, String> {
@@ -73,7 +74,7 @@ fn set_key(connection: &mut Connection, change: KeyChange) -> Result<String, Str
         (KeyChange::Rotate, None) => return Err("owner not initialized; run owner init".into()),
     }
     let key = generate_key()?;
-    let verifier = digest(&key);
+    let verifier = digest(&auth_key(&key));
     tx.execute(
         "INSERT INTO owner_access(singleton,verifier,epoch) VALUES(1,?1,1)
          ON CONFLICT(singleton) DO UPDATE SET verifier=excluded.verifier,epoch=owner_access.epoch+1",

@@ -118,30 +118,15 @@ function random(size) {
   requireCrypto();
   return crypto.getRandomValues(new Uint8Array(size));
 }
-function passwordBytes(password) {
-  if (typeof password !== "string") throw error();
-  const bytes = enc.encode(password);
-  if (!bytes.length || bytes.length > 1024) {
-    bytes.fill(0);
-    throw new Error("主密码需为 1–1024 个 UTF-8 字节，建议使用长且独立的口令。");
-  }
-  return bytes;
-}
-async function kek(password, salt) {
+function kek(material, salt) {
   requireCrypto();
-  const bytes = passwordBytes(password);
-  try {
-    const material = await crypto.subtle.importKey("raw", bytes, "PBKDF2", false, ["deriveKey"]);
-    return await crypto.subtle.deriveKey(
-      { name: "PBKDF2", hash: "SHA-256", iterations: 600000, salt: base64ToBytes(salt, 16) },
-      material,
-      { name: "AES-GCM", length: 256 },
-      false,
-      ["wrapKey", "unwrapKey"],
-    );
-  } finally {
-    bytes.fill(0);
-  }
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", iterations: 600000, salt: base64ToBytes(salt, 16) },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["wrapKey", "unwrapKey"],
+  );
 }
 function wrapAlgorithm(header) {
   return {
@@ -189,7 +174,7 @@ function newHeader(vaultId, keyId) {
     wrap: { iv: bytesToBase64(random(12)), ciphertext: "" },
   };
 }
-export async function initializeVault(password) {
+export async function initializeVault(material) {
   requireCrypto();
   const header = newHeader(crypto.randomUUID(), crypto.randomUUID()),
     bytes = random(32);
@@ -199,7 +184,7 @@ export async function initializeVault(password) {
       "encrypt",
       "decrypt",
     ]);
-    const wrappingKey = await kek(password, header.kdf.salt);
+    const wrappingKey = await kek(material, header.kdf.salt);
     header.wrap.ciphertext = bytesToBase64(
       new Uint8Array(
         await crypto.subtle.wrapKey("raw", exportable, wrappingKey, wrapAlgorithm(header)),
@@ -211,10 +196,10 @@ export async function initializeVault(password) {
     exportable = null;
   }
 }
-export async function unlockVault(password, header) {
+export async function unlockVault(material, header) {
   validateHeader(header);
   try {
-    const wrappingKey = await kek(password, header.kdf.salt);
+    const wrappingKey = await kek(material, header.kdf.salt);
     return await crypto.subtle.unwrapKey(
       "raw",
       base64ToBytes(header.wrap.ciphertext, 48),
@@ -225,35 +210,7 @@ export async function unlockVault(password, header) {
       ["encrypt", "decrypt"],
     );
   } catch (_) {
-    throw new Error("主密码不正确或密码库数据已损坏。");
-  }
-}
-export async function rewrapVault(currentPassword, nextPassword, current) {
-  validateHeader(current);
-  let exportable;
-  try {
-    const oldKey = await kek(currentPassword, current.kdf.salt);
-    try {
-      exportable = await crypto.subtle.unwrapKey(
-        "raw",
-        base64ToBytes(current.wrap.ciphertext, 48),
-        oldKey,
-        wrapAlgorithm(current),
-        { name: "AES-GCM", length: 256 },
-        true,
-        ["encrypt", "decrypt"],
-      );
-    } catch (_) {
-      throw new Error("主密码不正确或密码库数据已损坏。");
-    }
-    const next = newHeader(current.vault_id, current.key_id),
-      nextKey = await kek(nextPassword, next.kdf.salt);
-    next.wrap.ciphertext = bytesToBase64(
-      new Uint8Array(await crypto.subtle.wrapKey("raw", exportable, nextKey, wrapAlgorithm(next))),
-    );
-    return validateHeader(next);
-  } finally {
-    exportable = null;
+    throw new Error("访问密钥与密码库不匹配，或加密头已损坏。请核对密钥与备份。");
   }
 }
 export async function encryptItem(key, header, id, value) {

@@ -90,7 +90,7 @@ impl Installation {
         let keys: Vec<_> = text
             .lines()
             .map(str::trim)
-            .filter(|line| line.starts_with("phubk1_"))
+            .filter(|line| line.starts_with("phubk2_"))
             .collect();
         assert_eq!(keys.len(), 1, "owner init must show exactly one key");
         assert_eq!(keys[0].len(), 71);
@@ -236,7 +236,7 @@ fn installed_prefix_initialization_backup_restore_upgrade() {
         Some(&login_headers),
         "POST",
         "/auth/login",
-        Some(&json!({"access_key":key,"program":true})),
+        Some(&json!({"auth_key":auth_key(&key),"program":true})),
     );
     assert_eq!(login.status, 200, "installed service login failed");
     let token = login.body["session_token"].as_str().unwrap().to_owned();

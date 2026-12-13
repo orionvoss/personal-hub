@@ -55,6 +55,14 @@ pub(crate) const ASSETS: &[StaticAsset] = &[
         include_str!("../../../web/shared/access.css"),
     ),
     (
+        "/assets/shared/hub-key.js",
+        include_str!("../../../web/shared/hub-key.js"),
+    ),
+    (
+        "/assets/shared/vault-handoff.js",
+        include_str!("../../../web/shared/vault-handoff.js"),
+    ),
+    (
         "/assets/shared/access.js",
         include_str!("../../../web/shared/access.js"),
     ),

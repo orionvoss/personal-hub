@@ -12,6 +12,7 @@ base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 getrandom = "0.4"
+hkdf = "0.13"
 mail-parser = "=1.0.1"
 imap = "=2.4.1"
 native-tls = "0.2"

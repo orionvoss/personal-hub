@@ -2,7 +2,7 @@
 use super::*;
 
 pub(crate) const WRONG_KEY: &str =
-    "phubk1_0000000000000000000000000000000000000000000000000000000000000000";
+    "phubk2_0000000000000000000000000000000000000000000000000000000000000000";
 
 pub(crate) struct Response {
     pub(crate) status: u16,
@@ -297,7 +297,7 @@ pub(crate) fn owner_key(f: &Fixture, action: &str) -> String {
     let output = owner_terminal(f, action);
     assert!(output.status.success(), "owner {action} failed");
     let text = String::from_utf8(output.stdout).unwrap();
-    let mut lines = text.lines().filter(|line| line.starts_with("phubk1_"));
+    let mut lines = text.lines().filter(|line| line.starts_with("phubk2_"));
     let key = lines.next().expect("terminal returned no access key");
     assert!(lines.next().is_none() && key.len() == 71);
     assert_eq!(text.matches(key).count(), 1);
@@ -316,7 +316,7 @@ pub(crate) fn key_login(
         &format!("login-{}.headers", process::random_hex()),
         &format!("X-Personal-Hub-Login: 1\nOrigin: http://{}\n", s.address),
     );
-    let mut body = json!({"access_key":key,"program":program});
+    let mut body = json!({"auth_key":auth_key(key),"program":program});
     if let Some(c) = client {
         body["client"] = c;
     }

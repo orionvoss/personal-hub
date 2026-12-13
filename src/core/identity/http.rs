@@ -2,7 +2,7 @@
 use super::{
     self as auth, Credential, Scope,
     auth::{browser_cookie_name, proof_digest},
-    digest, now, random_hex, valid_id, valid_key,
+    digest, now, random_hex, valid_id,
 };
 use crate::core::{
     http::{ApiError, Reply},
@@ -92,7 +92,7 @@ impl ClientContext {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LoginRequest {
-    access_key: String,
+    auth_key: String,
     #[serde(default)]
     client: Option<ClientContext>,
     #[serde(default)]
@@ -108,7 +108,7 @@ struct LoginSession {
     sync_scope: Scope,
 }
 
-// Exchange the owner's high-entropy key for a revocable session.
+// Exchange the derived login credential for a revocable session.
 async fn exchange_login(
     database: Arc<Database>,
     input: LoginRequest,
@@ -148,8 +148,9 @@ async fn exchange_login(
                 )
                 .optional()?;
             let epoch = verifier.and_then(|(expected, epoch)| {
-                let matches = bool::from(expected.as_slice().ct_eq(&digest(&input.access_key)));
-                (matches && valid_key(&input.access_key)).then_some(epoch)
+                let matches = bool::from(expected.as_slice().ct_eq(&digest(&input.auth_key)));
+                let valid = input.auth_key.strip_prefix("phuba1_").is_some_and(valid_generation);
+                (matches && valid).then_some(epoch)
             });
             let Some(epoch) = epoch else {
                 return Ok(Err(ApiError::unauthorized()));

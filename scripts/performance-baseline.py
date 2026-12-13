@@ -326,7 +326,7 @@ def profile(binary, plan_helper, name, args):
         command = shlex.join([str(binary), "owner", "init"])
         initialized = subprocess.run(["script", "-qec", command, "/dev/null"], env=env,
                                      stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
-        keys = [line for line in initialized.stdout.splitlines() if line.startswith("phubk1_")]
+        keys = [line for line in initialized.stdout.splitlines() if line.startswith("phubk2_")]
         if initialized.returncode != 0 or len(keys) != 1 or len(keys[0]) != 71:
             raise RuntimeError("isolated access key initialization failed")
         token = "phub2.perf." + os.urandom(32).hex()

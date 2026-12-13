@@ -56,7 +56,7 @@ Set-Acl -LiteralPath $private -AclObject $acl -ErrorAction Stop
 & 'C:\Tools\PersonalHub\personal-hub.exe' mcp login --config (Join-Path $private 'mcp.local.json')
 ~~~
 
-Linux 客户端用 `personal-hub mcp login --config /absolute/private/mcp.local.json`，配置中的 state_dir 相应使用 Linux 绝对路径。自动化可加 `--access-key-stdin`，经受控标准输入传入密钥。原始密钥只用于登录，配置文件仅保存连接信息，私有状态目录中的 login.json 保存程序会话与客户端恢复证明。之后 `mcp --config` 无交互运行。
+Linux 客户端用 `personal-hub mcp login --config /absolute/private/mcp.local.json`，配置中的 state_dir 相应使用 Linux 绝对路径。自动化可加 `--access-key-stdin`，经受控标准输入传入密钥。本机适配器只派生[认证凭证](26-owner-access-sync-design.md#认证与同步身份)，登录请求使用 `auth_key`。不向服务发送原始密钥，也不派生密码库密钥。配置文件仅保存连接信息，私有状态目录中的 login.json 保存程序会话与客户端恢复证明。之后 `mcp --config` 无交互运行。
 
 登录失效、`owner revoke-all` 或密钥轮换后，先停止 MCP，再用原配置执行同一登录命令。重登先校验原目录和日志绑定，再更新程序会话并清除 unauthorized 停止状态，沿用客户端 ID、证明、游标和冻结请求。程序会话绝对 90 天、闲置 30 天。永久撤销同步上下文、恢复换世代或原日志损坏时，保留旧目录供核对，另选新目录登录。旧 `credential_file` 配置会被拒绝，旧业务历史和收据仍可按原合同核对。
 

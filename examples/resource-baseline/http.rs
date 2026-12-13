@@ -1,3 +1,5 @@
+#[path = "../../src/core/identity/key.rs"]
+mod key;
 use crate::Result;
 use reqwest::{Client, Method};
 use serde_json::{Value, json};
@@ -51,7 +53,7 @@ impl Api {
                 .post(format!("{origin}/auth/login"))
                 .header("X-Personal-Hub-Login", "1")
                 .header("Origin", origin)
-                .json(&json!({"access_key":key,"program":true})),
+                .json(&json!({"auth_key":key::auth_key(key),"program":true})),
         )
         .await?;
         let token = login.body["session_token"]

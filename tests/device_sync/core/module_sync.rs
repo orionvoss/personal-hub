@@ -126,7 +126,7 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
         &browser_login,
         "POST",
         "/auth/login",
-        Some(&json!({"access_key":key,"program":false,"sync_scope":"time"})),
+        Some(&json!({"auth_key":auth_key(&key),"program":false,"sync_scope":"time"})),
     );
     assert_eq!(browser.status, 400);
     assert_eq!(

@@ -5,6 +5,7 @@ import { Script, createContext } from "node:vm";
 import { pathToFileURL } from "node:url";
 import { webcrypto } from "node:crypto";
 
+const syntheticKey = "phubk2_" + "01".repeat(32);
 const clone = (value) => structuredClone(value);
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -73,7 +74,9 @@ async function localRuntime(seed = initial(), options = {}) {
   const offline = await module("offline", ["cacheableView", "cachedView", "rememberView", "isNetworkFailure", "offlineChanged"], env);
   const requests = await module("requests", ["requestJSON", "createBinaryApi", "createPendingWrites", "validVersionReceipt", "writeResultUnknown"], { ...env, ...offline,
     fetch: (...args) => env.fetch(...args) });
-  const accessModule = await module("access", ["createAccess"], { ...env, ...offline, ...requests, registerOfflineShell() {} });
+  const hubKey = await module("hub-key", ["deriveLoginKeys"]);
+  const accessModule = await module("access", ["createAccess"], { ...env, ...offline, ...requests, ...hubKey,
+    readPreference: (_, fallback) => fallback, registerOfflineShell() {} });
   const access = accessModule.createAccess(area); await access.load();
   const own = { clientId: client.id, generation, cursor: 0, state: new Map(), controller: new AbortController(), baseline: false, syncIncomplete: false, offline: false };
   const io = { access, session: own, pending: null, busy: false, accessing: false, lock() {} };
@@ -473,7 +476,13 @@ export async function checkOfflineState() {
   await assert.rejects(time.access.restore(), (error) => error.code === "network");
   await assert.rejects(time.access.assertAccess(), (error) => error.code === "unauthorized");
   const calls = [];
-  const connected = async (path) => {
+  const connected = async (path, options) => {
+    if (path === "/auth/login") {
+      const login = JSON.parse(options.body);
+      assert.deepEqual(Object.keys(login), ["auth_key"]);
+      assert.match(login.auth_key, /^phuba1_[a-f0-9]{64}$/);
+      assert(!options.body.includes(syntheticKey));
+    }
     calls.push(path);
     const data = ["/auth/session", "/auth/login"].includes(path)
       ? { authenticated: true, csrf: "test-csrf", sync_protocol: 16, client,
@@ -486,12 +495,15 @@ export async function checkOfflineState() {
   assert.deepEqual(calls, ["/auth/session", "/auth/logout"], "An existing cookie cannot bypass a blocked shared gate");
   const fresh = await localRuntime({ ...initial(), client: null, generation: null });
   fresh.env.fetch = connected;
-  const loggedIn = await fresh.access.login("synthetic-test-key");
-  assert.equal(loggedIn.client.id, client.id);
+  const loggedIn = await fresh.access.login(syntheticKey);
+  assert.equal(loggedIn.saved.client.id, client.id);
+  assert.equal(loggedIn.vaultKey, undefined);
+  assert(!JSON.stringify([...fresh.env.values]).includes(syntheticKey));
+  assert.equal(await fresh.access.takeVaultKey(), null);
   assert.deepEqual(calls.slice(2), ["/auth/login"], "First login already registered a client");
   assert.equal(shared.database.values.get("shared:access-gate").logoutPending, false);
   await time.access.invalidateLocal("sync_generation_mismatch");
-  finance.env.fetch = connected; await finance.access.login("synthetic-test-key");
+  finance.env.fetch = connected; await finance.access.login(syntheticKey);
   await finance.access.assertAccess();
   assert.equal((await time.access.load()).invalidReason, "sync_generation_mismatch");
   time.env.fetch = async () => { throw new Error("offline"); };

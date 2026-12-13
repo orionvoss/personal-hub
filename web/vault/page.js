@@ -1,24 +1,17 @@
 import { $ } from "/assets/shared/dom.js";
-import { requireCrypto, initializeVault, rewrapVault } from "./crypto.js";
-import { vaultState, validateVault } from "./snapshot.js";
+import { deriveVaultKey } from "/assets/shared/hub-key.js";
+import { vaultIdleMinutes } from "/assets/shared/access.js";
+import { initializeVault } from "./crypto.js";
+import { vaultState } from "./snapshot.js";
 import { createVaultSession, notice, show, on } from "./session.js";
 import { createSecrets } from "./secrets.js";
 import { createCipherDrafts } from "./drafts.js";
 import { createEntries } from "./entries.js";
 import { createVaultConflicts } from "./conflicts.js";
 import { readPreference, writePreference } from "/assets/shared/preferences.js";
-let secrets,
-  entries,
-  conflicts,
-  rewrapConflict = null;
-const passwordFields = [
-  "master-password",
-  "initialize-password",
-  "initialize-repeat",
-  "current-password",
-  "next-password",
-  "next-repeat",
-];
+let secrets, entries, conflicts;
+let material = null, setupTimer, setupExpires = 0;
+
 function normalizeHiddenGrace(value) {
   if (value === "never" || value === null) return "never";
   if (value === 0 || value === "0") return 0;
@@ -30,8 +23,7 @@ let hiddenGrace = normalizeHiddenGrace(readPreference("vault-hidden-grace", "nev
 $("vault-hidden-grace").value = String(hiddenGrace);
 
 const idleTimeoutChoices = [5, 15, 30, 60];
-let idleTimeout = Number(readPreference("vault-idle-minutes", 15));
-if (!idleTimeoutChoices.includes(idleTimeout)) idleTimeout = 15;
+let idleTimeout = vaultIdleMinutes();
 $("vault-idle-timeout").value = String(idleTimeout);
 
 function showUnlocked() {
@@ -44,6 +36,19 @@ function showUnlocked() {
   $("lock-status").textContent =
     idleTimeout + " 分钟无操作会锁定 · " + hiddenText;
 }
+// Register before the session and secrets pagehide handlers clear the key.
+// Only an explicit in-Hub link with "keep unlocked" can pass a one-shot grant.
+let movingWithinHub = false;
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a[data-workspace-link], a.hub-brand");
+  movingWithinHub = !!link && link.origin === location.origin && link.pathname !== location.pathname && !event.defaultPrevented &&
+    !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+});
+window.addEventListener("pagehide", () => {
+  if (movingWithinHub && hiddenGrace === "never" && material && io.session && !io.session.offline &&
+      (secrets.unlocked || Date.now() < setupExpires)) io.access.offerVaultKey(material);
+});
+
 const io = createVaultSession({
   controls,
   clearSecrets: (reason) => secrets?.lock(reason),
@@ -54,12 +59,36 @@ const io = createVaultSession({
     $("vault-count").textContent = "";
     $("lock-status").textContent = "登录后读取密文状态。";
   },
+  async afterLogin(own, loginKey) {
+    const token = document.hidden && hiddenGrace !== "never" ? null : secrets.ticket(false);
+    const key = loginKey ?? await io.access.takeVaultKey();
+    if (!key || !token || !secrets.valid(token)) return;
+    material = key;
+    if (!own.state.has("vault:vault-header") || io.pending) {
+      // A key awaiting creation or a frozen request still has an idle deadline.
+      setupExpires = Date.now() + idleTimeout * 60000;
+      setupTimer = setTimeout(() => secrets.lock("验证已过期，请重新输入访问密钥。"), idleTimeout * 60000);
+      $("lock-status").textContent = io.pending ? "请先核对未确认请求。" : "已验证本次登录。";
+    }
+  },
   async refreshed() {
     const own = io.session;
     if (!own) return;
     const state = vaultState(own);
     secrets.snapshotsChanged(own);
     if (secrets.unlocked) await secrets.reload();
+    else if (material && state.header && !io.pending) {
+      // Covers initial login and a confirmed creation, including an exact retry.
+      const token = secrets.ticket(false);
+      try {
+        await unlock(material, token);
+      } catch (error) {
+        if (secrets.valid(token)) {
+          secrets.lock("密码库保持锁定。");
+          feedback(error.message, true);
+        }
+      }
+    }
     if (own !== io.session) return;
     const count = state.header ? state.items.filter((s) => !s.deleted).length + " 个加密条目" : "";
     const offline = own.offline
@@ -91,16 +120,17 @@ secrets = createSecrets(io, {
     const moveFocus = active === $("lock-now") || $("vault-unlocked").contains(active) ||
       $("entry-dialog").contains(active);
     entries?.reset();
-    gateNotice("unlock", "");
+    material = null;
+    clearTimeout(setupTimer);
+    setupExpires = 0;
+    feedback("");
     conflicts?.clearSecrets();
-    rewrapConflict = null;
-    for (const id of passwordFields) $(id).value = "";
-    if ($("rewrap-dialog").open) $("rewrap-dialog").close();
+    $("unlock-key").value = "";
     $("vault-unlocked").hidden = true;
     $("lock-status").textContent = reason;
     controls();
     if (moveFocus && !$("unlock-panel").hidden)
-      ($("master-password").disabled ? $("unlock-heading") : $("master-password")).focus();
+      ($("unlock-key").disabled ? $("unlock-heading") : $("unlock-key")).focus();
     entries?.renderDrafts().catch(show);
   },
   changed() {
@@ -111,7 +141,7 @@ secrets = createSecrets(io, {
 });
 const drafts = createCipherDrafts(io);
 entries = createEntries({ io, secrets, drafts });
-conflicts = createVaultConflicts({ io, secrets, beginRewrap });
+conflicts = createVaultConflicts({ io, secrets });
 function controls() {
   const own = io.session,
     header = own?.state.get("vault:vault-header"),
@@ -121,118 +151,112 @@ function controls() {
     unlocked = !!secrets?.unlocked;
   const state = !own ? "guest" : unlocked ? "unlocked" : header ? "locked" : "setup";
   $("vault-state").dataset.state = state;
-  const label = { guest: "等待登录", setup: "首次设置", locked: "已锁定", unlocked: "已解锁" }[state];
+  const label = { guest: "等待登录", setup: "尚未创建", locked: "已锁定", unlocked: "已解锁" }[state];
   if ($("vault-state-label").textContent !== label) $("vault-state-label").textContent = label;
-  $("initialize-panel").hidden = !own || !!header;
-  $("unlock-panel").hidden = !own || !header || unlocked;
+  const needKey = !!header || !material;
+  $("unlock-panel").hidden = !own || unlocked || io.accessing;
+  $("unlock-heading").textContent = header ? "解锁密码库" : "创建密码库";
+  $("unlock-description").textContent = header
+    ? "使用登录 Hub 的同一把访问密钥。解锁在本机完成，离线时也能查看已同步的密文。"
+    : own?.offline ? "首次创建需要联网。"
+    : needKey ? "请先验证登录 Hub 的访问密钥，再创建密码库。"
+    : "将用本次登录的访问密钥加密，无需另设密码。请妥善保管密钥，遗失后无法恢复。";
+  $("unlock-key-field").hidden = !needKey;
+  $("unlock-key").disabled = !needKey || busy || (!header && !!own?.offline);
+  $("unlock").textContent = header ? "在本机解锁" : needKey ? "验证并创建密码库" : "创建密码库";
+  $("unlock").disabled = !ready || busy || (!header && (own.offline || own.baseline));
   $("vault-unlocked").hidden = !unlocked;
-  $("initialize").disabled = !ready || busy || !!own?.offline || !!own?.baseline;
-  $("unlock").disabled = !ready || busy || !header;
-  $("lock-now").hidden = !unlocked;
-  $("change-master").disabled = !ready || busy || !header || !!own?.offline;
+  $("lock-now").hidden = !unlocked && !material;
+  $("lock-now").textContent = unlocked ? "立即锁定" : "清除本次验证";
   $("reconnect-online").disabled = !own || transient;
-  $("rewrap-submit").disabled = !ready || busy || !!own?.offline;
-  for (const id of passwordFields) $(id).disabled = busy;
   entries?.controls();
   conflicts?.controls();
 }
-async function cryptoAction(action, { unlocked = false } = {}) {
-  if (!io.session || io.preparing || io.busy || io.accessing || io.pending) return;
-  const own = io.session,
-    token = secrets.ticket(unlocked);
+function feedback(text, error = false) {
+  $("unlock-feedback").textContent = text;
+  $("unlock-feedback").classList.toggle("error", error);
+}
+
+async function unlock(key, token) {
+  await secrets.unlock(key);
+  if (!secrets.valid(token) || !secrets.unlocked) return;
+  clearTimeout(setupTimer);
+  setupExpires = 0;
+  material = key;
+  feedback("");
+}
+
+async function submitGate() {
+  if ($("unlock").disabled) return;
+  let input = $("unlock-key").value.trim();
+  $("unlock-key").value = "";
+  // An existing cookie cannot verify a typed key. For the first envelope
+  // require a fresh successful login before encrypting with that input.
+  if (!io.session.state.has("vault:vault-header") && !material) {
+    await io.login(input);
+    if (!io.session || !material || secrets.unlocked || $("unlock").disabled) return;
+  }
+
+  const own = io.session, token = secrets.ticket(false);
+  const creating = !token.headerVersion;
+  feedback(creating ? "正在创建密码库…" : "正在本机解锁…");
   io.preparing = true;
   io.lock();
+  let data;
   try {
-    return await action(token, own);
+    if (creating) {
+      if (!material || Date.now() >= setupExpires) {
+        secrets.lock("创建会话已过期，请重新验证访问密钥。");
+        return;
+      }
+      const response = await io.api("/vault/header");
+      secrets.assert(token);
+      if (response.vault) {
+        await io.refresh();
+        return;
+      }
+      data = await initializeVault(material);
+      secrets.assert(token);
+    } else {
+      const key = await deriveVaultKey(input);
+      input = "";
+      secrets.assert(token);
+      await unlock(key, token);
+      if (secrets.valid(token) && secrets.unlocked)
+        notice(own.offline ? "已在本机解锁离线副本，登录尚未验证。" : "密码库已在本机解锁。");
+    }
   } finally {
     if (own === io.session) {
       io.preparing = false;
       io.lock();
     }
   }
-}
-function gateNotice(gate, text, error = false) {
-  const notice = $(gate + "-feedback");
-  notice.textContent = text;
-  notice.classList.toggle("error", error);
-}
 
-on("initialize-form", "submit", async (event) => {
-  event.preventDefault();
-  let password = $("initialize-password").value,
-    repeat = $("initialize-repeat").value;
-  $("initialize-password").value = "";
-  $("initialize-repeat").value = "";
-  if (password !== repeat) {
-    gateNotice("initialize", "两次主密码不一致，请重新输入。", true);
-    $("initialize-password").focus();
+  if (!data || !secrets.valid(token)) return;
+  const result = await io.commit("/vault/header", "POST", {
+    request_id: crypto.randomUUID(), base_version: 0, data,
+  });
+  if (own !== io.session) return;
+  if (!result) {
+    feedback(io.writeResultUnknown() ? "创建结果待确认，请原样重试未确认请求。" : "创建未完成，请查看状态后重试。", true);
     return;
   }
-  repeat = "";
-  const own = io.session;
-  gateNotice("initialize", "正在生成加密信息…");
-  let data;
-  try {
-    await cryptoAction(async (token, session) => {
-      if (session.offline || session.syncIncomplete || session.baseline)
-        throw new Error("首次设置需要联网并完成同步。");
-      const response = await io.api("/vault/header");
-      secrets.assert(token);
-      if (response.vault) {
-        await io.refresh();
-        throw new Error("已有密码库，请使用原主密码解锁。");
-      }
-      data = await initializeVault(password);
-      secrets.assert(token);
-    });
-    if (data && own === io.session) {
-      gateNotice("initialize", "正在提交加密信息…");
-      const result = await io.commit("/vault/header", "POST", {
-        request_id: crypto.randomUUID(),
-        base_version: 0,
-        data,
-      });
-      if (!result && own === io.session) gateNotice("initialize",
-        io.writeResultUnknown() ? "创建结果待确认，请原样重试未确认请求。" : "创建未完成，请查看状态后重试。", true);
-    }
-  } catch (error) {
-    if (own === io.session) gateNotice("initialize", error.message, true);
-    show(error);
-  } finally {
-    password = "";
-    if (own === io.session && document.activeElement === document.body) {
-      if (!$("unlock-panel").hidden) $("master-password").focus();
-      else if (!$("initialize-password").disabled) $("initialize-password").focus();
-    }
-  }
-});
+  if (!own.state.has("vault:vault-header")) feedback("创建已确认，请联网同步后解锁。");
+}
+
 on("unlock-form", "submit", async (event) => {
   event.preventDefault();
-  let password = $("master-password").value;
-  $("master-password").value = "";
-  const session = io.session;
-  gateNotice("unlock", "正在本机解锁…");
   try {
-    await cryptoAction(async (token, own) => {
-      await secrets.unlock(password);
-      if (own === io.session && secrets.valid(token) && secrets.unlocked)
-        notice(
-          own.offline
-            ? "密码库已在本机解锁。当前为离线副本，登录尚未验证。"
-            : "密码库已在本机解锁。",
-          false,
-        );
-    });
-    gateNotice("unlock", "");
+    await submitGate();
   } catch (error) {
-    if (session === io.session) gateNotice("unlock", "解锁未完成。" + error.message, true);
+    if (io.session && !secrets.unlocked) feedback(error.message, true);
   } finally {
-    password = "";
-    if (session === io.session && document.activeElement === document.body)
-      (secrets.unlocked ? $("new-entry") : $("master-password")).focus();
+    if (io.session && document.activeElement === document.body)
+      (secrets.unlocked ? $("new-entry") : $("unlock-key")).focus();
   }
 });
-on("lock-now", "click", () => secrets.lock());
+
+on("lock-now", "click", () => secrets.lock(secrets.unlocked ? undefined : "已清除本次验证，请重新输入访问密钥。"));
 on("vault-hidden-grace", "change", () => {
   const raw = $("vault-hidden-grace").value;
   if (!["never", "0", "15", "30"].includes(raw)) return;
@@ -248,74 +272,4 @@ on("vault-idle-timeout", "change", () => {
   secrets.touch();
   if (secrets.unlocked) showUnlocked();
 });
-function beginRewrap(conflict = null) {
-  if (!io.session || io.session.offline || io.pending || io.busy || io.accessing || io.preparing)
-    return;
-  rewrapConflict = conflict;
-  for (const id of ["current-password", "next-password", "next-repeat"]) $(id).value = "";
-  $("rewrap-context").textContent = conflict
-    ? "为当前冲突重新读取最新加密头，使用其对应的主密码重包。"
-    : "将用当前主密码重新读取并验证最新加密头。";
-  $("rewrap-dialog").showModal();
-  $("current-password").focus();
-}
-on("change-master", "click", () => beginRewrap());
-on("rewrap-close", "click", () => {
-  for (const id of ["current-password", "next-password", "next-repeat"]) $(id).value = "";
-  rewrapConflict = null;
-  $("rewrap-dialog").close();
-});
-$("rewrap-dialog").addEventListener("cancel", (event) => {
-  event.preventDefault();
-  $("rewrap-close").click();
-});
-on("rewrap-form", "submit", async (event) => {
-  event.preventDefault();
-  let old = $("current-password").value,
-    next = $("next-password").value,
-    repeat = $("next-repeat").value;
-  for (const id of ["current-password", "next-password", "next-repeat"]) $(id).value = "";
-  if (next !== repeat) throw new Error("两次新主密码不一致。");
-  repeat = "";
-  const conflict = rewrapConflict;
-  let data, version;
-  await cryptoAction(async (token, own) => {
-    if (own.offline) throw new Error("修改主密码需要联网。");
-    const result = await io.api("/vault/header");
-    secrets.assert(token);
-    if (!result.vault) throw new Error("密码库尚未初始化。");
-    validateVault(result.vault);
-    version = result.vault.version;
-    if (
-      version !== token.headerVersion ||
-      (conflict && version !== (conflict.current?.version || 0))
-    )
-      throw new Error("加密头已变化，请关闭窗口、刷新并重新核对当前主密码。");
-    try {
-      data = await rewrapVault(old, next, result.vault.data);
-    } finally {
-      old = "";
-      next = "";
-    }
-    secrets.assert(token);
-  });
-  old = "";
-  next = "";
-  if (!data) return;
-  $("rewrap-dialog").close();
-  rewrapConflict = null;
-  if (conflict) await conflicts.submitRewrap(conflict, data);
-  else
-    await io.commit("/vault/header", "PUT", {
-      request_id: crypto.randomUUID(),
-      base_version: version,
-      data,
-    });
-});
-try {
-  requireCrypto();
-} catch (error) {
-  show(error);
-  for (const id of ["initialize", "unlock", "change-master"]) $(id).disabled = true;
-}
 io.lock();

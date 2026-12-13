@@ -223,7 +223,7 @@ pub(crate) fn module_login(
         &format!("module-login-{}.headers", process::random_hex()),
         &format!("X-Personal-Hub-Login: 1\nOrigin: http://{}\n", s.address),
     );
-    let mut body = json!({"access_key":key,"program":true,"sync_scope":scope});
+    let mut body = json!({"auth_key":auth_key(key),"program":true,"sync_scope":scope});
     if let Some(client) = client {
         body["client"] = client;
     }

@@ -46,7 +46,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 | core/backup_{baselines,io}.rs | 恢复身份/完整基线、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
 | core/{startup,assets}.rs | 默认/显式配置、路径与退出、真实迁移、停机排空及上传准入；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
 | mail/{mod,providers,gmail,hosted,hosted_resources}.rs | Graph/Gmail 只读协议、OAuth/PKCE、分页、退役入口拒绝和隔离 Mox 收件及恢复 |
-| vault.rs | 密文头/条目、AES-GCM 密文与主密码重包历史和密文备份恢复；仅模拟秘密 |
+| vault.rs | 密文头/条目、AES-GCM 密文与加密头重包历史和密文备份恢复；仅模拟秘密 |
 | time/projects.rs、time/todo_series.rs | 项目/时期与子任务日期/归属/循环/冲突/schema 15 与备份恢复；重复待办生命周期、物化/跳过/结束及历史恢复 |
 | time/todos/{mod,recovery,execution,deadlines,planning}.rs | 待办权威、严格门禁、版本/幂等/删除、多执行时段、截止/计划筛选与冲突、SQL 回滚、10×8 keep-alive 排空、新进程、schema 4 与恢复 |
 | time/events.rs、time/{recurrence,recurrence_recovery}.rs | 单次/重复的生命周期、时间边界、查询、门禁/限额、并发回滚、WAL 快照与严格损坏拒绝 |
@@ -97,7 +97,7 @@ UI 工作区改动可使用下列入口同时启动正常服务和本机模拟�
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PHUB_UI_PORT=3391 /root/Project/scripts/ui-browser-fixture.sh
 ~~~
 
-该入口调用 `mail_workspace_browser_fixture`，预置 Graph/Gmail 模拟邮件、Hub 草稿及 `tests/support/ui_browser_seed.rs` 构造的日程、记账、资料与冲突样例；密码库由验收者以合成主密码初始化。严禁使用真实邮箱、密码、数据库或已有用户浏览器状态；终止后脚本通过停止文件回收进程、对端和临时目录。**重编译正常二进制前须先停止夹具**，避免替换运行中的可执行文件而触发退出身份保护。
+该入口调用 `mail_workspace_browser_fixture`，预置 Graph/Gmail 模拟邮件、Hub 草稿及 `tests/support/ui_browser_seed.rs` 构造的日程、记账、资料与冲突样例；密码库由验收者使用夹具的同一把模拟访问密钥初始化。严禁使用真实邮箱、密码、数据库或已有用户浏览器状态；终止后脚本通过停止文件回收进程、对端和临时目录。**重编译正常二进制前须先停止夹具**，避免替换运行中的可执行文件而触发退出身份保护。
 
 按改动范围在代表性桌面尺寸与约 390px 手机尺寸验证真实页面：共享交互核对模块导航、页签键盘切换、深链跳转、编辑关闭、离线草稿恢复、手动冲突、退出与密码库锁定清除；邮件另核对手机返回、独立写信、显式发送、unknown 核对和完整时间分页。
 

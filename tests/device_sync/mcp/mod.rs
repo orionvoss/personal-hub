@@ -323,7 +323,7 @@ async fn mcp_uses_https_origin_with_certificate_and_hostname_verification() {
     }
     assert_eq!(handshakes.load(Ordering::SeqCst), 0);
     assert_eq!(f.count("SELECT attempts FROM owner_login_limit"), 0);
-    let body = json!({"access_key":key});
+    let body = json!({"auth_key":auth_key(&key)});
     let loopback = f.header(
         "http-login.headers",
         &format!("Origin: http://{}\nX-Personal-Hub-Login: 1\n", s.address),

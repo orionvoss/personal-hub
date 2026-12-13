@@ -22,7 +22,20 @@ fn owner_key_initialization_cookie_csrf_independent_contexts_logout_and_expiry()
         .connection()
         .query_row("SELECT verifier FROM owner_access", [], |r| r.get(0))
         .unwrap();
-    assert!(stored.as_slice() == Sha256::digest(key.as_bytes()).as_slice());
+    let credential = auth_key(&key);
+    assert!(stored.as_slice() == Sha256::digest(credential.as_bytes()).as_slice());
+    assert!(stored.as_slice() != Sha256::digest(key.as_bytes()).as_slice());
+    let marker = f.header("login-marker.headers", "X-Personal-Hub-Login: 1\n");
+    for (body, expected) in [
+        (json!({"access_key":key,"program":true}), 400),
+        (json!({"auth_key":key,"program":true}), 401),
+    ] {
+        assert_eq!(
+            call(&f, &s, &marker, "POST", "/auth/login", Some(&body)).status,
+            expected
+        );
+    }
+    assert_eq!(f.count("SELECT count(*) FROM owner_sessions"), 0);
     assert!(
         !fs::read(&f.db)
             .unwrap()
@@ -142,7 +155,7 @@ fn owner_key_initialization_cookie_csrf_independent_contexts_logout_and_expiry()
                 &bad,
                 "POST",
                 "/auth/login",
-                Some(&json!({"access_key":key}))
+                Some(&json!({"auth_key":auth_key(&key)}))
             )
             .status,
             401
@@ -167,7 +180,7 @@ fn owner_key_initialization_cookie_csrf_independent_contexts_logout_and_expiry()
             &login_header,
             "POST",
             "/auth/login",
-            Some(&json!({"access_key":WRONG_KEY,"program":true}))
+            Some(&json!({"auth_key":auth_key(WRONG_KEY),"program":true}))
         )
         .status,
         401

@@ -56,7 +56,7 @@ impl Fixture {
         let stdout = String::from_utf8(output.stdout).map_err(|_| "owner_output_invalid")?;
         let keys: Vec<_> = stdout
             .lines()
-            .filter(|line| line.starts_with("phubk1_"))
+            .filter(|line| line.starts_with("phubk2_"))
             .collect();
         if keys.len() != 1 || keys[0].len() != 71 {
             return Err("owner_key_missing");

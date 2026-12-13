@@ -159,8 +159,8 @@ pub(super) async fn login(path: &Path, stdin: bool) -> Result<(), String> {
     } else {
         None
     };
-    let access_key = crate::core::identity::read_access_key(stdin)?;
-    let mut body = json!({"access_key":access_key,"program":true});
+    let auth_key = crate::core::identity::read_auth_key(stdin)?;
+    let mut body = json!({"auth_key":auth_key,"program":true});
     if let Some(a) = &previous {
         body["client"] = json!({"id":a.client_id,"secret":a.client_secret});
     }

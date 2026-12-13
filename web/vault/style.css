@@ -1,5 +1,4 @@
 /* Vault-specific layout. Secrets stay in the existing unlock session and dialogs. */
-.heading,
 .section-title {
   display: flex;
   align-items: center;
@@ -7,10 +6,6 @@
   gap: 1rem;
   flex-wrap: wrap;
 }
-.heading {
-  margin-bottom: .75rem;
-}
-.heading h1,
 .section-title h2,
 .section-title p {
   margin-bottom: 0;
@@ -54,7 +49,7 @@ dialog .section-title {
 }
 .vault-state {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
   flex-wrap: wrap;
@@ -64,6 +59,8 @@ dialog .section-title {
   border-radius: .6rem;
   background: var(--card);
 }
+#vault-count { margin-inline-start: auto; }
+#vault-count:empty { display: none; }
 .vault-state p {
   margin: 0;
   font-size: 0.8rem;
@@ -216,9 +213,6 @@ dialog .section-title {
 }
 #entry-dialog {
   width: min(680px, calc(100% - 2rem));
-}
-#rewrap-dialog {
-  width: min(540px, calc(100% - 2rem));
 }
 .vault-version {
   font-size: 0.75rem;
