@@ -188,16 +188,26 @@ mod tests {
             operation: Operation::Delete {},
         };
         assert_eq!(
-            rules::apply(&book, &request, "2026-01-02T00:00:00Z"),
+            rules::apply(
+                &book,
+                &request,
+                "2026-01-02T00:00:00Z",
+                chrono_tz::Asia::Hong_Kong
+            ),
             Err("finance_account_referenced")
         );
         c.execute("DELETE FROM finance_postings", []).unwrap();
         assert!(!book.has_postings("cny").unwrap());
         assert!(
-            rules::apply(&book, &request, "2026-01-02T00:00:00Z")
-                .unwrap()
-                .unwrap()
-                .deleted
+            rules::apply(
+                &book,
+                &request,
+                "2026-01-02T00:00:00Z",
+                chrono_tz::Asia::Hong_Kong
+            )
+            .unwrap()
+            .unwrap()
+            .deleted
         );
     }
 }

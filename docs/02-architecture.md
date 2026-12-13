@@ -4,7 +4,7 @@
 
 客户端形态：网页聚合五模块，五个原生 Android App 分别对应日程、记账、资料、邮件、密码库，本地数据独立。各端直接复用领域 HTTP 权威和公共认证／恢复合同，不依赖网页 DOM 或 MCP；模块同步合同与操作边界见[客户端合同](native-clients.md)。
 
-Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体，沿用 Axum/Tokio、Serde/tracing、`rusqlite` bundled SQLite/Backup API 和 `spawn_blocking`。当前合同为 **schema 24、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1**。同一二进制提供 MCP stdio 命令模式，作为已运行服务的受限 HTTP 客户端（`rmcp 3.8.0`、`reqwest 0.13.5`、`jsonschema 0.60.2`）；所有者访问密钥使用 `getrandom` 和 SHA-256，MCP 隐藏输入使用 `rpassword 7.5.4`。邮件凭据使用 `aes-gcm 0.10.3` 加密，从 Graph、Gmail 和自建 Mox 只读收信，运行时用 `mail-parser` 处理 MIME。
+Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体，沿用 Axum/Tokio、Serde/tracing、`rusqlite` bundled SQLite/Backup API 和 `spawn_blocking`。当前合同为 **schema 25、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1**。同一二进制提供 MCP stdio 命令模式，作为已运行服务的受限 HTTP 客户端（`rmcp 3.8.0`、`reqwest 0.13.5`、`jsonschema 0.60.2`）；所有者访问密钥使用 `getrandom` 和 SHA-256，MCP 隐藏输入使用 `rpassword 7.5.4`。邮件凭据使用 `aes-gcm 0.10.3` 加密，从 Graph、Gmail 和自建 Mox 只读收信，运行时用 `mail-parser` 处理 MIME。
 
 产品模块名称为 **日程、记账、资料、邮件、密码库**。源码目录、路由和持久标识沿用 `time`、`finance`、`material`、`mail`、`vault` 技术名称。日程模块包含独立计划／截止／完成时间的待办、单次及基础重复事件、项目／时期、层次结构、任务主要归属／多关联和子任务（见[日程合同](time.md)）。产品完成边界维护在[产品范围](01-product-scope.md)，历史演进报告归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
@@ -115,7 +115,7 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 ## 时间和整组编辑合同
 
-单次事件与定时待办使用明确偏移时间点（规范到 UTC 纳秒）及用于输入/显示的 IANA 时区，拒绝本地不存在的夏令时缺口，歧义时间由页面明确选偏移；关键节点可保存单一日期或带时区的时刻，原有全天事件保留半开日期区间。
+单次事件与定时待办使用明确偏移时间点（规范到 UTC 纳秒）及用于输入/显示的 IANA 时区，拒绝本地不存在的夏令时缺口，歧义时间由页面明确选偏移；关键节点可保存单一日期或带时区的时刻，全天事件保留半开日期区间，全天任务只记计划日期。
 
 重复事件按系列事件时区的本地日期/时刻推导开始时刻，持续时间取起始两点的精确经过时长（全天按日期天数延续）。未来缺口跳过该位置并计次，折叠取较早时间点，月末/闰日取目标月最后一天，不累积漂移；`until` 包含系列本地开始日期，服务器不使用 OS 本地时区。
 
@@ -134,7 +134,7 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 ## 迁移、备份与恢复
 
 - **原子迁移与不可变历史**：`migrations/0001`–`0024` 与 `user_version` 在单一立即事务内全体提交或回滚，旧迁移、已提交全局历史、原始请求和成功/冲突收据字节保持不变。
-- **严格历史重放**。当前格式 1 只接纳 schema 24。SQLite Backup API 读取一致副本，校验后在私有 0700／0600 目录以 `NOREPLACE` 原子发布。校验覆盖结构、外键、历史序号、业务约束、BLOB 和收据。旧库及旧备份由对应旧版读取。[数据切换](mail.md#schema-24-数据切换)
+- **严格历史重放**。当前格式 1 支持 schema 24 和 25。SQLite Backup API 读取一致副本，校验后在私有 0700／0600 目录以 `NOREPLACE` 原子发布。校验覆盖结构、外键、历史序号、业务约束、BLOB 和收据。旧库及旧备份由对应旧版读取。[数据切换](mail.md#schema-24-数据切换)
 - **恢复与世代隔离**：恢复仅生成到新路径，生成新的 `sync_generation` 并撤销全部旧会话与客户端；全量身份从零确认十类型基线，模块身份仅确认本域基线；正常重启不换世代。
 - **模块流与密钥边界**。`devices` 绑定不可变 `sync_scope` 与固定 `baseline_target`，`sync_changes` 建有按模块与序号的索引。模块同步合同 3 允许全局序号缺号，每次冻结一页区间，落盘并确认本域基线后解锁写入。所有者密钥轮换推进 `epoch` 并撤销会话。Mox 保存邮件原件，Hub 保存已取得的副本、收信状态和本地整理。
 

@@ -30,7 +30,31 @@
     </div>
   </details>
   <header class="home-heading">
-    <div><h1>工作台</h1><p id="today-label" class="meta"></p></div>
+    <div class="home-title">
+      <h1>工作台</h1>
+      <div class="home-date">
+        <p id="today-label" class="meta"></p>
+        <button id="zone-open" type="button" aria-haspopup="dialog" disabled>
+          <svg class="hub-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+          <span id="zone-name">时区</span>
+        </button>
+      </div>
+    </div>
+    <dialog id="zone-dialog" aria-labelledby="zone-title">
+      <form id="zone-form">
+        <h2 id="zone-title">工作台时区</h2>
+        <p class="meta">影响所有模块的时间显示和记账业务日。已保存的时间点、全天日期和流水日期保持不变。</p>
+        <label for="hub-zone">时区</label>
+        <select id="hub-zone" required aria-describedby="zone-preview"></select>
+        <p class="meta" id="zone-preview" aria-live="polite"></p>
+        <button type="button" id="zone-local">使用设备时区</button>
+        <p id="zone-error" role="alert"></p>
+        <div class="zone-actions">
+          <button type="button" id="zone-close">取消</button>
+          <button class="primary" id="zone-save">应用到全部模块</button>
+        </div>
+      </form>
+    </dialog>
     <nav class="quick-actions" aria-label="快捷新建">
       <a class="btn" href="/calendar?create=todo">
         <svg class="hub-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/></svg>

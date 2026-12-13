@@ -101,6 +101,6 @@ document.addEventListener("personal-hub-panel-change", ({ detail }) => {
 });
 window.addEventListener("personal-hub-display-zone", () => {
   messages.renderDetail();
-  void io.refresh({ sync: false }).catch(show);
+  if (readyForPanel()) void io.refresh({ sync: false }).catch(show);
 });
 io.lock();

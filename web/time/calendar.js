@@ -1,3 +1,4 @@
+import { readDisplayZone } from "/assets/shared/preferences.js";
 import { bindDateNavigation } from "/assets/shared/date-picker.js";
 import { $ } from "/assets/shared/dom.js";
 import { ApiFailure, safeInteger, notice, showError, on, restoreScheduleFocus } from "./ui.js";
@@ -10,7 +11,7 @@ const validateTodo = (todo) =>
   validateTodoSnapshot(todo, safeInteger, (code) => new ApiFailure(code));
 export function createCalendar({ io, time, todoFeature, openEvent, projects, reminders, todoSeries }) {
   const preference = readTimeDisplay();
-  let zone = preference.zone,
+  let zone = readDisplayZone(),
     view = preference.view,
     events = [],
     calendarTodos = [],
@@ -37,7 +38,6 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     dateNotice = null;
   }
   let calendarFilter = { categories: preference.categories.join(",") || "none", q: "" };
-  $("display-zone").value = zone;
   for (const [id, key] of [["todo-status", "status"], ["todo-due", "due"],
     ["todo-plan-filter", "plan"], ["todo-include-recurring", "recurring"]]) $(id).value = preference[key];
   for (const [id, category] of [["category-events", "events"], ["category-plans", "todo_plans"],
@@ -52,7 +52,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     return reference?.today || time.parts(new Date().toISOString(), zone).date;
   }
   function rememberDisplay() {
-    saveTimeDisplay({ view, zone, categories: calendarFilter.categories === "none" ? [] : calendarFilter.categories.split(","),
+    saveTimeDisplay({ view, categories: calendarFilter.categories === "none" ? [] : calendarFilter.categories.split(","),
       status: $("todo-status").value, due: $("todo-due").value,
       plan: $("todo-plan-filter").value, recurring: $("todo-include-recurring").value });
   }
@@ -242,7 +242,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       zone;
     $("toggle-calendar-options").textContent =
       queryText(calendarFilter.q) || calendarFilter.categories !== "events,todo_plans,todo_deadlines"
-        ? "筛选中 · 时区" : "筛选与时区";
+        ? "筛选中" : "筛选";
     $("calendar-empty").hidden =
       !loaded || events.length + calendarPlans.length + calendarTodos.length + calendarOccurrences.length !== 0;
   }
@@ -261,7 +261,21 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     calendarFilterLabel();
     if (io.session) await refresh({ sync: false });
   }
+  // An open editor keeps its input zone until it closes, including during a retry.
+  function applyWorkspaceZone() {
+    const next = readDisplayZone();
+    if (zone === next || document.querySelector("dialog[open]") || io.pending || io.busy || io.preparing || io.loading) return;
+    const wasToday = selected === todayDate();
+    zone = next;
+    reference = null;
+    reminders.update(null);
+    if (wasToday) $("selected-date").value = selected = todayDate();
+    loaded = todosLoaded = false;
+    if (!io.session) render();
+    else if (canLoadSelected()) void refresh({ sync: false });
+  }
   function lock() {
+    if (zone !== readDisplayZone() && canLoadSelected()) queueMicrotask(applyWorkspaceZone);
     if (panelRequested && canLoadSelected()) queueMicrotask(loadSelected);
     for (const id of [
       "previous",
@@ -270,7 +284,6 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       "selected-date",
       "month-view",
       "week-view",
-      "apply-zone",
       "todo-status",
       "todo-due",
       "todo-plan-filter",
@@ -344,18 +357,8 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     }, () => showDateNotice("按 Enter 或离开日期框后跳转。"));
     on("month-view", "click", (event) => switchView("month", event.currentTarget));
     on("week-view", "click", (event) => switchView("week", event.currentTarget));
-    on("apply-zone", "click", async () => {
-      const candidate = $("display-zone").value;
-      try {
-        new Intl.DateTimeFormat("en", { timeZone: candidate }).format();
-      } catch (_) {
-        throw new ApiFailure("unknown_time_zone");
-      }
-      zone = candidate;
-      rememberDisplay();
-      reference = null;
-      await refreshView($("apply-zone"));
-    });
+    window.addEventListener("personal-hub-display-zone", applyWorkspaceZone);
+    document.addEventListener("close", applyWorkspaceZone, true);
     for (const id of ["todo-status", "todo-due", "todo-plan-filter", "todo-include-recurring"])
       on(id, "change", () => { rememberDisplay(); return refresh({ sync: false }); });
     const canRefresh = () =>

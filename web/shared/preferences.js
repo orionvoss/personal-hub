@@ -23,16 +23,21 @@ function normalizedZone(value) {
 }
 
 export function readDisplayZone() {
-  return activeDisplayZone ?? normalizedZone(readPreference("display-zone")) ?? "Asia/Hong_Kong";
+  return activeDisplayZone ??= normalizedZone(readPreference("display-zone")) ?? "Asia/Hong_Kong";
 }
 
 export function saveDisplayZone(value) {
-  const zone = normalizedZone(value.trim());
+  const zone = normalizedZone(value);
   if (!zone) return false;
+  if (zone === readDisplayZone()) return true;
   activeDisplayZone = zone;
   writePreference("display-zone", zone);
   window.dispatchEvent(new CustomEvent("personal-hub-display-zone", { detail: { zone } }));
   return true;
+}
+
+export function localTimestamp(instant) {
+  return new Date(instant).toLocaleString("zh-CN", { timeZone: readDisplayZone(), hourCycle: "h23" });
 }
 
 if (typeof window !== "undefined") window.addEventListener("storage", (event) => {

@@ -211,7 +211,12 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         .map(|r| Ok::<_, rusqlite::Error>((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
         .transpose()
         .map_err(error)?;
-    let mut receipts=c.prepare("SELECT device_id,request_id,request_json,response_status,response_json,reference_sequence,as_of FROM finance_requests ORDER BY reference_sequence,device_id,request_id").map_err(error)?;
+    let zone_column = if schema >= 25 {
+        "time_zone"
+    } else {
+        "'Asia/Hong_Kong'"
+    };
+    let mut receipts=c.prepare(&format!("SELECT device_id,request_id,request_json,response_status,response_json,reference_sequence,as_of,{zone_column} FROM finance_requests ORDER BY reference_sequence,device_id,request_id")).map_err(error)?;
     let mut receipts = receipts.query([]).map_err(error)?;
     while let Some(row) = receipts.next().map_err(error)? {
         let device: String = row.get(0).map_err(error)?;
@@ -251,7 +256,8 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
             return Err("noncanonical finance request".into());
         }
         let response: Value = serde_json::from_str(&response).map_err(error)?;
-        let result = rules::apply_command(&replay, &request, &at);
+        let zone = dates::zone(&row.get::<_, String>(7).map_err(error)?)?;
+        let result = rules::apply_command(&replay, &request, &at, zone);
         let expected = match result {
             Ok(snapshots) => {
                 if status != 200 {

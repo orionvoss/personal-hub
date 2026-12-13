@@ -1,3 +1,4 @@
+import { localTimestamp } from "/assets/shared/preferences.js";
 import { $, node } from "/assets/shared/dom.js";
 import { showError, restoreScheduleFocus } from "../ui.js";
 
@@ -21,6 +22,7 @@ export function createTodoDisplay({ io, time, calendar, projects, getRepeats, op
   }
   function planLabel(todo) {
     const plan = todo.execution_plan ?? todo.plan;
+    if (plan?.date) return "计划 " + plan.date + " 全天" + (todo.extra_plans?.length ? " · 另有 " + todo.extra_plans.length + " 个时段" : "");
     return plan
       ? "计划 " +
           time.timeLabel({ data: { time: plan } }, true) +
@@ -107,7 +109,7 @@ export function createTodoDisplay({ io, time, calendar, projects, getRepeats, op
         " · " +
         reference.time_zone +
         " · 服务器 " +
-        reference.as_of +
+        localTimestamp(reference.as_of) +
         (io.session?.offline
           ? "。离线副本，分类依据未更新。"
           : "。每分钟、返回页面或刷新更新；编辑期间保留当前依据。");

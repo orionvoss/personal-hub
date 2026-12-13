@@ -111,7 +111,9 @@ export function createDashboard(io) {
         if (parts.length) content.append(node("p", parts.join(" · ")));
         const slots = [task.plan, ...(task.extra_plans || [])].filter(Boolean);
         if (slots.length) {
-          const labels = slots.map(({ start_at, end_at }) => localTime(start_at, day) + "–" + localTime(end_at, day));
+          const labels = slots.map(({ date, start_at, end_at }) => date
+            ? (date === day ? "全天" : date + " 全天")
+            : localTime(start_at, day) + "–" + localTime(end_at, day));
           content.append(node("p", "执行时段 " + labels.join("、")));
         }
         const marker = node("span", undefined, "task-marker");
@@ -122,7 +124,7 @@ export function createDashboard(io) {
       if (!rows.length) rows.push(node("li", "今天没有待处理的计划或截止任务。", "empty"));
       replaceRows("today-tasks", rows);
       $("today-count").textContent = String(tasks.size);
-      $("today-label").textContent = due.reference.today + " · " + zone;
+      $("today-label").textContent = due.reference.today;
       $("today-state").textContent = [own.offline ? "离线副本" : "", tasks.size > 8 ? "显示前 8 项" : ""]
         .filter(Boolean).join(" · ");
     } catch (error) {

@@ -18,19 +18,21 @@
   display: block;
   margin-bottom: 0;
 }
-.byte-feedback {
+.text-field-heading {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  color: var(--muted-foreground);
-  font-size: 12px;
-  margin: 4px 0 14px;
+  margin: .65rem 0 .3rem;
+  font-size: .8rem;
+  font-weight: 550;
 }
-.byte-feedback > :last-child {
-  margin-inline-start: auto;
-  white-space: nowrap;
+.text-field-heading span {
+  font-size: .72rem;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
 }
+.byte-feedback { font-size: .8rem; }
 #event-form > textarea[aria-invalid="true"] {
   border-color: var(--destructive);
 }
@@ -49,15 +51,6 @@
 .form-row input,
 .form-row select {
   width: 100%;
-}
-#milestone-clock-field {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-}
-#milestone-clock {
-  width: auto;
 }
 .field-help {
   font-size: 12px;
@@ -97,4 +90,163 @@
 }
 [hidden] {
   display: none !important;
+}
+
+/* One editing rhythm for activities, milestones and tasks. */
+#event-dialog, #todo-dialog {
+  width: min(35rem, calc(100vw - 24px));
+  padding: clamp(1rem, 3vw, 1.5rem);
+}
+:is(#event-form, #todo-form) .dialog-heading { margin-bottom: .5rem; }
+:is(#event-form, #todo-form) .dialog-heading h2 { font-size: 1rem; font-weight: 600; }
+:is(#event-form, #todo-form) > .quick-title {
+  font-size: 1.35rem;
+  font-weight: 550;
+  letter-spacing: .01em;
+  line-height: 1.4;
+  padding: .4rem .1rem;
+  border: 0;
+  border-bottom: 2px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  margin: 0 0 .8rem;
+}
+:is(#event-form, #todo-form) > .quick-title:focus { border-color: var(--primary); outline: none; }
+.quick-tabs, .quick-line, .range-controls, .clock-pair, .clock-pair > span, .range-mode,
+.plan-actions, .range-mode label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .55rem;
+  min-width: 0;
+}
+.quick-tabs { margin: 0 0 1rem; gap: .3rem; }
+.quick-tabs button, .range-mode button, .quick-add, .plan-actions button {
+  color: var(--muted-foreground);
+  background: transparent;
+  box-shadow: none;
+  border: 1px solid transparent;
+  font-weight: 500;
+  padding: .38rem .64rem;
+  min-height: 2.1rem;
+  font-size: .845rem;
+}
+.quick-tabs button[aria-pressed="true"], .quick-tabs button[aria-pressed="true"]:hover {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 24%, transparent);
+}
+.quick-tabs button:hover, .range-mode button:hover, .quick-add:hover, .plan-actions button:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.quick-line { margin-block: .7rem; }
+.quick-line > label, .quick-hint, .range-mode, .quick-more summary {
+  color: var(--muted-foreground);
+  font-size: .84rem;
+}
+.quick-line > label { width: 3.1rem; flex-shrink: 0; font-weight: 550; }
+.quick-line :is(input, select), .plan-actions select, .add-time {
+  font-variant-numeric: tabular-nums;
+  font-size: .875rem;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.4rem;
+}
+.quick-line > select, .plan-actions select { width: auto; }
+.quick-hint { flex: 1 1 10rem; line-height: 1.5; }
+.quick-repeat { margin-block: .5rem 1rem; }
+.quick-repeat:has(> [hidden] + [hidden]), .quick-hint:empty, .form-error:empty { display: none; }
+#repeat-weekdays, #todo-repeat-weekdays, #task-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: .38rem;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: .75rem 0;
+}
+:is(#repeat-weekdays, #todo-repeat-weekdays, #task-weekdays) legend {
+  font-size: .78rem;
+  margin-bottom: .4rem;
+  color: var(--muted-foreground);
+}
+:is(#repeat-weekdays, #todo-repeat-weekdays, #task-weekdays) label {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  position: relative;
+  min-height: 2.25rem;
+  font-size: .845rem;
+  border: 1px solid var(--border);
+  border-radius: .6rem;
+  color: var(--muted-foreground);
+  margin: 0;
+  padding: 0;
+}
+:is(#repeat-weekdays, #todo-repeat-weekdays, #task-weekdays) input[type="checkbox"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+:is(#repeat-weekdays, #todo-repeat-weekdays, #task-weekdays) label:has(:checked) {
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+  background: var(--primary);
+  font-weight: 650;
+}
+:is(#repeat-weekdays, #todo-repeat-weekdays, #task-weekdays) label:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+:is(#repeat-weekdays, #todo-repeat-weekdays, #task-weekdays) label:hover { border-color: var(--primary); }
+.range-controls { flex: 1 1 16rem; }
+.range-controls > input, .quick-line > input[type="date"] { width: 10.25rem; }
+.clock-pair, .clock-pair > span { flex-wrap: nowrap; gap: .35rem; color: var(--muted-foreground); }
+.clock-pair input { width: 6.45rem; }
+.clock-pair input[step="1"] { width: 7.85rem; }
+.range-mode, .plan-actions { margin: -.25rem 0 .65rem 3.65rem; gap: .25rem .7rem; }
+.range-mode:has(> [hidden] + [hidden]) { display: none; }
+.range-mode label { cursor: pointer; font-size: .85rem; color: var(--foreground); margin: 0; }
+.range-mode input[type="checkbox"] { accent-color: var(--primary); width: 1.1rem; height: 1.1rem; margin: 0; }
+.add-time { border-radius: 2rem; color: var(--primary); margin-left: auto; padding-inline: .95rem; }
+.plan-actions { justify-content: space-between; }
+.plan-actions button { margin-left: auto; }
+#todo-add-date, #todo-add-deadline { display: block; padding-left: 0; color: var(--primary); }
+.quick-more { margin: .65rem 0 1rem; }
+.quick-more > summary { cursor: pointer; font-weight: 500; padding: .3rem 0; }
+.quick-more[open] > summary { margin-bottom: .6rem; }
+#todo-advanced-details { border: 0; border-block: 1px solid var(--border); border-radius: 0; padding-block: .35rem; }
+.task-group > select { flex: 1 1 12rem; min-width: 0; }
+#todo-deadline input, #todo-instant-fields, #todo-date-fields { width: auto; max-width: 100%; margin: 0; }
+#todo-dialog select, #event-dialog select { max-width: 100%; }
+#todo-plan-offsets select, #event-offsets select { margin-bottom: .5rem; }
+#event-dialog #event-location, #event-dialog #event-description { padding-block: .45rem; }
+#event-dialog .dialog-actions, #todo-dialog .dialog-actions { margin-top: .8rem; }
+#task-count, #task-until { display: block; width: 100%; margin: .35rem 0; }
+#task-rule .field-help { margin-bottom: .5rem; }
+#task-summary:empty { display: none; }
+#todo-repeat-rule-fields > div > select { width: 100%; }
+@media (max-width: 540px) {
+  .range-controls { flex-basis: 12rem; }
+  .range-controls > input { flex: 0 1 9.8rem; }
+  .clock-pair { flex-basis: 100%; }
+  .clock-pair > span { min-width: 0; }
+  .range-mode, .plan-actions { margin-left: 0; }
+  .quick-line > label { width: 2.8rem; }
+  #repeat-weekdays, #todo-repeat-weekdays, #task-weekdays { gap: .22rem; }
+  :is(#repeat-weekdays, #todo-repeat-weekdays, #task-weekdays) label { font-size: .75rem; }
+  #todo-instant-fields { flex-basis: 100%; }
+}
+@media (max-width: 400px) {
+  .quick-line:has(.range-controls) > label { width: 100%; }
+  .add-time { padding-inline: .65rem; }
+  .quick-tabs button { padding-inline: .5rem; }
+  .quick-line .clock-pair input { width: min(7.5rem, 32vw); padding-inline: .35rem; }
+  .quick-line .clock-pair:has([step="1"]) { flex-wrap: wrap; }
 }

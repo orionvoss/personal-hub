@@ -105,6 +105,8 @@ fn fixture() -> Connection {
         "CREATE TABLE finance_entries(id TEXT PRIMARY KEY,kind TEXT,version INTEGER,deleted INTEGER,data TEXT,created_at TEXT,updated_at TEXT);
          CREATE TABLE finance_endpoints(id TEXT PRIMARY KEY,account_id TEXT,currency TEXT);
          CREATE TABLE sync_changes(sequence INTEGER PRIMARY KEY);
+         CREATE TABLE hub_settings(singleton INTEGER, time_zone TEXT);
+         INSERT INTO hub_settings VALUES(1,'Asia/Hong_Kong');
          CREATE INDEX finance_period_dates ON finance_entries(json_extract(data,'$.due_date'),id) WHERE kind='bill_period';
          INSERT INTO finance_endpoints VALUES('cny','account','CNY');",
     ).unwrap();
@@ -121,7 +123,7 @@ fn fixture() -> Connection {
             "id":"cny","currency":"CNY","initial":"0","start_date":"2024-01-01"
         }]}),
     );
-    let reference = finance::reference();
+    let reference = finance::reference(&c).unwrap_or_else(|_| panic!("fixture time zone"));
     let today = dates::date(reference["today"].as_str().unwrap()).unwrap();
     let terms = json!({"name":"monthly","day":today.day(),"kind":"expense","currency":"CNY",
         "endpoint":"cny","amount":"0.00000001","category":"test","note":"x".repeat(8192),"included_in_budget":true});

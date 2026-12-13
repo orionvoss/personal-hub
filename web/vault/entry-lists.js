@@ -1,3 +1,4 @@
+import { localTimestamp } from "/assets/shared/preferences.js";
 import { $, node } from "/assets/shared/dom.js";
 import { notice, show } from "./session.js";
 
@@ -60,7 +61,7 @@ export function createEntryLists({
             " · " +
             (record.deleted ? "删除候选" : "未提交") +
             " · " +
-            new Date(record.savedAt).toLocaleString(),
+            localTimestamp(record.savedAt),
         );
       row.append(label);
       const restoreButton = node("button");

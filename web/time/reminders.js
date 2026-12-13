@@ -124,7 +124,8 @@ export function createReminders({ io, time, openTodo, openEvent, openOccurrence,
     for (const todo of source.plans) {
       if (todo.completed || todo.skipped) continue;
       const plan = todo.execution_plan ?? todo.plan;
-      add(["todo-plan", todo.id, plan.start_at, plan.end_at], Date.parse(plan.start_at), "任务计划", todo.title, { todoId: todo.id });
+      if (plan.date) await dateItem(plan.date, ["todo-plan", todo.id, plan.date], "全天任务", todo.title, { todoId: todo.id });
+      else add(["todo-plan", todo.id, plan.start_at, plan.end_at], Date.parse(plan.start_at), "任务计划", todo.title, { todoId: todo.id });
     }
     for (const todo of source.deadlines) {
       if (todo.completed || todo.skipped) continue;

@@ -53,11 +53,16 @@ pub(crate) struct TodoSource {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Plan {
-    pub(crate) start_at: String,
-    pub(crate) end_at: String,
-    pub(crate) time_zone: String,
+#[serde(untagged, deny_unknown_fields)]
+pub(crate) enum Plan {
+    Timed {
+        start_at: String,
+        end_at: String,
+        time_zone: String,
+    },
+    AllDay {
+        date: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

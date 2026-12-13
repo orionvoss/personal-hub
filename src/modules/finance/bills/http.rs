@@ -152,7 +152,7 @@ fn detail(c: &Connection, id: &str, month: &str) -> Result<Reply, ApiError> {
     let plan = get(c, id)?
         .filter(|s| s.kind == "bill_plan")
         .ok_or_else(|| ApiError::not_found("bill_not_found"))?;
-    let reference = finance::reference();
+    let reference = finance::reference(c)?;
     Ok(Reply::ok(
         json!({"period":projection(c,&plan,month,&reference)?,"plan":plan,"reference":reference,"reference_sequence":finance::high(c)?}),
     ))
@@ -187,7 +187,7 @@ fn plans(c: &Connection, q: Plans) -> Result<Reply, ApiError> {
     let more = plans.len() > q.limit;
     plans.truncate(q.limit);
     Ok(Reply::ok(
-        json!({"plans":plans,"has_more":more,"next_after":plans.last().map(|s|&s.id),"reference":finance::reference(),"reference_sequence":high}),
+        json!({"plans":plans,"has_more":more,"next_after":plans.last().map(|s|&s.id),"reference":finance::reference(c)?,"reference_sequence":high}),
     ))
 }
 #[derive(Deserialize)]
@@ -230,7 +230,7 @@ pub(super) fn periods(c: &Connection, q: Periods) -> Result<Reply, ApiError> {
     {
         dates::date(d).map_err(ApiError::bad_request)?;
     }
-    let reference = finance::reference();
+    let reference = finance::reference(c)?;
     let today = reference["today"].as_str().unwrap();
     let high = finance::high(c)?;
     if (!q.after_id.is_empty() && (q.at_sequence.is_none() || q.at_today.is_none()))

@@ -98,6 +98,8 @@ fn execution_queries_find_additional_slots_once_and_calendar_projects_each_match
     let tx = c.transaction().unwrap();
     let projections = queries::plan_range(
         &tx,
+        "2026-11-10",
+        "2026-11-11",
         "2026-11-10T00:00:00.000000000Z",
         "2026-11-11T00:00:00.000000000Z",
         &Search::new(None).unwrap(),
@@ -294,4 +296,51 @@ fn filtered_recurring_lists_bound_expansion_to_visible_dates_and_states() {
             .is_err()
         );
     }
+}
+
+#[test]
+fn all_day_task_follows_civil_date_without_changing_deadline() {
+    let mut c = table();
+    seed(
+        &c,
+        "day",
+        Some(json!({"type":"date","date":"2026-11-12"})),
+        false,
+    );
+    c.execute(
+        "UPDATE todos SET plan=?1 WHERE id='day'",
+        [json!({"date":"2026-11-10"}).to_string()],
+    )
+    .unwrap();
+    let now = "2026-11-10T02:00:00Z";
+    assert_eq!(
+        plan_ids(
+            &mut c,
+            json!({"plan":"today","due":"future","time_zone":"Asia/Hong_Kong"}),
+            now
+        )
+        .0,
+        ["day"]
+    );
+    assert!(
+        plan_ids(
+            &mut c,
+            json!({"plan":"today","time_zone":"America/New_York"}),
+            now
+        )
+        .0
+        .is_empty()
+    );
+    let tx = c.transaction().unwrap();
+    let result = queries::plan_range(
+        &tx,
+        "2026-11-10",
+        "2026-11-11",
+        "2026-11-10T05:00:00.000000000Z",
+        "2026-11-11T05:00:00.000000000Z",
+        &Search::new(None).unwrap(),
+    )
+    .unwrap_or_else(|_| panic!("all-day plan"));
+    assert_eq!(result[0]["execution_plan"], json!({"date":"2026-11-10"}));
+    assert_eq!(result[0]["deadline"]["date"], "2026-11-12");
 }

@@ -1,14 +1,16 @@
     <dialog id="event-dialog" aria-labelledby="event-dialog-title">
       <form id="event-form">
         <div class="dialog-heading">
-          <div>
-            <p class="eyebrow">CALENDAR EVENT</p>
-            <h2 id="event-dialog-title">新建事件</h2>
-          </div>
+          <h2 id="event-dialog-title">新建事件</h2>
           <button type="button" id="close-dialog" aria-label="关闭事件窗口">×</button>
         </div>
-        <details class="help-details"><summary>版本与同步信息</summary><p id="event-version" class="muted"></p></details>
-        <label for="event-title">标题</label><input id="event-title" required autocomplete="off" />
+        <label class="sr-only" for="event-title">事件标题</label>
+        <input id="event-title" class="quick-title" required autocomplete="off" placeholder="添加标题" />
+        <div id="event-tabs" class="quick-tabs" role="group" aria-label="新建类型">
+          <button type="button" id="event-activity" aria-pressed="true">活动</button>
+          <button type="button" id="event-task" aria-pressed="false">任务</button>
+          <button type="button" id="event-milestone" aria-pressed="false">关键节点</button>
+        </div>
         <div id="scope-field" class="scope-panel" hidden>
           <label for="edit-scope">本次操作范围</label
           ><select id="edit-scope">
@@ -17,81 +19,31 @@
           </select>
           <p class="field-help">切换范围会重新载入对应表单。没有“这一次及以后”操作。</p>
         </div>
-        <div class="form-row">
-          <div>
-            <label for="event-kind">事件类型</label
-            ><select id="event-kind">
-              <option value="timed">活动安排</option>
-              <option value="milestone">关键节点</option>
-            </select>
-            <label id="milestone-clock-field" hidden><input id="milestone-clock" type="checkbox" /> 指定具体时间</label>
-          </div>
-          <div id="event-zone-field">
-            <label for="event-zone">事件时区</label
-            ><input id="event-zone" list="zones" spellcheck="false" />
-          </div>
+        <div id="event-type-field" class="quick-line" hidden>
+          <label for="event-kind">类型</label>
+          <select id="event-kind">
+            <option value="timed">活动</option>
+            <option value="milestone">关键节点</option>
+          </select>
         </div>
-        <div id="timed-fields">
-          <div class="form-row">
-            <div>
-              <label id="event-start-label" for="event-start">开始时间</label
-              ><input id="event-start" type="datetime-local" step="1" /><select
-                id="start-choice"
-                aria-label="开始时间歧义偏移选择"
-                hidden
-              ></select>
-            </div>
-            <div id="event-end-field">
-              <label for="event-end">结束时间</label
-              ><input id="event-end" type="datetime-local" step="1" /><select
-                id="end-choice"
-                aria-label="结束时间歧义偏移选择"
-                hidden
-              ></select>
-            </div>
-          </div>
-          <p class="field-help">
-            按事件时区输入。遇到夏令时歧义需选择偏移；不存在的时间会拒绝。未改动的时间保留原精度。
-          </p>
-        </div>
-        <div id="all-day-fields" hidden>
-          <div class="form-row">
-            <div>
-              <label id="event-date-label" for="event-start-date">开始日期（包含）</label
-              ><input id="event-start-date" type="date" />
-            </div>
-            <div id="event-last-date-field">
-              <label for="event-last-date">结束日期（包含）</label
-              ><input id="event-last-date" data-range-start="event-start-date" type="date" />
-            </div>
-          </div>
-        </div>
-        <div class="recurrence-panel">
+        <input id="event-zone" type="hidden" />
+        <input id="event-start" type="hidden" /><input id="event-end" type="hidden" />
+        <p id="event-anchor-zone" class="field-help" hidden></p>
+        <div class="quick-line repeat-line">
           <label for="event-repeat">重复</label
           ><select id="event-repeat">
-            <option value="none">不重复（单次事件）</option>
+            <option value="none">不重复</option>
             <option value="daily">每天</option>
             <option value="weekly">每周</option>
             <option value="monthly">每月</option>
             <option value="yearly">每年</option>
           </select>
+          <span id="repeat-summary" class="quick-hint" aria-live="polite"></span>
+        </div>
+        <div class="quick-repeat">
           <div id="repeat-configuration" hidden>
-            <div class="form-row">
-              <div>
-                <label for="repeat-interval">间隔</label
-                ><select id="repeat-interval"></select>
-              </div>
-              <div>
-                <label for="repeat-ending">结束条件</label
-                ><select id="repeat-ending">
-                  <option value="never">不结束</option>
-                  <option value="count">指定次数</option>
-                  <option value="until">指定日期（包含）</option>
-                </select>
-              </div>
-            </div>
             <fieldset id="repeat-weekdays" hidden>
-              <legend>每周发生日（须包含起始日）</legend>
+              <legend>每周重复日，可多选</legend>
               <label><input type="checkbox" value="1" name="repeat-weekday" />周一</label
               ><label><input type="checkbox" value="2" name="repeat-weekday" />周二</label
               ><label><input type="checkbox" value="3" name="repeat-weekday" />周三</label
@@ -100,37 +52,75 @@
               ><label><input type="checkbox" value="6" name="repeat-weekday" />周六</label
               ><label><input type="checkbox" value="7" name="repeat-weekday" />周日</label>
             </fieldset>
-            <div id="repeat-count-field" hidden>
-              <label for="repeat-count">总次数（包含起始实例，1–1000000）</label
-              ><input id="repeat-count" type="number" min="1" max="1000000" value="10" />
-            </div>
-            <div id="repeat-until-field" hidden>
-              <label for="repeat-until">最后发生日期（系列本地日期，包含）</label
-              ><input id="repeat-until" type="date" />
-            </div>
+            <details id="repeat-options" class="quick-more">
+              <summary>间隔与结束条件</summary>
+              <div class="form-row">
+                <div>
+                  <label for="repeat-interval">间隔</label
+                  ><select id="repeat-interval"></select>
+                </div>
+                <div>
+                  <label for="repeat-ending">结束条件</label
+                  ><select id="repeat-ending">
+                    <option value="never">不结束</option>
+                    <option value="count">指定次数</option>
+                    <option value="until">指定日期（包含）</option>
+                  </select>
+                </div>
+              </div>
+              <div id="repeat-count-field" hidden>
+                <label for="repeat-count">总次数（包含起始实例，1–1000000）</label
+                ><input id="repeat-count" type="number" min="1" max="1000000" value="10" />
+              </div>
+              <div id="repeat-until-field" hidden>
+                <label for="repeat-until">最后发生日期（系列本地日期，包含）</label
+                ><input id="repeat-until" data-range-start="event-start-date" type="date" />
+              </div>
+              <p class="field-help">从首次开始计次。月末遇短月取该月最后一天。夏令时跳过不存在的时刻，遇到重复时刻取较早一次。</p>
+            </details>
           </div>
-          <p id="repeat-summary" class="field-help"></p>
-          <p id="repeat-policy" class="field-help" hidden>
-            起始计次，取消不补次；月末取当月最后一天。按事件时区重复，持续时长固定；未来 DST
-            缺口跳过并计次，折叠取较早时间点。
-          </p>
           <p id="schedule-lock" class="field-help" hidden>
             已有单次例外：整组仅可修改标题、描述和地点。规则与时间已锁定，单次修改和取消均保留。
           </p>
         </div>
-        <label for="event-location">地点</label>
+        <div class="quick-range">
+          <div class="quick-line">
+            <label id="event-date-label" for="event-start-date">日期</label>
+            <div class="range-controls">
+              <input id="event-start-date" type="date" required />
+              <div id="event-timed-fields" class="clock-pair">
+                <input id="event-start-clock" type="time" aria-label="开始时间" />
+                <span id="event-end-field">
+                  <span aria-hidden="true">–</span>
+                  <input id="event-end-clock" type="time" aria-label="结束时间" />
+                </span>
+              </div>
+            </div>
+          </div>
+          <div id="event-last-date-field" class="quick-line" hidden>
+            <label for="event-last-date">结束日</label>
+            <input id="event-last-date" data-range-start="event-start-date" type="date" />
+          </div>
+          <div class="range-mode">
+            <label id="event-all-day-field"><input id="event-all-day" type="checkbox" /> 全天</label>
+            <button type="button" id="event-expand" aria-controls="event-last-date-field" aria-expanded="false">跨日</button>
+          </div>
+          <div id="event-offsets">
+            <select id="start-choice" aria-label="开始时间歧义偏移选择" hidden></select>
+            <select id="end-choice" aria-label="结束时间歧义偏移选择" hidden></select>
+          </div>
+        </div>
+        <div class="text-field-heading"><label for="event-location">地点</label><span id="event-location-count">0/1024</span></div>
         <textarea id="event-location" rows="1" aria-describedby="event-location-count event-location-error"></textarea>
         <div class="byte-feedback">
           <span id="event-location-error" aria-live="polite"></span>
-          <span id="event-location-count" aria-label="地点 0/1024 字节">0/1024</span>
         </div>
-        <label for="event-description">描述</label>
-        <textarea id="event-description" rows="3" aria-describedby="event-description-count event-description-error"></textarea>
+        <div class="text-field-heading"><label for="event-description">描述</label><span id="event-description-count">0/8192</span></div>
+        <textarea id="event-description" rows="2" aria-describedby="event-description-count event-description-error"></textarea>
         <div class="byte-feedback">
           <span id="event-description-error" aria-live="polite"></span>
-          <span id="event-description-count" aria-label="描述 0/8192 字节">0/8192</span>
         </div>
-        <p class="field-help">标题最多 1024 UTF-8 字节；文字原样保存。</p>
+        <details id="event-info" class="help-details"><summary>版本与同步信息</summary><p id="event-version" class="muted"></p></details>
         <p id="form-error" class="form-error" role="alert"></p>
         <button id="retry-event" type="button" hidden>重试此原请求</button
         ><button id="reload-event" type="button" hidden>载入最新版本（替换当前表单）</button>

@@ -3,6 +3,9 @@ use super::*;
 use crate::modules::time::dates::{MAX_NEW_INTERVAL, MAX_STORED_INTERVAL};
 
 fn plan() -> Value {
+    json!({"oneOf":[timed_plan(), object(json!({"date":date()}), &["date"])]})
+}
+fn timed_plan() -> Value {
     object(
         json!({"start_at":string(),"end_at":string(),"time_zone":string()}),
         &["start_at", "end_at", "time_zone"],
@@ -43,7 +46,7 @@ fn project(patch: bool) -> Value {
 }
 fn todo(patch: bool) -> Value {
     let mut schema = object(
-        json!({"title":string(),"completed":{"type":"boolean"},"completed_at":nullable(string()),"deadline":nullable(deadline()),"plan":nullable(plan()),"extra_plans":{"type":"array","items":plan(),"maxItems":31},"relations":nullable(relations())}),
+        json!({"title":string(),"completed":{"type":"boolean"},"completed_at":nullable(string()),"deadline":nullable(deadline()),"plan":nullable(plan()),"extra_plans":{"type":"array","items":timed_plan(),"maxItems":31},"relations":nullable(relations())}),
         if patch { &[] } else { &["title"] },
     );
     schema["minProperties"] = json!(1);
@@ -405,7 +408,7 @@ pub(super) fn time_snapshot(kind: &str) -> Value {
         props["completed"] = nullable(json!({"type":"boolean"}));
         props["deadline"] = deadline();
         props["plan"] = plan();
-        props["extra_plans"] = json!({"type":"array","items":plan(),"maxItems":31});
+        props["extra_plans"] = json!({"type":"array","items":timed_plan(),"maxItems":31});
         props["completed_at"] = string();
         props["relations"] = relations();
         props["source"] = object(

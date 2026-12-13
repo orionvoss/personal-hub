@@ -44,7 +44,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
     $("baseline").hidden = !io.session || !io.session.baseline;
     $("baseline").disabled = busy || io.preparing || io.loading || !!io.pending;
     lockFeatures();
-    for (const [id, label] of [["save-project", "保存"], ["save-todo", "保存待办"], ["save-todo-repeat", "保存系列"]]) {
+    for (const [id, label] of [["save-project", "保存"], ["save-todo", "保存任务"], ["save-todo-repeat", "保存系列"]]) {
       $(id).formNoValidate = !!io.session?.offline;
       $(id).textContent = io.session?.offline ? "保存离线草稿" : label;
     }

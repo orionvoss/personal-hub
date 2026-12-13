@@ -1,6 +1,6 @@
 // Cookie access is shared across pages. Each page holds one durable sync context.
 import { deriveLoginKeys } from "/assets/shared/hub-key.js";
-import { readPreference } from "/assets/shared/preferences.js";
+import { readPreference, saveDisplayZone } from "/assets/shared/preferences.js";
 import { $ } from "/assets/shared/dom.js";
 import { requestJSON, writeResultUnknown } from "/assets/shared/requests.js";
 import { isNetworkFailure } from "/assets/shared/offline.js";
@@ -279,6 +279,7 @@ export function createAccess(area) {
   function useSessionProof(session) {
     if (typeof session.csrf !== "string") throw authFailure("invalid_session_response");
     csrf = session.csrf;
+    saveDisplayZone(session.time_zone);
   }
 
   async function sessionProof() {

@@ -1,3 +1,4 @@
+import { readDisplayZone, saveDisplayZone } from "/assets/shared/preferences.js";
 import { $, bindErrors } from "/assets/shared/dom.js";
 import { createAccess, bindAccessControls } from "/assets/shared/access.js";
 import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
@@ -29,10 +30,13 @@ function lock() {
   const busy = io.busy || io.accessing || io.session?.syncing;
   for (const id of ["connect", "logout", "reconnect"]) $(id).disabled = busy;
   for (const id of ["refresh", "reconnect-online"]) $(id).disabled = !io.session || busy;
+  $("zone-open").disabled = !io.session || io.session.offline || busy;
+  for (const id of ["hub-zone", "zone-local", "zone-save"]) $(id).disabled = $("zone-open").disabled;
   $("baseline").hidden = !io.session?.baseline || !!io.session?.offline;
   $("baseline").disabled = busy;
 }
 function disconnect() {
+  $("zone-dialog").close();
   dashboard.clear();
   io.session?.controller.abort();
   io.session = null;
@@ -80,7 +84,56 @@ Object.assign(io, {
   api: createSyncApi(io, access, failure, disconnect, { offline: homeOffline }),
 });
 bindAccessControls(io, access, activate, on, show);
-window.addEventListener("personal-hub-display-zone", () => { void dashboard.load(); });
+const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+function showZone() {
+  $("zone-name").textContent = "时区 · " + readDisplayZone();
+}
+function previewZone() {
+  $("zone-preview").textContent = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: $("hub-zone").value, month: "long", day: "numeric", weekday: "short",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "shortOffset",
+  }).format(new Date());
+}
+showZone();
+on("hub-zone", "change", previewZone);
+window.addEventListener("personal-hub-display-zone", () => {
+  showZone();
+  if (!io.busy && !io.accessing) void dashboard.load();
+});
+on("zone-open", "click", () => {
+  const current = readDisplayZone();
+  const zones = new Set([current, localZone, "Asia/Hong_Kong", "Asia/Shanghai", "Asia/Tokyo",
+    "Europe/London", "America/New_York", "America/Los_Angeles", "UTC", ...Intl.supportedValuesOf("timeZone")]);
+  $("hub-zone").replaceChildren(...[...zones].map((zone) => new Option(zone, zone)));
+  $("hub-zone").value = current;
+  previewZone();
+  $("zone-error").textContent = "";
+  $("zone-dialog").showModal();
+});
+on("zone-close", "click", () => $("zone-dialog").close());
+on("zone-local", "click", () => { $("hub-zone").value = localZone; previewZone(); $("hub-zone").focus(); });
+on("zone-form", "submit", async (event) => {
+  event.preventDefault();
+  const own = io.session, time_zone = $("hub-zone").value;
+  if (!own || own.offline || io.busy) return;
+  if (time_zone === readDisplayZone()) return $("zone-dialog").close();
+  io.busy = true;
+  io.lock();
+  try {
+    const result = await io.api("/settings/time-zone", "POST", { time_zone });
+    if (own !== io.session) return;
+    if (!saveDisplayZone(result.time_zone)) throw failure("invalid_response");
+    $("zone-dialog").close();
+    await dashboard.load();
+  } catch (error) {
+    if (own !== io.session) return;
+    const message = error.code === "unknown_time_zone" ? "此时区不可用，请重新选择。" : error.message;
+    if ($("zone-dialog").open) $("zone-error").textContent = message;
+    else show(error);
+  } finally {
+    if (own === io.session) { io.busy = false; io.lock(); }
+  }
+});
 on("refresh", "click", refresh);
 on("reconnect-online", "click", () => io.reconnectOnline());
 on("baseline", "click", async () => {

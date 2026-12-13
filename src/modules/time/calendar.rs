@@ -138,7 +138,14 @@ pub(super) fn list(tx: &Transaction<'_>, range: Range) -> Result<Reply, ApiError
         vec![]
     };
     let todo_plans = if categories.plans {
-        super::todos::plan_range(tx, &from, &until, &search)?
+        super::todos::plan_range(
+            tx,
+            &range.start_date,
+            &range.end_date,
+            &from,
+            &until,
+            &search,
+        )?
     } else {
         vec![]
     };

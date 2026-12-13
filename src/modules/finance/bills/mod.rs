@@ -58,6 +58,8 @@ pub(in crate::modules::finance) struct Period {
     pub plan_version: i64,
     pub terms: Terms,
     pub handled_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handled_zone: Option<String>,
     pub handling: Handling,
 }
 impl Terms {
@@ -138,9 +140,10 @@ impl Period {
         }
         finance_rules::month(&self.month)?;
         self.terms.validate()?;
+        let zone = dates::zone(self.handled_zone.as_deref().unwrap_or("Asia/Hong_Kong"))?;
         if due(&self.month, self.terms.day)? != self.due_date
             || dates::instant(&self.handled_at).map(dates::utc).as_ref() != Ok(&self.handled_at)
-            || self.due_date > finance_rules::today(&self.handled_at)?
+            || self.due_date > finance_rules::today(&self.handled_at, zone)?
         {
             return Err("invalid_bill_period");
         }
@@ -156,7 +159,7 @@ impl Period {
                 transaction: actual.clone(),
             }
             .validate()?;
-            finance_rules::business_date(&actual.date, &self.handled_at)?;
+            finance_rules::business_date(&actual.date, &self.handled_at, zone)?;
         }
         Ok(())
     }
@@ -284,6 +287,7 @@ pub(in crate::modules::finance) fn apply(
     b: &impl Book,
     r: &Mutation,
     at: &str,
+    zone: chrono_tz::Tz,
 ) -> Result<Vec<Snapshot>, &'static str> {
     let current = get(b, &r.id)?;
     if current.as_ref().is_some_and(|s| s.deleted) {
@@ -292,7 +296,7 @@ pub(in crate::modules::finance) fn apply(
     if current.as_ref().map_or(0, |s| s.version) != r.base_version {
         return Err("version_conflict");
     }
-    let today = finance_rules::today(at)?;
+    let today = finance_rules::today(at, zone)?;
     match &r.operation {
         Operation::CreateBill {
             start_month,
@@ -418,7 +422,9 @@ pub(in crate::modules::finance) fn apply(
                         },
                     },
                 };
-                changes.push(finance_rules::apply(b, &tx, at)?.ok_or("invalid_bill_confirmation")?);
+                changes.push(
+                    finance_rules::apply(b, &tx, at, zone)?.ok_or("invalid_bill_confirmation")?,
+                );
                 Handling::Confirmed {
                     transaction_id: id,
                     actual: actual.clone(),
@@ -437,6 +443,9 @@ pub(in crate::modules::finance) fn apply(
                         plan_version: *plan_version,
                         terms,
                         handled_at: at.into(),
+                        // Omission is the original Hong Kong period format.
+                        handled_zone: (zone != chrono_tz::Asia::Hong_Kong)
+                            .then(|| zone.name().to_owned()),
                         handling,
                     }),
                 },

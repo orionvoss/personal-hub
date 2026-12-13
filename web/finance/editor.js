@@ -242,7 +242,7 @@ export function createEditor({ io, operation, reload, restoreForm, endpoint }) {
       const details = field.closest("details");
       if (details) details.open = true;
       $("form-error").textContent = field.id === "date" && field.validity.rangeOverflow
-        ? "实际交易日期不能晚于 " + field.max + "（Asia/Hong_Kong）。" : field.validationMessage;
+        ? "实际交易日期不能晚于 " + field.max + "（工作台时区）。" : field.validationMessage;
     }, true);
     for (const event of ["input", "change"]) form.addEventListener(event, changed);
     on("edit-form", "submit", async (e) => {

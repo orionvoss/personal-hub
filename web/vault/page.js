@@ -1,3 +1,4 @@
+import { localTimestamp } from "/assets/shared/preferences.js";
 import { $ } from "/assets/shared/dom.js";
 import { deriveVaultKey } from "/assets/shared/hub-key.js";
 import { vaultIdleMinutes } from "/assets/shared/access.js";
@@ -92,7 +93,7 @@ const io = createVaultSession({
     if (own !== io.session) return;
     const count = state.header ? state.items.filter((s) => !s.deleted).length + " 个加密条目" : "";
     const offline = own.offline
-      ? "离线副本，缓存截至 " + (own.cachedAt ? new Date(own.cachedAt).toLocaleString() : "未知") + "，登录未验证"
+      ? "离线副本，缓存截至 " + (own.cachedAt ? localTimestamp(own.cachedAt) : "未知") + "，登录未验证"
       : "";
     $("vault-count").textContent = [count, offline].filter(Boolean).join(" · ");
     await entries.renderDrafts();

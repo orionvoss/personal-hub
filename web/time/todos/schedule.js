@@ -1,23 +1,37 @@
 import { $, node } from "/assets/shared/dom.js";
-import { ApiFailure, showError, on } from "../ui.js";
+import { on } from "../ui.js";
+import { timeRange } from "../dates.js";
 import { choiceState, restoreChoice } from "../drafts.js";
 
 // First/additional execution windows and completion time retain independent DST choices.
-export function createTodoSchedule({ io, time, calendar }) {
-  let planOriginal = null,
-    planInputZone = null;
+export function createTodoSchedule({ io, time, calendar, onPlanChange }) {
+  let planOriginal = null;
   let extraPlans = [],
     extraSerial = 0,
-    completionEditor = null,
-    completionInputZone = null;
+    completionEditor = null;
   const planChoices = new Map();
+  const range = timeRange("todo-plan", clearPlanChoice);
   function planKindChanged() {
-    const timed = $("todo-plan-kind").value === "timed";
-    $("todo-plan-fields").hidden = !timed;
-    $("todo-extra-plan-fields").hidden = !timed;
-    for (const id of ["todo-plan-start", "todo-plan-end", "todo-plan-zone"]) $(id).required = timed;
+    const kind = $("todo-plan-kind").value, timed = kind === "timed", none = kind === "none";
+    $("todo-plan-fields").hidden = none;
+    $("todo-add-date").hidden = !none;
+    $("todo-plan-start-date").required = !none;
+    $("todo-plan-timed-fields").hidden = $("todo-plan-offsets").hidden = !timed;
+    $("todo-plan-all-day-field").hidden = $("todo-plan-expand").hidden = !timed;
+    $("todo-plan-all-day").checked = !timed;
+    $("todo-plan-last-date-field").hidden = !timed || $("todo-plan-expand").getAttribute("aria-expanded") !== "true";
+    $("todo-plan-last-date").required = !$("todo-plan-last-date-field").hidden;
+    $("todo-plan-start-clock").required = $("todo-plan-end-clock").required = timed;
+    $("remove-first-todo-plan").textContent = timed ? "移除此时段" : "移除日期";
+    onPlanChange();
     for (const extra of extraPlans)
-      for (const input of [extra.zone, extra.start.input, extra.end.input]) input.required = timed;
+      for (const input of [extra.start.input, extra.end.input]) input.required = !none;
+  }
+  function setKind(value, focus) {
+    $("todo-plan-kind").value = value;
+    planKindChanged();
+    if (focus) $(focus).focus();
+    io.drafts.autoSave("todo");
   }
 
   // Each endpoint owns its original instant and its own explicit DST choice.
@@ -38,11 +52,6 @@ export function createTodoSchedule({ io, time, calendar }) {
       input.value = time.localInput(instant, getZone());
       editor.original = { at: instant, local: input.value };
       editor.clearChoice();
-    };
-    editor.changeZone = () => {
-      if (editor.original && input.value === editor.original.local)
-        editor.setInstant(editor.original.at);
-      else editor.clearChoice();
     };
     editor.resolve = async () => {
       const local = input.value,
@@ -71,13 +80,6 @@ export function createTodoSchedule({ io, time, calendar }) {
     };
     return editor;
   }
-  function validZone(tz) {
-    try {
-      new Intl.DateTimeFormat("en", { timeZone: tz }).format();
-    } catch (_) {
-      throw new ApiFailure("unknown_time_zone");
-    }
-  }
   function extraPlanLabels() {
     extraPlans.forEach((extra, index) => {
       extra.legend.textContent = "执行时段 " + (index + 2);
@@ -99,17 +101,8 @@ export function createTodoSchedule({ io, time, calendar }) {
     const fieldset = node("fieldset", undefined, "extra-plan"),
       legend = node("legend");
     fieldset.append(legend);
-    const zoneLabel = node("label", "输入与编辑时区（IANA）"),
-      zone = node("input");
-    zone.id = id + "-zone";
-    zoneLabel.htmlFor = zone.id;
-    zone.setAttribute("list", "zones");
-    zone.spellcheck = false;
-    zone.required = true;
-    zone.value = plan?.time_zone || calendar.zone;
-    fieldset.append(zoneLabel, zone);
     const row = node("div", undefined, "form-row"),
-      extra = { fieldset, legend, zone, inputZone: zone.value };
+      extra = { fieldset, legend, zone: $("todo-plan-zone").value, savedZone: plan?.time_zone };
     for (const which of ["start", "end"]) {
       const group = node("div"),
         label = node("label", which === "start" ? "开始时间" : "结束时间");
@@ -120,8 +113,8 @@ export function createTodoSchedule({ io, time, calendar }) {
       input.step = "1";
       input.required = true;
       input.value = plan
-        ? time.localInput(plan[which + "_at"], zone.value)
-        : calendar.selected + (which === "start" ? "T09:00:00" : "T10:00:00");
+        ? time.localInput(plan[which + "_at"], extra.zone)
+        : ($("todo-plan-start-date").value || calendar.selected) + (which === "start" ? "T09:00:00" : "T10:00:00");
       label.htmlFor = input.id;
       select.hidden = true;
       select.setAttribute(
@@ -133,25 +126,11 @@ export function createTodoSchedule({ io, time, calendar }) {
       extra[which] = endpointEditor(
         input,
         select,
-        () => zone.value,
+        () => extra.zone,
         "执行时段" + (which === "start" ? "开始时间" : "结束时间"),
         plan?.[which + "_at"],
       );
     }
-    extra.changeZone = () => {
-      if (zone.value === extra.inputZone) return;
-      validZone(zone.value);
-      extra.start.changeZone();
-      extra.end.changeZone();
-      extra.inputZone = zone.value;
-    };
-    zone.onchange = () => {
-      try {
-        extra.changeZone();
-      } catch (error) {
-        showError(error);
-      }
-    };
     const remove = node("button", "移除此时段");
     remove.type = "button";
     remove.dataset.write = "";
@@ -159,6 +138,7 @@ export function createTodoSchedule({ io, time, calendar }) {
       extraPlans = extraPlans.filter((item) => item !== extra);
       fieldset.remove();
       extraPlanLabels();
+      onPlanChange();
       io.drafts.autoSave("todo");
       $("add-todo-plan").focus();
     };
@@ -170,20 +150,19 @@ export function createTodoSchedule({ io, time, calendar }) {
   }
   function removeFirstPlan() {
     if (!extraPlans.length) {
-      $("todo-plan-kind").value = "none";
-      planKindChanged();
+      setKind("none", "todo-add-date");
       return;
     }
     const extra = extraPlans.shift();
-    $("todo-plan-zone").value = extra.zone.value;
-    planInputZone = extra.inputZone;
+    $("todo-plan-zone").value = extra.zone;
+    $("todo-plan-kind").value = "timed";
     planOriginal = {};
     for (const which of ["start", "end"]) {
       const endpoint = extra[which],
         select = $("plan-" + which + "-choice");
       $("todo-plan-" + which).value = endpoint.input.value;
       planOriginal[which] = endpoint.original
-        ? { ...endpoint.original, zone: extra.zone.value }
+        ? { ...endpoint.original, zone: extra.savedZone || extra.zone }
         : null;
       clearPlanChoice(which);
       if (endpoint.choice) {
@@ -197,12 +176,13 @@ export function createTodoSchedule({ io, time, calendar }) {
     }
     extra.fieldset.remove();
     extraPlanLabels();
-    $("todo-plan-start").focus();
+    range.load();
+    planKindChanged();
+    $("todo-plan-start-clock").focus();
   }
   function completionChanged(defaultNow = false) {
     const completed = $("todo-completed").checked;
     $("todo-completion-fields").hidden = !completed;
-    $("todo-completed-zone").required = completed;
     if (completed && !$("todo-completed-at").value && defaultNow)
       completionEditor.setInstant(new Date().toISOString());
     if (!completed) {
@@ -213,40 +193,12 @@ export function createTodoSchedule({ io, time, calendar }) {
   }
   async function completedAt() {
     if (!$("todo-completed").checked || !$("todo-completed-at").value) return null;
-    completionZoneChanged();
     return completionEditor.resolve();
-  }
-  function completionZoneChanged() {
-    const tz = $("todo-completed-zone").value;
-    if (tz === completionInputZone) return;
-    validZone(tz);
-    completionEditor.changeZone();
-    completionInputZone = tz;
   }
   function clearPlanChoice(which) {
     planChoices.delete(which);
     $("plan-" + which + "-choice").replaceChildren();
     $("plan-" + which + "-choice").hidden = true;
-  }
-  function planZoneChanged() {
-    const tz = $("todo-plan-zone").value;
-    if (tz === planInputZone) return;
-    try {
-      new Intl.DateTimeFormat("en", { timeZone: tz }).format();
-    } catch (_) {
-      throw new ApiFailure("unknown_time_zone");
-    }
-    for (const which of ["start", "end"]) {
-      const original = planOriginal?.[which];
-      // Editing metadata preserves determined, untouched endpoints, including nanos.
-      if (original && $("todo-plan-" + which).value === original.local) {
-        $("todo-plan-" + which).value = time.localInput(original.at, tz);
-        original.local = $("todo-plan-" + which).value;
-        original.zone = tz;
-      }
-      clearPlanChoice(which);
-    }
-    planInputZone = tz;
   }
   async function planEndpoint(which) {
     const local = $("todo-plan-" + which).value,
@@ -277,16 +229,16 @@ export function createTodoSchedule({ io, time, calendar }) {
   }
   async function todoPlan() {
     if ($("todo-plan-kind").value === "none") return null;
-    planZoneChanged();
+    if ($("todo-plan-kind").value === "all_day") return { date: $("todo-plan-start-date").value };
     const start_at = await planEndpoint("start"),
       end_at = await planEndpoint("end");
-    return { start_at, end_at, time_zone: $("todo-plan-zone").value };
+    const unchanged = planOriginal?.start?.at === start_at && planOriginal?.end?.at === end_at;
+    return { start_at, end_at, time_zone: unchanged ? planOriginal.start.zone : $("todo-plan-zone").value };
   }
 
   function initializeCompletion(todo) {
     $("todo-completed").checked = todo?.completed || false;
     $("todo-completed-zone").value = calendar.zone;
-    completionInputZone = calendar.zone;
     $("todo-completed-at").value = todo?.completed_at
       ? time.localInput(todo.completed_at, calendar.zone)
       : "";
@@ -302,18 +254,19 @@ export function createTodoSchedule({ io, time, calendar }) {
     completionChanged();
   }
   function initializePlan(todo) {
-    const p = todo?.plan;
+    const p = todo?.plan?.date ? null : todo?.plan;
+    const day = todo?.plan?.date || calendar.selected;
     planOriginal = null;
     planChoices.clear();
-    $("todo-plan-kind").value = p ? "timed" : "none";
-    $("todo-plan-zone").value = p?.time_zone || calendar.zone;
-    planInputZone = $("todo-plan-zone").value;
+    $("todo-plan-kind").value = p ? "timed" : !todo || todo.plan ? "all_day" : "none";
+    $("todo-plan-zone").value = calendar.zone;
     for (const which of ["start", "end"]) {
       $("todo-plan-" + which).value = p
-        ? time.localInput(p[which + "_at"], p.time_zone)
-        : calendar.selected + (which === "start" ? "T09:00:00" : "T10:00:00");
+        ? time.localInput(p[which + "_at"], calendar.zone)
+        : day + (which === "start" ? "T09:00:00" : "T09:30:00");
       clearPlanChoice(which);
     }
+    range.load(undefined, undefined, p ? 0 : 30);
     if (p)
       planOriginal = Object.fromEntries(
         ["start", "end"].map((which) => [
@@ -343,15 +296,15 @@ export function createTodoSchedule({ io, time, calendar }) {
   function capture() {
     return {
       planOriginal,
-      planInputZone,
+      planDay: $("todo-plan-start-date").value,
+      planLast: $("todo-plan-last-date").value,
       planChoices: [...planChoices],
       startChoice: choiceState($("plan-start-choice")),
       endChoice: choiceState($("plan-end-choice")),
       completion: captureEndpoint(completionEditor),
-      completionInputZone,
       extraPlans: extraPlans.map((extra) => ({
-        zone: extra.zone.value,
-        inputZone: extra.inputZone,
+        zone: extra.zone,
+        savedZone: extra.savedZone,
         start: captureEndpoint(extra.start),
         end: captureEndpoint(extra.end),
       })),
@@ -359,20 +312,19 @@ export function createTodoSchedule({ io, time, calendar }) {
   }
   function restore(form) {
     planOriginal = form.planOriginal;
-    planInputZone = form.planInputZone;
+    range.load(form.planDay, form.planLast);
     planChoices.clear();
     for (const [key, value] of form.planChoices) planChoices.set(key, value);
     restoreChoice($("plan-start-choice"), form.startChoice);
     restoreChoice($("plan-end-choice"), form.endChoice);
     restoreEndpoint(completionEditor, form.completion);
-    completionInputZone = form.completionInputZone;
     extraPlans = [];
     $("todo-extra-plans").replaceChildren();
     for (const saved of form.extraPlans) {
       addExtraPlan(null, false);
       const extra = extraPlans.at(-1);
-      extra.zone.value = saved.zone;
-      extra.inputZone = saved.inputZone;
+      extra.zone = saved.zone;
+      extra.savedZone = saved.savedZone;
       restoreEndpoint(extra.start, saved.start);
       restoreEndpoint(extra.end, saved.end);
     }
@@ -381,28 +333,26 @@ export function createTodoSchedule({ io, time, calendar }) {
     const extra_plans = [];
     if (plan)
       for (const extra of extraPlans) {
-        extra.changeZone();
-        extra_plans.push({
-          start_at: await extra.start.resolve(),
-          end_at: await extra.end.resolve(),
-          time_zone: extra.zone.value,
-        });
+        const start_at = await extra.start.resolve(), end_at = await extra.end.resolve();
+        const unchanged = start_at === extra.start.original?.at && end_at === extra.end.original?.at;
+        extra_plans.push({ start_at, end_at, time_zone: unchanged && extra.savedZone ? extra.savedZone : extra.zone });
       }
     return extra_plans;
   }
   function reset() {
     planOriginal = null;
-    planInputZone = null;
     extraPlans = [];
     completionEditor = null;
-    completionInputZone = null;
     $("todo-extra-plans").replaceChildren();
     planChoices.clear();
   }
   function mount() {
-    on("todo-plan-kind", "change", planKindChanged);
+    on("todo-add-date", "click", () => setKind("all_day", "todo-plan-start-date"));
+    on("todo-add-time", "click", () => setKind("timed", "todo-plan-start-clock"));
+    on("todo-plan-all-day", "change", () => setKind("all_day", "todo-add-time"));
     on("add-todo-plan", "click", () => {
       addExtraPlan();
+      onPlanChange();
       io.drafts.autoSave("todo");
     });
     on("remove-first-todo-plan", "click", () => {
@@ -410,17 +360,11 @@ export function createTodoSchedule({ io, time, calendar }) {
       io.drafts.autoSave("todo");
     });
     on("todo-completed", "change", () => completionChanged(true));
-    on("todo-completed-zone", "change", completionZoneChanged);
-    on("todo-plan-zone", "change", planZoneChanged);
-    for (const which of ["start", "end"])
-      on("todo-plan-" + which, "input", () => {
-        if (planOriginal) planOriginal[which] = null;
-        clearPlanChoice(which);
-      });
   }
   return {
     initializeCompletion,
     initializePlan,
+    move: range.move,
     capture,
     restore,
     plan: todoPlan,

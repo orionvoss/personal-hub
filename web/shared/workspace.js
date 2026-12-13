@@ -1,5 +1,4 @@
 import { node } from "/assets/shared/dom.js";
-import { readDisplayZone, saveDisplayZone } from "/assets/shared/preferences.js";
 import { mountSearchDialog } from "/assets/shared/search.js";
 import { revealPanel, setupTabs } from "/assets/shared/shell.js";
 
@@ -168,7 +167,6 @@ function mountStatus(main, keepBelowTopbar) {
     updateButton.hidden = false;
     announcement.textContent = "网页有更新，可在状态与本机草稿中确认。";
   });
-  if (["home", "mail"].includes(document.body.dataset.module)) content.append(displayZoneForm());
   const refresh = document.getElementById("refresh");
   const mobileRefresh = node("button", "刷新当前页面数据", "hub-mobile-refresh");
   mobileRefresh.type = "button";
@@ -227,30 +225,6 @@ function mountStatus(main, keepBelowTopbar) {
   });
   window.addEventListener("offline", update);
   window.addEventListener("online", update);
-}
-
-function displayZoneForm() {
-  const form = node("form", undefined, "hub-zone-form"), label = node("label", "首页与邮件显示时区"),
-    input = node("input"), names = node("datalist"), save = node("button", "应用时区");
-  names.id = "display-zone-suggestions";
-  const choices = new Set(["Asia/Hong_Kong", "UTC", Intl.DateTimeFormat().resolvedOptions().timeZone]);
-  for (const zone of choices) names.append(new Option(zone, zone));
-  input.setAttribute("list", names.id);
-  input.maxLength = 100; input.required = true; input.value = readDisplayZone();
-  input.oninput = () => input.setCustomValidity("");
-  window.addEventListener("personal-hub-display-zone", (event) => {
-    input.setCustomValidity("");
-    input.value = event.detail.zone;
-  });
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    if (!saveDisplayZone(input.value)) {
-      input.setCustomValidity("请输入有效的时区名称，例如 Asia/Hong_Kong。");
-      input.reportValidity();
-    }
-  };
-  label.append(input); form.append(label, names, save);
-  return form;
 }
 
 mountWorkspace(document.getElementById("main-content"), document.getElementById("hub-sidebar"));

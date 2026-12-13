@@ -75,3 +75,28 @@
   .record-row { flex-wrap: wrap; gap: .4rem; }
   .record-amount { margin-left: auto; }
 }
+
+.home-title { min-width: 0; }
+.home-date, #zone-open, .zone-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+#zone-open, #zone-local {
+  color: var(--primary);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  font-size: .83rem;
+  padding: .35rem .25rem;
+  min-height: 2rem;
+  max-width: 100%;
+  gap: .35rem;
+  overflow-wrap: anywhere;
+}
+#zone-open:hover, #zone-local:hover { background: var(--muted); }
+#zone-open .hub-icon { --hub-icon-size: 15px; }
+#zone-dialog { width: min(26rem, 94vw); padding: 1.25rem; }
+#zone-dialog h2 { margin: 0; }
+#zone-dialog .meta { margin: .65rem 0 1rem; line-height: 1.6; }
+#hub-zone { display: block; width: 100%; margin: .35rem 0; }
+#zone-dialog #zone-preview { margin: .4rem 0; }
+#zone-error { color: var(--destructive); font-size: .83rem; }
+#zone-error:empty { display: none; }
+.zone-actions { justify-content: end; margin-top: 1rem; }

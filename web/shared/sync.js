@@ -1,3 +1,4 @@
+import { saveDisplayZone } from "./preferences.js";
 import { isNetworkFailure, offlineChanged } from "/assets/shared/offline.js";
 
 function validateRecord(snapshot, _safe, fail) {
@@ -47,6 +48,7 @@ function checkedDevice(me, own, safe, failure) {
   if (me.acknowledged_cursor > own.cursor) {
     throw new Error("服务端进度领先本地状态。请恢复原状态或明确重新接入。");
   }
+  if (me.time_zone) saveDisplayZone(me.time_zone);
   return me;
 }
 

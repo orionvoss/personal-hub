@@ -106,6 +106,9 @@ impl Mutation {
                     p.normalize()?;
                 }
                 for p in extra_plans {
+                    if !matches!(p, Plan::Timed { .. }) {
+                        return Err("invalid_todo_plans");
+                    }
                     p.normalize()?;
                 }
                 if let Some(at) = completed_at {
@@ -435,13 +438,20 @@ impl Deadline {
 
 impl Plan {
     pub(crate) fn normalize(&mut self) -> Result<(), &'static str> {
-        dates::timed_interval(&mut self.start_at, &mut self.end_at, &self.time_zone).map_err(|e| {
-            if e == "invalid_event_interval" {
-                "invalid_plan_interval"
-            } else {
-                e
-            }
-        })
+        match self {
+            Self::AllDay { date } => dates::date(date).map(|_| ()),
+            Self::Timed {
+                start_at,
+                end_at,
+                time_zone,
+            } => dates::timed_interval(start_at, end_at, time_zone).map_err(|e| {
+                if e == "invalid_event_interval" {
+                    "invalid_plan_interval"
+                } else {
+                    e
+                }
+            }),
+        }
     }
     pub(crate) fn valid(&self) -> bool {
         let mut copy = self.clone();
@@ -468,7 +478,10 @@ impl Todo {
     pub(crate) fn valid_execution(&self) -> bool {
         self.extra_plans.len() <= 31
             && (self.extra_plans.is_empty() || (!self.deleted && self.plan.is_some()))
-            && self.extra_plans.iter().all(Plan::valid)
+            && self
+                .extra_plans
+                .iter()
+                .all(|p| matches!(p, Plan::Timed { .. }) && p.valid())
             && self.completed_at.as_ref().is_none_or(|at| {
                 !self.deleted
                     && self.completed == Some(true)

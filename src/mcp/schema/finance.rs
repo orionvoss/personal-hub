@@ -283,7 +283,7 @@ fn finance_snapshot() -> Value {
         &["start_month", "revisions", "ended_on"],
     );
     let period_data = object(
-        json!({"plan_id":id(),"month":month(),"due_date":date(),"plan_version":integer(1,i64::MAX),"terms":terms(),"handled_at":string(),
+        json!({"plan_id":id(),"month":month(),"due_date":date(),"plan_version":integer(1,i64::MAX),"terms":terms(),"handled_at":string(),"handled_zone":string(),
         "handling":{"oneOf":[object(json!({"status":{"const":"skipped"}}),&["status"]),object(json!({"status":{"const":"confirmed"},"transaction_id":id(),"actual":transaction(false)}),&["status","transaction_id","actual"])]}}),
         &[
             "plan_id",

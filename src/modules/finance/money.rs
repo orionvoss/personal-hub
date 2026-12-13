@@ -183,19 +183,40 @@ mod tests {
     }
 
     #[test]
-    fn finance_today_uses_explicit_hong_kong() {
+    fn finance_today_uses_the_business_zone_at_the_same_instant() {
+        assert_eq!(
+            rules::today("2026-10-27T16:01:00Z", chrono_tz::America::New_York).unwrap(),
+            "2026-10-27"
+        );
         use super::super::rules;
         assert_eq!(
-            rules::today("2026-10-27T15:59:59.999999999Z").unwrap(),
+            rules::today("2026-10-27T15:59:59.999999999Z", chrono_tz::Asia::Hong_Kong).unwrap(),
             "2026-10-27"
         );
         assert_eq!(
-            rules::today("2026-10-27T16:00:00.000000000Z").unwrap(),
+            rules::today("2026-10-27T16:00:00.000000000Z", chrono_tz::Asia::Hong_Kong).unwrap(),
             "2026-10-28"
         );
-        assert_eq!(rules::today("2026-10-27T16:01:00Z").unwrap(), "2026-10-28");
-        assert!(rules::business_date("2026-10-29", "2026-10-27T16:01:00Z").is_err());
-        assert!(rules::business_date("2026-10-28", "2026-10-27T16:01:00Z").is_ok());
+        assert_eq!(
+            rules::today("2026-10-27T16:01:00Z", chrono_tz::Asia::Hong_Kong).unwrap(),
+            "2026-10-28"
+        );
+        assert!(
+            rules::business_date(
+                "2026-10-29",
+                "2026-10-27T16:01:00Z",
+                chrono_tz::Asia::Hong_Kong
+            )
+            .is_err()
+        );
+        assert!(
+            rules::business_date(
+                "2026-10-28",
+                "2026-10-27T16:01:00Z",
+                chrono_tz::Asia::Hong_Kong
+            )
+            .is_ok()
+        );
     }
 
     #[test]

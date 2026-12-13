@@ -5,6 +5,7 @@ use super::{
     digest, now, random_hex, valid_id,
 };
 use crate::core::{
+    dates,
     http::{ApiError, Reply},
     storage::Database,
     sync::{self, valid_generation},
@@ -102,6 +103,7 @@ struct LoginRequest {
 }
 
 struct LoginSession {
+    time_zone: chrono_tz::Tz,
     client: ClientContext,
     token: String,
     csrf: String,
@@ -166,6 +168,7 @@ async fn exchange_login(
                 return Ok(Err(ApiError::internal()));
             };
             let session = LoginSession {
+                time_zone: dates::hub_zone(&tx)?,
                 token: format!("phub2.{}.{secret}", client.id),
                 csrf,
                 client,
@@ -194,6 +197,10 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         )
         .route("/auth/session", get(session))
         .route("/auth/logout", post(logout))
+        .route(
+            "/settings/time-zone",
+            post(set_time_zone).layer(DefaultBodyLimit::max(512)),
+        )
         .route("/auth/client", post(client))
 }
 
@@ -212,7 +219,7 @@ async fn login(
         return Err(ApiError::unauthorized());
     }
     let session = exchange_login(db, body).await?;
-    let mut data = json!({"authenticated":true,"client":session.client,"csrf":session.csrf});
+    let mut data = json!({"authenticated":true,"client":session.client,"csrf":session.csrf,"time_zone":session.time_zone.name()});
     if !session.sync_scope.is_all() {
         data["sync_scope"] = json!(session.sync_scope);
         data["module_sync_protocol"] = json!(sync::MODULE_PROTOCOL);
@@ -238,7 +245,7 @@ async fn session(
             [digest.as_slice()],
             |row| row.get(0),
         )?;
-        let mut body = json!({"authenticated":true,"csrf":csrf,"device":device,"sync_protocol":sync::PROTOCOL});
+        let mut body = json!({"authenticated":true,"csrf":csrf,"device":device,"time_zone":dates::hub_zone(tx)?.name(),"sync_protocol":sync::PROTOCOL});
         if !device.sync_scope.is_all() {
             body["module_sync_protocol"] = json!(sync::MODULE_PROTOCOL);
         } else if browser {
@@ -247,6 +254,39 @@ async fn session(
         }
         Ok(response(body, None))
     }).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimeZoneSetting {
+    time_zone: String,
+}
+
+async fn set_time_zone(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    body: Result<Json<TimeZoneSetting>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    if credential.program {
+        return Err(ApiError::bad_request("browser_session_required"));
+    }
+    auth::authorized(db, credential, move |tx, device| {
+        device.sync_scope.check(Scope::All)?;
+        let Json(input) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
+        let name = dates::zone(&input.time_zone)
+            .map_err(ApiError::bad_request)?
+            .name();
+        if name != "UTC" && !name.contains('/') {
+            return Err(ApiError::bad_request("unknown_time_zone"));
+        }
+        tx.execute(
+            "UPDATE hub_settings SET time_zone=?1 WHERE singleton=1",
+            [name],
+        )?;
+        Ok(response(json!({"time_zone":name}), None))
+    })
+    .await
 }
 
 async fn logout(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<Response, ApiError> {
@@ -285,8 +325,14 @@ async fn device(
     headers: HeaderMap,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized_read(database, credential, |_, device| {
+    let browser = !credential.program;
+    auth::authorized_read(database, credential, move |tx, device| {
         let mut body = json!(device);
+        // Only web pages consume the Hub preference during their normal refresh.
+        // Program clients have a strict device-status response schema.
+        if browser {
+            body["time_zone"] = json!(dates::hub_zone(tx)?.name());
+        }
         body["sync_protocol"] = json!(sync::PROTOCOL);
         if !device.sync_scope.is_all() {
             body["module_sync_protocol"] = json!(sync::MODULE_PROTOCOL);

@@ -1,3 +1,4 @@
+import { localTimestamp } from "/assets/shared/preferences.js";
 import { node } from "/assets/shared/dom.js";
 import { revealPanel } from "/assets/shared/shell.js";
 import { writeResultUnknown } from "/assets/shared/requests.js";
@@ -65,6 +66,10 @@ export function createDraftManager({ io, area, show = () => {}, pendingNote = ""
   }
   function enqueue(record) {
     const next = { id: record.id, signature: signature(record) }, previous = baselines.get(record.kind);
+    // When a new activity becomes a task (or vice versa), a single draft ID
+    // follows that choice. Returning to the prior editor must capture it again.
+    for (const [kind, baseline] of baselines)
+      if (kind !== record.kind && baseline.id === record.id) baselines.delete(kind);
     baselines.set(record.kind, next);
     const task = persist(record, io.session);
     writes.add(task);
@@ -164,7 +169,7 @@ export function createDraftManager({ io, area, show = () => {}, pendingNote = ""
       copies.textContent = own.syncIncomplete
         ? "服务器快照的本机副本尚不完整，当前列表不能当作全部数据。请联网完成读取。"
         : saved.syncedAt
-          ? "服务器已确认数据的本机副本保存于 " + saved.syncedAt + "。这是快照保存时间，不是最近联网时间，也不表示本机草稿已提交。"
+          ? "服务器已确认数据的本机副本保存于 " + localTimestamp(saved.syncedAt) + "。这是快照保存时间，不是最近联网时间，也不表示本机草稿已提交。"
           : "尚无完整服务器快照的保存时间；只可查看已经缓存的查询。";
       if (offline) copies.textContent += " 各查询可能保存于不同时间，具体以当前列表的读取依据为准；未缓存的范围需要联网读取。";
       list.replaceChildren();
@@ -174,7 +179,7 @@ export function createDraftManager({ io, area, show = () => {}, pendingNote = ""
         const basis = io.pending?.draftId === record.id ? (unknown ? " · 关联提交尚待核对" : "")
           : record.snapshot?.version ? " · 基于服务器版本 " + record.snapshot.version
             : " · 新建草稿，尚未保存到服务器";
-        row.append(node("strong", label), node("small", "已保存到本机 · " + record.savedAt + basis));
+        row.append(node("strong", label), node("small", "已保存到本机 · " + localTimestamp(record.savedAt) + basis));
         const actions = node("div", undefined, "offline-controls"), open = node("button", "恢复此草稿"), drop = node("button", "删除本机草稿");
         open.type = drop.type = "button"; open.disabled = !adapter || !!io.pending; drop.disabled = io.pending?.draftId === record.id;
         open.onclick = () => restore(record.id).catch((error) => report(error.message, true));

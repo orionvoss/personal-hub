@@ -390,7 +390,7 @@ fn planning_transitions_preserve_independent_authority_and_old_details_never_cle
     m.normalize().unwrap();
     let original = m.apply(None).unwrap();
     assert_eq!(
-        original.plan.as_ref().unwrap().start_at,
+        json!(original.plan)["start_at"],
         "2024-02-29T15:00:00.123456789Z"
     );
     for op in [
@@ -456,7 +456,7 @@ fn planning_interval_uses_real_utc_order_not_local_order_or_recurrence_limits() 
             false,
         ),
     ] {
-        let mut plan = Plan {
+        let mut plan = Plan::Timed {
             start_at: start.into(),
             end_at: end.into(),
             time_zone: "America/New_York".into(),

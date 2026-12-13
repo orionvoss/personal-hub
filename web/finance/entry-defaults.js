@@ -1,11 +1,11 @@
-import { readPreference, writePreference } from "/assets/shared/preferences.js";
+import { readDisplayZone, readPreference, writePreference } from "/assets/shared/preferences.js";
 
 const kinds = ["expense", "income", "transfer"];
 const preferenceKey = (generation) => "finance-entry:" + generation;
 
-export function hongKongClock(value = new Date()) {
+export function businessClock(value = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Hong_Kong", year: "numeric", month: "2-digit", day: "2-digit",
+    timeZone: readDisplayZone(), year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).formatToParts(value);
   const part = (type) => parts.find((item) => item.type === type).value;
@@ -20,7 +20,7 @@ export function entryEndpointAvailable(endpoint, date, today) {
 }
 
 export function entryDefaults({ generation, reference, offline, endpoint, source, selectedDate, kind = source?.kind || "expense" }) {
-  const clock = hongKongClock(),
+  const clock = businessClock(),
     date = selectedDate === undefined ? (offline && reference.today !== clock.date ? "" : reference.today) : selectedDate,
     stored = readPreference(preferenceKey(generation), {}),
     preference = stored && typeof stored === "object" ? stored[kind] : null;

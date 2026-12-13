@@ -274,7 +274,7 @@ fn finance_bills_wal_restore_cross_page_links_all_kinds_and_complete_baseline() 
             &a,
             "POST",
             "/todos",
-            Some(&json!({"request_id":"todo","id":"todo","base_version":0,"title":"baseline"}))
+            Some(&json!({"request_id":"todo","id":"todo","base_version":0,"title":"baseline","plan":{"date":"2024-01-01"}}))
         )
         .status,
         200
@@ -300,7 +300,12 @@ fn finance_bills_wal_restore_cross_page_links_all_kinds_and_complete_baseline() 
         "wal"
     );
     wal.execute_batch("PRAGMA wal_autocheckpoint=0").unwrap();
+    // Two zones more than one day apart exercise the actual date boundary
+    // independently of the wall clock when this test runs.
+    wal.execute("UPDATE hub_settings SET time_zone='Pacific/Kiritimati'", [])
+        .unwrap();
     let p = first(&f, &s, &a, "one");
+    assert_eq!(p["reference"]["time_zone"], "Pacific/Kiritimati");
     let request = confirmation(
         &p,
         "confirm",
@@ -310,6 +315,15 @@ fn finance_bills_wal_restore_cross_page_links_all_kinds_and_complete_baseline() 
     let done = post(&f, &s, &a, &request);
     assert_eq!(done.status, 200);
     let seq = done.body["reference_sequence"].as_i64().unwrap();
+    wal.execute("UPDATE hub_settings SET time_zone='Pacific/Pago_Pago'", [])
+        .unwrap();
+    let current = call(&f, &s, &a, "GET", "/finance/accounts", None);
+    assert_eq!(current.body["reference"]["time_zone"], "Pacific/Pago_Pago");
+    assert!(
+        current.body["reference"]["today"].as_str().unwrap()
+            < p["reference"]["today"].as_str().unwrap()
+    );
+    assert_eq!(post(&f, &s, &a, &request).body, done.body);
     let tx_page = pull(&f, &s, &a, seq, 1);
     assert_eq!(tx_page.body["changes"][0]["finance"]["kind"], "transaction");
     assert_eq!(tx_page.body["has_more"], true);
@@ -327,6 +341,10 @@ fn finance_bills_wal_restore_cross_page_links_all_kinds_and_complete_baseline() 
     let backup = f.directory.path().join("wal");
     backup_ok(&f, "create", &f.db, Some(&backup));
     let restored = restore_fixture(&backup, "restore");
+    assert_eq!(
+        restored.count("SELECT count(*) FROM hub_settings WHERE time_zone='Pacific/Pago_Pago'"),
+        1
+    );
     let independent = restore_fixture(&backup, "independent");
     assert_ne!(restored.generation(), independent.generation());
     assert_ne!(restored.generation(), f.generation());

@@ -23,7 +23,7 @@ export function validateTodo(todo, safeInteger, failure) {
       || new Set(r.project_ids).size!==r.project_ids.length)throw failure("invalid_baseline");
   }
   if (
-    todo.plan &&
+    todo.plan && !/^\d{4}-\d{2}-\d{2}$/.test(todo.plan.date) &&
     (typeof todo.plan.start_at !== "string" ||
       typeof todo.plan.end_at !== "string" ||
       typeof todo.plan.time_zone !== "string")

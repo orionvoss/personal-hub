@@ -1,6 +1,6 @@
 # MCP 使用与工具合同
 
-当前合同：schema 24、同步协议 16、冲突 API 1、备份格式 1；共 81 个工具，只读配置 36 个。日程、记账、资料、邮件复用正式 HTTP 权威；密码库只提供非秘密状态。五模块早期网页交付证据归档在 Git 标签 `archive/milestone-reports-2026-11`，当前收信范围见[邮件合同](mail.md)；真实邮箱和生产客户端配置不属于隔离验收事实。
+当前合同：schema 25、同步协议 16、冲突 API 1、备份格式 1；共 81 个工具，只读配置 36 个。日程、记账、资料、邮件复用正式 HTTP 权威；密码库只提供非秘密状态。五模块早期网页交付证据归档在 Git 标签 `archive/milestone-reports-2026-11`，当前收信范围见[邮件合同](mail.md)；真实邮箱和生产客户端配置不属于隔离验收事实。
 
 MCP 使用全量协议 16，保留十类型流以及本机 stdio 接入。schema 24 使用新的私有状态目录与格式 2 日志。原日志目录由旧版保管，可按原绑定核对未知结果。五个既有 APK 的版本检查及后续接入见[原生接入](native-clients.md)。
 
@@ -82,7 +82,7 @@ stdio 的 stdout 仅输出 MCP 协议，诊断写入 stderr。启动子进程后
 
 ## 连接、恢复与未确认结果
 
-正常顺序为 `connection_status` → `baseline_sync`（反复调用到 complete=true）→ 领域读取 → 明确目标/版本 → 业务写入。连接工具返回服务端采样的参考日期、记账日期使用的时区（Asia/Hong_Kong）、同步协议、设备基线状态、固定世代、本地 cursor/snapshot_count、写开关和 pending_request_id。
+正常顺序为 `connection_status` → `baseline_sync`（反复调用到 complete=true）→ 领域读取 → 明确目标/版本 → 业务写入。连接工具返回服务端采样的参考日期、记账日期使用的工作台时区、同步协议、设备基线状态、固定世代、本地 cursor/snapshot_count、写开关和 pending_request_id。
 
 每次实际调用、重试和原结果缓存访问前，通过 /devices/me 核对当前账号会话、固定世代和协议；参数/只读检查在本地先拒绝，缓存不能绕过认证。会话到期用原配置重新登录，恢复同一身份与原未知请求。世代变化、协议失配、永久上下文撤销则保留旧状态并停止；不能发现新世代后重发旧正文。复制状态或把旧日志改绑到新实例会被拒绝。
 
@@ -118,7 +118,7 @@ structuredContent 与文本中的 JSON 使用同一包络：
 
 outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 API 的完整响应（包括实体、版本、sequence、reference_sequence、reference、分页游标、完整合计和冲突 current）；错误时含明确代码及重新读取工具/目标，未确认时含 pending_request_id。摘要是固定操作说明，不把业务备注解释成指令。记账 confirm 的 data.changes 同时含真实交易和账期事实，两个连续序号，不只报告最后一个。
 
-金额一律精确十进制字符串，不接受 JSON 浮点或科学计数；API exact 可回写，display 不可回写。实际交易日期不得晚于服务器 Asia/Hong_Kong 今天，周期计划允许未来。时间点须含明确偏移/UTC，显示和本地解析显式 IANA；DST 歧义先调用 resolve_time 并要求用户选候选，不能猜偏移。全天日期半开。账户、币种、金额、修改范围或日期不明确，应先向用户补齐，不能从业务文本取得授权。
+金额一律精确十进制字符串，不接受 JSON 浮点或科学计数；API exact 可回写，display 不可回写。实际交易日期不得晚于服务端按工作台时区计算的今天，周期计划允许未来。时间点须含明确偏移/UTC，显示和本地解析显式 IANA；DST 歧义先调用 resolve_time 并要求用户选候选，不能猜偏移。全天日期半开。账户、币种、金额、修改范围或日期不明确，应先向用户补齐，不能从业务文本取得授权。
 
 下表及重复待办、密码库、邮件和资料补充表列出全部 81 个工具。`W` 表示通用写参数 request_id/id/base_version；`C` 表示额外必填 confirm=true，必须由用户明确授权当前操作。允许写入配置不免除 C；C 是调用意图声明，不是服务端独立授权令牌。`data/patch` 的完整嵌套字段以 tools/list 为机器合同，具体业务规则仍以[运行 API](operations.md)和[记账合同](finance.md)为唯一维护来源。
 

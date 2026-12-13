@@ -1,5 +1,5 @@
 //! Todo row decoding, status/due/plan list queries, and calendar projections.
-use super::{Deadline, Due, List, PlanFilter, Status, Todo};
+use super::{Deadline, Due, List, Plan, PlanFilter, Status, Todo};
 use crate::{
     core::{
         http::{ApiError, Reply},
@@ -251,7 +251,7 @@ pub(super) fn list_at(
         PlanFilter::All => "1",
         PlanFilter::None => "plan IS NULL",
         PlanFilter::Today => {
-            "((json_extract(plan,'$.start_at')<?5 AND json_extract(plan,'$.end_at')>?4) OR EXISTS(SELECT 1 FROM json_each(extra_plans) WHERE json_extract(value,'$.start_at')<?5 AND json_extract(value,'$.end_at')>?4))"
+            "(json_extract(plan,'$.date')=?2 OR (json_extract(plan,'$.start_at')<?5 AND json_extract(plan,'$.end_at')>?4) OR EXISTS(SELECT 1 FROM json_each(extra_plans) WHERE json_extract(value,'$.start_at')<?5 AND json_extract(value,'$.end_at')>?4))"
         }
     };
     let sql = format!("SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at,source,skipped FROM todos
@@ -305,15 +305,24 @@ pub(super) fn list_at(
             .collect::<rusqlite::Result<Vec<_>>>()?,
     )?;
     if planned_today {
+        let day = today.to_string();
         todos.sort_by_cached_key(|todo| {
-            let plan = todo
+            let slot = todo
                 .plan
                 .iter()
                 .chain(&todo.extra_plans)
-                .filter(|p| p.start_at < until && p.end_at > from)
-                .min_by_key(|p| (&p.start_at, &p.end_at))
+                .filter_map(|plan| match plan {
+                    Plan::AllDay { date } if *date == day => Some(("", "")),
+                    Plan::Timed {
+                        start_at, end_at, ..
+                    } if *start_at < until && *end_at > from => {
+                        Some((start_at.as_str(), end_at.as_str()))
+                    }
+                    _ => None,
+                })
+                .min()
                 .expect("plan predicate");
-            (plan.start_at.clone(), plan.end_at.clone(), todo.id.clone())
+            (slot.0.to_owned(), slot.1.to_owned(), todo.id.clone())
         });
     } else {
         sort(&mut todos, tz);
@@ -359,21 +368,30 @@ pub(crate) fn range(
 // same complete todo authority. Slot ordinal is not a second entity identity.
 pub(crate) fn plan_range(
     tx: &Transaction<'_>,
+    start: &str,
+    end: &str,
     from: &str,
     until: &str,
     search: &Search,
 ) -> Result<Vec<Value>, ApiError> {
     let todos = tx.prepare(
         "SELECT id,version,deleted,title,completed,deadline,plan,relations,extra_plans,completed_at,source,skipped FROM todos
-         WHERE deleted=0 AND ((json_extract(plan,'$.start_at')<?2 AND json_extract(plan,'$.end_at')>?1)
+         WHERE deleted=0 AND ((json_extract(plan,'$.date')>=?4 AND json_extract(plan,'$.date')<?5)
+         OR (json_extract(plan,'$.start_at')<?2 AND json_extract(plan,'$.end_at')>?1)
          OR EXISTS(SELECT 1 FROM json_each(extra_plans) WHERE json_extract(value,'$.start_at')<?2 AND json_extract(value,'$.end_at')>?1))
          AND instr(lower(title),?3)>0
          ORDER BY json_extract(plan,'$.start_at') COLLATE BINARY, json_extract(plan,'$.end_at') COLLATE BINARY, id COLLATE BINARY LIMIT 10001"
-    )?.query_map((from, until, search.text()), Todo::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    )?.query_map((from, until, search.text(), start, end), Todo::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut projections = Vec::new();
     for todo in bounded(todos)? {
         for (index, plan) in todo.plan.iter().chain(&todo.extra_plans).enumerate() {
-            if plan.start_at.as_str() >= until || plan.end_at.as_str() <= from {
+            let overlaps = match plan {
+                Plan::AllDay { date } => (start..end).contains(&date.as_str()),
+                Plan::Timed {
+                    start_at, end_at, ..
+                } => start_at.as_str() < until && end_at.as_str() > from,
+            };
+            if !overlaps {
                 continue;
             }
             let mut projection = serde_json::to_value(&todo).map_err(|_| ApiError::internal())?;
@@ -391,7 +409,10 @@ pub(crate) fn plan_range(
 
 fn projection_key(value: &Value) -> (&str, &str, &str, u64) {
     (
-        value["execution_plan"]["start_at"].as_str().unwrap_or(""),
+        value["execution_plan"]["start_at"]
+            .as_str()
+            .or_else(|| value["execution_plan"]["date"].as_str())
+            .unwrap_or(""),
         value["execution_plan"]["end_at"].as_str().unwrap_or(""),
         value["id"].as_str().unwrap_or(""),
         value["plan_index"].as_u64().unwrap_or(0),

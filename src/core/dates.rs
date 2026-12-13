@@ -14,6 +14,15 @@ pub(crate) fn zone(value: &str) -> Result<Tz, &'static str> {
     value.parse().map_err(|_| "unknown_time_zone")
 }
 
+pub(crate) fn hub_zone(connection: &rusqlite::Connection) -> rusqlite::Result<Tz> {
+    let name: String = connection.query_row(
+        "SELECT time_zone FROM hub_settings WHERE singleton=1",
+        [],
+        |row| row.get(0),
+    )?;
+    zone(&name).map_err(|_| rusqlite::Error::InvalidQuery)
+}
+
 pub(crate) fn utc(value: DateTime<Utc>) -> String {
     value.to_rfc3339_opts(SecondsFormat::Nanos, true)
 }

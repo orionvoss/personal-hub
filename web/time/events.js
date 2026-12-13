@@ -1,7 +1,7 @@
 import { $ } from "/assets/shared/dom.js";
 import { ApiFailure, safeInteger, showError, on } from "./ui.js";
-import { calendarDate, addDays } from "./dates.js";
-import { canSaveInterval, ruleSummary, setIntervalOptions } from "./recurrence.js";
+import { addDays, timeRange } from "./dates.js";
+import { canSaveInterval, ruleSummary, setIntervalOptions, weeklySelection, readRule } from "./recurrence.js";
 import { fieldValues, restoreFields, choiceState, restoreChoice, bindDraftForm } from "./drafts.js";
 const uid = () => crypto.randomUUID();
 const encoder = new TextEncoder();
@@ -23,10 +23,17 @@ export function createEvents({ io, time, getCalendar }) {
     originalLocal = null,
     deleteArmed = false;
   let draftId = null, createId = null;
+  let activityAllDay = false, milestoneAllDay = true;
   const draftFields = ["event-title", "event-location", "event-description", "event-kind", "event-zone",
     "event-start-date", "event-last-date", "event-start", "event-end", "event-repeat", "repeat-interval",
     "repeat-ending", "repeat-count", "repeat-until"];
   const choices = new Map();
+  const range = timeRange("event", (which) => {
+    choices.delete(which);
+    $(which + "-choice").hidden = true;
+    $(which + "-choice").replaceChildren();
+  });
+  const weekly = weeklySelection("repeat-weekday", $("event-start-date"), range.move, recurrenceChanged);
   function eventText(name) {
     const value = $("event-" + name).value;
     const original = editing?.data[name];
@@ -50,23 +57,7 @@ export function createEvents({ io, time, getCalendar }) {
     return firstInvalid;
   }
   function currentRule() {
-    const ending = $("repeat-ending").value;
-    return {
-      frequency: $("event-repeat").value,
-      interval: Number($("repeat-interval").value),
-      weekdays:
-        $("event-repeat").value === "weekly"
-          ? [...document.querySelectorAll('[name="repeat-weekday"]:checked')].map((n) =>
-              Number(n.value),
-            )
-          : [],
-      ending:
-        ending === "count"
-          ? { type: "count", count: Number($("repeat-count").value) }
-          : ending === "until"
-            ? { type: "until", date: $("repeat-until").value }
-            : { type: "never" },
-    };
+    return readRule($("event-repeat").value, "repeat");
   }
   function syncIntervalOptions(value) {
     const frequency = $("event-repeat").value;
@@ -80,14 +71,15 @@ export function createEvents({ io, time, getCalendar }) {
     $("repeat-weekdays").hidden = $("event-repeat").value !== "weekly";
     $("repeat-count-field").hidden = $("repeat-ending").value !== "count";
     $("repeat-until-field").hidden = $("repeat-ending").value !== "until";
-    $("repeat-policy").hidden = !repeat;
+    $("repeat-summary").hidden = !repeat;
+    $("event-date-label").textContent = repeat && !once ? "首次" : "日期";
+    $("event-repeat").closest(".repeat-line").hidden = !!editing && editing.scope !== "series";
     if (!editing)
       $("event-version").textContent = repeat
         ? "创建重复系列 · 允许与其他事件重叠"
         : "创建单次事件 · 允许与其他事件重叠";
-    $("repeat-summary").textContent = repeat
-      ? ruleSummary(once ? editing.rule : currentRule())
-      : "单次事件";
+    const rule = once ? editing.rule : currentRule();
+    $("repeat-summary").textContent = repeat ? ruleSummary(rule) : "";
     for (const id of ["repeat-interval", "repeat-count", "repeat-until"]) {
       $(id).required =
         repeat &&
@@ -143,28 +135,30 @@ export function createEvents({ io, time, getCalendar }) {
     );
   }
   function kindChanged() {
-    const kind = $("event-kind").value;
-    const milestone = kind === "milestone";
-    const clock = kind === "timed" || (milestone && $("milestone-clock").checked);
-    $("event-title").placeholder = milestone ? "例如：报名截止" : "例如：项目讨论会";
-    $("milestone-clock-field").hidden = !milestone;
-    $("timed-fields").hidden = !clock;
-    $("event-zone-field").hidden = !clock;
-    $("all-day-fields").hidden = clock;
-    $("event-end-field").hidden = kind !== "timed";
-    $("event-last-date-field").hidden = kind !== "all_day";
-    $("event-start-label").textContent = milestone ? "发生时间" : "开始时间";
-    $("event-date-label").textContent = milestone ? "日期" : "开始日期（包含）";
-    $("event-start").required = $("event-zone").required = clock;
-    $("event-end").required = kind === "timed";
-    $("event-start-date").required = !clock;
-    $("event-last-date").required = kind === "all_day";
+    const milestone = $("event-kind").value === "milestone";
+    const timed = !$("event-all-day").checked;
+    $("event-activity").setAttribute("aria-pressed", String(!milestone));
+    $("event-milestone").setAttribute("aria-pressed", String(milestone));
+    $("event-timed-fields").hidden = !timed;
+    $("event-end-field").hidden = $("event-expand").hidden = milestone;
+    $("event-last-date-field").hidden = milestone || $("event-expand").getAttribute("aria-expanded") !== "true";
+    $("event-start-clock").required = timed;
+    $("event-end-clock").required = !milestone && timed;
+    $("event-last-date").required = !milestone && !$("event-last-date-field").hidden;
+    $("event-offsets").hidden = !timed;
+    $("end-choice").hidden = milestone || !choices.has("end");
+    $("event-start-clock").setAttribute("aria-label", milestone ? "发生时间" : "开始时间");
+    const zone = $("event-zone").value;
+    $("event-anchor-zone").hidden = !timed || zone === calendar.zone;
+    $("event-anchor-zone").textContent = (editing?.scope === "series" ? "系列按原时区重复 · " : "此草稿使用 ") + zone;
   }
-  function legacyKind(enabled) {
-    const select = $("event-kind");
-    const option = select.querySelector('option[value="all_day"]');
-    if (enabled && !option) select.add(new Option("原有全天安排", "all_day"));
-    if (!enabled) option?.remove();
+  function chooseKind(milestone) {
+    if ($("event-kind").value === "milestone") milestoneAllDay = $("event-all-day").checked;
+    else activityAllDay = $("event-all-day").checked;
+    $("event-kind").value = milestone ? "milestone" : "timed";
+    $("event-all-day").checked = milestone ? milestoneAllDay : activityAllDay;
+    kindChanged();
+    io.drafts.autoSave("event");
   }
   function openForm(event = null) {
     io.drafts.autoSave("event");
@@ -188,13 +182,11 @@ export function createEvents({ io, time, getCalendar }) {
     $("repeat-ending").value = event?.rule?.ending.type || "never";
     $("repeat-count").value = event?.rule?.ending.count || 10;
     $("repeat-until").value = event?.rule?.ending.date || calendar.selected;
-    document.querySelectorAll('[name="repeat-weekday"]').forEach((n) => {
-      n.checked = event?.rule?.weekdays.includes(Number(n.value)) || false;
-    });
-    if (!event) {
-      const weekday = ((calendarDate(calendar.selected).getUTCDay() + 6) % 7) + 1;
-      document.querySelector('[name="repeat-weekday"][value="' + weekday + '"]').checked = true;
-    }
+    $("event-task").hidden = false;
+    $("event-tabs").hidden = !!event;
+    $("event-info").hidden = $("event-type-field").hidden = !event;
+    $("repeat-options").open = !!event?.rule &&
+      (event.rule.interval !== 1 || event.rule.ending.type !== "never");
     $("schedule-lock").hidden = !(event?.scope === "series" && event.exceptions?.length > 0);
     $("event-dialog-title").textContent = event?.series_id
       ? event.scope === "series"
@@ -236,34 +228,28 @@ export function createEvents({ io, time, getCalendar }) {
     $("event-description").value = event?.data.description || "";
     updateByteFeedback();
     const t = event?.data.time;
-    legacyKind(t?.type === "all_day");
     const milestone = t?.type === "instant" || t?.type === "date";
-    $("event-kind").value = milestone ? "milestone" : t?.type || "timed";
-    $("milestone-clock").checked = t?.type === "instant";
-    $("event-zone").value = t?.time_zone || calendar.zone;
-    const day = t?.date || t?.start_date || calendar.selected;
-    $("event-start-date").value = day;
-    $("event-last-date").value =
-      t?.type === "all_day" ? addDays(t.end_date, -1) : calendar.selected;
-    $("event-start").value =
-      t?.time_zone
-        ? time.localInput(t.start_at ?? t.at, t.time_zone)
-        : day + "T09:00:00";
-    $("event-end").value =
-      t?.type === "timed"
-        ? time.localInput(t.end_at, t.time_zone)
-        : day + "T10:00:00";
+    $("event-kind").value = milestone ? "milestone" : "timed";
+    activityAllDay = t?.type === "all_day";
+    milestoneAllDay = t?.type !== "instant";
+    $("event-all-day").checked = milestone ? milestoneAllDay : activityAllDay;
+    // A weekly series keeps the weekday and wall-clock basis it was authored in.
+    const zone = event?.scope === "series" && t?.time_zone ? t.time_zone : calendar.zone;
+    $("event-zone").value = zone;
+    const day = t?.date || t?.start_date || (t?.time_zone ? time.parts(t.start_at ?? t.at, zone).date : calendar.selected);
+    const last = t?.type === "all_day" ? addDays(t.end_date, -1) :
+      t?.type === "timed" ? time.parts(t.end_at, zone).date : day;
+    $("event-start").value = t?.time_zone ? time.localInput(t.start_at ?? t.at, zone) : day + "T09:00:00";
+    $("event-end").value = t?.type === "timed" ? time.localInput(t.end_at, zone) : last + "T10:00:00";
+    range.load(day, last, !event ? 60 : 0);
+    weekly.select(event?.rule?.weekdays);
     if (t?.time_zone)
-      originalLocal = {
-        start: $("event-start").value,
-        end: t.type === "timed" ? $("event-end").value : null,
-        zone: t.time_zone,
-        time: t,
-      };
+      originalLocal = { start: $("event-start").value, end: t.type === "timed" ? $("event-end").value : null, zone, time: t };
     kindChanged();
     recurrenceChanged();
     io.lock();
     if (!$("event-dialog").open) $("event-dialog").showModal();
+    $("event-dialog").scrollTop = 0;
     $("event-title").focus();
     io.drafts.begin("event");
   }
@@ -283,25 +269,6 @@ export function createEvents({ io, time, getCalendar }) {
   function originalInstant(which) {
     const t = originalLocal.time;
     return which === "start" ? t.start_at ?? t.at : t.end_at;
-  }
-  function eventZoneChanged() {
-    const tz = $("event-zone").value;
-    try {
-      new Intl.DateTimeFormat("en", { timeZone: tz }).format();
-    } catch (_) {
-      throw new ApiFailure("unknown_time_zone");
-    }
-    if (!originalLocal || originalLocal.zone === tz) return;
-    for (const which of ["start", "end"]) {
-      if (originalLocal[which] !== null && $("event-" + which).value === originalLocal[which]) {
-        $("event-" + which).value = time.localInput(originalInstant(which), tz);
-        originalLocal[which] = $("event-" + which).value;
-      }
-      choices.delete(which);
-      $(which + "-choice").hidden = true;
-      $(which + "-choice").replaceChildren();
-    }
-    originalLocal.zone = tz;
   }
   async function resolveField(which) {
     const local = $("event-" + which).value,
@@ -356,22 +323,22 @@ export function createEvents({ io, time, getCalendar }) {
       let time;
       const kind = $("event-kind").value;
       if (kind === "milestone") {
-        if ($("milestone-clock").checked) {
-          eventZoneChanged();
-          time = { type: "instant", at: await resolveField("start"), time_zone: $("event-zone").value };
+        if (!$("event-all-day").checked) {
+          const at = await resolveField("start");
+          time = { type: "instant", at, time_zone: at === originalLocal?.time.at ? originalLocal.time.time_zone : $("event-zone").value };
         } else {
           time = { type: "date", date: $("event-start-date").value };
         }
-      } else if (kind === "all_day") {
+      } else if ($("event-all-day").checked) {
         const start = $("event-start-date").value,
           last = $("event-last-date").value;
         if (!start || !last || last < start) throw new ApiFailure("invalid_event_interval");
         time = { type: "all_day", start_date: start, end_date: addDays(last, 1) };
       } else {
-        eventZoneChanged();
         const start_at = await resolveField("start"),
           end_at = await resolveField("end");
-        time = { type: "timed", start_at, end_at, time_zone: $("event-zone").value };
+        const unchanged = start_at === originalLocal?.time.start_at && end_at === originalLocal.time.end_at;
+        time = { type: "timed", start_at, end_at, time_zone: unchanged ? originalLocal.time.time_zone : $("event-zone").value };
       }
       const data = {
         title: $("event-title").value,
@@ -414,7 +381,10 @@ export function createEvents({ io, time, getCalendar }) {
     const scheduleLocked = editing?.scope === "series" && editing.exceptions?.length > 0;
     for (const id of [
       "event-kind",
-      "milestone-clock",
+      "event-all-day",
+      "event-start-clock",
+      "event-end-clock",
+      "event-expand",
       "event-zone",
       "event-start",
       "event-end",
@@ -434,6 +404,8 @@ export function createEvents({ io, time, getCalendar }) {
       io.busy ||
       io.preparing ||
       (!!editing && (editing.scope !== "series" || scheduleLocked));
+    for (const button of $("event-tabs").querySelectorAll("button"))
+      button.disabled = !!io.pending || io.busy || io.preparing || io.loading;
     $("edit-scope").disabled = !!io.pending || io.busy || io.preparing;
     $("retry-event").hidden = !io.writeResultUnknown();
     $("retry-event").disabled = io.busy || !io.session;
@@ -458,20 +430,26 @@ export function createEvents({ io, time, getCalendar }) {
       label: (record) => "事件 · " + (record.form.values["event-title"] || "未命名"),
       capture: () => !$("event-dialog").open ? null : ({ id: draftId,
         entityId: editing?.series_id || editing?.id || createId, createId, snapshot: editing,
-        form: { values: fieldValues(draftFields), milestoneClock: $("milestone-clock").checked, originalLocal, choices: [...choices],
+        form: { values: fieldValues(draftFields), allDay: $("event-all-day").checked, originalLocal, choices: [...choices],
+          anchor: weekly.anchor, suggested: weekly.suggested,
           startChoice: choiceState($("start-choice")), endChoice: choiceState($("end-choice")),
           weekdays: [...document.querySelectorAll('[name="repeat-weekday"]:checked')].map((input) => input.value) } }),
       restore: (record) => {
         openForm(record.snapshot); draftId = record.id; createId = record.createId;
-        if (record.form.values["event-kind"] === "all_day") legacyKind(true);
-        restoreFields(draftFields, record.form.values);
-        $("milestone-clock").checked = !!record.form.milestoneClock;
+        $("event-task").hidden = true;
+        const values = record.form.values;
+        const legacyAllDay = values["event-kind"] === "all_day";
+        restoreFields(draftFields, legacyAllDay ? { ...values, "event-kind": "timed" } : values);
+        const allDay = record.form.allDay ?? (legacyAllDay || (values["event-kind"] === "milestone" && !record.form.milestoneClock));
+        $("event-all-day").checked = allDay;
+        range.load(allDay ? values["event-start-date"] : undefined, allDay ? values["event-last-date"] : undefined);
         syncIntervalOptions();
         originalLocal = record.form.originalLocal;
         updateByteFeedback();
         choices.clear(); for (const [key, value] of record.form.choices) choices.set(key, value);
         restoreChoice($("start-choice"), record.form.startChoice); restoreChoice($("end-choice"), record.form.endChoice);
-        document.querySelectorAll('[name="repeat-weekday"]').forEach((input) => { input.checked = record.form.weekdays.includes(input.value); });
+        weekly.select(record.form.suggested ? [] : record.form.weekdays, record.form.anchor);
+        $("repeat-options").open = $("repeat-ending").value !== "never" || $("repeat-interval").value !== "1";
         kindChanged(); recurrenceChanged(); io.lock();
       },
     });
@@ -479,25 +457,14 @@ export function createEvents({ io, time, getCalendar }) {
     for (const { name } of byteFields) on("event-" + name, "input", updateByteFeedback);
     on("retry-event", "click", io.sendPending);
     on("new-event", "click", () => openForm());
-    function changeTimeFields() {
-      const wasTimed = !$("timed-fields").hidden;
-      kindChanged();
-      const start = $("event-start"), date = $("event-start-date");
-      const isTimed = !$("timed-fields").hidden;
-      if (isTimed && !wasTimed && date.value)
-        start.value = date.value + "T" + (start.value.split("T")[1] || "09:00");
-      if (!isTimed && wasTimed && start.value) date.value = start.value.split("T")[0];
-    }
-    on("event-kind", "change", changeTimeFields);
-    on("milestone-clock", "change", changeTimeFields);
-    on("event-zone", "change", eventZoneChanged);
-    for (const which of ["start", "end"])
-      on("event-" + which, "input", () => {
-        if (originalLocal) originalLocal[which] = null;
-        choices.delete(which);
-        $(which + "-choice").hidden = true;
-        $(which + "-choice").replaceChildren();
-      });
+    on("event-kind", "change", kindChanged);
+    on("event-activity", "click", () => chooseKind(false));
+    on("event-milestone", "click", () => chooseKind(true));
+    on("event-all-day", "change", kindChanged);
+    on("event-start-date", "change", () => {
+      weekly.dateChanged($("event-repeat").value === "weekly" && !$("event-repeat").disabled);
+      recurrenceChanged();
+    });
     on("event-form", "submit", saveEvent);
     for (const id of ["close-dialog", "cancel-event"])
       on(id, "click", () => {
@@ -509,13 +476,21 @@ export function createEvents({ io, time, getCalendar }) {
       editing?.scope === "series" ? changeScope() : openEvent(editing),
     );
     on("edit-scope", "change", changeScope);
-    for (const id of ["event-repeat", "repeat-interval"])
-      on(id, "change", () => { syncIntervalOptions(); recurrenceChanged(); });
+    on("repeat-interval", "change", recurrenceChanged);
     for (const id of ["repeat-ending", "repeat-count", "repeat-until"])
       on(id, "change", recurrenceChanged);
-    document
-      .querySelectorAll('[name="repeat-weekday"]')
-      .forEach((n) => n.addEventListener("change", recurrenceChanged));
+    on("event-repeat", "change", () => {
+      syncIntervalOptions();
+      if ($("event-repeat").value === "weekly") weekly.select([]);
+      recurrenceChanged();
+    });
+    on("repeat-ending", "change", () => {
+      const date = $("event-start-date").value;
+      if ($("repeat-ending").value === "until" && $("repeat-until").value < date) {
+        $("repeat-until").value = date;
+        recurrenceChanged();
+      }
+    });
     on("delete-event", "click", async () => {
       if (!editing) return;
       if (!deleteArmed) {
@@ -543,5 +518,26 @@ export function createEvents({ io, time, getCalendar }) {
       io.editSerial++;
     });
   }
-  return { open: openEvent, openForm, lock, reset, conflict, mount };
+  function fromTask(title, day, milestone, sourceDraft) {
+    if (!sourceDraft.simple && sourceDraft.id === draftId) draftId = "event:" + uid();
+    else if (sourceDraft.simple && shareable() && (title || day !== calendar.selected)) draftId = sourceDraft.id;
+    if (!$("event-dialog").open) $("event-dialog").showModal();
+    $("event-title").value = title;
+    if (day && day !== $("event-start-date").value) {
+      range.move(day);
+      weekly.dateChanged($("event-repeat").value === "weekly");
+      recurrenceChanged();
+    }
+    chooseKind(milestone);
+    $("event-title").focus();
+  }
+  // Only the common fields may move to a different kind of draft. A separate
+  // event draft protects a rule, notes or a custom range when switching types.
+  function shareable() {
+    return !$("event-location").value && !$("event-description").value &&
+      $("event-repeat").value === "none" && $("event-start-date").value === $("event-last-date").value &&
+      $("event-start-clock").value === "09:00" && $("event-end-clock").value === "10:00";
+  }
+  return { open: openEvent, openForm, fromTask, lock, reset, conflict, mount,
+    draftForSwitch: () => ({ id: draftId, simple: shareable() }) };
 }

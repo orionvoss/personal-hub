@@ -11,7 +11,7 @@ const errors = {
   finance_account_referenced: "账户币种仍有有效交易引用，无法删除。",
   finance_endpoint_identity: "币种端点身份不可改变；请为新的币种添加新配置。",
   before_finance_start: "交易日期不能早于账户币种起始日期。",
-  future_finance_date: "实际交易日期不能晚于记账参考日期（Asia/Hong_Kong）。",
+  future_finance_date: "实际交易日期不能晚于工作台时区的今天。",
   balance_overflow: "当前余额或某个历史日末余额超出范围，未保存。",
   unequal_finance_transfer: "同币种转账两端金额必须精确相等。",
   invalid_finance_date_range: "结束日期不能早于开始日期。",

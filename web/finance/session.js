@@ -1,3 +1,4 @@
+import { localTimestamp } from "/assets/shared/preferences.js";
 // The editor and finance read views share this page's write lock.
 import { $ } from "/assets/shared/dom.js";
 import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
@@ -184,8 +185,8 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
     readView,
     retryCompletion,
     cacheLabel: (what) => io.session?.offline
-      ? what + " · 离线缓存截至 " + (io.session.cacheAsOf ? new Date(io.session.cacheAsOf).toLocaleString() : "未知时间") + "；未缓存的范围不可用"
-      : what + " · 本次服务器读取 " + new Date().toLocaleString(),
+      ? what + " · 离线缓存截至 " + (io.session.cacheAsOf ? localTimestamp(io.session.cacheAsOf) : "未知时间") + "；未缓存的范围不可用"
+      : what + " · 本次服务器读取 " + localTimestamp(Date.now()),
     ...createPendingWrites(io, access, {
       failure,
       validReceipt: validFinanceReceipt,

@@ -76,11 +76,11 @@ async function localRuntime(seed = initial(), options = {}) {
     fetch: (...args) => env.fetch(...args) });
   const hubKey = await module("hub-key", ["deriveLoginKeys"]);
   const accessModule = await module("access", ["createAccess"], { ...env, ...offline, ...requests, ...hubKey,
-    readPreference: (_, fallback) => fallback, registerOfflineShell() {} });
+    readPreference: (_, fallback) => fallback, saveDisplayZone() {}, registerOfflineShell() {} });
   const access = accessModule.createAccess(area); await access.load();
   const own = { clientId: client.id, generation, cursor: 0, state: new Map(), controller: new AbortController(), baseline: false, syncIncomplete: false, offline: false };
   const io = { access, session: own, pending: null, busy: false, accessing: false, lock() {} };
-  const draftsModule = await module("drafts", ["createDraftManager"], { ...env, ...requests,
+  const draftsModule = await module("drafts", ["createDraftManager"], { ...env, ...requests, localTimestamp: String,
     node: (tag, text, className) => Object.assign(element(tag), { textContent: text, className }) });
   return { env, io, access, offline, requests, draftsModule, get releases() { return releases; } };
 }

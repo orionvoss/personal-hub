@@ -1,4 +1,4 @@
-import { hongKongClock } from "./entry-defaults.js";
+import { businessClock } from "./entry-defaults.js";
 import { mountDatePicker } from "/assets/shared/date-picker.js";
 import { $, node } from "/assets/shared/dom.js";
 import { readMessage, status, show } from "./ui.js";
@@ -107,9 +107,9 @@ export function startFinancePage() {
   features = [editor, accounts, transactions, budgets, plans, periods];
   createDraftManager({ io, area: "finance", show: status });
   mountDatePicker((field) => {
-    if (io.session?.offline) return hongKongClock().date;
+    if (io.session?.offline) return businessClock().date;
     if (field.id === "date" && field.max) return field.max;
-    return io.reference?.today || hongKongClock().date;
+    return io.reference?.today || businessClock().date;
   });
   io.drafts.register("finance-editor", {
     capture: editor.capture,
@@ -247,6 +247,15 @@ export function startFinancePage() {
     }
     if (editing.mode === "budget") return budgets.reload(check);
   }
+  window.addEventListener("personal-hub-display-zone", () => {
+    invalidateViews();
+    if (!io.session || io.session.offline) return;
+    const month = $("month-value");
+    if (io.reference && month.value === io.reference.today.slice(0, 7)) month.value = "";
+    io.reference = null;
+    panelRequested = true;
+    if (!io.busy && !io.accessing) loadRequestedPanel();
+  });
   for (const feature of features) feature.mount();
   mountFinanceWorkspace(io);
   mountFinanceReference({ io, accounts, targetPanel, loadAccountsForReference });

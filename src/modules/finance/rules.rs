@@ -5,20 +5,19 @@ use super::{
 use crate::core::{dates, identity::valid_id};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) const ZONE: &str = "Asia/Hong_Kong";
 pub(super) const CURRENCIES: [&str; 8] = ["CNY", "GBP", "USD", "EUR", "JPY", "HKD", "SGD", "AUD"];
-pub(super) fn today(at: &str) -> Result<String, &'static str> {
+pub(super) fn today(at: &str, zone: chrono_tz::Tz) -> Result<String, &'static str> {
     Ok(dates::instant(at)?
-        .with_timezone(&chrono_tz::Asia::Hong_Kong)
+        .with_timezone(&zone)
         .format("%Y-%m-%d")
         .to_string())
 }
 fn text(s: &str, max: usize) -> bool {
     s.len() <= max && !s.contains('\0')
 }
-pub(super) fn business_date(s: &str, at: &str) -> Result<(), &'static str> {
+pub(super) fn business_date(s: &str, at: &str, zone: chrono_tz::Tz) -> Result<(), &'static str> {
     dates::date(s)?;
-    if s > today(at)?.as_str() {
+    if s > today(at, zone)?.as_str() {
         return Err("future_finance_date");
     }
     Ok(())
@@ -245,6 +244,7 @@ pub(super) fn apply(
     b: &impl Book,
     r: &Mutation,
     at: &str,
+    zone: chrono_tz::Tz,
 ) -> Result<Option<Snapshot>, &'static str> {
     let current = sql(b.get(&r.id))?;
     if current.as_ref().is_some_and(|s| s.kind == "bill_period") {
@@ -303,7 +303,7 @@ pub(super) fn apply(
             if a.version != *account_version || actual != i128::from(expected_balance.0) {
                 return Err("stale_finance_balance");
             }
-            business_date(date, at)?;
+            business_date(date, at, zone)?;
             if date < &c.start_date {
                 return Err("before_finance_start");
             }
@@ -388,7 +388,7 @@ pub(super) fn apply(
     ] {
         if let Some(t) = t {
             if sign == 1 {
-                business_date(&t.date, at)?;
+                business_date(&t.date, at, zone)?;
                 let mut codes = Vec::new();
                 for l in [&t.from, &t.to].into_iter().flatten() {
                     let (_, c) = endpoint(b, &l.endpoint)?;
@@ -436,10 +436,11 @@ pub(super) fn apply_command(
     b: &impl Book,
     r: &Mutation,
     at: &str,
+    zone: chrono_tz::Tz,
 ) -> Result<Vec<Snapshot>, &'static str> {
     if r.operation.is_bill() {
-        super::bills::apply(b, r, at)
+        super::bills::apply(b, r, at, zone)
     } else {
-        apply(b, r, at).map(|s| s.into_iter().collect())
+        apply(b, r, at, zone).map(|s| s.into_iter().collect())
     }
 }

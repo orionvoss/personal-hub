@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
 pub(crate) const APPLICATION_ID: i32 = 0x5048_5542;
-pub(crate) const SCHEMA_VERSION: i32 = 24;
+pub(crate) const SCHEMA_VERSION: i32 = 25;
 
 pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
     if version > 0 {
@@ -187,6 +187,13 @@ pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(
                 .prepare(sql)
                 .map_err(|e| format!("invalid material schema: {e}"))?;
         }
+    }
+    if version >= 25 {
+        crate::core::dates::hub_zone(connection)
+            .map_err(|e| format!("invalid Hub time zone: {e}"))?;
+        connection
+            .prepare("SELECT time_zone FROM finance_requests LIMIT 0")
+            .map_err(|e| format!("invalid finance receipt schema: {e}"))?;
     }
     if version >= 24 {
         connection.prepare("SELECT actor_id,request_id,account_id,generation,started_at,finished_at,state,error FROM mail_sync_runs LIMIT 0")

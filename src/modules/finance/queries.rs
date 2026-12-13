@@ -24,9 +24,12 @@ pub(super) fn high(c: &Connection) -> Result<i64, ApiError> {
         |r| r.get(0),
     )?)
 }
-pub(super) fn reference() -> Value {
+pub(super) fn reference(c: &Connection) -> Result<Value, ApiError> {
+    let zone = dates::hub_zone(c)?;
     let at = dates::utc(std::time::SystemTime::now().into());
-    json!({"as_of":at,"today":rules::today(&at).expect("current date"),"time_zone":rules::ZONE})
+    Ok(
+        json!({"as_of":at,"today":rules::today(&at, zone).expect("current date"),"time_zone":zone.name()}),
+    )
 }
 fn amount(n: i128) -> Value {
     json!({"exact":money::exact(n),"display":money::display(n)})
@@ -41,7 +44,7 @@ pub(super) fn read(c: &Connection, id: &str) -> Result<Reply, ApiError> {
         .map_err(|_| ApiError::internal())?
         .filter(|s| !s.deleted)
         .ok_or_else(|| ApiError::not_found("finance_not_found"))?;
-    let reference = reference();
+    let reference = reference(c)?;
     let mut balances = BTreeMap::new();
     if let Some(Data::Account { currencies, .. }) = &s.data {
         let today = reference["today"].as_str().unwrap();
@@ -83,7 +86,7 @@ pub(super) fn accounts(c: &Connection, q: Accounts) -> Result<Reply, ApiError> {
     {
         return Err(ApiError::bad_request("invalid_finance_page"));
     }
-    let reference = reference();
+    let reference = reference(c)?;
     let today = reference["today"].as_str().unwrap();
     let mut stmt=c.prepare(&format!("SELECT {COLUMNS} FROM finance_entries WHERE kind='account' AND deleted=0 AND id>?1 ORDER BY id LIMIT ?2"))?;
     let mut entries: Vec<_> = stmt
@@ -164,7 +167,7 @@ pub(super) fn summary(c: &Connection, q: Month) -> Result<Reply, ApiError> {
     }
     let categories:Vec<_>=m.categories.into_iter().map(|((currency,category,income),n)|json!({"currency":currency,"category":category,"kind":if income{"income"}else{"expense"},"amount":amount(n)})).collect();
     Ok(Reply::ok(
-        json!({"month":q.month,"currencies":codes,"categories":categories,"reference_sequence":high(c)?,"reference":reference()}),
+        json!({"month":q.month,"currencies":codes,"categories":categories,"reference_sequence":high(c)?,"reference":reference(c)?}),
     ))
 }
 
@@ -410,7 +413,7 @@ pub(super) fn transactions(c: &Connection, q: Filter) -> Result<Reply, ApiError>
     let next = q.offset + m.items.len();
     Ok(Reply::ok(
         json!({"transactions":m.items,"total":m.total,"daily":m.daily,"has_more":next<m.total,"next_offset":next,
-  "reference_sequence":high(c)?,"reference":reference()}),
+  "reference_sequence":high(c)?,"reference":reference(c)?}),
     ))
 }
 pub(super) fn categories(c: &Connection) -> Result<Reply, ApiError> {

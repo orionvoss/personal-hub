@@ -55,11 +55,29 @@ fn owner_key_initialization_cookie_csrf_independent_contexts_logout_and_expiry()
     let discovery = call(&f, &s, &without_csrf, "GET", "/auth/session", None);
     assert_eq!(discovery.status, 200);
     assert_eq!(discovery.body["high_watermark"], 0);
+    assert_eq!(discovery.body["time_zone"], "Asia/Hong_Kong");
     assert_eq!(
         call(&f, &s, &without_csrf, "GET", "/devices/me", None).status,
         401
     );
     let cookie = cookie_header(&f, &login, true, None);
+    for (zone, status) in [("Invalid/Zone", 400), ("Pacific/Auckland", 200)] {
+        assert_eq!(
+            call(
+                &f,
+                &s,
+                &cookie,
+                "POST",
+                "/settings/time-zone",
+                Some(&json!({"time_zone":zone}))
+            )
+            .status,
+            status
+        );
+    }
+    let updated = call(&f, &s, &without_csrf, "GET", "/auth/session", None);
+    assert_eq!(updated.body["time_zone"], "Pacific/Auckland");
+    assert_eq!(updated.body["high_watermark"], 0);
     let time = call(&f, &s, &cookie, "POST", "/auth/client", Some(&Value::Null));
     let finance = call(&f, &s, &cookie, "POST", "/auth/client", Some(&Value::Null));
     assert_eq!(time.status, 200);

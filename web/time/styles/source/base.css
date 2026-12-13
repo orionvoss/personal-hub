@@ -6,7 +6,6 @@
 .field-help { font-size: 12px; line-height: 1.7; margin: 8px 0 14px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .calendar-options { margin: 0 14px 8px; padding-top: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); }
-.calendar-options .zone-bar { padding: 8px 12px; }
 .calendar-options .calendar-filter { padding: 0 12px 12px; }
 .filter-summary { margin: 0; padding: 0 12px 10px; overflow-wrap: anywhere; }
 #calendar-empty { padding: 6px 14px; margin: 0; }

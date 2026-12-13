@@ -8,7 +8,7 @@ export function createCalendarView({ time, todoFeature, todoSeries, openEvent, s
   const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
   function coversDay(t, day) {
     if (t.type === "instant") return time.parts(t.at).date === day;
-    if (t.type === "date") return t.date === day;
+    if (t.date) return t.date === day;
     if (t.type === "all_day") return t.start_date <= day && t.end_date > day;
     const start = time.parts(t.start_at),
       end = time.parts(t.end_at);

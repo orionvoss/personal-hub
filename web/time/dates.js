@@ -51,6 +51,7 @@ export function createTimeDisplay(getZone) {
       const local = parts(t.at);
       return (full ? local.date + " " : "") + local.time.slice(0, 5) + " · 关键节点";
     }
+    if (t.date) return full ? t.date + " 全天" : "全天";
     if (t.type === "all_day")
       return t.end_date === addDays(t.start_date, 1)
         ? "全天"
@@ -80,4 +81,84 @@ export function createTimeDisplay(getZone) {
     return p.date + "T" + p.time;
   }
   return { parts, timeLabel, localInput, clear: () => partCache.clear() };
+}
+
+// The compact range uses one date for same-day entries. Keep the original local
+// datetime fields as the single representation used by drafts and DST resolution.
+export function timeRange(prefix, clearChoice) {
+  const field = (suffix) => document.getElementById(prefix + "-" + suffix);
+  const day = field("start-date"), last = field("last-date"), start = field("start-clock"), end = field("end-clock");
+  const expand = field("expand"), finalDate = field("last-date-field");
+  let explicitEnd = false, automaticDuration = 0;
+  const local = (date, clock) => date && clock ? date + "T" + clock : "";
+  function sync() {
+    for (const [which, value] of [["start", local(day.value, start.value)], ["end", local(last.value, end.value)]]) {
+      if (field(which).value !== value) {
+        field(which).value = value;
+        clearChoice(which);
+      }
+    }
+  }
+  function showLast(open) {
+    finalDate.hidden = !open;
+    expand.setAttribute("aria-expanded", String(open));
+    expand.textContent = open ? "同日" : "跨日";
+    expand.title = open ? "结束日改为开始当天" : "单独选择结束日期";
+    last.required = open;
+  }
+  function load(fallback, until = fallback, duration = 0) {
+    const [a, firstTime] = field("start").value.split("T");
+    const [b, lastTime] = field("end").value.split("T");
+    day.value = fallback ?? a;
+    last.value = until ?? b;
+    for (const [input, value] of [[start, firstTime], [end, lastTime]]) {
+      const seconds = value && value.length > 5 && value.slice(6) !== "00";
+      input.step = seconds ? "1" : "60";
+      input.value = value ? (seconds ? value : value.slice(0, 5)) : "";
+    }
+    explicitEnd = last.value !== day.value;
+    automaticDuration = duration;
+    showLast(explicitEnd);
+    sync();
+  }
+  function move(date, previous = day.value) {
+    if (date && previous && last.value && last.value >= previous) {
+      const span = (calendarDate(last.value) - calendarDate(previous)) / 86400000;
+      last.value = addDays(date, span);
+    } else if (!explicitEnd) last.value = date;
+    day.value = date;
+    sync();
+  }
+  function changeClock(which) {
+    if (which === "end") automaticDuration = 0;
+    if (automaticDuration && start.value && day.value) {
+      const endTime = new Date(day.value + "T" + start.value + "Z");
+      endTime.setUTCMinutes(endTime.getUTCMinutes() + automaticDuration);
+      end.value = endTime.toISOString().slice(11, 16);
+    }
+    if (!explicitEnd && day.value && start.value && end.value) {
+      const overnight = end.valueAsNumber < start.valueAsNumber;
+      last.value = overnight ? addDays(day.value, 1) : day.value;
+      showLast(overnight);
+    }
+    sync();
+  }
+  day.addEventListener("change", () => move(day.value, field("start").value.slice(0, 10)));
+  start.addEventListener("input", () => changeClock("start"));
+  end.addEventListener("input", () => changeClock("end"));
+  last.addEventListener("change", () => {
+    automaticDuration = 0;
+    explicitEnd = true;
+    sync();
+  });
+  expand.addEventListener("click", () => {
+    explicitEnd = finalDate.hidden;
+    automaticDuration = 0;
+    last.value = day.value;
+    showLast(explicitEnd);
+    sync();
+    if (explicitEnd) last.focus();
+    day.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return { load, move };
 }

@@ -1,7 +1,6 @@
 import { $, node } from "/assets/shared/dom.js";
 import { ApiFailure, on, safeInteger, showError } from "./ui.js";
-import { canSaveInterval, ruleSummary, setIntervalOptions } from "./recurrence.js";
-import { calendarDate } from "./dates.js";
+import { canSaveInterval, ruleSummary, setIntervalOptions, weeklySelection, readRule } from "./recurrence.js";
 import { validateTodoSeries, validateTodoOccurrence } from "./snapshot.js";
 import { fieldValues, restoreFields, checkedLinks, restoreLinks, bindDraftForm } from "./drafts.js";
 
@@ -66,12 +65,8 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
     $("todo-repeat-count").required = ending === "count";
     $("todo-repeat-until").required = ending === "until";
   }
-  function ensureStartWeekday() {
-    if ($("todo-repeat-frequency").value !== "weekly" || !$("todo-repeat-start").value) return;
-    const day = (calendarDate($("todo-repeat-start").value).getUTCDay() + 6) % 7 + 1;
-    const checkbox = document.querySelector('[name="todo-repeat-weekday"][value="' + day + '"]');
-    checkbox.checked = true;
-  }
+  const weekly = weeklySelection("todo-repeat-weekday", $("todo-repeat-start"),
+    (day) => { $("todo-repeat-start").value = day; }, ruleFieldsChanged);
   function form(series = null, locked = false, preserve = true) {
     if (preserve) io.drafts.autoSave("todo_series");
     createId = "tr-" + uid(); draftId = "todo_series:" + uid();
@@ -87,12 +82,11 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
     $("todo-repeat-ending").value = data?.rule.ending.type || "never";
     $("todo-repeat-count").value = data?.rule.ending.count || 10;
     $("todo-repeat-until").value = data?.rule.ending.date || getCalendar().selected;
-    document.querySelectorAll('[name="todo-repeat-weekday"]').forEach((checkbox) => {
-      checkbox.checked = data?.rule.weekdays.includes(Number(checkbox.value)) || false;
-    });
+    weekly.select(data?.rule.weekdays);
     const relations = data?.relations || { parent_id: null, primary_project_id: null, project_ids: [] };
     projects.taskOptions($("todo-repeat-parent"), relations.parent_id);
     projects.projectOptions($("todo-repeat-project"), relations.primary_project_id);
+    $("todo-repeat-project").options[0].textContent = "我的任务";
     const links = $("todo-repeat-links"); links.replaceChildren();
     const choices = projects.projects.slice();
     for (const id of relations.project_ids)
@@ -127,15 +121,11 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
     } finally { if (own === io.session) { io.preparing = false; io.lock(); } }
   }
   function readData() {
-    const ending = { type: $("todo-repeat-ending").value };
-    if (ending.type === "count") ending.count = Number($("todo-repeat-count").value);
-    if (ending.type === "until") ending.date = $("todo-repeat-until").value;
     const relations = { parent_id: $("todo-repeat-parent").value || null,
       primary_project_id: $("todo-repeat-project").value || null,
       project_ids: [...$("todo-repeat-links").querySelectorAll("input:checked")].map((input) => input.value).sort() };
     return { title: $("todo-repeat-title").value, start_date: $("todo-repeat-start").value,
-      rule: { frequency: $("todo-repeat-frequency").value, interval: Number($("todo-repeat-interval").value),
-        weekdays: $("todo-repeat-frequency").value === "weekly" ? [...document.querySelectorAll('[name="todo-repeat-weekday"]:checked')].map((input) => Number(input.value)) : [], ending },
+      rule: readRule($("todo-repeat-frequency").value, "todo-repeat"),
       relations: relations.parent_id || relations.primary_project_id || relations.project_ids.length ? relations : null,
       ended_on: editing?.data.ended_on || null };
   }
@@ -233,7 +223,7 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
         restoreFields(draftFields, record.form.values);
         syncIntervalOptions();
         restoreLinks("todo-repeat-links", record.form.links);
-        document.querySelectorAll('[name="todo-repeat-weekday"]').forEach((input) => { input.checked = record.form.weekdays.includes(input.value); });
+        weekly.select(record.form.weekdays);
         ruleFieldsChanged(); io.lock(); if (!$("todo-repeat-dialog").open) $("todo-repeat-dialog").showModal();
       },
     });
@@ -245,11 +235,11 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
     on("reload-todo-repeat", "click", () => open(editing.id));
     on("todo-repeat-frequency", "change", () => {
       syncIntervalOptions();
-      ensureStartWeekday();
+      weekly.select([]);
       ruleFieldsChanged();
     });
     on("todo-repeat-interval", "change", () => syncIntervalOptions());
-    on("todo-repeat-start", "change", ensureStartWeekday);
+    on("todo-repeat-start", "change", () => weekly.dateChanged($("todo-repeat-frequency").value === "weekly"));
     on("todo-repeat-ending", "change", ruleFieldsChanged);
     on("todo-repeat-end-date", "change", () => { endArmed = false; $("end-todo-repeat").textContent = "结束此系列"; });
     on("previous-todo-repeat", "click", async () => { after = previous.pop(); await load(); });

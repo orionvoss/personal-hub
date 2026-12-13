@@ -122,7 +122,8 @@ pub(super) fn mutate(
         [],
         |r| r.get(0),
     )?;
-    let result = rules::apply_command(&SqlBook(tx), &r, &at);
+    let zone = crate::core::dates::hub_zone(tx)?;
+    let result = rules::apply_command(&SqlBook(tx), &r, &at, zone);
     let reply = match result {
         Ok(snapshots) => {
             let mut changes = Vec::new();
@@ -147,8 +148,8 @@ pub(super) fn mutate(
         &canonical,
         &reply,
     )?;
-    tx.execute("INSERT INTO finance_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence,as_of) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-  (&device.device_id,&r.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference,at))?;
+    tx.execute("INSERT INTO finance_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence,as_of,time_zone) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+  (&device.device_id,&r.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference,at,zone.name()))?;
     Ok(reply)
 }
 pub(super) fn success_body(

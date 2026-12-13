@@ -14,7 +14,6 @@
   .calendar-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.15fr); }
   .calendar-actions button { padding-inline: 2px; font-size: 12px; }
   .calendar-options { margin: 0 8px 8px; }
-  .zone-bar > span { width: 100%; }
   .section-heading { align-items: flex-start; flex-wrap: wrap; }
   .todo-panel { padding: 16px 12px; }
   .todo-panel .section-heading { margin-bottom: 10px; gap: 8px; }
