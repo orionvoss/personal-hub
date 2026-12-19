@@ -41,6 +41,40 @@ function rangeButtons(current, onSelect) {
   return wrap;
 }
 
+export function renderDetailLoading(body, serverLabel) {
+  body.replaceChildren();
+  const panel = node("div", undefined, "probe-panel probe-state-panel");
+  panel.setAttribute("role", "status");
+  panel.setAttribute("aria-live", "polite");
+  panel.append(
+    node("h3", `正在加载「${serverLabel}」的服务器详情…`),
+    node("p", "数据就绪前已禁用编辑、撤销凭据、移除及手动检测等操作。", "meta"),
+  );
+  body.append(panel);
+}
+
+export function renderDetailError(body, { serverLabel, message, onRetry, onBack }) {
+  body.replaceChildren();
+  const panel = node("div", undefined, "probe-panel probe-state-panel is-error");
+  panel.setAttribute("role", "alert");
+  panel.append(
+    node("h3", `无法加载「${serverLabel}」的详情`),
+    node("p", message || "加载失败，请重试。", "meta"),
+  );
+  const actions = node("div", undefined, "probe-inline-actions");
+  const retryBtn = node("button", "重试", "primary");
+  retryBtn.type = "button";
+  retryBtn.id = "detail-retry-btn";
+  retryBtn.onclick = () => onRetry();
+  const backBtn = node("button", "返回总览");
+  backBtn.type = "button";
+  backBtn.id = "detail-error-back-btn";
+  backBtn.onclick = () => onBack();
+  actions.append(retryBtn, backBtn);
+  panel.append(actions);
+  body.append(panel);
+}
+
 export function renderDetailView({
   detail,
   metricsSeries,
@@ -63,7 +97,11 @@ export function renderDetailView({
   document.getElementById("detail-subtitle").textContent = subParts.join(" · ");
 
   const sw = document.getElementById("detail-server-switch");
-  sw.replaceChildren(...allServers.map((item) => new Option(item.name + (item.online ? "" : " (未连接)"), item.id)));
+  const opts = allServers.map((item) => new Option(item.name + (item.online ? "" : " (未连接)"), item.id));
+  if (!allServers.some((item) => item.id === s.id)) {
+    opts.push(new Option(s.name, s.id));
+  }
+  sw.replaceChildren(...opts);
   sw.value = s.id;
 
   document.getElementById("detail-enroll-btn").hidden = s.is_local;
@@ -88,6 +126,11 @@ export function renderDetailView({
 function renderSummaryTab(body, detail, metricsSeries, metricsRange, actions) {
   const m = detail.latest_metrics;
   const r = detail.latest_rates;
+  const d = detail.latest_disk;
+  const diskPct = m?.disk_used_pct ?? d?.disk_used_pct ?? null;
+  const diskTotal = m?.disk_total_bytes ?? d?.disk_total_bytes ?? null;
+  const diskAvail = m?.disk_avail_bytes ?? d?.disk_avail_bytes ?? null;
+  const diskMounts = m?.disks?.length ? m.disks : (d?.disks || []);
   const top = node("div", undefined, "probe-panel");
   const head = node("div", undefined, "probe-panel-head");
   head.append(node("h3", "当前资源状态"));
@@ -101,7 +144,7 @@ function renderSummaryTab(body, detail, metricsSeries, metricsRange, actions) {
     statBox("CPU 占用", m ? formatPct(m.cpu_pct) : "—", m ? `Steal ${formatPct(m.cpu_steal_pct)} · 负载 ${m.load1}/${m.load5}/${m.load15}` : ""),
     statBox("内存占用", m ? formatPct(m.mem_used_pct) : "—", m ? `${formatBytes(m.mem_used_bytes)} / ${formatBytes(m.mem_total_bytes)} (已剔除可回收缓存)` : ""),
     statBox("Swap 占用", m ? formatPct(m.swap_used_pct) : "—", m ? `${formatBytes(m.swap_used_bytes)} / ${formatBytes(m.swap_total_bytes)}` : ""),
-    statBox("磁盘占用", m?.disk_used_pct != null ? formatPct(m.disk_used_pct) : "—", m?.disk_total_bytes ? `剩余 ${formatBytes(m.disk_avail_bytes)} / ${formatBytes(m.disk_total_bytes)}` : ""),
+    statBox("磁盘占用", diskPct != null ? formatPct(diskPct) : "—", diskTotal ? `剩余 ${formatBytes(diskAvail)} / ${formatBytes(diskTotal)}` : ""),
     statBox("周期平均上行", r ? formatSpeed(r.tx_bps) : "—", r ? `采样间隔 ${r.interval_secs} 秒` : ""),
     statBox("周期平均下行", r ? formatSpeed(r.rx_bps) : "—", m ? formatUptime(m.uptime_secs) : ""),
   );
@@ -133,16 +176,16 @@ function renderSummaryTab(body, detail, metricsSeries, metricsRange, actions) {
   body.append(chartPanel);
 
   // Quick disk mounts & recent tasks
-  if (m?.disks?.length) {
+  if (diskMounts.length) {
     const dp = node("div", undefined, "probe-panel");
     dp.append(node("h3", "磁盘挂载明细"));
     const wrap = node("div", undefined, "probe-table-wrap");
     const table = node("table");
     table.innerHTML = "<thead><tr><th>挂载点</th><th>设备</th><th>类型</th><th>已用</th><th>可用</th><th>总量</th><th>使用率</th></tr></thead>";
     const tb = node("tbody");
-    for (const d of m.disks) {
+    for (const dm of diskMounts) {
       const tr = node("tr");
-      [d.mount, d.device, d.fs_type, formatBytes(d.used_bytes), formatBytes(d.avail_bytes), formatBytes(d.total_bytes), formatPct(d.usage_pct)]
+      [dm.mount, dm.device, dm.fs_type, formatBytes(dm.used_bytes), formatBytes(dm.avail_bytes), formatBytes(dm.total_bytes), formatPct(dm.usage_pct)]
         .forEach((v) => tr.append(node("td", v)));
       tb.append(tr);
     }

@@ -1,8 +1,8 @@
 //! Linux native system collectors using /proc, /sys, /etc/os-release and statvfs.
 
 use crate::protocol::{
-    DiskMount, MAX_DISK_MOUNTS, MAX_NIC_ENTRIES, NicCounter, ResourceMetrics, StaticInfo,
-    TrafficSample,
+    DiskMount, DiskSample, MAX_DISK_MOUNTS, MAX_NIC_ENTRIES, NicCounter, ResourceMetrics,
+    StaticInfo, TrafficSample,
 };
 use std::{collections::BTreeSet, fs, path::Path, time::Duration};
 
@@ -680,6 +680,18 @@ pub fn collect_disks() -> (Vec<DiskMount>, u64, u64, u64, f64) {
         0.0
     };
     (disks, total_all, used_all, avail_all, pct_all)
+}
+
+pub fn collect_disk_sample() -> DiskSample {
+    let (disks, disk_total_bytes, disk_used_bytes, disk_avail_bytes, disk_used_pct) =
+        collect_disks();
+    DiskSample {
+        disk_total_bytes,
+        disk_used_bytes,
+        disk_avail_bytes,
+        disk_used_pct,
+        disks,
+    }
 }
 
 pub fn collect_traffic_sample(nic_filter: Option<&[String]>) -> TrafficSample {

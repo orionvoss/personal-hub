@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS servers (
     -- Cached latest snapshot for instant overview card reads
     latest_metrics_json TEXT,
     latest_rates_json TEXT,
+    latest_disk_json TEXT,
     -- Public IPs
     ipv4 TEXT,
     ipv6 TEXT,
@@ -407,6 +408,19 @@ fn open_probe_file(path: &Path) -> Result<Connection, String> {
         .map_err(|e| format!("cannot start probe schema tx: {e}"))?;
     tx.execute_batch(SCHEMA_SQL)
         .map_err(|e| format!("cannot initialize probe schema: {e}"))?;
+    let has_latest_disk: bool = tx
+        .prepare("PRAGMA table_info(servers)")
+        .and_then(|mut stmt| {
+            let cols = stmt
+                .query_map([], |r| r.get::<_, String>(1))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(cols.iter().any(|c| c == "latest_disk_json"))
+        })
+        .map_err(|e| format!("cannot inspect servers columns: {e}"))?;
+    if !has_latest_disk {
+        tx.execute("ALTER TABLE servers ADD COLUMN latest_disk_json TEXT", [])
+            .map_err(|e| format!("cannot add latest_disk_json column: {e}"))?;
+    }
     let now = unix_now_secs();
     let default_cfg = serde_json::to_string(&AgentConfig::default())
         .map_err(|e| format!("cannot encode default probe config: {e}"))?;
@@ -493,7 +507,7 @@ pub(crate) fn rollup_and_prune(
         [],
     )?;
 
-    // 1-hour rollups from 15-minute buckets
+    // 1-hour rollups from 15-minute buckets (sample-weighted averages)
     tx.execute(
         "INSERT OR REPLACE INTO metrics_1h(
             server_id, bucket_ts, samples, cpu_avg, cpu_max, steal_avg, mem_avg, mem_max,
@@ -503,16 +517,28 @@ pub(crate) fn rollup_and_prune(
             server_id,
             (bucket_ts / 3600) * 3600 AS bts,
             SUM(samples),
-            ROUND(AVG(cpu_avg), 2),
+            ROUND(SUM(cpu_avg * samples) / NULLIF(SUM(samples), 0), 2),
             ROUND(MAX(cpu_max), 2),
-            ROUND(AVG(steal_avg), 2),
-            ROUND(AVG(mem_avg), 2),
+            ROUND(SUM(steal_avg * samples) / NULLIF(SUM(samples), 0), 2),
+            ROUND(SUM(mem_avg * samples) / NULLIF(SUM(samples), 0), 2),
             ROUND(MAX(mem_max), 2),
-            ROUND(AVG(swap_avg), 2),
-            ROUND(AVG(disk_avg), 2),
-            ROUND(AVG(load1_avg), 2),
-            ROUND(AVG(rx_bps_avg), 2),
-            ROUND(AVG(tx_bps_avg), 2)
+            ROUND(SUM(swap_avg * samples) / NULLIF(SUM(samples), 0), 2),
+            ROUND(
+                SUM(CASE WHEN disk_avg IS NOT NULL THEN disk_avg * samples ELSE 0.0 END)
+                / NULLIF(SUM(CASE WHEN disk_avg IS NOT NULL THEN samples ELSE 0 END), 0),
+                2
+            ),
+            ROUND(SUM(load1_avg * samples) / NULLIF(SUM(samples), 0), 2),
+            ROUND(
+                SUM(CASE WHEN rx_bps_avg IS NOT NULL THEN rx_bps_avg * samples ELSE 0.0 END)
+                / NULLIF(SUM(CASE WHEN rx_bps_avg IS NOT NULL THEN samples ELSE 0 END), 0),
+                2
+            ),
+            ROUND(
+                SUM(CASE WHEN tx_bps_avg IS NOT NULL THEN tx_bps_avg * samples ELSE 0.0 END)
+                / NULLIF(SUM(CASE WHEN tx_bps_avg IS NOT NULL THEN samples ELSE 0 END), 0),
+                2
+            )
         FROM metrics_15m
         GROUP BY server_id, bts",
         [],
@@ -566,10 +592,10 @@ pub(crate) fn rollup_and_prune(
         [],
     )?;
 
-    // Retention windows per specification
-    let raw_cutoff = now_secs - 7 * 86_400;
-    let m15_cutoff = now_secs - 30 * 86_400;
-    let m1h_cutoff = now_secs - 365 * 86_400;
+    // Retention windows per specification (hour-aligned so pruning never splits a 15m/1h bucket)
+    let raw_cutoff = ((now_secs - 7 * 86_400) / 3600) * 3600;
+    let m15_cutoff = ((now_secs - 30 * 86_400) / 3600) * 3600;
+    let m1h_cutoff = ((now_secs - 365 * 86_400) / 3600) * 3600;
     let net_cutoff = now_secs - 90 * 86_400;
     let svc_cutoff = now_secs - 90 * 86_400;
     let dedup_cutoff = now_secs - 14 * 86_400;

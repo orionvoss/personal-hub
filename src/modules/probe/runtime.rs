@@ -17,8 +17,8 @@ use probe_core::{
     services::run_service_checks,
     speedtest::run_manual_speedtest,
     sysinfo::{
-        CpuSampler, collect_resource_metrics, collect_static_info, collect_traffic_sample,
-        read_boot_id,
+        CpuSampler, collect_disk_sample, collect_resource_metrics, collect_static_info,
+        collect_traffic_sample, read_boot_id,
     },
     unix_now_secs,
 };
@@ -516,7 +516,9 @@ async fn local_collector_loop(
         let metrics_due = now >= next_metrics;
         let traffic_due =
             now >= next_traffic || (metrics_due && next_traffic <= now + Duration::from_secs(1));
-        let disk_due = now >= next_disk || !sent_static;
+        let disk_due = now >= next_disk
+            || !sent_static
+            || (metrics_due && next_disk <= now + Duration::from_secs(1));
         let mut reported = false;
 
         if metrics_due {
@@ -539,6 +541,7 @@ async fn local_collector_loop(
                 },
                 metrics: Some(metrics),
                 traffic_sample: None,
+                disk_sample: None,
                 net_quality_round: None,
                 public_ips: None,
                 service_checks: None,
@@ -549,17 +552,27 @@ async fn local_collector_loop(
             reported = true;
             let after = Instant::now();
             last_metrics = Some(after);
-            next_metrics = after + Duration::from_secs(cfg.intervals.resource_interval_secs);
+            next_metrics = after + Duration::from_secs(cfg.intervals.resource_interval_secs.max(1));
             if traffic_due {
                 last_traffic = Some(after);
-                next_traffic = after + Duration::from_secs(cfg.intervals.traffic_interval_secs);
+                next_traffic =
+                    after + Duration::from_secs(cfg.intervals.traffic_interval_secs.max(1));
             }
             if disk_due {
                 last_disk = Some(after);
-                next_disk = after + Duration::from_secs(cfg.intervals.disk_interval_secs);
+                next_disk = after + Duration::from_secs(cfg.intervals.disk_interval_secs.max(1));
             }
-        } else if traffic_due {
-            let tsamp = collect_traffic_sample(cfg.nic_filter.as_deref());
+        } else if traffic_due || disk_due {
+            let tsamp = if traffic_due {
+                Some(collect_traffic_sample(cfg.nic_filter.as_deref()))
+            } else {
+                None
+            };
+            let dsamp = if disk_due {
+                Some(collect_disk_sample())
+            } else {
+                None
+            };
             ingest_local_item(
                 &state,
                 ReportItem {
@@ -568,7 +581,8 @@ async fn local_collector_loop(
                     boot_id: boot_id.clone(),
                     static_info: None,
                     metrics: None,
-                    traffic_sample: Some(tsamp),
+                    traffic_sample: tsamp,
+                    disk_sample: dsamp,
                     net_quality_round: None,
                     public_ips: None,
                     service_checks: None,
@@ -579,8 +593,15 @@ async fn local_collector_loop(
             .await;
             reported = true;
             let after = Instant::now();
-            last_traffic = Some(after);
-            next_traffic = after + Duration::from_secs(cfg.intervals.traffic_interval_secs);
+            if traffic_due {
+                last_traffic = Some(after);
+                next_traffic =
+                    after + Duration::from_secs(cfg.intervals.traffic_interval_secs.max(1));
+            }
+            if disk_due {
+                last_disk = Some(after);
+                next_disk = after + Duration::from_secs(cfg.intervals.disk_interval_secs.max(1));
+            }
         }
 
         if reported {
@@ -619,6 +640,7 @@ async fn local_collector_loop(
                         static_info: None,
                         metrics: None,
                         traffic_sample: None,
+                        disk_sample: None,
                         net_quality_round: Some(round),
                         public_ips: None,
                         service_checks: None,
@@ -646,6 +668,7 @@ async fn local_collector_loop(
                         static_info: None,
                         metrics: None,
                         traffic_sample: None,
+                        disk_sample: None,
                         net_quality_round: None,
                         public_ips: Some(obs),
                         service_checks: None,
@@ -675,6 +698,7 @@ async fn local_collector_loop(
                         static_info: None,
                         metrics: None,
                         traffic_sample: None,
+                        disk_sample: None,
                         net_quality_round: None,
                         public_ips: None,
                         service_checks: Some(checks),
@@ -690,6 +714,7 @@ async fn local_collector_loop(
 
         let wake = next_metrics
             .min(next_traffic)
+            .min(next_disk)
             .min(next_heartbeat)
             .min(next_net)
             .min(next_ip)
@@ -808,6 +833,7 @@ async fn handle_local_task(
                     static_info,
                     metrics: Some(m),
                     traffic_sample: None,
+                    disk_sample: None,
                     net_quality_round: None,
                     public_ips: None,
                     service_checks: None,
@@ -842,6 +868,7 @@ async fn handle_local_task(
                         static_info: None,
                         metrics: None,
                         traffic_sample: None,
+                        disk_sample: None,
                         net_quality_round: Some(round),
                         public_ips: None,
                         service_checks: None,
@@ -871,6 +898,7 @@ async fn handle_local_task(
                         static_info: None,
                         metrics: None,
                         traffic_sample: None,
+                        disk_sample: None,
                         net_quality_round: None,
                         public_ips: Some(obs),
                         service_checks: None,
@@ -910,6 +938,7 @@ async fn handle_local_task(
                         static_info: None,
                         metrics: None,
                         traffic_sample: None,
+                        disk_sample: None,
                         net_quality_round: None,
                         public_ips: None,
                         service_checks: Some(checks),
@@ -976,6 +1005,7 @@ async fn handle_local_task(
                         static_info: None,
                         metrics: None,
                         traffic_sample: None,
+                        disk_sample: None,
                         net_quality_round: None,
                         public_ips: None,
                         service_checks: None,
@@ -1134,5 +1164,21 @@ mod tests {
             recompute_deadline(Some(t0), 60, now),
             t0 + Duration::from_secs(60)
         );
+    }
+
+    #[test]
+    fn disk_deadline_triggers_independently_when_shorter_than_resource_interval() {
+        let t0 = Instant::now();
+        let next_metrics = recompute_deadline(Some(t0), 300, t0);
+        let next_disk = recompute_deadline(Some(t0), 60, t0);
+        assert_eq!(next_disk, t0 + Duration::from_secs(60));
+        assert_eq!(next_metrics, t0 + Duration::from_secs(300));
+        assert!(next_disk < next_metrics);
+        let at_60 = t0 + Duration::from_secs(60);
+        assert!(at_60 >= next_disk);
+        assert!(at_60 < next_metrics);
+        // Shortening disk interval from 300s to 60s pulls deadline forward immediately.
+        let at_45 = t0 + Duration::from_secs(45);
+        assert_eq!(recompute_deadline(Some(t0), 60, at_45), at_60);
     }
 }

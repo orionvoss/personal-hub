@@ -3,7 +3,7 @@
 
 use super::{storage::load_agent_config, traffic::apply_network_sample};
 use chrono_tz::Tz;
-use probe_core::{AgentConfig, ReportAck, ReportItem, unix_now_secs};
+use probe_core::{AgentConfig, DiskSample, ReportAck, ReportItem, unix_now_secs};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 #[derive(Debug)]
@@ -101,7 +101,79 @@ pub(crate) fn ingest_report_items(
                 ],
             )?;
 
-            // Preserve previous disk snapshot if this 2-minute tick didn't refresh disks.
+            // Sync latest_disk_json or preserve previous disk snapshot when this tick skipped disks.
+            let fresh_disk = match (
+                m.disk_total_bytes,
+                m.disk_used_bytes,
+                m.disk_avail_bytes,
+                m.disk_used_pct,
+            ) {
+                (Some(t), Some(u), Some(a), Some(p)) => Some(DiskSample {
+                    disk_total_bytes: t,
+                    disk_used_bytes: u,
+                    disk_avail_bytes: a,
+                    disk_used_pct: p,
+                    disks: m.disks.clone().unwrap_or_default(),
+                }),
+                _ => None,
+            };
+            let prev_row: Option<(Option<String>, Option<String>)> = tx
+                .query_row(
+                    "SELECT latest_metrics_json, latest_disk_json FROM servers WHERE id=?1",
+                    [server_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let (prev_latest, prev_disk_str) = prev_row.unwrap_or((None, None));
+            let mut merged = m.clone();
+            if fresh_disk.is_none() {
+                if let Some(ds) =
+                    prev_disk_str.and_then(|s| serde_json::from_str::<DiskSample>(&s).ok())
+                {
+                    merged.disk_total_bytes = Some(ds.disk_total_bytes);
+                    merged.disk_used_bytes = Some(ds.disk_used_bytes);
+                    merged.disk_avail_bytes = Some(ds.disk_avail_bytes);
+                    merged.disk_used_pct = Some(ds.disk_used_pct);
+                    merged.disks = Some(ds.disks);
+                } else if let Some(prev_str) = prev_latest
+                    && let Ok(prev_m) =
+                        serde_json::from_str::<probe_core::ResourceMetrics>(&prev_str)
+                {
+                    merged.disk_total_bytes = prev_m.disk_total_bytes;
+                    merged.disk_used_bytes = prev_m.disk_used_bytes;
+                    merged.disk_avail_bytes = prev_m.disk_avail_bytes;
+                    merged.disk_used_pct = prev_m.disk_used_pct;
+                    merged.disks = prev_m.disks;
+                }
+            }
+            let metrics_json = serde_json::to_string(&merged).unwrap_or_else(|_| "{}".to_owned());
+            if let Some(ref ds) = fresh_disk {
+                let disk_json = serde_json::to_string(ds).unwrap_or_else(|_| "{}".to_owned());
+                tx.execute(
+                    "UPDATE servers SET latest_disk_json=?2 WHERE id=?1",
+                    params![server_id, disk_json],
+                )?;
+            }
+            if let Some(rates) = rates {
+                let rates_json = serde_json::to_string(&rates).unwrap_or_else(|_| "{}".to_owned());
+                tx.execute(
+                    "UPDATE servers SET latest_metrics_json=?2, latest_rates_json=?3 WHERE id=?1",
+                    params![server_id, metrics_json, rates_json],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE servers SET latest_metrics_json=?2 WHERE id=?1",
+                    params![server_id, metrics_json],
+                )?;
+            }
+        }
+
+        if let Some(ds) = &item.disk_sample {
+            let disk_json = serde_json::to_string(ds).unwrap_or_else(|_| "{}".to_owned());
+            tx.execute(
+                "UPDATE servers SET latest_disk_json=?2 WHERE id=?1",
+                params![server_id, disk_json],
+            )?;
             let prev_latest: Option<String> = tx
                 .query_row(
                     "SELECT latest_metrics_json FROM servers WHERE id=?1",
@@ -110,25 +182,17 @@ pub(crate) fn ingest_report_items(
                 )
                 .optional()?
                 .flatten();
-            let mut merged = m.clone();
-            if merged.disk_total_bytes.is_none()
-                && let Some(prev_str) = prev_latest
-                && let Ok(prev_m) = serde_json::from_str::<probe_core::ResourceMetrics>(&prev_str)
+            if let Some(prev_str) = prev_latest
+                && let Ok(mut prev_m) =
+                    serde_json::from_str::<probe_core::ResourceMetrics>(&prev_str)
             {
-                merged.disk_total_bytes = prev_m.disk_total_bytes;
-                merged.disk_used_bytes = prev_m.disk_used_bytes;
-                merged.disk_avail_bytes = prev_m.disk_avail_bytes;
-                merged.disk_used_pct = prev_m.disk_used_pct;
-                merged.disks = prev_m.disks;
-            }
-            let metrics_json = serde_json::to_string(&merged).unwrap_or_else(|_| "{}".to_owned());
-            if let Some(rates) = rates {
-                let rates_json = serde_json::to_string(&rates).unwrap_or_else(|_| "{}".to_owned());
-                tx.execute(
-                    "UPDATE servers SET latest_metrics_json=?2, latest_rates_json=?3 WHERE id=?1",
-                    params![server_id, metrics_json, rates_json],
-                )?;
-            } else {
+                prev_m.disk_total_bytes = Some(ds.disk_total_bytes);
+                prev_m.disk_used_bytes = Some(ds.disk_used_bytes);
+                prev_m.disk_avail_bytes = Some(ds.disk_avail_bytes);
+                prev_m.disk_used_pct = Some(ds.disk_used_pct);
+                prev_m.disks = Some(ds.disks.clone());
+                let metrics_json =
+                    serde_json::to_string(&prev_m).unwrap_or_else(|_| "{}".to_owned());
                 tx.execute(
                     "UPDATE servers SET latest_metrics_json=?2 WHERE id=?1",
                     params![server_id, metrics_json],

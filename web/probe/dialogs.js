@@ -73,6 +73,37 @@ export function clearEnrollDialog() {
   document.getElementById("enroll-status").textContent = "";
 }
 
+export function clearSpeedtestDialog() {
+  document.getElementById("speedtest-server-id").value = "";
+  document.getElementById("speedtest-target").textContent = "";
+  document.getElementById("speedtest-error").textContent = "";
+}
+
+export function openSpeedtestDialog({ id, name }) {
+  document.getElementById("speedtest-server-id").value = id || "";
+  document.getElementById("speedtest-target").textContent = id
+    ? `目标服务器：${name || id}（${id}）`
+    : "";
+  document.getElementById("speedtest-error").textContent = "";
+  document.getElementById("speedtest-dialog").showModal();
+}
+
+export function closeServerScopedDialogs() {
+  const sDlg = document.getElementById("server-dialog");
+  if (sDlg?.open && document.getElementById("srv-mode").value === "edit") {
+    sDlg.close();
+    document.getElementById("server-form").reset();
+    document.getElementById("srv-id").value = "";
+    document.getElementById("server-form-error").textContent = "";
+  }
+  const eDlg = document.getElementById("enroll-dialog");
+  if (eDlg?.open) eDlg.close();
+  clearEnrollDialog();
+  const stDlg = document.getElementById("speedtest-dialog");
+  if (stDlg?.open) stDlg.close();
+  clearSpeedtestDialog();
+}
+
 export function clearAllDialogs() {
   for (const id of ["server-dialog", "enroll-dialog", "speedtest-dialog"]) {
     const dlg = document.getElementById(id);
@@ -81,7 +112,7 @@ export function clearAllDialogs() {
   document.getElementById("server-form").reset();
   document.getElementById("srv-id").value = "";
   document.getElementById("server-form-error").textContent = "";
-  document.getElementById("speedtest-error").textContent = "";
+  clearSpeedtestDialog();
   clearEnrollDialog();
 }
 
@@ -133,14 +164,20 @@ export function bindDialogControls({ onSubmitServer, onConfirmSpeedtest }) {
   };
 
   const stDlg = document.getElementById("speedtest-dialog");
+  stDlg.addEventListener("close", clearSpeedtestDialog);
   document.getElementById("speedtest-dialog-close").onclick = () => stDlg.close();
   document.getElementById("speedtest-cancel").onclick = () => stDlg.close();
   document.getElementById("speedtest-confirm").onclick = async () => {
     const errEl = document.getElementById("speedtest-error");
     errEl.textContent = "";
     try {
+      const serverId = document.getElementById("speedtest-server-id").value;
+      if (!serverId) {
+        errEl.textContent = "目标服务器已变更，请重新打开测速弹窗。";
+        return;
+      }
       const preset = document.getElementById("speedtest-preset").value;
-      await onConfirmSpeedtest(preset);
+      await onConfirmSpeedtest(preset, serverId);
       stDlg.close();
     } catch (err) {
       errEl.textContent = err.message || "触发失败";

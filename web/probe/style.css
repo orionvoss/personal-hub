@@ -777,6 +777,25 @@
   align-items: center;
 }
 
+.probe-state-panel {
+  display: grid;
+  gap: 10px;
+  padding: 20px;
+}
+
+.probe-state-panel h3,
+.probe-state-panel p {
+  margin: 0;
+}
+
+.probe-state-panel.is-error {
+  border-left: 3px solid var(--destructive);
+}
+
+.probe-state-panel.is-error h3 {
+  color: var(--destructive);
+}
+
 @media (max-width: 760px) {
   .probe-overview-note {
     margin-left: 0;

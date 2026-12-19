@@ -1383,6 +1383,148 @@ fn probe_intervals_traffic_heartbeat_speedtest_and_cancellation() {
     assert_eq!(det.body["traffic"]["cycle"]["rx_bytes"], 300);
     assert_eq!(det.body["traffic"]["cycle"]["tx_bytes"], 150);
 
+    // 1b. disk_sample-only reports update latest_disk and overview disk specs without fabricating metrics_raw.
+    let d_batch = json!({
+        "server_id": "node-1",
+        "agent_version": "0.1.0",
+        "items": [{
+            "report_id": "ds1",
+            "ts": now - 50,
+            "boot_id": "b1",
+            "disk_sample": {
+                "disk_total_bytes": 42949672960u64,
+                "disk_used_bytes": 10737418240u64,
+                "disk_avail_bytes": 32212254720u64,
+                "disk_used_pct": 25.0,
+                "disks": [{
+                    "mount": "/", "device": "/dev/vda1", "fs_type": "ext4",
+                    "total_bytes": 42949672960u64, "used_bytes": 10737418240u64,
+                    "avail_bytes": 32212254720u64, "usage_pct": 25.0
+                }]
+            }
+        }]
+    });
+    let (st_ds, _) = raw_http(
+        &s.address,
+        "POST",
+        "/probe/agent/report?config_version=1",
+        Some(&dev_tok),
+        Some(&d_batch),
+    );
+    assert_eq!(st_ds, 200);
+    let mraw_cnt_after_ds: i64 = pconn
+        .query_row(
+            "SELECT COUNT(*) FROM metrics_raw WHERE server_id='node-1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        mraw_cnt_after_ds, 0,
+        "disk_sample must not fabricate metrics_raw rows"
+    );
+    let det_ds = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "GET",
+        "/probe/api/servers/node-1",
+        None,
+    );
+    assert_eq!(det_ds.body["latest_disk"]["disk_used_pct"], 25.0);
+    let ov_ds = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "GET",
+        "/probe/api/overview",
+        None,
+    );
+    let n1_card = ov_ds.body["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "node-1")
+        .unwrap();
+    assert_eq!(n1_card["specs"]["disk_total_bytes"], 42949672960u64);
+    assert_eq!(n1_card["latest_disk"]["disk_used_pct"], 25.0);
+
+    // After a metrics row exists (without disk fields), a subsequent disk_sample updates both
+    // latest_disk and latest_metrics disk fields without inserting another metrics_raw row.
+    let m_no_disk = json!({
+        "server_id": "node-1",
+        "agent_version": "0.1.0",
+        "items": [{
+            "report_id": "md1",
+            "ts": now - 40,
+            "boot_id": "b1",
+            "metrics": {
+                "cpu_pct": 15.0, "cpu_steal_pct": 0.0, "load1": 0.1, "load5": 0.1, "load15": 0.1,
+                "mem_total_bytes": 1073741824u64, "mem_avail_bytes": 536870912u64,
+                "mem_used_bytes": 536870912u64, "mem_used_pct": 50.0,
+                "swap_total_bytes": 0u64, "swap_free_bytes": 0u64,
+                "swap_used_bytes": 0u64, "swap_used_pct": 0.0,
+                "uptime_secs": 200u64, "nics": [], "net_rx_bytes_total": 0u64, "net_tx_bytes_total": 0u64
+            }
+        }]
+    });
+    assert_eq!(
+        raw_http(
+            &s.address,
+            "POST",
+            "/probe/agent/report?config_version=1",
+            Some(&dev_tok),
+            Some(&m_no_disk)
+        )
+        .0,
+        200
+    );
+    let d_batch2 = json!({
+        "server_id": "node-1",
+        "agent_version": "0.1.0",
+        "items": [{
+            "report_id": "ds2",
+            "ts": now - 30,
+            "boot_id": "b1",
+            "disk_sample": {
+                "disk_total_bytes": 42949672960u64,
+                "disk_used_bytes": 21474836480u64,
+                "disk_avail_bytes": 21474836480u64,
+                "disk_used_pct": 50.0,
+                "disks": []
+            }
+        }]
+    });
+    assert_eq!(
+        raw_http(
+            &s.address,
+            "POST",
+            "/probe/agent/report?config_version=1",
+            Some(&dev_tok),
+            Some(&d_batch2)
+        )
+        .0,
+        200
+    );
+    let mraw_cnt_final: i64 = pconn
+        .query_row(
+            "SELECT COUNT(*) FROM metrics_raw WHERE server_id='node-1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(mraw_cnt_final, 1);
+    let det_ds2 = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "GET",
+        "/probe/api/servers/node-1",
+        None,
+    );
+    assert_eq!(det_ds2.body["latest_disk"]["disk_used_pct"], 50.0);
+    assert_eq!(det_ds2.body["latest_metrics"]["disk_used_pct"], 50.0);
+
     // 2. Heartbeat poll independently updates last_seen_at.
     pconn
         .execute(
@@ -1617,4 +1759,260 @@ fn probe_fault_isolation_preserves_five_business_modules() {
     assert_eq!(put_k.status, 503);
     assert_eq!(put_k.body["error"], "probe_key_unavailable");
     s2.stop();
+}
+
+#[test]
+fn probe_agent_retains_spool_on_invalid_or_zero_ack_with_backoff() {
+    use std::collections::HashSet;
+    use std::io::Read;
+    use std::sync::{Arc, Mutex};
+
+    let f = Fixture::new();
+    let agent_bin = Path::new(BINARY).with_file_name("personal-hub-agent");
+    assert!(agent_bin.is_file(), "personal-hub-agent must be built");
+
+    let cfg_path = f.directory.path().join("ack-agent.json");
+    let spool_path = f.directory.path().join("ack-spool.json");
+
+    // Local mock server capturing every POST /probe/agent/report attempt with timestamp & report_ids.
+    #[derive(Default)]
+    struct MockLog {
+        reports: Vec<(std::time::Instant, Vec<String>)>,
+        seen_ids: HashSet<String>,
+    }
+    let log = Arc::new(Mutex::new(MockLog::default()));
+    let log_srv = Arc::clone(&log);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_flag = Arc::clone(&stop);
+
+    let srv_thread = std::thread::spawn(move || {
+        let mut report_seq = 0usize;
+        while !stop_flag.load(std::sync::atomic::Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).is_err() || req_line.is_empty() {
+                        continue;
+                    }
+                    let mut content_len = 0usize;
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).is_err() || line == "\r\n" || line == "\n" {
+                            break;
+                        }
+                        if let Some((k, v)) = line.split_once(':')
+                            && k.trim().eq_ignore_ascii_case("content-length")
+                        {
+                            content_len = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    let mut body = vec![0u8; content_len];
+                    if content_len > 0 && reader.read_exact(&mut body).is_err() {
+                        continue;
+                    }
+                    let path = req_line.split_whitespace().nth(1).unwrap_or("/");
+                    let now_secs = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs() as i64;
+                    let (code, reason, resp_body) = if path.starts_with("/probe/agent/report") {
+                        report_seq += 1;
+                        let parsed: Value =
+                            serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+                        let ids: Vec<String> = parsed["items"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|x| x["report_id"].as_str().map(str::to_owned))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let mut g = log_srv.lock().unwrap();
+                        g.reports.push((std::time::Instant::now(), ids.clone()));
+                        match report_seq {
+                            1 => (
+                                503,
+                                "Service Unavailable",
+                                json!({"error": "temp_down"}).to_string(),
+                            ),
+                            2 => (200, "OK", "{}".to_owned()),
+                            3 => (
+                                200,
+                                "OK",
+                                json!({
+                                    "accepted": 0,
+                                    "deduplicated": 0,
+                                    "config_version": 1,
+                                    "server_time": now_secs
+                                })
+                                .to_string(),
+                            ),
+                            _ => {
+                                let mut accepted = 0usize;
+                                let mut dedup = 0usize;
+                                for id in ids {
+                                    if g.seen_ids.insert(id) {
+                                        accepted += 1;
+                                    } else {
+                                        dedup += 1;
+                                    }
+                                }
+                                (
+                                    200,
+                                    "OK",
+                                    json!({
+                                        "accepted": accepted,
+                                        "deduplicated": dedup,
+                                        "config_version": 1,
+                                        "server_time": now_secs
+                                    })
+                                    .to_string(),
+                                )
+                            }
+                        }
+                    } else {
+                        (
+                            200,
+                            "OK",
+                            json!({
+                                "config_version": 1,
+                                "pending_tasks": [],
+                                "server_time": now_secs
+                            })
+                            .to_string(),
+                        )
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                        resp_body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let cfg_json = json!({
+        "server_url": format!("http://{addr}"),
+        "server_id": "ack-node",
+        "device_token": format!("phubp.ack-node.{}", "b".repeat(64)),
+    });
+    fs::write(&cfg_path, serde_json::to_vec(&cfg_json).unwrap()).unwrap();
+    fs::set_permissions(&cfg_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Seed 1 offline item before starting agent.
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let seed = json!([{
+        "report_id": "seed-offline-1",
+        "ts": now_secs - 10,
+        "boot_id": "boot-ack",
+        "metrics": {
+            "cpu_pct": 11.0, "cpu_steal_pct": 0.0, "load1": 0.1, "load5": 0.1, "load15": 0.1,
+            "mem_total_bytes": 1073741824u64, "mem_avail_bytes": 536870912u64,
+            "mem_used_bytes": 536870912u64, "mem_used_pct": 50.0,
+            "swap_total_bytes": 0u64, "swap_free_bytes": 0u64,
+            "swap_used_bytes": 0u64, "swap_used_pct": 0.0,
+            "uptime_secs": 100u64, "nics": [], "net_rx_bytes_total": 0u64, "net_tx_bytes_total": 0u64
+        }
+    }]);
+    fs::write(&spool_path, serde_json::to_vec(&seed).unwrap()).unwrap();
+    fs::set_permissions(&spool_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let mut agent = Command::new(&agent_bin)
+        .args([
+            "run",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--spool",
+            spool_path.to_str().unwrap(),
+        ])
+        .env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1")
+        .env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1")
+        .env("PERSONAL_HUB_AGENT_POLL_SECS", "10")
+        .env("PERSONAL_HUB_AGENT_BACKOFF_SECS", "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    // Wait for 4 report attempts: 503 (+1s) -> 200 {} (+2s) -> 200 zero ack (+4s) -> 200 valid ack.
+    let mut done = false;
+    for _ in 0..100 {
+        let count = log.lock().unwrap().reports.len();
+        if count >= 4 && !spool_path.exists() {
+            done = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+    // Observe briefly after success to confirm no extra tight-loop report retries occur.
+    thread::sleep(Duration::from_millis(600));
+    let _ = Command::new("kill")
+        .args(["-INT", &agent.id().to_string()])
+        .status();
+    let _ = agent.wait();
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = srv_thread.join();
+
+    assert!(
+        done,
+        "agent must retry invalid acks and clear spool only after valid ack"
+    );
+    let g = log.lock().unwrap();
+    assert_eq!(
+        g.reports.len(),
+        4,
+        "expected exactly 4 report attempts (no tight loop), got {}",
+        g.reports.len()
+    );
+    let (t1, ids1) = &g.reports[0];
+    let (t2, ids2) = &g.reports[1];
+    let (t3, ids3) = &g.reports[2];
+    let (t4, ids4) = &g.reports[3];
+
+    assert!(
+        ids1.len() >= 2 && ids1[0] == "seed-offline-1",
+        "attempt 1 must send seeded offline item first alongside startup metrics: {ids1:?}"
+    );
+    assert_eq!(
+        ids2, ids1,
+        "attempt 2 (after HTTP 503) must preserve exact report_ids & order"
+    );
+    assert_eq!(
+        ids3, ids1,
+        "attempt 3 (after HTTP 200 {{}}) must preserve exact report_ids & order"
+    );
+    assert_eq!(
+        ids4, ids1,
+        "attempt 4 (after HTTP 200 accepted=0/dedup=0) must preserve exact report_ids & order"
+    );
+    assert!(
+        t2.duration_since(*t1) >= Duration::from_millis(750),
+        "backoff after 503 too short: {:?}",
+        t2.duration_since(*t1)
+    );
+    assert!(
+        t3.duration_since(*t2) >= Duration::from_millis(1600),
+        "backoff after 200 {{}} too short: {:?}",
+        t3.duration_since(*t2)
+    );
+    assert!(
+        t4.duration_since(*t3) >= Duration::from_millis(3200),
+        "backoff after zero ack too short: {:?}",
+        t4.duration_since(*t3)
+    );
 }

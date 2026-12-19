@@ -13,8 +13,8 @@ use super::{
 use chrono::{DateTime, Duration as ChronoDuration, Timelike};
 use chrono_tz::Tz;
 use probe_core::{
-    ResourceMetrics, StaticInfo, net_quality::NET_TARGETS, services::SERVICES, sysinfo::round2,
-    unix_now_secs,
+    DiskSample, ResourceMetrics, StaticInfo, net_quality::NET_TARGETS, services::SERVICES,
+    sysinfo::round2, unix_now_secs,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -119,6 +119,7 @@ struct ServerSummaryRow {
     static_info: Option<StaticInfo>,
     latest_metrics: Option<ResourceMetrics>,
     latest_rates: Option<IntervalRates>,
+    latest_disk: Option<DiskSample>,
     ipv4: Option<String>,
     ipv6: Option<String>,
     ipv4_error: Option<String>,
@@ -141,7 +142,7 @@ fn load_server_rows(conn: &Connection) -> rusqlite::Result<Vec<ServerSummaryRow>
         "SELECT id, name, region_code, region_label, group_name, provider, plan_name, notes,
                 is_local, enabled, sort_order, revoked, device_token_hash IS NOT NULL,
                 agent_version, last_seen_at, static_info_json, latest_metrics_json,
-                latest_rates_json, ipv4, ipv6, ipv4_error, ipv6_error,
+                latest_rates_json, latest_disk_json, ipv4, ipv6, ipv4_error, ipv6_error,
                 traffic_quota_bytes, traffic_reset_day, traffic_mode,
                 purchase_price_scaled, renewal_price_scaled, currency, billing_cycle,
                 purchased_at, expires_at, auto_renew, billing_notes
@@ -153,6 +154,7 @@ fn load_server_rows(conn: &Connection) -> rusqlite::Result<Vec<ServerSummaryRow>
             let si_s: Option<String> = r.get(15)?;
             let lm_s: Option<String> = r.get(16)?;
             let lr_s: Option<String> = r.get(17)?;
+            let ld_s: Option<String> = r.get(18)?;
             Ok(ServerSummaryRow {
                 id: r.get(0)?,
                 name: r.get(1)?,
@@ -172,21 +174,22 @@ fn load_server_rows(conn: &Connection) -> rusqlite::Result<Vec<ServerSummaryRow>
                 static_info: si_s.and_then(|s| serde_json::from_str(&s).ok()),
                 latest_metrics: lm_s.and_then(|s| serde_json::from_str(&s).ok()),
                 latest_rates: lr_s.and_then(|s| serde_json::from_str(&s).ok()),
-                ipv4: r.get(18)?,
-                ipv6: r.get(19)?,
-                ipv4_error: r.get(20)?,
-                ipv6_error: r.get(21)?,
-                traffic_quota_bytes: r.get::<_, Option<i64>>(22)?.map(|v| v.max(0) as u64),
-                traffic_reset_day: r.get::<_, i64>(23)?.clamp(1, 31) as u32,
-                traffic_mode: r.get(24)?,
-                purchase_price_scaled: r.get(25)?,
-                renewal_price_scaled: r.get(26)?,
-                currency: r.get(27)?,
-                billing_cycle: r.get(28)?,
-                purchased_at: r.get(29)?,
-                expires_at: r.get(30)?,
-                auto_renew: r.get::<_, i64>(31)? != 0,
-                billing_notes: r.get(32)?,
+                latest_disk: ld_s.and_then(|s| serde_json::from_str(&s).ok()),
+                ipv4: r.get(19)?,
+                ipv6: r.get(20)?,
+                ipv4_error: r.get(21)?,
+                ipv6_error: r.get(22)?,
+                traffic_quota_bytes: r.get::<_, Option<i64>>(23)?.map(|v| v.max(0) as u64),
+                traffic_reset_day: r.get::<_, i64>(24)?.clamp(1, 31) as u32,
+                traffic_mode: r.get(25)?,
+                purchase_price_scaled: r.get(26)?,
+                renewal_price_scaled: r.get(27)?,
+                currency: r.get(28)?,
+                billing_cycle: r.get(29)?,
+                purchased_at: r.get(30)?,
+                expires_at: r.get(31)?,
+                auto_renew: r.get::<_, i64>(32)? != 0,
+                billing_notes: r.get(33)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -340,7 +343,11 @@ pub(crate) async fn get_overview(
                 .as_ref()
                 .map(|m| m.mem_total_bytes)
                 .or_else(|| r.static_info.as_ref().map(|s| s.mem_total_bytes));
-            let disk_total = r.latest_metrics.as_ref().and_then(|m| m.disk_total_bytes);
+            let disk_total = r
+                .latest_disk
+                .as_ref()
+                .map(|d| d.disk_total_bytes)
+                .or_else(|| r.latest_metrics.as_ref().and_then(|m| m.disk_total_bytes));
 
             cards.push(json!({
                 "id": r.id,
@@ -364,9 +371,10 @@ pub(crate) async fn get_overview(
                     "cpu_pct": m.cpu_pct,
                     "mem_used_pct": m.mem_used_pct,
                     "swap_used_pct": m.swap_used_pct,
-                    "disk_used_pct": m.disk_used_pct,
+                    "disk_used_pct": m.disk_used_pct.or_else(|| r.latest_disk.as_ref().map(|d| d.disk_used_pct)),
                     "uptime_secs": m.uptime_secs,
                 })),
+                "latest_disk": r.latest_disk,
                 "rates": r.latest_rates,
                 "traffic": traffic,
                 "net_medians": {
@@ -626,6 +634,7 @@ pub(crate) async fn get_server_detail(
             },
             "static_info": r.static_info,
             "latest_metrics": r.latest_metrics,
+            "latest_disk": r.latest_disk,
             "latest_rates": r.latest_rates,
             "net_medians": {
                 "checked_at": net_ts,
@@ -688,18 +697,22 @@ fn query_metrics_series_sync(
                 ("metrics_1h", now - 30 * 86_400, 3600i64, "1h")
             };
             let sql = format!(
-                "SELECT bucket_ts, cpu_avg, mem_avg, swap_avg, disk_avg, load1_avg, rx_bps_avg, tx_bps_avg
+                "SELECT bucket_ts, cpu_avg, mem_avg, swap_avg, disk_avg, load1_avg, rx_bps_avg, tx_bps_avg, samples
                  FROM {table} WHERE server_id=?1 AND bucket_ts>=?2 ORDER BY bucket_ts ASC"
             );
+            let mut merged: BTreeMap<i64, (i64, Value)> = BTreeMap::new();
             let mut stmt = conn.prepare(&sql)?;
-            let mut pts: Vec<Value> = stmt
-                .query_map(params![server_id, since], row_to_json)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let tail_since = pts
-                .last()
-                .and_then(|v| v["ts"].as_i64())
-                .map_or(since, |t| (t + bucket_secs).max(since));
-            let mut stmt_tail = conn.prepare(
+            for row in stmt.query_map(params![server_id, since], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(8)?, row_to_json(r)?))
+            })? {
+                let (bts, samples, val) = row?;
+                merged.insert(bts, (samples, val));
+            }
+            // Recompute every bucket covered by metrics_raw (aligned from bucket start) so
+            // newly appended samples inside the latest already-rolled-up bucket are never lost
+            // or double-counted. Keep historical rollup buckets when raw rows were pruned.
+            let raw_since = (since / bucket_secs) * bucket_secs;
+            let mut stmt_raw = conn.prepare(
                 "SELECT (ts / ?3) * ?3 AS bts,
                         ROUND(AVG(cpu_pct), 2),
                         ROUND(AVG(mem_used_pct), 2),
@@ -707,16 +720,28 @@ fn query_metrics_series_sync(
                         ROUND(AVG(disk_used_pct), 2),
                         ROUND(AVG(load1), 2),
                         ROUND(AVG(rx_bps), 2),
-                        ROUND(AVG(tx_bps), 2)
+                        ROUND(AVG(tx_bps), 2),
+                        COUNT(*)
                  FROM metrics_raw
                  WHERE server_id=?1 AND ts>=?2
                  GROUP BY bts
+                 HAVING bts >= ?4
                  ORDER BY bts ASC",
             )?;
-            let tail_pts: Vec<Value> = stmt_tail
-                .query_map(params![server_id, tail_since, bucket_secs], row_to_json)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            pts.extend(tail_pts);
+            for row in stmt_raw
+                .query_map(params![server_id, raw_since, bucket_secs, since], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(8)?, row_to_json(r)?))
+                })?
+            {
+                let (bts, raw_samples, val) = row?;
+                match merged.get(&bts) {
+                    Some((rollup_samples, _)) if raw_samples < *rollup_samples => {}
+                    _ => {
+                        merged.insert(bts, (raw_samples, val));
+                    }
+                }
+            }
+            let pts: Vec<Value> = merged.into_values().map(|(_, v)| v).collect();
             (pts, res_label)
         }
         _ => {
@@ -1096,12 +1121,12 @@ pub(crate) async fn get_compare(db: &ProbeDb, ids: &[String], tz: Tz) -> Result<
                 "specs": {
                     "cpu_cores": r.static_info.as_ref().map(|s| s.cpu_cores),
                     "mem_total_bytes": r.latest_metrics.as_ref().map(|m| m.mem_total_bytes),
-                    "disk_total_bytes": r.latest_metrics.as_ref().and_then(|m| m.disk_total_bytes),
+                    "disk_total_bytes": r.latest_disk.as_ref().map(|d| d.disk_total_bytes).or_else(|| r.latest_metrics.as_ref().and_then(|m| m.disk_total_bytes)),
                 },
                 "metrics": r.latest_metrics.as_ref().map(|m| json!({
                     "cpu_pct": m.cpu_pct,
                     "mem_used_pct": m.mem_used_pct,
-                    "disk_used_pct": m.disk_used_pct,
+                    "disk_used_pct": m.disk_used_pct.or_else(|| r.latest_disk.as_ref().map(|d| d.disk_used_pct)),
                 })),
                 "net": {
                     "telecom_ms": medians.get("telecom").copied().flatten(),
@@ -1444,5 +1469,82 @@ mod tests {
             .find(|r| r["target_id"] == "ct-gd")
             .unwrap();
         assert!(refused_row["loss_pct"].is_null());
+    }
+
+    #[test]
+    fn metrics_series_recomputes_partial_latest_rollup_bucket_for_7d_and_30d() {
+        let mut conn = mem_db();
+        conn.execute_batch(
+            "CREATE TABLE net_quality_daily (
+               server_id TEXT NOT NULL, day TEXT NOT NULL, carrier TEXT NOT NULL,
+               region TEXT NOT NULL, ip_version INTEGER NOT NULL, samples INTEGER NOT NULL,
+               ok_samples INTEGER NOT NULL, median_ms_avg REAL, loss_pct_avg REAL,
+               jitter_ms_avg REAL, peak_median_ms_avg REAL, offpeak_median_ms_avg REAL,
+               PRIMARY KEY (server_id, day, carrier, region, ip_version)
+             );
+             CREATE TABLE service_checks (
+               id INTEGER PRIMARY KEY AUTOINCREMENT, server_id TEXT NOT NULL,
+               service_id TEXT NOT NULL, category TEXT NOT NULL, ip_version INTEGER NOT NULL,
+               status TEXT NOT NULL, region TEXT, http_status INTEGER, detail TEXT,
+               checked_at INTEGER NOT NULL
+             );
+             CREATE TABLE agent_reports_dedup (
+               server_id TEXT NOT NULL, report_id TEXT NOT NULL, received_at INTEGER NOT NULL,
+               PRIMARY KEY (server_id, report_id)
+             );
+             CREATE TABLE probe_tasks (
+               task_id TEXT PRIMARY KEY, server_id TEXT NOT NULL, task_json TEXT NOT NULL,
+               state TEXT NOT NULL, message TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+             );",
+        )
+        .unwrap();
+
+        let bucket_1h = 1_766_102_400i64; // Exact 1h & 15m boundary
+        let now = bucket_1h + 600;
+        // Historical 1h bucket 10 days ago with NO raw rows (must remain preserved).
+        let old_1h = bucket_1h - 10 * 86_400;
+        conn.execute(
+            "INSERT INTO metrics_1h VALUES('s1', ?1, 10, 22.5, 40.0, 0.0, 50.0, 55.0, 0.0, 30.0, 0.2, 100.0, 50.0)",
+            [old_1h],
+        )
+        .unwrap();
+        // First sample inside current 15m & 1h bucket: CPU = 10%
+        conn.execute(
+            "INSERT INTO metrics_raw VALUES('s1', ?1, 10.0, 0.0, 0.1, 0.1, 0.1, 1000, 500, 500, 50.0, 0, 0, 0.0, 1000, 200, 800, 20.0, 10.0, 10.0, 100)",
+            [bucket_1h + 60],
+        )
+        .unwrap();
+        // Roll up -> metrics_15m and metrics_1h now hold CPU avg = 10.0 for bucket_1h.
+        super::super::storage::rollup_and_prune(&mut conn, now).unwrap();
+        // Second sample inside the SAME 15m & 1h bucket: CPU = 90%
+        conn.execute(
+            "INSERT INTO metrics_raw VALUES('s1', ?1, 90.0, 0.0, 0.9, 0.5, 0.3, 1000, 500, 500, 50.0, 0, 0, 0.0, 1000, 200, 800, 20.0, 10.0, 10.0, 220)",
+            [bucket_1h + 180],
+        )
+        .unwrap();
+
+        let m7 = query_metrics_series_sync(&conn, "s1", "7d", now).unwrap();
+        let pts7 = m7["points"].as_array().unwrap();
+        assert_eq!(pts7.len(), 1, "7d bucket must not be duplicated");
+        assert_eq!(pts7[0]["ts"], bucket_1h);
+        assert_eq!(
+            pts7[0]["cpu_pct"], 50.0,
+            "7d latest rolled-up 15m bucket must recompute with new raw sample (avg of 10 and 90)"
+        );
+
+        let m30 = query_metrics_series_sync(&conn, "s1", "30d", now).unwrap();
+        let pts30 = m30["points"].as_array().unwrap();
+        assert_eq!(
+            pts30.len(),
+            2,
+            "30d must keep old 10d bucket and emit exactly one current 1h bucket"
+        );
+        assert_eq!(pts30[0]["ts"], old_1h);
+        assert_eq!(pts30[0]["cpu_pct"], 22.5);
+        assert_eq!(pts30[1]["ts"], bucket_1h);
+        assert_eq!(
+            pts30[1]["cpu_pct"], 50.0,
+            "30d latest rolled-up 1h bucket must recompute with new raw sample (avg of 10 and 90)"
+        );
     }
 }

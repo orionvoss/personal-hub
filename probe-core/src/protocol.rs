@@ -222,6 +222,16 @@ pub struct TrafficSample {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DiskSample {
+    pub disk_total_bytes: u64,
+    pub disk_used_bytes: u64,
+    pub disk_avail_bytes: u64,
+    pub disk_used_pct: f64,
+    #[serde(default)]
+    pub disks: Vec<DiskMount>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ResourceMetrics {
     pub cpu_pct: f64,
     pub cpu_steal_pct: f64,
@@ -473,6 +483,8 @@ pub struct ReportItem {
     pub metrics: Option<ResourceMetrics>,
     #[serde(default)]
     pub traffic_sample: Option<TrafficSample>,
+    #[serde(default)]
+    pub disk_sample: Option<DiskSample>,
     #[serde(default)]
     pub net_quality_round: Option<NetQualityRound>,
     #[serde(default)]

@@ -103,10 +103,10 @@
           <span>切换服务器</span>
           <select id="detail-server-switch"></select>
         </label>
-        <button type="button" id="detail-edit-btn">编辑</button>
-        <button type="button" id="detail-enroll-btn" hidden>接入凭据</button>
-        <button type="button" id="detail-revoke-btn" class="danger" hidden>撤销凭据</button>
-        <button type="button" id="detail-delete-btn" class="danger" hidden>移除</button>
+        <button type="button" id="detail-edit-btn" disabled>编辑</button>
+        <button type="button" id="detail-enroll-btn" hidden disabled>接入凭据</button>
+        <button type="button" id="detail-revoke-btn" class="danger" hidden disabled>撤销凭据</button>
+        <button type="button" id="detail-delete-btn" class="danger" hidden disabled>移除</button>
       </div>
     </div>
     <div id="detail-tabs" class="probe-detail-tabs" role="tablist" aria-label="详情标签页">
@@ -218,6 +218,8 @@
     <h2 id="speedtest-dialog-title">手动带宽测速确认</h2>
     <button type="button" id="speedtest-dialog-close">关闭</button>
   </header>
+  <input type="hidden" id="speedtest-server-id" value="">
+  <p id="speedtest-target" class="meta"></p>
   <p>带宽测速永远不会自动执行。点击确认后，目标 VPS 将向 Cloudflare 公共测速端点发起一次有限流量测速。</p>
   <div class="probe-form-grid">
     <label>测速档位

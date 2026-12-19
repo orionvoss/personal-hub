@@ -3,17 +3,17 @@
 
 use crate::{config::AgentFileConfig, spool::ReportSpool};
 use probe_core::{
-    AGENT_VERSION, AgentConfig, MAX_REPORT_BATCH_ITEMS, PendingTask, ReportAck, ReportBatch,
-    ReportItem, TaskState, TaskType, TaskUpdate, TasksPollResponse,
+    AGENT_VERSION, AgentConfig, MAX_REPORT_BATCH_ITEMS, MAX_REPORT_BODY_BYTES, PendingTask,
+    ReportAck, ReportBatch, ReportItem, TaskState, TaskType, TaskUpdate, TasksPollResponse,
     net_quality::run_net_quality_round,
     public_ip::detect_public_ips,
-    random_hex,
+    random_hex, read_bounded_body,
     services::run_service_checks,
     speedtest::run_manual_speedtest,
     stagger_offset_secs,
     sysinfo::{
-        CpuSampler, collect_resource_metrics, collect_static_info, collect_traffic_sample,
-        read_boot_id,
+        CpuSampler, collect_disk_sample, collect_resource_metrics, collect_static_info,
+        collect_traffic_sample, read_boot_id,
     },
     unix_now_secs,
 };
@@ -110,7 +110,7 @@ impl Schedule {
         self.next_heartbeat =
             Self::pull(self.last_heartbeat, iv.heartbeat_interval_secs.max(1), now);
         if self.last_disk.is_some() {
-            self.next_disk = Self::pull(self.last_disk, iv.disk_interval_secs.max(60), now);
+            self.next_disk = Self::pull(self.last_disk, iv.disk_interval_secs.max(1), now);
         }
         if self.last_net.is_some() {
             self.next_net = Self::pull(self.last_net, iv.net_quality_interval_secs, now);
@@ -152,6 +152,7 @@ fn empty_item(boot_id: &str, ts: i64) -> ReportItem {
         static_info: None,
         metrics: None,
         traffic_sample: None,
+        disk_sample: None,
         net_quality_round: None,
         public_ips: None,
         service_checks: None,
@@ -290,6 +291,15 @@ pub async fn run_agent(
     } else {
         None
     };
+    let initial_backoff = if fast_test {
+        std::env::var("PERSONAL_HUB_AGENT_BACKOFF_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|v| *v >= 1 && *v <= 60)
+            .unwrap_or(10)
+    } else {
+        10
+    };
 
     let boot_id = read_boot_id();
     let static_info = collect_static_info();
@@ -323,16 +333,18 @@ pub async fn run_agent(
 
         let now = Instant::now();
 
-        // 2. Resource & traffic collection (independently scheduled, coalesced when due together).
+        // 2. Resource, traffic, and disk collection (independently scheduled, coalesced when due together).
         let metrics_due = now >= sched.next_metrics;
         let traffic_due = now >= sched.next_traffic
             || (metrics_due && sched.next_traffic <= now + Duration::from_secs(1));
+        let disk_due = now >= sched.next_disk
+            || !sent_static_info
+            || (metrics_due && sched.next_disk <= now + Duration::from_secs(1));
         if metrics_due {
-            let include_disks = now >= sched.next_disk || !sent_static_info;
             let metrics = collect_resource_metrics(
                 &mut cpu_sampler,
                 runtime_cfg.nic_filter.as_deref(),
-                include_disks,
+                disk_due,
                 traffic_due,
             )
             .await;
@@ -353,20 +365,33 @@ pub async fn run_agent(
                 sched.next_traffic =
                     after + Duration::from_secs(runtime_cfg.intervals.traffic_interval_secs.max(1));
             }
-            if include_disks {
+            if disk_due {
                 sched.last_disk = Some(after);
                 sched.next_disk =
-                    after + Duration::from_secs(runtime_cfg.intervals.disk_interval_secs.max(60));
+                    after + Duration::from_secs(runtime_cfg.intervals.disk_interval_secs.max(1));
             }
-        } else if traffic_due {
+        } else if traffic_due || disk_due {
             let mut item = empty_item(&boot_id, unix_now_secs());
-            item.traffic_sample = Some(collect_traffic_sample(runtime_cfg.nic_filter.as_deref()));
+            if traffic_due {
+                item.traffic_sample =
+                    Some(collect_traffic_sample(runtime_cfg.nic_filter.as_deref()));
+            }
+            if disk_due {
+                item.disk_sample = Some(collect_disk_sample());
+            }
             spool.push(item);
             pending_flush = true;
             let after = Instant::now();
-            sched.last_traffic = Some(after);
-            sched.next_traffic =
-                after + Duration::from_secs(runtime_cfg.intervals.traffic_interval_secs.max(1));
+            if traffic_due {
+                sched.last_traffic = Some(after);
+                sched.next_traffic =
+                    after + Duration::from_secs(runtime_cfg.intervals.traffic_interval_secs.max(1));
+            }
+            if disk_due {
+                sched.last_disk = Some(after);
+                sched.next_disk =
+                    after + Duration::from_secs(runtime_cfg.intervals.disk_interval_secs.max(1));
+            }
         }
 
         // 3. Scheduled background collectors (skip auto probes in test when disabled).
@@ -496,8 +521,11 @@ pub async fn run_agent(
                     next_poll = Instant::now() + Duration::from_secs(backoff_secs);
                 }
                 FlushOutcome::Transient(msg) => {
+                    if !piggy_cancelled.is_empty() {
+                        tracker.apply_cancellations(piggy_cancelled);
+                    }
                     backoff_secs = if backoff_secs == 0 {
-                        10
+                        initial_backoff
                     } else {
                         (backoff_secs * 2).min(MAX_BACKOFF_SECS)
                     };
@@ -566,7 +594,7 @@ pub async fn run_agent(
                 }
                 PollOutcome::Transient(msg) => {
                     backoff_secs = if backoff_secs == 0 {
-                        10
+                        initial_backoff
                     } else {
                         (backoff_secs * 2).min(MAX_BACKOFF_SECS)
                     };
@@ -579,13 +607,21 @@ pub async fn run_agent(
         let mut wake = sched
             .next_metrics
             .min(sched.next_traffic)
-            .min(sched.next_heartbeat)
+            .min(sched.next_disk)
             .min(next_poll);
+        if backoff_secs == 0 {
+            wake = wake.min(sched.next_heartbeat);
+        }
         if !auto_probes_disabled {
-            wake = wake
-                .min(sched.next_net)
-                .min(sched.next_ip)
-                .min(sched.next_svc);
+            if !tracker.running_net {
+                wake = wake.min(sched.next_net);
+            }
+            if !tracker.running_ip {
+                wake = wake.min(sched.next_ip);
+            }
+            if !tracker.running_svc {
+                wake = wake.min(sched.next_svc);
+            }
         }
         let sleep_dur = wake
             .saturating_duration_since(Instant::now())
@@ -846,6 +882,26 @@ enum FlushOutcome {
     Transient(String),
 }
 
+fn validate_report_ack(ack: &ReportAck, expected_items: usize) -> Result<(), String> {
+    let total = ack
+        .accepted
+        .checked_add(ack.deduplicated)
+        .ok_or_else(|| "report ack counter overflow".to_owned())?;
+    if total != expected_items {
+        return Err(format!(
+            "report ack count mismatch: expected {expected_items}, got accepted={} deduplicated={}",
+            ack.accepted, ack.deduplicated
+        ));
+    }
+    if ack.config_version < 1 || ack.server_time <= 0 {
+        return Err(format!(
+            "report ack invalid metadata: config_version={} server_time={}",
+            ack.config_version, ack.server_time
+        ));
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn flush_spool(
     client: &reqwest::Client,
@@ -864,6 +920,7 @@ async fn flush_spool(
             runtime_cfg.config_version
         );
         let items = spool.take_batch(MAX_REPORT_BATCH_ITEMS.min(16));
+        let expected_items = items.len();
         let batch = ReportBatch {
             server_id: cfg.server_id.clone(),
             agent_version: AGENT_VERSION.to_owned(),
@@ -891,18 +948,38 @@ async fn flush_spool(
             spool.push_front_batch(items);
             return FlushOutcome::Transient(format!("HTTP {}", status.as_u16()));
         }
-        if let Ok(ack) = resp.json::<ReportAck>().await {
-            *out_server_time = ack.server_time;
-            if let Some(new_cfg) = ack.config {
-                let changed = new_cfg.config_version != runtime_cfg.config_version;
-                *runtime_cfg = new_cfg;
-                if changed {
-                    sched.recompute_for_config(runtime_cfg, Instant::now());
-                }
+        let (body, truncated) = match read_bounded_body(resp, MAX_REPORT_BODY_BYTES).await {
+            Ok(v) => v,
+            Err(e) => {
+                spool.push_front_batch(items);
+                return FlushOutcome::Transient(format!("invalid report ack body: {e}"));
             }
-            out_pending.extend(ack.pending_tasks);
-            out_cancelled.extend(ack.cancelled_task_ids);
+        };
+        if truncated {
+            spool.push_front_batch(items);
+            return FlushOutcome::Transient("report ack body exceeded limit".to_owned());
         }
+        let ack = match serde_json::from_slice::<ReportAck>(&body) {
+            Ok(a) => a,
+            Err(e) => {
+                spool.push_front_batch(items);
+                return FlushOutcome::Transient(format!("invalid report ack json: {e}"));
+            }
+        };
+        if let Err(err) = validate_report_ack(&ack, expected_items) {
+            spool.push_front_batch(items);
+            return FlushOutcome::Transient(err);
+        }
+        *out_server_time = ack.server_time;
+        if let Some(new_cfg) = ack.config {
+            let changed = new_cfg.config_version != runtime_cfg.config_version;
+            *runtime_cfg = new_cfg;
+            if changed {
+                sched.recompute_for_config(runtime_cfg, Instant::now());
+            }
+        }
+        out_pending.extend(ack.pending_tasks);
+        out_cancelled.extend(ack.cancelled_task_ids);
     }
     FlushOutcome::Ok
 }
@@ -941,8 +1018,18 @@ async fn poll_tasks(
     if !status.is_success() {
         return PollOutcome::Transient(format!("HTTP {}", status.as_u16()));
     }
-    match resp.json::<TasksPollResponse>().await {
-        Ok(data) => PollOutcome::Ok(Box::new(data)),
+    let (body, truncated) = match read_bounded_body(resp, MAX_REPORT_BODY_BYTES).await {
+        Ok(v) => v,
+        Err(e) => return PollOutcome::Transient(format!("invalid poll body: {e}")),
+    };
+    if truncated {
+        return PollOutcome::Transient("poll payload exceeded limit".to_owned());
+    }
+    match serde_json::from_slice::<TasksPollResponse>(&body) {
+        Ok(data) if data.config_version >= 1 && data.server_time > 0 => {
+            PollOutcome::Ok(Box::new(data))
+        }
+        Ok(_) => PollOutcome::Transient("invalid poll metadata".to_owned()),
         Err(e) => PollOutcome::Transient(format!("invalid poll payload: {e}")),
     }
 }
@@ -958,19 +1045,75 @@ mod tests {
         sched.last_metrics = Some(t0);
         sched.last_traffic = Some(t0);
         sched.last_heartbeat = Some(t0);
-        sched.next_metrics = t0 + Duration::from_secs(120);
-        sched.next_traffic = t0 + Duration::from_secs(120);
-        sched.next_heartbeat = t0 + Duration::from_secs(120);
+        sched.last_disk = Some(t0);
+        sched.next_metrics = t0 + Duration::from_secs(300);
+        sched.next_traffic = t0 + Duration::from_secs(300);
+        sched.next_heartbeat = t0 + Duration::from_secs(300);
+        sched.next_disk = t0 + Duration::from_secs(300);
 
         let mut cfg = AgentConfig::default();
-        cfg.intervals.resource_interval_secs = 90;
+        cfg.intervals.resource_interval_secs = 300;
         cfg.intervals.traffic_interval_secs = 30;
         cfg.intervals.heartbeat_interval_secs = 45;
+        cfg.intervals.disk_interval_secs = 60;
 
         let now = t0 + Duration::from_secs(35);
         sched.recompute_for_config(&cfg, now);
-        assert_eq!(sched.next_metrics, t0 + Duration::from_secs(90));
+        assert_eq!(sched.next_metrics, t0 + Duration::from_secs(300));
         assert_eq!(sched.next_traffic, now);
         assert_eq!(sched.next_heartbeat, t0 + Duration::from_secs(45));
+        assert_eq!(sched.next_disk, t0 + Duration::from_secs(60));
+        assert!(sched.next_disk < sched.next_metrics);
+    }
+
+    #[test]
+    fn validate_report_ack_rejects_empty_zero_mismatch_and_bad_metadata() {
+        assert!(serde_json::from_slice::<ReportAck>(b"{}").is_err());
+
+        let base = ReportAck {
+            accepted: 0,
+            deduplicated: 0,
+            config_version: 1,
+            server_time: 1_766_102_400,
+            config: None,
+            pending_tasks: Vec::new(),
+            cancelled_task_ids: Vec::new(),
+        };
+        assert!(validate_report_ack(&base, 2).is_err());
+
+        let partial = ReportAck {
+            accepted: 1,
+            deduplicated: 0,
+            ..base.clone()
+        };
+        assert!(validate_report_ack(&partial, 2).is_err());
+
+        let overflow = ReportAck {
+            accepted: 2,
+            deduplicated: 1,
+            ..base.clone()
+        };
+        assert!(validate_report_ack(&overflow, 2).is_err());
+
+        let bad_ver = ReportAck {
+            accepted: 2,
+            config_version: 0,
+            ..base.clone()
+        };
+        assert!(validate_report_ack(&bad_ver, 2).is_err());
+
+        let bad_ts = ReportAck {
+            accepted: 2,
+            server_time: 0,
+            ..base.clone()
+        };
+        assert!(validate_report_ack(&bad_ts, 2).is_err());
+
+        let valid_dedup = ReportAck {
+            accepted: 1,
+            deduplicated: 1,
+            ..base
+        };
+        assert!(validate_report_ack(&valid_dedup, 2).is_ok());
     }
 }
