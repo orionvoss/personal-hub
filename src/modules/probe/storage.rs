@@ -475,74 +475,36 @@ pub(crate) fn ensure_local_server(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Roll up raw metrics -> 15m -> 1h and net quality -> daily, then prune expired history.
+/// Roll up raw metrics to both resolutions and net quality to daily, then prune expired history.
 pub(crate) fn rollup_and_prune(
     conn: &mut Connection,
     now_secs: i64,
 ) -> rusqlite::Result<(usize, usize)> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-    // 15-minute rollups from raw samples
-    tx.execute(
-        "INSERT OR REPLACE INTO metrics_15m(
-            server_id, bucket_ts, samples, cpu_avg, cpu_max, steal_avg, mem_avg, mem_max,
-            swap_avg, disk_avg, load1_avg, rx_bps_avg, tx_bps_avg
-        )
-        SELECT
-            server_id,
-            (ts / 900) * 900 AS bts,
-            COUNT(*),
-            ROUND(AVG(cpu_pct), 2),
-            ROUND(MAX(cpu_pct), 2),
-            ROUND(AVG(cpu_steal_pct), 2),
-            ROUND(AVG(mem_used_pct), 2),
-            ROUND(MAX(mem_used_pct), 2),
-            ROUND(AVG(swap_used_pct), 2),
-            ROUND(AVG(disk_used_pct), 2),
-            ROUND(AVG(load1), 2),
-            ROUND(AVG(rx_bps), 2),
-            ROUND(AVG(tx_bps), 2)
-        FROM metrics_raw
-        GROUP BY server_id, bts",
-        [],
-    )?;
-
-    // 1-hour rollups from 15-minute buckets (sample-weighted averages)
-    tx.execute(
-        "INSERT OR REPLACE INTO metrics_1h(
-            server_id, bucket_ts, samples, cpu_avg, cpu_max, steal_avg, mem_avg, mem_max,
-            swap_avg, disk_avg, load1_avg, rx_bps_avg, tx_bps_avg
-        )
-        SELECT
-            server_id,
-            (bucket_ts / 3600) * 3600 AS bts,
-            SUM(samples),
-            ROUND(SUM(cpu_avg * samples) / NULLIF(SUM(samples), 0), 2),
-            ROUND(MAX(cpu_max), 2),
-            ROUND(SUM(steal_avg * samples) / NULLIF(SUM(samples), 0), 2),
-            ROUND(SUM(mem_avg * samples) / NULLIF(SUM(samples), 0), 2),
-            ROUND(MAX(mem_max), 2),
-            ROUND(SUM(swap_avg * samples) / NULLIF(SUM(samples), 0), 2),
-            ROUND(
-                SUM(CASE WHEN disk_avg IS NOT NULL THEN disk_avg * samples ELSE 0.0 END)
-                / NULLIF(SUM(CASE WHEN disk_avg IS NOT NULL THEN samples ELSE 0 END), 0),
-                2
-            ),
-            ROUND(SUM(load1_avg * samples) / NULLIF(SUM(samples), 0), 2),
-            ROUND(
-                SUM(CASE WHEN rx_bps_avg IS NOT NULL THEN rx_bps_avg * samples ELSE 0.0 END)
-                / NULLIF(SUM(CASE WHEN rx_bps_avg IS NOT NULL THEN samples ELSE 0 END), 0),
-                2
-            ),
-            ROUND(
-                SUM(CASE WHEN tx_bps_avg IS NOT NULL THEN tx_bps_avg * samples ELSE 0.0 END)
-                / NULLIF(SUM(CASE WHEN tx_bps_avg IS NOT NULL THEN samples ELSE 0 END), 0),
-                2
+    // AVG skips NULL independently for disk, RX and TX. A 15m row's total sample count
+    // cannot weight these columns. As in the series query, keep more complete old buckets.
+    for (table, seconds) in [("metrics_15m", 900), ("metrics_1h", 3600)] {
+        let sql = format!(
+            "INSERT OR REPLACE INTO {table}(
+                server_id, bucket_ts, samples, cpu_avg, cpu_max, steal_avg, mem_avg, mem_max,
+                swap_avg, disk_avg, load1_avg, rx_bps_avg, tx_bps_avg
             )
-        FROM metrics_15m
-        GROUP BY server_id, bts",
-        [],
-    )?;
+            SELECT server_id, (ts / ?1) * ?1 AS bts, COUNT(*),
+                   ROUND(AVG(cpu_pct), 2), ROUND(MAX(cpu_pct), 2),
+                   ROUND(AVG(cpu_steal_pct), 2),
+                   ROUND(AVG(mem_used_pct), 2), ROUND(MAX(mem_used_pct), 2),
+                   ROUND(AVG(swap_used_pct), 2), ROUND(AVG(disk_used_pct), 2),
+                   ROUND(AVG(load1), 2), ROUND(AVG(rx_bps), 2), ROUND(AVG(tx_bps), 2)
+            FROM metrics_raw AS raw
+            GROUP BY server_id, bts
+            HAVING COUNT(*) >= COALESCE((
+                SELECT samples FROM {table}
+                WHERE server_id = raw.server_id AND bucket_ts = (raw.ts / ?1) * ?1
+            ), 0)"
+        );
+        tx.execute(&sql, [seconds])?;
+    }
 
     // Daily net quality rollups (using UTC day for rollup bucket stability; peak hours 12:00-16:00 UTC = 20:00-24:00 CST).
     // TCP failure rate is sample-weighted across measurable outcomes ('ok'/'timeout') only;

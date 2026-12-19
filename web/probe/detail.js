@@ -53,13 +53,13 @@ export function renderDetailLoading(body, serverLabel) {
   body.append(panel);
 }
 
-export function renderDetailError(body, { serverLabel, message, onRetry, onBack }) {
+export function renderDetailError(body, { serverLabel, onRetry, onBack }) {
   body.replaceChildren();
   const panel = node("div", undefined, "probe-panel probe-state-panel is-error");
   panel.setAttribute("role", "alert");
   panel.append(
     node("h3", `无法加载「${serverLabel}」的详情`),
-    node("p", message || "加载失败，请重试。", "meta"),
+    node("p", "可重试或切换服务器。详情加载成功后才能操作该服务器。", "meta"),
   );
   const actions = node("div", undefined, "probe-inline-actions");
   const retryBtn = node("button", "重试", "primary");
@@ -82,7 +82,6 @@ export function renderDetailView({
   activeTab,
   metricsRange,
   netRange,
-  allServers,
   actions,
 }) {
   const s = detail.server;
@@ -95,22 +94,6 @@ export function renderDetailView({
     s.last_seen_at ? "最近上报 " + formatDateTime(s.last_seen_at) : "从未上报",
   ].filter(Boolean);
   document.getElementById("detail-subtitle").textContent = subParts.join(" · ");
-
-  const sw = document.getElementById("detail-server-switch");
-  const opts = allServers.map((item) => new Option(item.name + (item.online ? "" : " (未连接)"), item.id));
-  if (!allServers.some((item) => item.id === s.id)) {
-    opts.push(new Option(s.name, s.id));
-  }
-  sw.replaceChildren(...opts);
-  sw.value = s.id;
-
-  document.getElementById("detail-enroll-btn").hidden = s.is_local;
-  document.getElementById("detail-revoke-btn").hidden = s.is_local || s.revoked;
-  document.getElementById("detail-delete-btn").hidden = s.is_local;
-
-  for (const btn of document.querySelectorAll("[data-detail-tab]")) {
-    btn.setAttribute("aria-selected", String(btn.dataset.detailTab === activeTab));
-  }
 
   const body = document.getElementById("detail-body");
   body.replaceChildren();

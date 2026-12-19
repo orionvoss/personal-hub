@@ -15,7 +15,9 @@ import {
   openSpeedtestDialog,
 } from "./dialogs.js";
 
-const status = (text, error = false) => {
+let statusSource = "";
+const status = (text, error = false, source = "") => {
+  statusSource = source;
   $("status").textContent = text;
   $("status").classList.toggle("error", error);
 };
@@ -84,7 +86,7 @@ const state = {
   group: "",
   sort: "order",
   savedScrollY: 0,
-  selectedServerId: null,
+  detailTarget: null, // A new object on every visit, including A → B → A.
   detailStatus: "idle", // idle | loading | ready | error
   detailActionBusy: false,
   detailTab: "summary",
@@ -100,6 +102,7 @@ let viewReqSeq = 0;
 let viewAbort = null;
 let detailReqSeq = 0;
 let detailAbort = null;
+let refreshSeq = 0;
 
 function nextViewSignal() {
   viewAbort?.abort();
@@ -150,11 +153,34 @@ function knownServerName(serverId) {
   return found?.name || serverId || "服务器";
 }
 
-function syncDetailServerSwitch(allServers, targetId) {
+function syncOverviewServer(id, fields) {
+  const overview = state.overviewData;
+  const card = overview?.servers.find((s) => s.id === id);
+  if (!card) return;
+  const oldGroup = card.group_name;
+  const wasOnline = card.online;
+  for (const key of ["name", "region_code", "region_label", "group_name", "provider", "sort_order",
+    "online", "registered", "revoked", "agent_version", "last_seen_at"]) {
+    if (key in fields) card[key] = fields[key];
+  }
+  if (oldGroup !== card.group_name) {
+    overview.groups = [...new Set(overview.servers.map((s) => s.group_name).filter(Boolean))].sort();
+  }
+  if (wasOnline !== card.online) {
+    overview.counts.online += card.online ? 1 : -1;
+    overview.counts.offline += card.online ? -1 : 1;
+  }
+}
+
+function syncDetailServerSwitch(targetId) {
+  const allServers = state.overviewData?.servers || [];
   const sw = $("detail-server-switch");
-  const opts = allServers.map((item) => new Option(item.name + (item.online ? "" : " (未连接)"), item.id));
+  const opts = allServers.map((item) => {
+    const suffix = item.revoked ? "已撤销" : item.online ? "" : item.registered || item.is_local ? "未连接" : "待接入";
+    return new Option(item.name + (suffix ? ` (${suffix})` : ""), item.id);
+  });
   if (targetId && !allServers.some((item) => item.id === targetId)) {
-    opts.push(new Option(knownServerName(targetId), targetId));
+    opts.push(new Option(getReadyDetailServer()?.name || knownServerName(targetId), targetId));
   }
   sw.replaceChildren(...opts);
   sw.value = targetId || "";
@@ -166,7 +192,7 @@ function getReadyDetailServer() {
     || state.view !== "detail"
     || state.detailStatus !== "ready"
     || !state.detailData?.server
-    || state.detailData.server.id !== state.selectedServerId
+    || state.detailData.server.id !== state.detailTarget?.id
   ) {
     return null;
   }
@@ -201,7 +227,7 @@ function resetDetailHeader(targetId = null, mode = "idle") {
     const label = knownServerName(targetId);
     $("detail-name").textContent = label;
     $("detail-subtitle").textContent = "正在加载服务器详情…";
-    syncDetailServerSwitch(state.overviewData?.servers || [], targetId);
+    syncDetailServerSwitch(targetId);
     setDetailActionButtons(null);
     renderDetailLoading($("detail-body"), label);
     return;
@@ -209,7 +235,7 @@ function resetDetailHeader(targetId = null, mode = "idle") {
   if (mode === "error") {
     $("detail-name").textContent = knownServerName(targetId);
     $("detail-subtitle").textContent = "加载失败";
-    syncDetailServerSwitch(state.overviewData?.servers || [], targetId);
+    syncDetailServerSwitch(targetId);
     setDetailActionButtons(null);
     return;
   }
@@ -244,7 +270,7 @@ function resetState() {
   state.group = "";
   state.sort = "order";
   state.savedScrollY = 0;
-  state.selectedServerId = null;
+  state.detailTarget = null;
   state.detailStatus = "idle";
   state.detailActionBusy = false;
   state.detailTab = "summary";
@@ -294,12 +320,13 @@ function disconnect() {
 }
 
 function switchView(nextView) {
+  if (statusSource === "detail") status("已连接探针面板。");
   if (nextView !== "detail") {
     detailReqSeq++;
     detailAbort?.abort();
     detailAbort = null;
     closeServerScopedDialogs();
-    state.selectedServerId = null;
+    state.detailTarget = null;
     state.detailData = null;
     state.detailStatus = "idle";
     state.detailActionBusy = false;
@@ -348,10 +375,12 @@ async function openDetail(serverId, keepTab = true) {
   }
   notice("");
   closeServerScopedDialogs();
+  viewReqSeq++;
+  viewAbort?.abort();
   detailReqSeq++;
   detailAbort?.abort();
   detailAbort = null;
-  state.selectedServerId = serverId;
+  state.detailTarget = { id: serverId };
   state.detailData = null;
   state.detailStatus = "loading";
   state.detailActionBusy = false;
@@ -363,11 +392,12 @@ async function openDetail(serverId, keepTab = true) {
   return await loadDetail();
 }
 
-async function loadDetail({ silent = false } = {}) {
+async function loadDetail({ silent = false, profileOnly = false } = {}) {
   const own = io.session;
-  const id = state.selectedServerId;
-  if (!id || !own || state.view !== "detail") return false;
-  const sameServerReady = state.detailStatus === "ready" && state.detailData?.server?.id === id;
+  const target = state.detailTarget;
+  if (!target || !own || state.view !== "detail") return false;
+  const { id } = target;
+  const sameServerReady = !!getReadyDetailServer();
   if (!sameServerReady) {
     state.detailStatus = "loading";
     state.detailData = null;
@@ -376,58 +406,63 @@ async function loadDetail({ silent = false } = {}) {
   syncDetailTabSelection();
   const { seq, signal } = nextDetailSignal();
   const controller = detailAbort;
-  const reqTab = state.detailTab;
+  const isCurrentVisit = () => io.session === own && state.view === "detail" && state.detailTarget === target;
+  const isCurrentRequest = () => isCurrentVisit() && seq === detailReqSeq;
   const reqMetricsRange = state.metricsRange;
   const reqNetRange = state.netRange;
+  const cached = profileOnly ? state.detailData : null;
 
   try {
     if (!state.overviewData) {
       const ov = await probeApi("/probe/api/overview", "GET", undefined, signal);
-      if (seq !== detailReqSeq || io.session !== own || state.view !== "detail" || state.selectedServerId !== id) return false;
+      if (!isCurrentRequest()) return false;
       state.overviewData = ov;
       if (!sameServerReady) resetDetailHeader(id, "loading");
     }
     const [detail, metricsSeries, netQuality] = await Promise.all([
       probeApi(`/probe/api/servers/${encodeURIComponent(id)}`, "GET", undefined, signal),
-      probeApi(`/probe/api/servers/${encodeURIComponent(id)}/metrics?range=${reqMetricsRange}`, "GET", undefined, signal),
-      probeApi(`/probe/api/servers/${encodeURIComponent(id)}/net-quality?range=${reqNetRange}`, "GET", undefined, signal),
+      cached?.metricsSeries.range === reqMetricsRange ? cached.metricsSeries
+        : probeApi(`/probe/api/servers/${encodeURIComponent(id)}/metrics?range=${reqMetricsRange}`, "GET", undefined, signal),
+      cached?.netQuality.range === reqNetRange ? cached.netQuality
+        : probeApi(`/probe/api/servers/${encodeURIComponent(id)}/net-quality?range=${reqNetRange}`, "GET", undefined, signal),
     ]);
-    if (seq !== detailReqSeq || io.session !== own || state.view !== "detail" || state.selectedServerId !== id) return false;
-    if (!detail?.server || detail.server.id !== id) {
+    if (!isCurrentRequest()) return false;
+    if (detail.server?.id !== id || metricsSeries.server_id !== id || netQuality.server_id !== id) {
       throw failure("invalid_response");
     }
 
-    state.detailData = detail;
+    const page = { server: detail.server, metricsSeries, netQuality };
+    state.detailData = page;
     state.detailStatus = "ready";
-    const boundId = detail.server.id;
-    const boundName = detail.server.name;
-    const boundSeq = seq;
-    const isCurrentReady = () =>
-      io.session === own && detailReqSeq === boundSeq && getReadyDetailServer()?.id === boundId;
+    syncOverviewServer(id, detail.server);
+    syncDetailServerSwitch(id);
+    // Only the rendered controls can start an action. A same-server refresh may
+    // replace those controls while a POST is in flight without invalidating its result.
+    const isCurrentReady = () => isCurrentVisit() && getReadyDetailServer()?.id === id;
+    const isRendered = () => state.detailData === page && isCurrentReady();
 
     renderDetailView({
       detail,
       metricsSeries,
       netQuality,
-      activeTab: state.detailTab || reqTab,
+      activeTab: state.detailTab,
       metricsRange: reqMetricsRange,
       netRange: reqNetRange,
-      allServers: state.overviewData?.servers || [],
       actions: {
         onMetricsRange: async (r) => {
-          if (!isCurrentReady()) return;
+          if (!isRendered()) return;
           state.metricsRange = r;
           await loadDetail();
         },
         onNetRange: async (r) => {
-          if (!isCurrentReady()) return;
+          if (!isRendered()) return;
           state.netRange = r;
           await loadDetail();
         },
         triggerTask: async (task, extra = {}) => {
-          if (!isCurrentReady()) return;
+          if (!isRendered()) return;
           try {
-            const res = await probeApi(`/probe/api/servers/${encodeURIComponent(boundId)}/tasks`, "POST", { task, ...extra });
+            const res = await probeApi(`/probe/api/servers/${encodeURIComponent(id)}/tasks`, "POST", { task, ...extra });
             if (!isCurrentReady()) return;
             notice(`已提交检测任务：${res.task_id}`);
             await loadDetail();
@@ -436,9 +471,9 @@ async function loadDetail({ silent = false } = {}) {
           }
         },
         cancelTask: async (taskId) => {
-          if (!isCurrentReady()) return;
+          if (!isRendered()) return;
           try {
-            await probeApi(`/probe/api/servers/${encodeURIComponent(boundId)}/tasks/${encodeURIComponent(taskId)}/cancel`, "POST", {});
+            await probeApi(`/probe/api/servers/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/cancel`, "POST", {});
             if (!isCurrentReady()) return;
             notice(`已请求取消任务：${taskId}`);
             await loadDetail();
@@ -447,9 +482,9 @@ async function loadDetail({ silent = false } = {}) {
           }
         },
         refreshIpQuality: async () => {
-          if (!isCurrentReady()) return;
+          if (!isRendered()) return;
           try {
-            const res = await probeApi(`/probe/api/servers/${encodeURIComponent(boundId)}/ip-quality/refresh`, "POST", {});
+            const res = await probeApi(`/probe/api/servers/${encodeURIComponent(id)}/ip-quality/refresh`, "POST", {});
             if (!isCurrentReady()) return;
             notice(res.started_families?.length ? `已在主服务器发起 IPv${res.started_families.join("/")} 质量查询` : "当前无可用公网 IP 或查询已在进行中");
           } catch (err) {
@@ -457,33 +492,33 @@ async function loadDetail({ silent = false } = {}) {
           }
         },
         openSpeedtest: () => {
-          if (!isCurrentReady()) return;
-          openSpeedtestDialog({ id: boundId, name: boundName });
+          if (isRendered()) openSpeedtestDialog(page.server);
         },
       },
     });
     setDetailActionButtons(detail.server);
+    if (statusSource === "detail") status("探针数据已更新。");
     return true;
   } catch (err) {
-    if (err?.aborted || seq !== detailReqSeq || io.session !== own || state.view !== "detail" || state.selectedServerId !== id) {
-      return false;
-    }
+    if (err?.aborted || !isCurrentRequest()) return false;
     controller?.abort();
     if (silent && sameServerReady) {
-      status(err.message, true);
+      status(`刷新失败，仍显示上次数据。${err.message}`, true, "detail");
       return false;
     }
     state.detailStatus = "error";
     state.detailData = null;
+    closeServerScopedDialogs();
     resetDetailHeader(id, "error");
     renderDetailError($("detail-body"), {
       serverLabel: knownServerName(id),
-      message: err.message,
       onRetry: () => { void loadDetail(); },
       onBack: () => { void returnToOverview(); },
     });
-    show(err);
+    status(err.message, true, "detail");
     return false;
+  } finally {
+    if (detailAbort === controller) detailAbort = null;
   }
 }
 
@@ -556,22 +591,25 @@ async function loadSettings() {
 }
 
 async function refreshCurrent() {
-  if (!io.session || io.busy) return;
+  if (!io.session) return;
+  // Navigation can supersede a manual refresh. Only its latest owner may unlock the toolbar.
+  const seq = ++refreshSeq;
   io.busy = true;
   io.lock();
   try {
-    let ok = true;
     if (state.view === "overview") await loadOverview();
-    else if (state.view === "detail") ok = await loadDetail();
+    else if (state.view === "detail") return await loadDetail();
     else if (state.view === "compare") await loadCompare();
     else if (state.view === "billing") await loadBilling();
     else if (state.view === "settings") await loadSettings();
-    if (ok !== false) status("探针数据已更新。");
+    if (seq === refreshSeq) status("探针数据已更新。");
   } catch (err) {
-    show(err);
+    if (seq === refreshSeq) show(err);
   } finally {
-    io.busy = false;
-    io.lock();
+    if (seq === refreshSeq) {
+      io.busy = false;
+      io.lock();
+    }
   }
 }
 
@@ -579,7 +617,7 @@ async function silentRefresh() {
   if (document.hidden || !io.session || io.busy || state.detailActionBusy || document.querySelector("dialog[open]")) return;
   try {
     if (state.view === "overview") await loadOverview();
-    else if (state.view === "detail" && state.detailStatus === "ready") await loadDetail({ silent: true });
+    else if (state.view === "detail" && state.detailStatus === "ready" && !detailAbort) await loadDetail({ silent: true });
   } catch (err) {
     if (!err?.aborted) status(err.message, true);
   }
@@ -658,7 +696,7 @@ on("detail-back", "click", returnToOverview);
 
 on("detail-server-switch", "change", () => {
   const nextId = $("detail-server-switch").value;
-  if (nextId && nextId !== state.selectedServerId) void openDetail(nextId, true);
+  if (nextId && nextId !== state.detailTarget?.id) void openDetail(nextId, true);
 });
 
 const detailTabButtons = [...document.querySelectorAll("[data-detail-tab]")];
@@ -692,70 +730,62 @@ on("detail-edit-btn", "click", () => {
   openServerDialog(structuredClone(srv));
 });
 
-on("detail-enroll-btn", "click", async () => {
-  const own = io.session;
-  const srv = getReadyDetailServer();
-  if (!srv || srv.is_local || state.detailActionBusy) return;
-  const targetId = srv.id;
+async function runServerAction(srv, request, onSuccess) {
+  const target = state.detailTarget;
+  if (getReadyDetailServer() !== srv || state.detailActionBusy) return;
   state.detailActionBusy = true;
   setDetailActionButtons(srv);
   try {
-    const res = await probeApi(`/probe/api/servers/${encodeURIComponent(targetId)}/enrollment`, "POST", {});
-    if (io.session !== own || getReadyDetailServer()?.id !== targetId) return;
-    openEnrollDialog(res);
+    let result;
+    try {
+      result = await request();
+    } catch (err) {
+      if (state.detailTarget === target) show(err);
+      return;
+    }
+    if (state.detailTarget === target && getReadyDetailServer()?.id === srv.id) await onSuccess(result);
   } finally {
-    if (io.session === own) {
+    if (state.detailTarget === target) {
       state.detailActionBusy = false;
       setDetailActionButtons(getReadyDetailServer());
     }
   }
+}
+
+on("detail-enroll-btn", "click", () => {
+  const srv = getReadyDetailServer();
+  if (!srv || srv.is_local || state.detailActionBusy) return;
+  return runServerAction(srv,
+    () => probeApi(`/probe/api/servers/${encodeURIComponent(srv.id)}/enrollment`, "POST", {}),
+    openEnrollDialog,
+  );
 });
 
-on("detail-revoke-btn", "click", async () => {
-  const own = io.session;
+on("detail-revoke-btn", "click", () => {
   const srv = getReadyDetailServer();
   if (!srv || srv.is_local || srv.revoked || state.detailActionBusy) return;
-  const targetId = srv.id;
-  const targetName = srv.name;
-  if (!confirm(`确定撤销服务器「${targetName}」（${targetId}）的 Agent 凭据？撤销后将立即拒绝其上报。`)) return;
-  if (io.session !== own || getReadyDetailServer()?.id !== targetId || state.detailActionBusy) return;
-  state.detailActionBusy = true;
-  setDetailActionButtons(srv);
-  try {
-    await probeApi(`/probe/api/servers/${encodeURIComponent(targetId)}/revoke`, "POST", {});
-    if (io.session !== own || getReadyDetailServer()?.id !== targetId) return;
-    notice(`已撤销服务器「${targetName}」的 Agent 凭据。`);
-    await loadDetail();
-  } finally {
-    if (io.session === own) {
-      state.detailActionBusy = false;
-      setDetailActionButtons(getReadyDetailServer());
-    }
-  }
+  if (!confirm(`确定撤销服务器「${srv.name}」（${srv.id}）的 Agent 凭据？撤销后将立即拒绝其上报。`)) return;
+  return runServerAction(srv,
+    () => probeApi(`/probe/api/servers/${encodeURIComponent(srv.id)}/revoke`, "POST", {}),
+    () => {
+      notice(`已撤销服务器「${srv.name}」的 Agent 凭据。`);
+      return loadDetail();
+    },
+  );
 });
 
-on("detail-delete-btn", "click", async () => {
-  const own = io.session;
+on("detail-delete-btn", "click", () => {
   const srv = getReadyDetailServer();
   if (!srv || srv.is_local || state.detailActionBusy) return;
-  const targetId = srv.id;
-  const targetName = srv.name;
-  if (!confirm(`确定移除服务器「${targetName}」（${targetId}）及其所有探针历史数据？`)) return;
-  if (io.session !== own || getReadyDetailServer()?.id !== targetId || state.detailActionBusy) return;
-  state.detailActionBusy = true;
-  setDetailActionButtons(srv);
-  try {
-    await probeApi(`/probe/api/servers/${encodeURIComponent(targetId)}`, "DELETE");
-    if (io.session !== own) return;
-    switchView("overview");
-    await loadOverview();
-    notice(`已移除服务器「${targetName}」。`);
-  } finally {
-    if (io.session === own) {
-      state.detailActionBusy = false;
-      setDetailActionButtons(getReadyDetailServer());
-    }
-  }
+  if (!confirm(`确定移除服务器「${srv.name}」（${srv.id}）及其所有探针历史数据？`)) return;
+  return runServerAction(srv,
+    () => probeApi(`/probe/api/servers/${encodeURIComponent(srv.id)}`, "DELETE"),
+    async () => {
+      switchView("overview");
+      await loadOverview();
+      if (state.view === "overview" && io.session) notice(`已移除服务器「${srv.name}」。`);
+    },
+  );
 });
 
 bindDialogControls({
@@ -766,13 +796,28 @@ bindDialogControls({
       await loadOverview();
       return { enroll: res };
     } else {
+      const own = io.session;
+      const target = state.detailTarget;
+      if (state.view === "detail" && getReadyDetailServer()?.id !== id) throw failure("server_not_found");
       await probeApi(`/probe/api/servers/${encodeURIComponent(id)}`, "PUT", payload);
+      if (io.session !== own) return null;
+      syncOverviewServer(id, payload);
+      if (state.detailTarget !== target) return null;
       notice("已更新服务器信息。");
-      await refreshCurrent();
+      if (target) {
+        const srv = getReadyDetailServer();
+        if (srv) srv.name = payload.name;
+        $("detail-name").textContent = payload.name;
+        syncDetailServerSwitch(id);
+        await loadDetail({ profileOnly: true });
+      } else if (state.view === "billing") {
+        await refreshCurrent();
+      }
       return null;
     }
   },
   onConfirmSpeedtest: async (preset, serverId) => {
+    const target = state.detailTarget;
     const srv = getReadyDetailServer();
     if (!srv || !serverId || srv.id !== serverId) {
       throw failure("server_not_found");
@@ -783,7 +828,7 @@ bindDialogControls({
       preset,
       confirm_traffic: true,
     });
-    if (getReadyDetailServer()?.id === targetId) {
+    if (state.detailTarget === target && getReadyDetailServer()?.id === targetId) {
       notice(`已发起「${srv.name}」手动带宽测速任务：${res.task_id}`);
       await loadDetail();
     }

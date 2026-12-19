@@ -1,4 +1,8 @@
+let serverDialogVersion = 0;
+let speedtestDialogVersion = 0;
+
 export function openServerDialog(existing = null) {
+  serverDialogVersion++;
   const dlg = document.getElementById("server-dialog");
   document.getElementById("server-dialog-title").textContent = existing ? "编辑服务器" : "添加服务器";
   document.getElementById("srv-mode").value = existing ? "edit" : "create";
@@ -80,6 +84,8 @@ export function clearSpeedtestDialog() {
 }
 
 export function openSpeedtestDialog({ id, name }) {
+  speedtestDialogVersion++;
+  document.getElementById("speedtest-preset").value = "small";
   document.getElementById("speedtest-server-id").value = id || "";
   document.getElementById("speedtest-target").textContent = id
     ? `目标服务器：${name || id}（${id}）`
@@ -127,18 +133,25 @@ export function openEnrollDialog(data) {
 
 export function bindDialogControls({ onSubmitServer, onConfirmSpeedtest }) {
   const sDlg = document.getElementById("server-dialog");
+  const submit = document.getElementById("server-dialog-submit");
   document.getElementById("server-dialog-close").onclick = () => sDlg.close();
   document.getElementById("server-dialog-cancel").onclick = () => sDlg.close();
   document.getElementById("server-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    const version = serverDialogVersion;
     const errEl = document.getElementById("server-form-error");
     errEl.textContent = "";
     try {
       const result = await onSubmitServer(readServerForm());
+      if (version !== serverDialogVersion) return;
       sDlg.close();
       if (result?.enroll) openEnrollDialog(result.enroll);
     } catch (err) {
-      errEl.textContent = err.message || "保存失败";
+      if (sDlg.open && version === serverDialogVersion) errEl.textContent = err.message || "保存失败";
+    } finally {
+      submit.disabled = false;
     }
   });
 
@@ -167,7 +180,11 @@ export function bindDialogControls({ onSubmitServer, onConfirmSpeedtest }) {
   stDlg.addEventListener("close", clearSpeedtestDialog);
   document.getElementById("speedtest-dialog-close").onclick = () => stDlg.close();
   document.getElementById("speedtest-cancel").onclick = () => stDlg.close();
-  document.getElementById("speedtest-confirm").onclick = async () => {
+  const confirmSpeedtest = document.getElementById("speedtest-confirm");
+  confirmSpeedtest.onclick = async () => {
+    if (confirmSpeedtest.disabled) return;
+    confirmSpeedtest.disabled = true;
+    const version = speedtestDialogVersion;
     const errEl = document.getElementById("speedtest-error");
     errEl.textContent = "";
     try {
@@ -178,9 +195,11 @@ export function bindDialogControls({ onSubmitServer, onConfirmSpeedtest }) {
       }
       const preset = document.getElementById("speedtest-preset").value;
       await onConfirmSpeedtest(preset, serverId);
-      stDlg.close();
+      if (version === speedtestDialogVersion) stDlg.close();
     } catch (err) {
-      errEl.textContent = err.message || "触发失败";
+      if (stDlg.open && version === speedtestDialogVersion) errEl.textContent = err.message || "触发失败";
+    } finally {
+      confirmSpeedtest.disabled = false;
     }
   };
 }

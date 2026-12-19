@@ -419,6 +419,13 @@
   min-width: 0;
 }
 
+.probe-detail-title,
+.probe-state-panel,
+#speedtest-target,
+.probe-compare-picker .probe-check {
+  overflow-wrap: anywhere;
+}
+
 .probe-detail-title h2 {
   margin: 0;
   font-size: 19px;
@@ -433,17 +440,25 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .probe-switch-label {
   display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
   align-items: center;
   gap: 6px;
   font-size: 12px;
   color: var(--muted-foreground);
 }
 
+.probe-switch-label span {
+  flex: none;
+}
+
 .probe-switch-label select {
+  width: 16rem;
   min-height: 34px;
   font-size: 12px;
 }
@@ -803,6 +818,12 @@
   }
   .probe-detail-header {
     padding: 12px;
+  }
+  .probe-switch-label {
+    width: 100%;
+  }
+  .probe-switch-label select {
+    flex: 1;
   }
   .probe-cards {
     grid-template-columns: 1fr;

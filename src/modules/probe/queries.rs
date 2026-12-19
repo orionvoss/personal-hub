@@ -1471,9 +1471,8 @@ mod tests {
         assert!(refused_row["loss_pct"].is_null());
     }
 
-    #[test]
-    fn metrics_series_recomputes_partial_latest_rollup_bucket_for_7d_and_30d() {
-        let mut conn = mem_db();
+    fn rollup_db() -> Connection {
+        let conn = mem_db();
         conn.execute_batch(
             "CREATE TABLE net_quality_daily (
                server_id TEXT NOT NULL, day TEXT NOT NULL, carrier TEXT NOT NULL,
@@ -1499,6 +1498,69 @@ mod tests {
         )
         .unwrap();
 
+        conn
+    }
+
+    #[test]
+    fn sparse_metrics_keep_their_averages_after_raw_retention() {
+        let mut conn = rollup_db();
+        let hour = 1_766_102_400i64;
+        for (i, value) in [Some(10), None, Some(10), None, Some(70), None]
+            .into_iter()
+            .enumerate()
+        {
+            conn.execute(
+                "INSERT INTO metrics_raw VALUES('s1', ?1, ?2, 0, 0.1, 0.1, 0.1, 1000, 500, 500, 50, 0, 0, 0, NULL, NULL, NULL, ?3, ?3, ?3, 100)",
+                params![hour + i as i64 * 300, 10 + i as i64 * 2, value],
+            )
+            .unwrap();
+        }
+        // The preceding hour has no disk samples, a genuine zero RX and two TX samples.
+        conn.execute(
+            "INSERT INTO metrics_raw VALUES
+             ('s1', ?1, 10, 0, 0, 0, 0, 1000, 500, 500, 50, 0, 0, 0, NULL, NULL, NULL, NULL, 0, 20, 100),
+             ('s1', ?2, 10, 0, 0, 0, 0, 1000, 500, 500, 50, 0, 0, 0, NULL, NULL, NULL, NULL, NULL, 60, 400)",
+            [hour - 600, hour - 300],
+        )
+        .unwrap();
+        let before = query_metrics_series_sync(&conn, "s1", "30d", hour + 1800).unwrap();
+        let points = before["points"].as_array().unwrap();
+        assert_eq!(points.len(), 2);
+        assert!(points[0]["disk_used_pct"].is_null());
+        assert_eq!(points[0]["rx_bps"], 0.0);
+        assert_eq!(points[0]["tx_bps"], 40.0);
+        let point = &points[1];
+        assert_eq!(point["cpu_pct"], 15.0);
+        for key in ["disk_used_pct", "rx_bps", "tx_bps"] {
+            assert_eq!(point[key], 30.0);
+        }
+
+        let after = hour + 8 * 86_400;
+        let (_, pruned) = super::super::storage::rollup_and_prune(&mut conn, after).unwrap();
+        assert_eq!(pruned, 8);
+        let stored = query_metrics_series_sync(&conn, "s1", "30d", after).unwrap();
+        assert_eq!(stored["points"], before["points"]);
+
+        // A partial replay after raw retention must not replace the more complete hour.
+        conn.execute(
+            "INSERT INTO metrics_raw VALUES('s1', ?1, 99, 0, 0, 0, 0, 1000, 500, 500, 50, 0, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, 100)",
+            [hour],
+        )
+        .unwrap();
+        super::super::storage::rollup_and_prune(&mut conn, hour + 31 * 86_400).unwrap();
+        let counts: (i64, i64, f64) = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM metrics_15m), samples, disk_avg FROM metrics_1h WHERE bucket_ts=?1",
+                [hour],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(counts, (0, 6, 30.0));
+    }
+
+    #[test]
+    fn metrics_series_recomputes_partial_latest_rollup_bucket_for_7d_and_30d() {
+        let mut conn = rollup_db();
         let bucket_1h = 1_766_102_400i64; // Exact 1h & 15m boundary
         let now = bucket_1h + 600;
         // Historical 1h bucket 10 days ago with NO raw rows (must remain preserved).
