@@ -283,6 +283,9 @@ fn restore(
          baseline_target=CASE WHEN sync_scope='all' THEN 0 ELSE ?1 END", [manifest.high_watermark],
     ).context("cannot invalidate restored device authorizations")?;
     transaction
+        .execute("DELETE FROM browser_entries", [])
+        .context("cannot invalidate restored entries")?;
+    transaction
         .execute("UPDATE owner_sessions SET revoked=1", [])
         .context("cannot invalidate restored sessions")?;
     transaction

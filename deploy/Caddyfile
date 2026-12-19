@@ -1,17 +1,47 @@
-# Replace this DNS name and configure the same PERSONAL_HUB_PUBLIC_ORIGIN.
-hub.example.invalid {
-    @shell path / /calendar /finance /materials /mail /vault /probe /service-worker.js /assets/*
-    encode @shell zstd gzip
+{
+    servers {
+        strict_sni_host on
+    }
+}
 
-    # 32 MiB raw file uploads; app-specific JSON/attachment limits still apply.
+(backend) {
     request_body {
         max_size 33554432
     }
     reverse_proxy 127.0.0.1:3000 {
-        # Preserve the incoming Host and Origin (Caddy's default).
-        # Do not retry business mutations or OAuth callbacks.
+        header_up -Forwarded
         lb_retries 0
     }
-    # OAuth and mail preview capabilities may be present in query strings.
-    # Do not add a CDN/cache rule for authenticated responses.
+}
+
+hub.example.invalid {
+    @private path /probe/agent /probe/agent/* /health
+    handle @private {
+        respond "Not Found" 404
+    }
+    handle {
+        @shell path / /login /calendar /finance /materials /mail /vault /probe /service-worker.js /assets/*
+        encode @shell zstd gzip
+        import backend
+    }
+}
+
+agent.example.invalid {
+    @write {
+        method POST
+        path /probe/agent/register /probe/agent/report
+    }
+    @read {
+        method GET
+        path /probe/agent/tasks
+    }
+    handle @write {
+        import backend
+    }
+    handle @read {
+        import backend
+    }
+    handle {
+        respond "Not Found" 404
+    }
 }

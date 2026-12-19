@@ -18,6 +18,13 @@ export function validConflictReceipt(item, data, prefix = "sync") {
   return action === "decision" ? data.saved === true : action === "apply" && isObject(data.result);
 }
 
+function checkEntry(response, failure) {
+  if (response.status === 404 && response.headers.get("x-entry-state") === "denied") {
+    window.location.replace("/");
+    throw failure("unauthorized", 401);
+  }
+}
+
 export async function requestJSON(path, { method, headers, body, signal }, failure) {
   let response, data;
   try {
@@ -35,6 +42,7 @@ export async function requestJSON(path, { method, headers, body, signal }, failu
     throw failure(signal?.aborted ? "cancelled" : "network");
   }
   if (signal?.aborted) throw failure("cancelled");
+  checkEntry(response, failure);
   // An HTTP authentication rejection is definitive, even when a proxy replaced its JSON body.
   if (response.status === 401) throw failure("unauthorized", 401);
   try { data = await response.json(); }
@@ -139,6 +147,7 @@ export function createBinaryApi(io, access, failure, disconnect, fallback) {
         throw failure(signal.aborted ? "cancelled" : "network");
       }
       if (own !== io.session || signal.aborted) throw failure("cancelled");
+      checkEntry(response, failure);
       if (response.status === 401) throw failure("unauthorized", 401);
       if (!response.ok) {
         const value = await response.json().catch(() => null);

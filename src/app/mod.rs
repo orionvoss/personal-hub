@@ -23,12 +23,16 @@ use std::{ffi::OsString, sync::Arc};
 
 pub(super) enum Command {
     Serve,
+    Entry(Vec<OsString>),
     Owner(identity::Command),
     Backup(backup::Command),
     Probe(crate::modules::probe::Command),
 }
 
 pub(super) fn parse_cli(arguments: Vec<OsString>) -> Result<Command, String> {
+    if arguments.first().is_some_and(|a| a == "entry") {
+        return Ok(Command::Entry(arguments));
+    }
     // Explicit backup paths bypass configuration and never open the default database.
     if arguments
         .first()
@@ -72,6 +76,11 @@ pub(super) fn router(
         .layer(middleware::from_fn_with_state(
             Arc::clone(&database),
             upload_admission,
+        ))
+        .merge(identity::entry::routes())
+        .layer(middleware::from_fn_with_state(
+            database.clone(),
+            identity::entry::gate,
         ))
         .with_state(database)
 }

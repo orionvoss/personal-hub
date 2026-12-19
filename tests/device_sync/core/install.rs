@@ -224,6 +224,11 @@ fn installed_prefix_initialization_backup_restore_upgrade() {
     drop(listener);
     let key = install.owner_init();
     successful(&install.control(&["start"]), "initial startup");
+    let invite = install.control(&["entry", "invite"]);
+    successful(&invite, "issue invitation while running");
+    assert!(
+        String::from_utf8_lossy(&invite.stdout).starts_with(&format!("http://{address}/invite#"))
+    );
     let denied = request(f, &address, None, "GET", "/materials/entries", None);
     assert_eq!(denied.status, 401);
     let login_headers = f.header(
@@ -284,6 +289,11 @@ fn installed_prefix_initialization_backup_restore_upgrade() {
         "restore must not overwrite an existing directory"
     );
     let original = snapshot_values(&artifact.join("database.sqlite3"));
+    let restored_entries: i64 = Connection::open(restored.join("database.sqlite3"))
+        .unwrap()
+        .query_row("SELECT count(*) FROM browser_entries", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(restored_entries, 0);
     let recovered = snapshot_values(&restored.join("database.sqlite3"));
     assert!(original.0 == recovered.0, "restore changed material data");
     assert_eq!(
@@ -336,6 +346,7 @@ fn installed_prefix_initialization_backup_restore_upgrade() {
         &install.github_control(&assets, &["upgrade-github", "install-two"]),
         "verified GitHub release upgrade",
     );
+    successful(&install.control(&["entry", "list"]), "upgraded controller");
     assert!(
         install
             .prefix

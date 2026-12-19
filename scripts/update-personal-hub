@@ -8,7 +8,6 @@ die() {
 }
 
 (( EUID == 0 )) || die 'run as the system administrator'
-(( $# <= 1 )) || die 'usage: update-personal-hub [RELEASE_LABEL]'
 
 # Serialize invocations of the installed launcher.
 exec 9<"$0"
@@ -32,6 +31,13 @@ hubctl() {
     runuser -u "$account" -- "$controller" "$@"
 }
 
+# The second installed name shares the unit and service-user checks.
+if [[ ${0##*/} == personal-hub-invite ]]; then
+    (( $# )) || set -- invite
+    hubctl entry "$@"
+    exit 0
+fi
+(( $# <= 1 )) || die "usage: update-personal-hub [RELEASE_LABEL]"
 status=$(hubctl check-update "$@")
 printf '%s\n' "$status"
 if grep -qx 'update=up_to_date' <<< "$status"; then

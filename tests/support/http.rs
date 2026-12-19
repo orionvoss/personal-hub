@@ -305,6 +305,12 @@ pub(crate) fn owner_key(f: &Fixture, action: &str) -> String {
     key.to_owned()
 }
 
+pub(crate) fn browser_entry(f: &Fixture) -> String {
+    let token = "a".repeat(64);
+    f.connection().execute("INSERT OR IGNORE INTO browser_entries(token_hash,created_at,expires_at,agent) VALUES(?1,unixepoch(),unixepoch()+600,'test')",[Sha256::digest(token.as_bytes()).as_slice()]).unwrap();
+    format!("__Host-phub_entry={token}")
+}
+
 pub(crate) fn key_login(
     f: &Fixture,
     s: &Server,
@@ -312,9 +318,17 @@ pub(crate) fn key_login(
     client: Option<Value>,
     program: bool,
 ) -> Response {
+    let entry = if program {
+        String::new()
+    } else {
+        format!("Cookie: {}\n", browser_entry(f))
+    };
     let h = f.header(
         &format!("login-{}.headers", process::random_hex()),
-        &format!("X-Personal-Hub-Login: 1\nOrigin: http://{}\n", s.address),
+        &format!(
+            "{entry}X-Personal-Hub-Login: 1\nOrigin: http://{}\n",
+            s.address
+        ),
     );
     let mut body = json!({"auth_key":auth_key(key),"program":program});
     if let Some(c) = client {
@@ -350,7 +364,7 @@ pub(crate) fn cookie_header(
                 .map(|(_, v)| v.trim().split(';').next().unwrap())
         })
         .unwrap();
-    let mut text = format!("Cookie: {cookie}\n");
+    let mut text = format!("Cookie: {cookie}; {}\n", browser_entry(f));
     if csrf {
         text += &format!(
             "X-Personal-Hub-CSRF: {}\n",

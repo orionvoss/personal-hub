@@ -67,9 +67,9 @@ curl -q -6 --noproxy '*' --max-time 5 https://api64.ipify.org
 主程序沿用 `personal-hub-<标签>.tar.gz` 与 `personal-hub-linux-x86_64.sha256`；Agent 使用独立 `personal-hub-agent-<标签>.tar.gz` 与 `personal-hub-agent-linux-x86_64.sha256`。
 
 - **主服务器升级**：`update-personal-hub`（升级时若存在 `probe.sqlite3`，自动在 `backups/` 生成升级前探针备份）。
-- **首次安装**需要 Hub 设置可信公网 HTTPS 源 `PERSONAL_HUB_PUBLIC_ORIGIN`。在探针中添加目标服务器，保存后点「复制安装命令」，在目标 Debian 13 x86_64 的 root Bash 中一次粘贴执行。命令从官方 Release 清单锁定版本，HTTPS 下载后校验外层 SHA-256、包内 SHA256SUMS 与版本，再使用包内安装器。精简系统需具备 curl、ca-certificates、tar、gzip、coreutils、util-linux、passwd、grep 和 systemd。
+- **首次安装**需要 Hub 设置独立的 `PERSONAL_HUB_AGENT_ORIGIN=https://agent.example.com`。只接受可信公网 HTTPS 源，不能含凭据、路径、查询或片段。缺失、无效或与主站相同均不生成命令，不从请求头推断。在探针中添加目标服务器，保存后点「复制安装命令」，在目标 Debian 13 x86_64 的 root Bash 中一次粘贴执行。命令从官方 Release 清单锁定版本，HTTPS 下载后校验外层 SHA-256、包内 SHA256SUMS 与版本，再使用包内安装器。精简系统需具备 curl、ca-certificates、tar、gzip、coreutils、util-linux、passwd、grep 和 systemd。
 - 一次安装凭证限该服务器，10 分钟有效，经标准输入传递。剪贴板或终端历史可能保留敏感内容，请勿分享。备用手动方式可在已验证的解包目录使用 `scripts/install-agent.sh --systemd --server HTTPS源 --server-id 服务器ID --token-file 私有文件路径`，令牌文件需 0600，使用后及时清理。重新生成、撤销或任一方式注册成功均使两份旧凭证失效。
-- 安装器创建专用普通用户 personal-hub-agent，配置和状态目录均为 0700，agent.json 为 0600。安装后核对服务已启用且 active，回到网页手动刷新。已注册时拒绝覆盖配置及离线队列。如注册成功但启动失败，请检查日志，修复后执行 `systemctl enable --now personal-hub-agent.service`。确需重绑时先核对目标和离线队列，再撤销旧凭据。
+- 安装器创建专用普通用户 personal-hub-agent，配置和状态目录均为 0700，agent.json 为 0600，保存独立通信地址、服务器标识和注册凭据。安装后核对服务已启用且 active，回到网页手动刷新。已注册时拒绝覆盖配置及离线队列。如注册成功但启动失败，请检查日志，修复后执行 `systemctl enable --now personal-hub-agent.service`。确需重绑时先核对目标和离线队列，再撤销旧凭据。
 - 升级 Hub 会保留检测周期与其余服务选择、更新受影响的配置版本并取消已移除服务的旧待执行任务。
 - **Agent 独立升级**时，在目标 VPS 的 root 终端执行 `update-personal-hub-agent`。安装器已将升级脚本放在 `/usr/local/libexec/personal-hub-agent/upgrade-agent.sh`。命令从 GitHub Latest Release 获取并校验 Agent，保留 systemd 服务、`/etc/personal-hub-agent/agent.json` 中的注册身份和主站地址，以及离线队列 `/var/lib/personal-hub-agent/spool.json`。新版启动失败时自动恢复旧二进制。
 - **Agent 卸载**：`./uninstall-agent.sh`（加 `--purge` 同时删除配置、队列与专用用户）。

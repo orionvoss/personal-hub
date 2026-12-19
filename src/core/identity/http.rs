@@ -114,6 +114,7 @@ struct LoginSession {
 async fn exchange_login(
     database: Arc<Database>,
     input: LoginRequest,
+    entry: Option<i64>,
 ) -> Result<LoginSession, ApiError> {
     if !input.sync_scope.is_all() && !input.program {
         return Err(ApiError::bad_request(
@@ -177,9 +178,9 @@ async fn exchange_login(
             let program = input.program;
             let expires = now + if program { PROGRAM_MAX_AGE } else { BROWSER_MAX_AGE };
             tx.execute(
-                "INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at)
-                 VALUES(?1,?2,?3,?4,?5,?6,?6,?7)",
-                params![digest(&session.token).as_slice(), session.client.id, epoch, program, session.csrf, now, expires],
+                "INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at,entry_id)
+                 VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8)",
+                params![digest(&session.token).as_slice(), session.client.id, epoch, program, session.csrf, now, expires,entry],
             )?;
             tx.commit()?;
             Ok(Ok(session))
@@ -218,7 +219,15 @@ async fn login(
     if !same_origin(&headers, program) {
         return Err(ApiError::unauthorized());
     }
-    let session = exchange_login(db, body).await?;
+    let entry = if program {
+        None
+    } else {
+        let Some(id) = super::entry::lookup(&db, &headers).await? else {
+            return Ok(super::entry::missing());
+        };
+        Some(id)
+    };
+    let session = exchange_login(db, body, entry).await?;
     let mut data = json!({"authenticated":true,"client":session.client,"csrf":session.csrf,"time_zone":session.time_zone.name()});
     if !session.sync_scope.is_all() {
         data["sync_scope"] = json!(session.sync_scope);
@@ -342,7 +351,7 @@ async fn device(
     .await
 }
 
-fn same_origin(headers: &HeaderMap, program: bool) -> bool {
+pub(super) fn same_origin(headers: &HeaderMap, program: bool) -> bool {
     let mut hosts = headers.get_all(HOST).iter();
     let Some(host) = hosts.next().and_then(|v| v.to_str().ok()) else {
         return false;

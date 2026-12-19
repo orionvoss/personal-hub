@@ -330,7 +330,7 @@ async fn mcp_uses_https_origin_with_certificate_and_hostname_verification() {
     );
     assert_eq!(
         call(&f, &s, &loopback, "POST", "/auth/login", Some(&body)).status,
-        401
+        404
     );
     let cert = reqwest::Certificate::from_pem(&fs::read(&trust).unwrap()).unwrap();
     let client = reqwest::Client::builder()
@@ -341,6 +341,7 @@ async fn mcp_uses_https_origin_with_certificate_and_hostname_verification() {
         .unwrap();
     let browser = client
         .post(format!("{origin}/auth/login"))
+        .header("Cookie", browser_entry(&f))
         .header("Origin", &origin)
         .header("X-Personal-Hub-Login", "1")
         .json(&body)

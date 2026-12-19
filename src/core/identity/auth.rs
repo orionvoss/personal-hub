@@ -17,6 +17,7 @@ pub(crate) struct Credential {
     pub(super) device_id: String,
     pub(super) digest: [u8; 32],
     pub(super) program: bool,
+    entry: Option<[u8; 32]>,
     pub(super) csrf: Option<String>,
     pub(super) discovery: bool,
     pub(super) context: Option<(String, [u8; 32])>,
@@ -86,7 +87,7 @@ impl Credential {
         Self::parse(headers, false)
     }
 
-    pub(super) fn discovery(headers: &HeaderMap) -> Result<Self, ApiError> {
+    pub(crate) fn discovery(headers: &HeaderMap) -> Result<Self, ApiError> {
         Self::parse(headers, true)
     }
 
@@ -171,6 +172,7 @@ impl Credential {
         Ok(Self {
             device_id: device_id.to_owned(),
             digest: digest(token),
+            entry: super::entry::cookie_hash(headers),
             program,
             csrf,
             discovery,
@@ -178,16 +180,16 @@ impl Credential {
         })
     }
 
-    fn authenticate(&self, transaction: &Transaction<'_>) -> Result<Device, ApiError> {
+    pub(super) fn authenticate(&self, transaction: &Transaction<'_>) -> Result<Device, ApiError> {
         let current = now();
         // Cache the compiled SQL only. Each execution rebinds this request and
         // reads current session/revocation state in the authorized transaction.
         let stored = transaction
             .prepare_cached(
-                "SELECT s.token_hash, (s.revoked OR d.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3 OR s.last_seen<=?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END OR s.program!=?4), d.acknowledged_cursor, d.baseline_required, d.baseline_seen_cursor, s.csrf,d.sync_scope,d.baseline_target,s.last_seen FROM owner_sessions s JOIN devices d ON d.id=s.client_id JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL WHERE d.id=?1 AND s.token_hash=?2",
+                "SELECT s.token_hash, (s.revoked OR d.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3 OR s.last_seen<=?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END OR s.program!=?4 OR (s.program=0 AND NOT EXISTS (SELECT 1 FROM browser_entries e WHERE e.id=s.entry_id AND e.token_hash=?5 AND e.expires_at>?3))), d.acknowledged_cursor, d.baseline_required, d.baseline_seen_cursor, s.csrf,d.sync_scope,d.baseline_target,s.last_seen FROM owner_sessions s JOIN devices d ON d.id=s.client_id JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL WHERE d.id=?1 AND s.token_hash=?2",
             )?
             .query_row(
-                rusqlite::params![&self.device_id, self.digest.as_slice(), current, self.program],
+                rusqlite::params![&self.device_id, self.digest.as_slice(), current, self.program,self.entry],
                 |row| {
                     Ok((
                         row.get::<_, Vec<u8>>(0)?,
@@ -307,6 +309,7 @@ pub(crate) fn authorize_oauth_session(
          JOIN sync_history h ON h.singleton=1
          WHERE s.token_hash=?1 AND s.revoked=0
          AND (s.program=0 OR s.client_id=?2)
+         AND (s.program=1 OR EXISTS (SELECT 1 FROM browser_entries e WHERE e.id=s.entry_id AND e.expires_at>?3))
          AND s.expires_at>?3
          AND s.last_seen>?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END",
             rusqlite::params![session_hash, client_id, now()],

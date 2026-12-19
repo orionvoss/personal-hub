@@ -45,6 +45,7 @@ binary="$project_root/target/debug/personal-hub"
 export PHUB_FIXTURE_BINARY="$binary"
 mock_key=$(script -qec 'exec "$PHUB_FIXTURE_BINARY" owner init' /dev/null </dev/null | tr -d '\r' | grep -Ex 'phubk2_[0-9a-f]{64}')
 printf 'Browser fixture: %s\nOpen http://127.0.0.1:%s/calendar\nMock access key: %s\n' "$fixture_dir" "$port" "$mock_key"
+"$binary" entry invite
 unset mock_key PHUB_FIXTURE_BINARY
 binary_identity=$(stat -Lc '%d:%i' "$binary")
 "$binary" &

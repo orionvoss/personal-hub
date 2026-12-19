@@ -168,7 +168,14 @@ async fn authenticate_agent(probe: &ProbeState, headers: &HeaderMap) -> Result<S
 }
 
 fn trusted_origin(raw: &str) -> Option<String> {
-    let u = reqwest::Url::parse(raw.trim()).ok()?;
+    let host_port = raw.strip_prefix("https://")?;
+    let authority = host_port.strip_suffix('/').unwrap_or(host_port);
+    if authority.contains(['/', '@', '\\'])
+        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    let u = reqwest::Url::parse(raw).ok()?;
     if u.scheme() != "https"
         || !u.username().is_empty()
         || u.password().is_some()
@@ -212,6 +219,9 @@ fn only_configured_public_https_origins_are_accepted() {
         "https://[::1]",
         "https://[::ffff:127.0.0.1]",
         "https://user@hub.example",
+        "https://@hub.example",
+        "https://hub.example/..",
+        "https://hub.example/#frag",
         "https://hub.example/path",
         "https://hub.example?x=1",
         "https://bad'host.example",
@@ -222,6 +232,11 @@ fn only_configured_public_https_origins_are_accepted() {
         trusted_origin("https://hub.example:443/").as_deref(),
         Some("https://hub.example")
     );
+}
+
+pub(crate) fn agent_origin() -> Option<String> {
+    trusted_origin(&std::env::var("PERSONAL_HUB_AGENT_ORIGIN").ok()?)
+        .filter(|o| Some(o) != std::env::var("PERSONAL_HUB_PUBLIC_ORIGIN").ok().as_ref())
 }
 
 const INSTALL_TTL: i64 = 600;
@@ -235,15 +250,12 @@ fn enrollment(id: &str, now: i64) -> Result<(serde_json::Value, Vec<u8>, Vec<u8>
         "phubi_{}",
         random_hex(32).map_err(|_| ApiError::internal())?
     );
-    let command = std::env::var("PERSONAL_HUB_PUBLIC_ORIGIN")
-        .ok()
-        .and_then(|s| trusted_origin(&s))
-        .map(|origin| {
-            include_str!("../../../scripts/bootstrap-agent.sh")
-                .replace("@ORIGIN@", &origin)
-                .replace("@SERVER@", id)
-                .replace("@INSTALL@", &short)
-        });
+    let command = agent_origin().map(|origin| {
+        include_str!("../../../scripts/bootstrap-agent.sh")
+            .replace("@ORIGIN@", &origin)
+            .replace("@SERVER@", id)
+            .replace("@INSTALL@", &short)
+    });
     let body = json!({"id":id, "install_command":command, "install_expires_at":now+INSTALL_TTL,
         "enrollment_token":manual, "enrollment_expires_at":now+ENROLL_TTL_SECS});
     Ok((

@@ -680,7 +680,7 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
         cmd.env("PERSONAL_HUB_BIND", addr)
             .env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1")
             .env("PERSONAL_HUB_PROBE_ALLOW_LOOPBACK_TEST", "1")
-            .env("PERSONAL_HUB_PUBLIC_ORIGIN", "https://fixture.example.org")
+            .env("PERSONAL_HUB_AGENT_ORIGIN", "https://fixture.example.org")
             .env("PERSONAL_HUB_PROBE_SERVICE_MOCK_BASE", &mock_url)
             .env(
                 "PERSONAL_HUB_PROBE_PUBLIC_IPV4_URL",
@@ -745,6 +745,7 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
     assert_eq!(created.status, 201);
     let enroll_tok = created.body["enrollment_token"].as_str().unwrap();
     let reg_cmd = created.body["install_command"].as_str().unwrap();
+    assert!(reg_cmd.contains("https://fixture.example.org"));
     assert!(
         !reg_cmd.contains(enroll_tok) && !reg_cmd.contains("phubr_") && !reg_cmd.contains("phubp."),
         "generated install commands must never embed plaintext enrollment token"
@@ -2190,4 +2191,83 @@ fn probe_agent_retains_spool_on_invalid_or_zero_ack_with_backoff() {
         "backoff after zero ack too short: {:?}",
         t4.duration_since(*t3)
     );
+}
+
+#[test]
+fn probe_independent_https_origin_and_method_boundary() {
+    for (origin, valid) in [
+        ("https://agent.example.com", true),
+        ("https://hub.example.com", false),
+        ("https://agent.example.com/extra", false),
+    ] {
+        let f = Fixture::new();
+        let owner = f.add("owner");
+        let mut cmd = f.command();
+        cmd.env("PERSONAL_HUB_PUBLIC_ORIGIN", "https://hub.example.com")
+            .env("PERSONAL_HUB_AGENT_ORIGIN", origin)
+            .env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1");
+        let mut s = Server::start_command(&f, cmd);
+        let hub = f.header(
+            "hub.headers",
+            &format!(
+                "{}\nHost: hub.example.com\nX-Forwarded-Host: agent.example.com\n",
+                fs::read_to_string(owner).unwrap()
+            ),
+        );
+        let created = request(
+            &f,
+            &s.address,
+            Some(&hub),
+            "POST",
+            "/probe/api/servers",
+            Some(&json!({"id":"test-edge","name":"Test","region_code":"JP"})),
+        );
+        assert_eq!(created.status, 201);
+        if valid {
+            let command = created.body["install_command"].as_str().unwrap();
+            assert!(command.contains("--server 'https://agent.example.com'"));
+            assert!(!command.contains("hub.example.com"));
+            let agent = f.header(
+                "agent.headers",
+                "Host: agent.example.com\nX-Forwarded-Host: hub.example.com\n",
+            );
+            for path in [
+                "/",
+                "/login",
+                "/vault",
+                "/probe/api/servers",
+                "/auth/session",
+                "/health",
+                "/invite",
+                "/service-worker.js",
+            ] {
+                assert_eq!(
+                    request(&f, &s.address, Some(&agent), "GET", path, None).status,
+                    404,
+                    "{path}"
+                );
+            }
+            for (path, method, wrong) in [
+                ("/probe/agent/register", "POST", "GET"),
+                ("/probe/agent/report", "POST", "GET"),
+                ("/probe/agent/tasks", "GET", "POST"),
+            ] {
+                assert_eq!(
+                    request(&f, &s.address, Some(&hub), method, path, None).status,
+                    404
+                );
+                assert_eq!(
+                    request(&f, &s.address, Some(&agent), wrong, path, None).status,
+                    404
+                );
+                assert!(matches!(
+                    request(&f, &s.address, Some(&agent), method, path, None).status,
+                    400 | 401 | 422
+                ));
+            }
+        } else {
+            assert!(created.body["install_command"].is_null());
+        }
+        s.stop();
+    }
 }

@@ -1,5 +1,6 @@
 //! Single-owner login; client progress, sync scopes and idempotency outlive access sessions.
 mod auth;
+pub(crate) mod entry;
 pub(crate) mod http;
 mod key;
 mod owner;

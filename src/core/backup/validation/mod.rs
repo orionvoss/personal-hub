@@ -130,7 +130,12 @@ pub(in crate::core::backup) fn database(
         "SELECT abs(coalesce(max(sequence), 0) - count(*)) FROM sync_changes",
         "SELECT abs(coalesce((SELECT seq FROM sqlite_sequence WHERE name='sync_changes'),0)
          - coalesce((SELECT max(sequence) FROM sync_changes),0))",
-        "SELECT count(*) FROM sqlite_sequence WHERE name!='sync_changes'",
+        if version >= 26 {
+            "SELECT count(*) FROM sqlite_sequence WHERE name NOT IN ('sync_changes','browser_entries')
+             OR (name='browser_entries' AND (typeof(seq)!='integer' OR seq<coalesce((SELECT max(id) FROM browser_entries),0)))"
+        } else {
+            "SELECT count(*) FROM sqlite_sequence WHERE name!='sync_changes'"
+        },
         "SELECT count(*) FROM (SELECT name FROM sqlite_sequence GROUP BY name HAVING count(*)!=1)",
     ] {
         no_violations(connection, sql)?;

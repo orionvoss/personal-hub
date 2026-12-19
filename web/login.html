@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Personal Hub</title>
+  <link rel="stylesheet" href="/login.css">
+  <script type="module" src="/login.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Personal Hub</h1>
+    <form>
+      <label for="login-key">访问密钥</label>
+      <div>
+        <input id="login-key" type="password" autocomplete="current-password" required autofocus spellcheck="false" autocapitalize="none">
+        <button type="button" aria-controls="login-key">显示</button>
+      </div>
+      <button type="submit">登录</button>
+      <p role="status"></p>
+    </form>
+  </main>
+</body>
+</html>

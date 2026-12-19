@@ -76,6 +76,38 @@ Hub 同时处理 SIGINT 和 SIGTERM。收到信号后先停止接入，HTTP 连�
 
 ## HTTPS 入口
 
+生产目标为 Debian 13 x86_64，最低规划 1 核、2 GB 内存和 1 GB Swap。以下均为示例，首次启用时保留 SSH 管理终端、原 Hub 密钥及升级前备份。
+
+1. 先保存编辑、关闭旧网页。hub.example.com 和 agent.example.com 的 A／AAAA 暂时都指向 B，根域和 www 不设站点，mail 保留给邮件。核对旧站已设置正确的主站 HTTPS 源。若更换主站域名，同步调整邮件提供方和本机回调 URL 至主站 /mail/oauth/callback。浏览器本地数据按源隔离，换域前先处理旧源的草稿和未确认操作。
+2. **已有实例**等含本功能的正式版发布后，以 root 执行 `update-personal-hub`。先升级再添加 Agent 变量，旧控制器会拒绝陌生配置项。升级自动迁移数据库，旧网页会话失效，无需重新初始化密钥。**新装**按前文完成安装和 owner init。两者都确认 bin/personal-hubctl 指向 current 下的脚本。
+3. 编辑私有安装前缀的 config/personal-hub.env，保留其他配置，核对以下三项。执行 `systemctl restart personal-hub.service`，用 `curl -fsS http://127.0.0.1:3000/health` 检查。
+
+~~~ini
+PERSONAL_HUB_BIND=127.0.0.1:3000
+PERSONAL_HUB_PUBLIC_ORIGIN=https://hub.example.com
+PERSONAL_HUB_AGENT_ORIGIN=https://agent.example.com
+~~~
+
+4. 把 current/deploy/Caddyfile 中两个站点替换为实际域名并合入外部配置，已有全局块时合并 servers 设置。移除旧的泛域名或直通规则。用 `caddy validate --config /etc/caddy/Caddyfile` 验证后执行 `systemctl reload caddy`。保留 [SNI 与 Host 一致性检查](https://caddyserver.com/docs/caddyfile/options#strict-sni-host)。Hub 拒绝 Agent 路径及健康检查，Agent 站点仅转发 POST /probe/agent/register、POST /probe/agent/report 和 GET /probe/agent/tasks，其余请求 404。不要对外开放 3000 或记录请求正文、Cookie。Rust 依据规范 Host 区分站点，忽略转发头。
+5. 使用系统级单元的管理员从新版本安装一次短命令。替换示例前缀，先确认目标名称未被占用。外部命令及 Caddyfile 均不会由升级器改写。
+
+~~~sh
+install -m 0755 /srv/personal-hub/current/scripts/update-personal-hub /usr/local/sbin/personal-hub-invite
+personal-hub-invite
+~~~
+
+短命令按安装名选择邀请管理，读取 systemd 单元并以服务账号执行。只在自己的终端显示链接，不录屏、不转存日志。10 分钟内直接在目标浏览器打开，再输入 Hub 密钥。以后访问主站即可。第二台设备、Cookie 清除、180 天到期或恢复备份后，都从终端重新执行一次。入口丢失不需要网页会话来恢复。未安装短命令时，以服务账号执行 `/srv/personal-hub/bin/personal-hubctl entry invite`。
+
+~~~sh
+personal-hub-invite list
+personal-hub-invite revoke 7
+personal-hub-invite revoke-all
+~~~
+
+列表时间为 UTC。将 7 换成丢失设备或待撤销邀请的 ID。全部撤销也会作废未用邀请，随后可立即重新签发。日常更新仍用 `update-personal-hub` 和 `update-personal-hub-agent`。
+
+未来仅把 Hub 的 DNS 切到 A，A 通过 WireGuard 四层转发至 B，TLS 仍在 B 终止。B 的 Hub 监听和来源限制必须绑定指定隧道，公网监听只提供 Agent，避免直接用 Hub SNI 访问 B 的公网地址。同步安排证书验证流量。两个应用源、Agent 配置及业务数据均无需调整。
+
 `current/deploy/Caddyfile` 是模板，不会自动安装或重载 Caddy。由主机管理员准备真实域名、DNS 和可达的 80／443 端口，将模板域名与 `PERSONAL_HUB_PUBLIC_ORIGIN=https://实际域名` 保持完全一致，再按主机已有流程验证并加载配置。后端保持回环 HTTP，TLS 在 Caddy 终止。Caddy 可自动申请和续期合适域名的证书，实际证书申请需要可用 DNS／网络；本次开发不申请生产证书。[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)
 
 代理保留原 Host 和 Origin。模板只对网页外壳、静态资源和 Service Worker 启用 zstd／gzip，认证响应保持无缓存。代理重试关闭。访问日志和外层代理应避开 OAuth 查询、HTML 预览票据及正文。请求体上限为 32 MiB，应用各入口仍应用自己的限额。[反向代理](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)、[响应压缩](https://caddyserver.com/docs/caddyfile/directives/encode)、[请求体限制](https://caddyserver.com/docs/caddyfile/directives/request_body)
@@ -164,11 +196,11 @@ cargo test --locked --test device_sync \
 
 ## 目标环境上线验收
 
-上线时由所有者指定 VPS、域名、真实测试邮箱和操作窗口。先确定新库路径、对应密钥和回退版本，再以新前缀初始化当前版本。已有 schema 24 可直接升级到 25，升级前按正常流程备份。保留旧前缀和旧备份，网页及 MCP 以新世代接入。若需要带入旧非邮件业务数据，按显式导入方案另行核对。[邮件数据切换](mail.md#schema-24-数据切换)
+上线时由所有者指定 VPS、域名、真实测试邮箱和操作窗口。先确定新库路径、对应密钥和回退版本，再以新前缀初始化当前版本。已有 schema 24 或 25 可直接升级到 26，升级前按正常流程备份。保留旧前缀和旧备份，网页及 MCP 以新世代接入。若需要带入旧非邮件业务数据，按显式导入方案另行核对。[邮件数据切换](mail.md#schema-24-数据切换)
 
 1. 核对发布包的源码提交、架构和摘要。验证私有目录权限、Caddy 配置及 HTTPS 后访问首页。确认 Hub 只监听回环，邮件 TCP 25 与 STARTTLS 从 VPS 外部可达，IMAP 1143 只在回环可达。使用实际 Hub 服务用户核对 Mox 控制 socket、开户重试和已有账号连接。[自建邮箱配置](selfhost-mail.md)
 2. 分别用授权的 Gmail 和 Outlook 账号检查只读授权、令牌刷新和人工触发的拉取。查看邮件计数、附件与已存 MIME，核对来源已读未随 Hub 阅读变动。Gmail RAW 和 Outlook Graph 的 MIME 表示按各自合同核对。[授权与权限](mail.md#gmail-与-outlook-oauth-只读授权)
 3. 在独立恢复目录分别恢复 Hub 和 Mox，配对原邮件密钥、Mox 配置与证书文件。核对账户、邮件、附件、资料文件和当前快照，确认恢复后的 Hub 使用新世代并拒绝旧会话。旧客户端冻结请求保留供核对。[恢复流程](#一致备份与新路径恢复)
-4. 在一核、700 MB 目标环境运行实际会使用的日常操作。记录 Hub、Mox、Caddy 的实际内存与总量，记录重开、切页、翻月、勾选、普通保存和各来源同步的结果。把邮件存量、可感知操作时间、实际存储占用和恢复耗时放在同一记录中，供后续决定分页索引、历史检查点及 BLOB 外置。
+4. 在一核、2 GB 内存、1 GB Swap 目标环境运行实际会使用的日常操作。记录 Hub、Mox、Caddy 的实际内存与总量，记录重开、切页、翻月、勾选、普通保存和各来源同步的结果。把邮件存量、可感知操作时间、实际存储占用和恢复耗时放在同一记录中，供后续决定分页索引、历史检查点及 BLOB 外置。
 
 将隔离验收和真实目标环境的结果按日期记录。公网 MX、外部 SMTP 加密、真实授权、真实迁移和目标 VPS 资源数据需要单独取得。

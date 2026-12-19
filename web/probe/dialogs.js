@@ -119,7 +119,7 @@ export function openEnrollDialog(data) {
   document.getElementById("enroll-quick").hidden = !data.install_command;
   document.getElementById("enroll-hint").textContent = data.install_command
     ? "安装凭证有效期 10 分钟，截止 " + formatDateTime(data.install_expires_at) + "。任一方式成功注册后两份凭证同时失效。"
-    : "请为 Hub 配置 PERSONAL_HUB_PUBLIC_ORIGIN 为可信的公网 HTTPS 地址，重启后重新生成接入凭据。";
+    : "请将 PERSONAL_HUB_AGENT_ORIGIN 设为独立的公网 HTTPS 源（不含路径），重启后重新生成接入凭据。";
   document.getElementById("enroll-status").textContent = "";
   document.getElementById("enroll-dialog").showModal();
 }

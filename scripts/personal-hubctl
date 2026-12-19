@@ -8,7 +8,7 @@ if [[ ${1:-} == --prefix ]]; then (($# >= 3)) || phub_die 'missing prefix or com
 command=${1:-help}; (($# == 0)) || shift
 if [[ $command == help ]]; then
     printf '%s\n' 'personal-hubctl [--prefix ABS] start|stop|serve|status|diagnose' \
-        '  owner init|convert|rotate|status|revoke-all' '  mail-key' \
+        '  owner init|convert|rotate|status|revoke-all' '  entry invite|list|revoke ID|revoke-all' '  mail-key' \
         '  backup [NEW_ABSOLUTE_DIRECTORY] | check BACKUP | restore BACKUP NEW_DIRECTORY' \
         '  probe-backup [NEW_ABSOLUTE_FILE] | probe-restore BACKUP_FILE NEW_FILE | probe-prune DAYS' \
         '  upgrade EXTRACTED_RELEASE_DIRECTORY [NEW_LABEL]' \
@@ -71,6 +71,9 @@ case $command in
         done
         [[ $ready == true ]] || phub_die 'server failed readiness; private log retained, use diagnose/stop before retry';
         printf 'Service started.\n' ;;
+    entry)
+        [[ -f $PERSONAL_HUB_DB_PATH && ! -f $prefix/run/upgrade-blocked ]] || phub_die 'database unavailable';
+        "$binary" entry "$@" ;;
     owner)
         (($# == 1)) || phub_die 'owner requires one explicit action';
         case $1 in init|convert|rotate|status|revoke-all) ;; *) phub_die 'unknown owner action';; esac

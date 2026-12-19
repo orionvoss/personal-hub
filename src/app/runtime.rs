@@ -69,6 +69,16 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
                 .await
                 .map_err(Into::into);
         }
+        super::Command::Entry(args) => {
+            let config = config::Config::from_env()?;
+            if !config.db_path.is_file() {
+                return Err("entry management requires an initialized database".into());
+            }
+            let db = storage::Database::open(config.db_path).await?;
+            return identity::entry::admin(&db, args, config.bind)
+                .await
+                .map_err(Into::into);
+        }
         super::Command::Owner(command) => Some(command),
         super::Command::Serve => None,
     };

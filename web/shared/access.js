@@ -4,8 +4,6 @@ import { readPreference, saveDisplayZone } from "/assets/shared/preferences.js";
 import { $ } from "/assets/shared/dom.js";
 import { requestJSON, writeResultUnknown } from "/assets/shared/requests.js";
 import { isNetworkFailure } from "/assets/shared/offline.js";
-import { registerOfflineShell } from "/assets/shared/service-worker.js";
-import { connectWorkspaceSearch } from "/assets/shared/search.js";
 
 const gateKey = "shared:access-gate";
 const areaInvalid = (saved) => saved.localAccess === false
@@ -79,12 +77,18 @@ export function createAccess(area) {
     blocked = true; csrf = null; blockedHandler?.();
   }
   if (channel) channel.onmessage = (event) => {
-    if (event.data?.type === "blocked") readGate().then((gate) => { if (gate.blocked) notifyBlocked(); }).catch(() => notifyBlocked());
+    if (event.data?.type !== "blocked") return;
+    readGate().then((gate) => {
+      if (!gate.blocked) return;
+      notifyBlocked();
+      // The first notification locks immediately. Wait for the server before navigating.
+      if (!gate.logoutPending && blockedHandler) window.location.replace("/login");
+    }).catch(() => notifyBlocked());
   };
-  registerOfflineShell();
+
   const ready = new Promise((resolve, reject) => {
     if (!navigator.locks) return reject(new Error("浏览器需要支持 Web Locks，才能安全保存待确认操作。"));
-    navigator.locks.request("personal-hub-" + area, { ifAvailable: true }, async (lock) => {
+    navigator.locks.request("personal-hub-" + area, { ifAvailable: true, mode: area === "entry" ? "shared" : "exclusive" }, async (lock) => {
       if (!lock) return reject(new Error("此页面已在其他标签使用。请回到该标签，或先关闭它。"));
       held = true;
       resolve();
@@ -96,6 +100,7 @@ export function createAccess(area) {
     if (writing) { event.preventDefault(); event.returnValue = ""; }
   });
   window.addEventListener("pagehide", () => {
+    if (document.documentElement) document.documentElement.hidden = true;
     closing = true;
     // Keep the context lock until already queued writes finish; a new page must not race them.
     updates.finally(() => { held = false; channel?.close(); release?.(); });
@@ -332,7 +337,7 @@ export function createAccess(area) {
 
   async function login(key) {
     return ownerAccess(async () => {
-      await load();
+      if (area !== "entry") await load();
       if ((await readGate()).logoutPending) await finishLogout();
       const before = await readGate();
       const { authKey, vaultKey } = await deriveLoginKeys(key);
@@ -348,6 +353,7 @@ export function createAccess(area) {
         return { ...current, blocked: false, logoutPending: false, revision: current.revision + 1 };
       });
       blocked = false;
+      if (area === "entry") { offerVaultKey(vaultKey); return; }
       const saved = await restoreUnlocked({ sessionVerified: true, loginClient: session.client });
       if (closing || saved.offline || csrf !== session.csrf) return { saved };
       // Pass direct login material separately. It must never become part of a saved context.
@@ -362,6 +368,7 @@ export function createAccess(area) {
     catch (error) { if (error.status !== 401) throw error; }
     csrf = null;
     await updateGate((current) => ({ ...current, blocked: true, logoutPending: false, revision: current.revision + 1 }));
+    channel?.postMessage({ type: "blocked" });
   }
 
   async function save(values, clientId) {
@@ -380,6 +387,7 @@ export function createAccess(area) {
 
   async function logout() {
     await blockGate(true);
+    if (globalThis.caches) await caches.open("personal-hub-signed-out").catch(() => {});
     return ownerAccess(async () => {
       try { await finishLogout(); return { remotePending: false }; }
       catch (_) { return { remotePending: true }; }
@@ -434,7 +442,8 @@ export function createAccess(area) {
 export function bindAccessControls(io, access, activate, on, show) {
   io.access = access;
   io.writeResultUnknown = () => writeResultUnknown(io);
-  connectWorkspaceSearch(io);
+  import("/assets/shared/service-worker.js").then(({ registerOfflineShell }) => registerOfflineShell());
+  import("/assets/shared/search.js").then(({ connectWorkspaceSearch }) => connectWorkspaceSearch(io));
   const originalLock = io.lock, originalDisconnect = io.disconnect;
   let restoring = true, publishedMode, publishedPending, progress;
   io.lock = (...args) => {
@@ -499,6 +508,7 @@ export function bindAccessControls(io, access, activate, on, show) {
   on("logout", "click", () => { io.beforeLogout?.(); return run(async () => {
     io.drafts?.autoSave(); await io.drafts?.flush();
     const { remotePending } = await access.logout(); io.disconnect();
+    if (!remotePending) window.location.replace("/login");
     if (remotePending) show(new Error("本机已退出，草稿仍保留。服务器会话尚未撤销；联网后将先撤销该会话，再重新登录。"));
   }); });
   on("reconnect", "click", () => {

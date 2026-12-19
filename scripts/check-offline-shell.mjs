@@ -36,6 +36,7 @@ function runtime(source, store, version, options = {}) {
   };
   const fetch = async (path, settings) => {
     downloads.push([path, settings]);
+    if (options.denied) return new Response("Not Found", { status: options.denied });
     if (options.offline) throw new Error("offline");
     return new Response(options.mismatch && path.endsWith(".js") ? "wrong build" : bodies.get(path));
   };
@@ -96,7 +97,7 @@ export async function checkOfflineShell() {
   await first.run("install");
   assert.equal(first.skips, 0);
   assert(store.has(prefix + "old"));
-  assert(first.downloads.every(([, options]) => options.cache === "no-store" && options.credentials === "omit" && options.redirect === "error"));
+  assert(first.downloads.every(([, options]) => options.cache === "no-store" && options.credentials === "same-origin" && options.redirect === "error"));
   await first.run("activate");
   assert(!store.has(prefix + "old"));
   assert(store.has("unrelated-cache"));
@@ -107,8 +108,14 @@ export async function checkOfflineShell() {
   assert.equal(await (await offline.run("fetch", request("/assets/example.js", "GET", "cors"))).text(), "static module");
   for (const args of [["/auth/session"], ["/todos"], ["/finance/commands", "POST"], ["/calendar", "POST"], ["/missing"], ["/calendar?private=1"]])
     assert.equal(await offline.run("fetch", request(...args)), undefined);
-  assert.equal(offline.downloads.length, 0);
+  assert.equal(offline.downloads.length, 1);
+  for (const denied of [401, 404]) {
+    const revoked = runtime(source, store, "first", { denied });
+    assert.equal((await revoked.run("fetch", request("/calendar"))).status, denied);
+  }
 
+  assert.equal((await offline.run("fetch", request("/calendar"))).status, 404);
+  store.delete("personal-hub-signed-out");
   for (const options of [{ mismatch: true }, { quota: true }]) {
     await assert.rejects(runtime(source, store, "failed", options).run("install"));
     assert(!store.has(prefix + "failed"));

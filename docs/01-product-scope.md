@@ -1,6 +1,8 @@
 # 产品范围与既定需求
 
-当前范围包括五模块的 Linux 云服务器、HTTPS 网页和五个独立原生 Android App。服务端合同为 **schema 25、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1**。自建 Mox 接收域名的入站 SMTP、保存原件，并向 Hub 提供回环 IMAP。现有五个 APK 使用旧合同，适配安排见[原生接入](native-clients.md)。
+当前范围包括五模块的 Linux 云服务器、HTTPS 网页和五个独立原生 Android App。服务端合同为 **schema 26、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1**。自建 Mox 接收域名的入站 SMTP、保存原件，并向 Hub 提供回环 IMAP。现有五个 APK 使用旧合同，适配安排见[原生接入](native-clients.md)。
+网页仅供通过[私人邀请](deployment.md#https-入口)授权的浏览器使用，之后仍须输入所有者密钥。探针 Agent 使用独立通信域名。
+
 
 统一入口、适用 API／MCP、离线草稿、手动冲突和内容备份已通过隔离验证。真实 Gmail／Outlook 只读授权与拉取、公网 SMTP 入站、新版 Android 适配及邮件归档迁移待验收，历史阶段交付报告归档在 Git 标签 `archive/milestone-reports-2026-11`。[部署合同](deployment.md)
 

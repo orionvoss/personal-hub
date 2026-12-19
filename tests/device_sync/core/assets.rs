@@ -10,7 +10,10 @@ fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'stati
     for file in paths {
         let name = file.file_name().unwrap().to_str().unwrap();
         let relative = format!("{relative}{name}");
-        if relative == "shared/workspace-header.html" {
+        if matches!(
+            relative.as_str(),
+            "shared/workspace-header.html" | "login.html" | "login.css" | "login.js" | "invite.js"
+        ) {
             continue;
         }
         if file.is_dir() {
@@ -96,8 +99,11 @@ fn expected_workspace_page(path: &str, template: &str, header: &str) -> String {
 #[test]
 fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentials() {
     let f = Fixture::new();
+    let key = owner_key(&f, "init");
     let a = f.add("A");
     let mut s = Server::start(&f);
+    let login = key_login(&f, &s, &key, None, false);
+    let browser = cookie_header(&f, &login, false, None);
     let mut resources = Vec::new();
     inventory(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("web"),
@@ -157,7 +163,7 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         resources.iter().map(|(url, _, _)| url.as_str()).collect();
     let credential = fs::read_to_string(&a).unwrap();
     for (path, mime, source) in &resources {
-        let response = request(&f, &s.address, None, "GET", path, None);
+        let response = request(&f, &s.address, Some(&browser), "GET", path, None);
         assert_eq!(response.status, 200, "missing resource {path}");
         let meta = response.headers.to_ascii_lowercase();
         assert!(meta.contains(&format!("content-type: {mime}\r\n")));
@@ -317,14 +323,22 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
     }
     // Resource-only modules must not turn a typo into a successful JavaScript response.
     assert_eq!(
-        request(&f, &s.address, None, "GET", "/assets/time/missing.js", None).status,
+        request(
+            &f,
+            &s.address,
+            Some(&browser),
+            "GET",
+            "/assets/time/missing.js",
+            None
+        )
+        .status,
         404
     );
     assert_eq!(
         request(
             &f,
             &s.address,
-            None,
+            Some(&browser),
             "GET",
             "/assets/shared/workspace-header.html",
             None

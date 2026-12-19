@@ -507,6 +507,18 @@ fn mail_workspace_browser_fixture() {
     println!("UI_BROWSER_DIRECTORY={}", f.directory.path().display());
     let key_file = f.header("ui-owner.key", &key);
     println!("UI_BROWSER_KEY_FILE={}", key_file.display());
+    let invite = f
+        .command()
+        .env("PERSONAL_HUB_BIND", &s.address)
+        .args(["entry", "invite"])
+        .output()
+        .unwrap();
+    assert!(invite.status.success());
+    let link = f.header(
+        "ui-invite.url",
+        std::str::from_utf8(&invite.stdout).unwrap(),
+    );
+    println!("UI_BROWSER_INVITE_FILE={}", link.display());
     println!("UI_BROWSER_PROVIDER_ORIGIN={}", peer.origin());
     println!("UI_BROWSER_READY=1; synthetic Graph and Gmail accounts and received messages");
     while !stop_file.exists() {

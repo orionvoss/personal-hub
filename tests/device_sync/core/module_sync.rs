@@ -118,7 +118,11 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
     let login = module_login(&f, &s, &key, "time", None);
     let browser_login = f.header(
         "scoped-browser-login.headers",
-        &format!("X-Personal-Hub-Login: 1\nOrigin: http://{}\n", s.address),
+        &format!(
+            "X-Personal-Hub-Login: 1\nOrigin: http://{}\nCookie: {}\n",
+            s.address,
+            browser_entry(&f)
+        ),
     );
     let browser = call(
         &f,

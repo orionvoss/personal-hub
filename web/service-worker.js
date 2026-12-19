@@ -7,7 +7,7 @@ const PAGES = new Set(SHELL_MANIFEST.pages);
 
 async function verifiedResource(path, expected) {
   const response = await fetch(path, {
-    cache: "no-store", credentials: "omit", mode: "same-origin", redirect: "error",
+    cache: "no-store", credentials: "same-origin", mode: "same-origin", redirect: "error",
   });
   if (!response.ok || response.type === "opaque" || response.redirected)
     throw new Error("static_shell_download_failed");
@@ -57,8 +57,26 @@ self.addEventListener("fetch", (event) => {
       || !FILES.has(url.pathname)) return;
   if (request.mode === "navigate" && !PAGES.has(url.pathname)) return;
   if (request.mode !== "navigate" && PAGES.has(url.pathname)) return;
+  // Only document subresources use the pinned cache. Direct fetches go to the server.
+  if (request.destination === "") return;
   event.respondWith((async () => {
-    // Pin HTML and modules to the same fully installed build, including while online.
+    // Check once per navigation. HTTP denial and redirects always win over disk.
+    if (request.mode === "navigate") {
+      let live;
+      try { live = await fetch(request, { cache: "no-store" }); }
+      catch { /* Only a transport failure permits offline navigation. */ }
+      const blocked = "personal-hub-signed-out";
+      if (live) {
+        if (!live.ok || live.headers.get("x-entry-state") !== "active") {
+          await caches.open(blocked).catch(() => {});
+          return live;
+        }
+        await caches.delete(blocked).catch(() => {});
+      } else if ((await caches.keys()).includes(blocked)) {
+        return new Response("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
+      }
+    }
+    // Keep the admitted document and imports on the same verified build.
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(url.pathname);
     if (cached) return cached;

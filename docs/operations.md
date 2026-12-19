@@ -1,6 +1,6 @@
 # 运行、页面与备份
 
-当前合同：schema 25、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1。Linux 的安装、启动、升级、备份恢复、诊断及 systemd／Caddy HTTPS 模板统一见[安装与部署](deployment.md)。首页 `/` 提供五模块入口与[统一搜索](web.md#全局搜索与弱引用)，历史隔离验收清单归档在 Git 标签 `archive/milestone-reports-2026-11`。真实域名、TLS 和邮箱授权需部署时配置。
+当前合同：schema 26、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1。Linux 的安装、启动、升级、备份恢复、诊断及 systemd／Caddy HTTPS 模板统一见[安装与部署](deployment.md)。首页 `/` 提供五模块入口与[统一搜索](web.md#全局搜索与弱引用)，历史隔离验收清单归档在 Git 标签 `archive/milestone-reports-2026-11`。真实域名、TLS 和邮箱授权需部署时配置。
 
 本文件维护当前操作与 API 入口。产品取舍见[产品范围](01-product-scope.md)，数据权威和持久合同见[架构](02-architecture.md)，开发与隔离验证见[开发指南](development.md)。历史报告中的命令与版本代表当时状态。
 
@@ -16,7 +16,7 @@
 
 ## Windows 本机试用
 
-以下示例使用 `/root/Project/data/key-preview/personal-hub.sqlite3`，只监听 `127.0.0.1:3001`；不表示该实例当前正在运行。已有此路径时先核对其归属和所有者状态，不覆盖数据。启动后从[首页](http://127.0.0.1:3001/)进入五模块，也可直接打开 `/calendar`、`/finance`、`/materials`、`/mail` 或 `/vault`。
+以下示例使用 `/root/Project/data/key-preview/personal-hub.sqlite3`，只监听 `127.0.0.1:3001`；不表示该实例当前正在运行。已有此路径时先核对其归属和所有者状态，不覆盖数据。启动后先用下方邀请授权，再从[首页](http://127.0.0.1:3001/)进入五模块，也可直接打开 `/calendar`、`/finance`、`/materials`、`/mail` 或 `/vault`。
 
 首次使用时，在实例主机的交互式 PowerShell 终端执行以下命令。`owner init` 只用于尚未初始化所有者的库；已按新协议初始化时使用原访问密钥，不重复初始化。若目标服务已运行，不再启动第二个进程。启动前核对端口空闲。
 
@@ -25,6 +25,7 @@ $previewDb = '/root/Project/data/key-preview/personal-hub.sqlite3'
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh install -d -m 700 /root/Project/data/key-preview
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo build --locked
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "PERSONAL_HUB_DB_PATH=$previewDb" /root/Project/target/debug/personal-hub owner init
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u PERSONAL_HUB_PUBLIC_ORIGIN "PERSONAL_HUB_DB_PATH=$previewDb" PERSONAL_HUB_BIND=127.0.0.1:3001 /root/Project/target/debug/personal-hub entry invite
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u PERSONAL_HUB_PUBLIC_ORIGIN "PERSONAL_HUB_DB_PATH=$previewDb" PERSONAL_HUB_BIND=127.0.0.1:3001 /root/Project/target/debug/personal-hub
 ~~~
 
@@ -44,6 +45,8 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 | `owner rotate` | 更换登录密钥、撤销全部会话、保留原同步上下文与收据。已有密码库仍须原密钥解密，切勿把该命令当作密码库恢复操作 |
 | `owner revoke-all` | 撤销全部会话，继续使用同一密钥登录 |
 | `device revoke <client-id>` | 永久撤销指定同步上下文与直接会话，保留历史 |
+
+schema 26 从 24 或 25 原地升级，旧网页会话失效。首次访问、丢失设备和恢复备份后按[私人入口管理](deployment.md#https-入口)操作。
 
 已有旧账号密码实例由适用的旧版本读写。schema 24 选择新库、新世代及独立接入目录。schema 25 可从 24 原地升级，保留数据和同步世代，增加工作台时区及记账回执时区。旧库、备份及回退程序须保留，详见[数据库切换](mail.md#schema-24-数据切换)。
 
@@ -86,6 +89,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 | PERSONAL_HUB_DB_PATH 未设置 | 启动目录下 data/personal-hub.sqlite3 |
 | 自定义数据库 | 管理命令和服务必须传入同一路径 |
 | PERSONAL_HUB_PUBLIC_ORIGIN | 未设置仅回环 HTTP 开发；设置时须精确 HTTPS origin，无路径/凭据/查询，启用 Secure Cookie |
+| PERSONAL_HUB_AGENT_ORIGIN | 独立的探针 HTTPS 源；缺失或无效时不生成一键安装命令 |
 | 相对/含空格路径 | 按启动目录解析，保留完整路径 |
 | 正常启动 | 配置 → 打开/迁移数据库 → HTTP；重复启动保持世代、不重跑迁移 |
 | 失败/退出 | 无效配置、打开或监听失败退出 1；Ctrl+C 正常退出 0 |
@@ -201,7 +205,7 @@ personal-hub backup restore <backup-directory> <new-restore-directory>
 
 | 格式 1 来源 | create / check | restore |
 |---|---|---|
-| schema 24 和 25 | 核对业务数据、BLOB 与引用、全量记录、请求及效果回执、收信状态和开户记录 | 恢复到独立目录并分配新世代，旧会话及客户端作废 |
+| schema 24、25 和 26 | 核对业务数据、BLOB 与引用、全量记录、请求及效果回执、收信状态和开户记录 | 恢复到独立目录并分配新世代，旧会话及客户端作废 |
 
 
 SQLite Backup API 包含已提交 WAL 状态；快照时点是首笔成功读取。固定快照之后的写入不在备份内。目录 0700、快照/清单 0600；私有准备、拒绝覆盖的安全发布。check 不迁移或修改原件，restore 使用实际校验的同一份私有内容。

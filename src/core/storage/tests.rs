@@ -687,3 +687,23 @@ fn client_scope_migration_preserves_old_progress_receipts_and_sessions_atomicall
             .is_err()
     );
 }
+
+#[test]
+fn entry_upgrade_retires_only_previous_browser_sessions() {
+    let mut c = Connection::open_in_memory().unwrap();
+    migrate(&mut c, &MIGRATIONS[..25]).unwrap();
+    c.execute_batch(
+        "INSERT INTO devices(id, token_hash) VALUES('client', randomblob(32));
+         INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at)
+         SELECT randomblob(32),'client',1,column1,lower(hex(randomblob(32))),1,1,100 FROM (VALUES(0),(1));"
+    ).unwrap();
+    upgrade(&mut c).unwrap();
+    let states: Vec<(bool, bool)> = c
+        .prepare("SELECT program,revoked FROM owner_sessions ORDER BY program")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(states, [(false, true), (true, false)]);
+}

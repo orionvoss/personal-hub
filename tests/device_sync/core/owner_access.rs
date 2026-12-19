@@ -531,3 +531,132 @@ fn read_requests_throttle_last_seen_refresh_and_honor_revocation() {
     }
     s.stop();
 }
+
+#[test]
+fn browser_invitation_is_atomic_and_independently_revocable() {
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let mut s = Server::start(&f);
+    for path in [
+        "/",
+        "/login",
+        "/finance",
+        "/mail",
+        "/calendar",
+        "/materials",
+        "/vault",
+        "/probe",
+        "/assets/shared/access.js",
+        "/service-worker.js",
+    ] {
+        let r = request(&f, &s.address, None, "GET", path, None);
+        assert_eq!(r.status, 404);
+        assert_eq!(r.bytes, b"Not Found");
+    }
+    let h = f.header(
+        "origin",
+        &format!("Origin: http://{}\nX-Personal-Hub-Login: 1\n", s.address),
+    );
+    let login = json!({"auth_key":auth_key(&key)});
+    assert_eq!(
+        call(&f, &s, &h, "POST", "/auth/login", Some(&login)).status,
+        404
+    );
+    let issue = || {
+        let output = f.admin(&["entry", "invite"]);
+        assert!(output.status.success());
+        Value::String(
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .trim()
+                .split_once('#')
+                .unwrap()
+                .1
+                .to_owned(),
+        )
+    };
+    let redeem = |v: &Value| call(&f, &s, &h, "POST", "/invite", Some(v));
+    let expired = issue();
+    f.connection()
+        .execute("UPDATE browser_entries SET expires_at=0", [])
+        .unwrap();
+    assert_eq!(redeem(&expired).status, 404);
+    let invite = issue();
+    assert_eq!(call(&f, &s, &h, "GET", "/invite", None).status, 404);
+    let mut results = thread::scope(|scope| {
+        let other = scope.spawn(|| redeem(&invite));
+        [redeem(&invite), other.join().unwrap()]
+    });
+    results.sort_by_key(|r| r.status);
+    assert_eq!([results[0].status, results[1].status], [204, 404]);
+    assert_eq!(redeem(&invite).status, 404);
+    let browser = |r: &Response, name: &str| {
+        let cookie = r
+            .headers
+            .lines()
+            .find(|l| l.starts_with("set-cookie: "))
+            .unwrap();
+        for flag in ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"] {
+            assert!(cookie.contains(flag));
+        }
+        f.header(
+            name,
+            &format!(
+                "Cookie: {}\n",
+                cookie
+                    .split_once(": ")
+                    .unwrap()
+                    .1
+                    .split(';')
+                    .next()
+                    .unwrap()
+            ),
+        )
+    };
+    let first = browser(&results[0], "first");
+    let id = f.count("SELECT id FROM browser_entries");
+    let second = browser(&redeem(&issue()), "second");
+    let visit = |header: &Path| request(&f, &s.address, Some(header), "GET", "/vault", None).status;
+    assert_eq!(visit(&first), 303);
+    assert_eq!(
+        call(&f, &s, &first, "GET", "/auth/session", None).status,
+        401
+    );
+    assert!(
+        f.admin(&["entry", "revoke", &id.to_string()])
+            .status
+            .success()
+    );
+    assert_eq!(visit(&first), 404);
+    assert_eq!(visit(&second), 303);
+    let logged = key_login(&f, &s, &key, None, false);
+    let session = cookie_header(&f, &logged, false, None);
+    assert_eq!(visit(&session), 200);
+    let combined = fs::read_to_string(&session).unwrap();
+    let swapped = f.header(
+        "swapped",
+        &format!(
+            "{}; {}\n",
+            combined.split_once(';').unwrap().0,
+            fs::read_to_string(&second)
+                .unwrap()
+                .trim()
+                .strip_prefix("Cookie: ")
+                .unwrap()
+        ),
+    );
+    assert_eq!(visit(&swapped), 303);
+    assert_eq!(
+        call(&f, &s, &swapped, "GET", "/auth/session", None).status,
+        401
+    );
+    assert!(f.admin(&["entry", "revoke-all"]).status.success());
+    assert_eq!(visit(&second), 404);
+    assert_eq!(visit(&session), 404);
+    assert_eq!(
+        call(&f, &s, &session, "GET", "/auth/session", None).status,
+        404
+    );
+    assert_eq!(redeem(&issue()).status, 204);
+    s.stop();
+}
