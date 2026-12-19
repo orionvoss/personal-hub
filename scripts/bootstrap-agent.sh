@@ -26,11 +26,10 @@ sha256sum --check - <<<"$manifest"
 tar -xzf "$pkg.tar.gz" --no-same-owner --no-same-permissions
 cd "$pkg"
 sha256sum --check --strict SHA256SUMS >/dev/null
-for file in VERSION scripts/install-agent.sh bin/personal-hub-agent deploy/agent/personal-hub-agent.service; do
+for file in VERSION scripts/install-agent.sh scripts/upgrade-agent.sh bin/personal-hub-agent deploy/agent/personal-hub-agent.service; do
     [[ -f $file && ! -L $file ]] && cut -c67- SHA256SUMS | grep -Fx "./$file" >/dev/null || die "安装包缺少校验项 $file"
 done
 [[ $(<VERSION) == "$tag" ]] || die '版本不一致'
-grep -q -- '--token-stdin)' scripts/install-agent.sh || die '当前 Release 尚不支持一次安装，请等待新版 Agent 发布'
 bash scripts/install-agent.sh --systemd --server '@ORIGIN@' --server-id '@SERVER@' --token-stdin <<'PHUB_AUTH'
 @INSTALL@
 PHUB_AUTH

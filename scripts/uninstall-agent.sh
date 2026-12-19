@@ -13,6 +13,7 @@ if systemctl list-unit-files personal-hub-agent.service >/dev/null 2>&1; then
     systemctl disable --now personal-hub-agent.service || true
 fi
 rm -f -- /etc/systemd/system/personal-hub-agent.service /usr/local/bin/personal-hub-agent
+rm -f -- /usr/local/sbin/update-personal-hub-agent /usr/local/libexec/personal-hub-agent/upgrade-agent.sh
 systemctl daemon-reload || true
 if [[ $purge == true ]]; then
     rm -rf -- /etc/personal-hub-agent /var/lib/personal-hub-agent

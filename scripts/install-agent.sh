@@ -53,7 +53,7 @@ cleanup() {
 trap cleanup EXIT
 
 agent_bin=$binary_override
-unit_src=$source_dir/deploy/agent/personal-hub-agent.service
+pkg=$source_dir
 
 if [[ $from_github == true ]]; then
     need curl
@@ -85,7 +85,6 @@ if [[ $from_github == true ]]; then
     pkg="$work/unpacked/personal-hub-agent-$label"
     (cd -- "$pkg" && sha256sum --check SHA256SUMS >/dev/null) || die 'agent internal SHA256SUMS mismatch'
     agent_bin=$pkg/bin/personal-hub-agent
-    unit_src=$pkg/deploy/agent/personal-hub-agent.service
 fi
 
 if [[ -z $agent_bin ]]; then
@@ -114,7 +113,7 @@ for path in /etc/personal-hub-agent /var/lib/personal-hub-agent; do
     [[ ! -L $path ]] || die "refusing symlink directory: $path"
 done
 for path in /etc/personal-hub-agent/agent.json /var/lib/personal-hub-agent/spool.json; do
-    [[ ! -e $path && ! -L $path ]] || die "已有配置或离线队列，拒绝重新绑定。请核对配置后用 systemctl enable --now personal-hub-agent.service 恢复，升级请用 upgrade-agent.sh"
+    [[ ! -e $path && ! -L $path ]] || die "已有配置或离线队列，拒绝重新绑定。请核对配置后用 systemctl enable --now personal-hub-agent.service 恢复，升级请用 update-personal-hub-agent"
 done
 if ! id -u personal-hub-agent >/dev/null 2>&1; then
     useradd --system --user-group --no-create-home --shell /usr/sbin/nologin personal-hub-agent
@@ -123,7 +122,12 @@ fi
 install -d -m 700 -o personal-hub-agent -g personal-hub-agent /etc/personal-hub-agent
 install -d -m 700 -o personal-hub-agent -g personal-hub-agent /var/lib/personal-hub-agent
 install -m 755 "$agent_bin" /usr/local/bin/personal-hub-agent
-install -m 644 "$unit_src" /etc/systemd/system/personal-hub-agent.service
+install -D -m 755 "$pkg/scripts/upgrade-agent.sh" /usr/local/libexec/personal-hub-agent/upgrade-agent.sh
+install -D -m 755 /dev/stdin /usr/local/sbin/update-personal-hub-agent <<\EOF
+#!/bin/sh
+exec /usr/local/libexec/personal-hub-agent/upgrade-agent.sh --from-github --systemd
+EOF
+install -m 644 "$pkg/deploy/agent/personal-hub-agent.service" /etc/systemd/system/personal-hub-agent.service
 systemctl daemon-reload
 
 if [[ -n $server ]]; then
