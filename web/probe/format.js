@@ -47,7 +47,7 @@ export function formatUptime(secs) {
 export function formatRelativeTime(tsSecs, nowSecs) {
   if (!tsSecs) return "从未上报";
   const diff = Math.max(0, (nowSecs || Math.floor(Date.now() / 1000)) - tsSecs);
-  if (diff < 45) return "刚刚";
+  if (diff < 60) return "刚刚";
   if (diff < 3600) return Math.floor(diff / 60) + " 分钟前";
   if (diff < 86400) return Math.floor(diff / 3600) + " 小时前";
   return Math.floor(diff / 86400) + " 天前";
@@ -92,14 +92,10 @@ export const cycleLabel = (c) => ({
 export const trafficModeLabel = (m) => ({
   both: "双向累计", outbound: "仅出站", inbound: "仅入站",
 })[m] || m;
-export const categoryLabel = (c) => ({
-  ai: "AI 服务", streaming: "流媒体", music: "音乐", social: "社交", other: "其他",
-})[c] || c;
-
 export function serviceStatusMeta(st) {
   return {
     available: { label: "平台支持", cls: "is-ok" },
-    partial: { label: "部分/入口可达", cls: "is-warn" },
+    partial: { label: "入口可达", cls: "is-warn" },
     region_blocked: { label: "地区不支持", cls: "is-bad" },
     connect_failed: { label: "连接失败", cls: "is-bad" },
     uncertain: { label: "无法确认", cls: "" },

@@ -2,9 +2,8 @@ import { $, bindErrors } from "/assets/shared/dom.js";
 import { createAccess, bindAccessControls } from "/assets/shared/access.js";
 import { createSyncApi, requestJSON } from "/assets/shared/requests.js";
 import { renderOverview } from "./overview.js";
-import { renderDetailError, renderDetailLoading, renderDetailView } from "./detail.js";
+import { renderDetailError, renderDetailLoading, renderDetailView, updateServiceRows, renderPending } from "./detail.js";
 import { renderCompareView } from "./compare.js";
-import { renderBillingView } from "./billing.js";
 import { renderSettingsView } from "./settings.js";
 import {
   bindDialogControls,
@@ -60,6 +59,8 @@ const failure = (code, statusCode = 0) => {
       : "服务器响应异常，请刷新重试。",
     service_unavailable: "服务暂时不可用（HTTP 503），请稍后重试。",
     network: "网络暂不可用，请检查连接后重试。",
+    notes_too_long: "备注最多 1502 个字符。",
+    already_registered: "设备已接入。重新绑定前请先确认并撤销原凭据。",
     server_not_found: "未找到该服务器。",
     server_already_exists: "该服务器 ID 已存在。",
     invalid_price: "价格格式无效（支持最多 4 位小数）。",
@@ -81,9 +82,8 @@ const access = createAccess("probe");
 const io = { access, session: null, pending: null, busy: false, accessing: false, preparing: false };
 
 const state = {
-  view: "overview", // overview | detail | compare | billing | settings
+  view: "overview", // overview | detail | compare | settings
   statusFilter: "all",
-  group: "",
   sort: "order",
   savedScrollY: 0,
   detailTarget: null, // A new object on every visit, including A → B → A.
@@ -157,14 +157,10 @@ function syncOverviewServer(id, fields) {
   const overview = state.overviewData;
   const card = overview?.servers.find((s) => s.id === id);
   if (!card) return;
-  const oldGroup = card.group_name;
   const wasOnline = card.online;
-  for (const key of ["name", "region_code", "region_label", "group_name", "provider", "sort_order",
+  for (const key of ["name", "region_code", "region_label", "sort_order",
     "online", "registered", "revoked", "agent_version", "last_seen_at"]) {
     if (key in fields) card[key] = fields[key];
-  }
-  if (oldGroup !== card.group_name) {
-    overview.groups = [...new Set(overview.servers.map((s) => s.group_name).filter(Boolean))].sort();
   }
   if (wasOnline !== card.online) {
     overview.counts.online += card.online ? 1 : -1;
@@ -215,7 +211,8 @@ function setDetailActionButtons(server) {
   const locked = state.detailActionBusy || io.busy || io.accessing;
   editBtn.disabled = locked;
   enrollBtn.hidden = !!server.is_local;
-  enrollBtn.disabled = locked || !!server.is_local;
+  enrollBtn.disabled = locked || !!server.is_local || !!server.registered;
+  enrollBtn.title = server.registered ? "已接入，重新绑定需先撤销原凭据" : "";
   revokeBtn.hidden = !!server.is_local || !!server.revoked;
   revokeBtn.disabled = locked || !!server.is_local || !!server.revoked;
   deleteBtn.hidden = !!server.is_local;
@@ -267,7 +264,6 @@ function lock() {
 function resetState() {
   state.view = "overview";
   state.statusFilter = "all";
-  state.group = "";
   state.sort = "order";
   state.savedScrollY = 0;
   state.detailTarget = null;
@@ -293,17 +289,15 @@ function clearSessionUi() {
   resetState();
   $("probe-cards").replaceChildren();
   $("view-compare").replaceChildren();
-  $("view-billing").replaceChildren();
   $("view-settings").replaceChildren();
   resetDetailHeader(null, "idle");
-  $("probe-group-filter").replaceChildren(new Option("全部分组", ""));
-  $("probe-group-filter").value = "";
   $("probe-sort").value = "order";
   $("probe-overview-note").textContent = "";
   $("count-total").textContent = "0";
   $("count-online").textContent = "0";
   $("count-offline").textContent = "0";
   $("probe-empty").hidden = true;
+  $("probe-history-key").hidden = true;
   switchView("overview");
   notice("");
 }
@@ -320,6 +314,7 @@ function disconnect() {
 }
 
 function switchView(nextView) {
+  stopTracking();
   if (statusSource === "detail") status("已连接探针面板。");
   if (nextView !== "detail") {
     detailReqSeq++;
@@ -333,7 +328,7 @@ function switchView(nextView) {
     resetDetailHeader(null, "idle");
   }
   state.view = nextView;
-  for (const name of ["overview", "detail", "compare", "billing", "settings"]) {
+  for (const name of ["overview", "detail", "compare", "settings"]) {
     $("view-" + name).hidden = name !== nextView;
   }
   $("probe-filter-row").hidden = nextView !== "overview";
@@ -392,7 +387,7 @@ async function openDetail(serverId, keepTab = true) {
   return await loadDetail();
 }
 
-async function loadDetail({ silent = false, profileOnly = false } = {}) {
+async function loadDetail({ profileOnly = false, reuse = false } = {}) {
   const own = io.session;
   const target = state.detailTarget;
   if (!target || !own || state.view !== "detail") return false;
@@ -410,7 +405,11 @@ async function loadDetail({ silent = false, profileOnly = false } = {}) {
   const isCurrentRequest = () => isCurrentVisit() && seq === detailReqSeq;
   const reqMetricsRange = state.metricsRange;
   const reqNetRange = state.netRange;
-  const cached = profileOnly ? state.detailData : null;
+  const cached = state.detailData;
+  const tab = state.detailTab;
+  const base = "/probe/api/servers/" + encodeURIComponent(id);
+  const readSeries = (name, range, old) => (reuse || profileOnly) && old?.range === range
+    ? old : probeApi(base + "/" + name + "?range=" + range, "GET", undefined, signal);
 
   try {
     if (!state.overviewData) {
@@ -420,18 +419,15 @@ async function loadDetail({ silent = false, profileOnly = false } = {}) {
       if (!sameServerReady) resetDetailHeader(id, "loading");
     }
     const [detail, metricsSeries, netQuality] = await Promise.all([
-      probeApi(`/probe/api/servers/${encodeURIComponent(id)}`, "GET", undefined, signal),
-      cached?.metricsSeries.range === reqMetricsRange ? cached.metricsSeries
-        : probeApi(`/probe/api/servers/${encodeURIComponent(id)}/metrics?range=${reqMetricsRange}`, "GET", undefined, signal),
-      cached?.netQuality.range === reqNetRange ? cached.netQuality
-        : probeApi(`/probe/api/servers/${encodeURIComponent(id)}/net-quality?range=${reqNetRange}`, "GET", undefined, signal),
+      reuse && cached ? cached.detail : probeApi(base, "GET", undefined, signal),
+      tab === "summary" ? readSeries("metrics", reqMetricsRange, cached?.metricsSeries) : null,
+      tab === "network" ? readSeries("net-quality", reqNetRange, cached?.netQuality) : null,
     ]);
     if (!isCurrentRequest()) return false;
-    if (detail.server?.id !== id || metricsSeries.server_id !== id || netQuality.server_id !== id) {
-      throw failure("invalid_response");
-    }
+    if (detail.server?.id !== id || (tab === "summary" && metricsSeries?.server_id !== id)
+      || (tab === "network" && netQuality?.server_id !== id)) throw failure("invalid_response");
 
-    const page = { server: detail.server, metricsSeries, netQuality };
+    const page = { server: detail.server, detail, metricsSeries, netQuality, base };
     state.detailData = page;
     state.detailStatus = "ready";
     syncOverviewServer(id, detail.server);
@@ -439,73 +435,47 @@ async function loadDetail({ silent = false, profileOnly = false } = {}) {
     // Only the rendered controls can start an action. A same-server refresh may
     // replace those controls while a POST is in flight without invalidating its result.
     const isCurrentReady = () => isCurrentVisit() && getReadyDetailServer()?.id === id;
-    const isRendered = () => state.detailData === page && isCurrentReady();
+    const isRendered = () => state.detailTab === tab && state.detailData === page && isCurrentReady();
 
-    renderDetailView({
-      detail,
-      metricsSeries,
-      netQuality,
-      activeTab: state.detailTab,
-      metricsRange: reqMetricsRange,
-      netRange: reqNetRange,
-      actions: {
-        onMetricsRange: async (r) => {
-          if (!isRendered()) return;
-          state.metricsRange = r;
-          await loadDetail();
-        },
-        onNetRange: async (r) => {
-          if (!isRendered()) return;
-          state.netRange = r;
-          await loadDetail();
-        },
-        triggerTask: async (task, extra = {}) => {
-          if (!isRendered()) return;
-          try {
-            const res = await probeApi(`/probe/api/servers/${encodeURIComponent(id)}/tasks`, "POST", { task, ...extra });
-            if (!isCurrentReady()) return;
-            notice(`已提交检测任务：${res.task_id}`);
-            await loadDetail();
-          } catch (err) {
-            if (isCurrentReady()) show(err);
-          }
-        },
-        cancelTask: async (taskId) => {
-          if (!isRendered()) return;
-          try {
-            await probeApi(`/probe/api/servers/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/cancel`, "POST", {});
-            if (!isCurrentReady()) return;
-            notice(`已请求取消任务：${taskId}`);
-            await loadDetail();
-          } catch (err) {
-            if (isCurrentReady()) show(err);
-          }
-        },
-        refreshIpQuality: async () => {
-          if (!isRendered()) return;
-          try {
-            const res = await probeApi(`/probe/api/servers/${encodeURIComponent(id)}/ip-quality/refresh`, "POST", {});
-            if (!isCurrentReady()) return;
-            notice(res.started_families?.length ? `已在主服务器发起 IPv${res.started_families.join("/")} 质量查询` : "当前无可用公网 IP 或查询已在进行中");
-          } catch (err) {
-            if (isCurrentReady()) show(err);
-          }
-        },
-        openSpeedtest: () => {
-          if (isRendered()) openSpeedtestDialog(page.server);
-        },
+    page.actions = {
+      onMetricsRange: (r) => {
+        if (!isRendered() || state.metricsRange === r) return;
+        state.metricsRange = r;
+        void loadDetail({ reuse: true });
       },
-    });
+      onNetRange: (r) => {
+        if (!isRendered() || state.netRange === r) return;
+        state.netRange = r;
+        void loadDetail({ reuse: true });
+      },
+      triggerTask: (task, extra = {}) => {
+        if (isRendered()) void submitMeasurement(task, extra).catch(show);
+      },
+      cancelTask: async (taskId) => {
+        if (!isRendered()) return;
+        try {
+          await probeApi(base + "/tasks/" + encodeURIComponent(taskId) + "/cancel", "POST", {});
+          if (!isCurrentReady() || tab !== state.detailTab) return;
+          if (tracking?.id === taskId) stopTracking();
+          removeActiveTask(taskId);
+          notice("已请求取消任务。");
+        } catch (err) { if (isCurrentReady()) show(err); }
+      },
+      refreshIpQuality: () => {
+        if (isRendered()) void submitMeasurement("ip_quality").catch(show);
+      },
+      openSpeedtest: () => {
+        if (isRendered()) openSpeedtestDialog(page.server);
+      },
+    };
+    drawDetail();
     setDetailActionButtons(detail.server);
     if (statusSource === "detail") status("探针数据已更新。");
     return true;
   } catch (err) {
     if (err?.aborted || !isCurrentRequest()) return false;
     controller?.abort();
-    if (silent && sameServerReady) {
-      status(`刷新失败，仍显示上次数据。${err.message}`, true, "detail");
-      return false;
-    }
+    stopTracking();
     state.detailStatus = "error";
     state.detailData = null;
     closeServerScopedDialogs();
@@ -520,6 +490,159 @@ async function loadDetail({ silent = false, profileOnly = false } = {}) {
   } finally {
     if (detailAbort === controller) detailAbort = null;
   }
+}
+
+function drawDetail() {
+  renderDetailView({ ...state.detailData, activeTab: state.detailTab,
+    metricsRange: state.metricsRange, netRange: state.netRange });
+}
+
+let tracking = null;
+function stopTracking() {
+  if (!tracking) return;
+  clearTimeout(tracking.timer);
+  clearTimeout(tracking.deadline);
+  tracking.controller.abort();
+  tracking = null;
+  notice("");
+}
+
+function removeActiveTask(id) {
+  const page = state.detailData;
+  page.detail.tasks = (page.detail.tasks || []).filter(t => t.task_id !== id);
+  if (state.detailTab === "network") drawDetail();
+  else renderPending(page.detail);
+}
+
+// A job owns its POST, short-lived reads and deadline. Navigating only stops
+// browser tracking. The server task is cancelled exclusively by the cancel button.
+async function submitMeasurement(task, extra = {}) {
+  if (tracking) {
+    notice("已有检测在跟踪中，请稍候。");
+    return;
+  }
+  const page = state.detailData;
+  const quality = task === "ip_quality";
+  const path = page.base + (quality ? "/ip-quality" : "/tasks");
+  const job = { controller: new AbortController() };
+  tracking = job;
+  const signal = job.controller.signal;
+  job.deadline = setTimeout(() => {
+    if (tracking !== job) return;
+    stopTracking();
+    notice("跟踪超时，已保留原值。可手动刷新查看任务进度。", true);
+  }, 180_000);
+  let accepted;
+  try {
+    accepted = await probeApi(path + (quality ? "/refresh" : ""), "POST", quality ? {} : { task, ...extra }, signal);
+    if (tracking !== job) return;
+    if (quality && !accepted.started_families.length) {
+      stopTracking();
+      notice("暂无已确认的公网 IP，或查询正在进行。");
+      return;
+    }
+    if (!quality) {
+      if (accepted.server_id !== page.server.id || !accepted.task_id) throw failure("invalid_response");
+      job.id = accepted.task_id;
+      if (state.detailTab === "network") {
+        state.detailData.detail.tasks.unshift({ ...accepted, task: { type: task } });
+        drawDetail();
+      }
+    }
+    notice("已提交，正在等待检测结果。");
+  } catch (err) {
+    if (tracking !== job) return;
+    stopTracking();
+    throw err;
+  }
+
+  const check = async () => {
+    try {
+      const data = await probeApi(quality ? path : path + "/" + encodeURIComponent(job.id), "GET", undefined, signal);
+      if (tracking !== job) return;
+      const current = state.detailData;
+      if (quality) {
+        const versions = accepted.started_families;
+        if (versions.some(v => current.server["ipv" + v] !== accepted.addresses[v])) {
+          throw new Error("地址已变化，请刷新确认。");
+        }
+        const rows = data.current.filter(r => versions.includes(r.ip_version)
+          && r.ip === accepted.addresses[r.ip_version] && r.snapshot_id > accepted.after);
+        if (!versions.every(v => rows.some(r => r.ip_version === v))) return schedule();
+        const q = current.detail.ip_quality;
+        q.current = q.current.filter(r => !versions.includes(r.ip_version)).concat(rows);
+        drawDetail();
+      } else {
+        if (data.server_id !== page.server.id || data.task_id !== job.id) throw failure("invalid_response");
+        if (["pending", "dispatched", "running"].includes(data.state)) return schedule();
+        if (data.state !== "completed") {
+          removeActiveTask(job.id);
+          throw new Error(data.state === "cancelled" ? "任务已取消。" : data.message || "任务失败，已保留原值。");
+        }
+        await applyResult(task, data.result, signal, extra);
+        if (tracking !== job) return;
+        removeActiveTask(job.id);
+      }
+      stopTracking();
+      notice("已收到检测结果。");
+    } catch (err) {
+      if (tracking !== job) return;
+      stopTracking();
+      notice(err.message, true);
+    }
+  };
+  const schedule = () => { job.timer = setTimeout(check, 4000); };
+  schedule();
+}
+
+async function applyResult(task, result, signal, extra) {
+  const page = state.detailData;
+  const { detail, server, base } = page;
+  if (task === "service_check") {
+    const checks = result?.service_checks?.filter(c => (!extra.service_id || extra.service_id === c.service_id)
+      && (!extra.ip_version || extra.ip_version === c.ip_version));
+    if (!checks?.length) throw new Error("未收到服务结果，已保留原值。");
+    detail.service_checks = detail.service_checks.filter(old =>
+      !checks.some(c => c.service_id === old.service_id && c.ip_version === old.ip_version)).concat(checks);
+    updateServiceRows(checks);
+    return;
+  }
+  if (task === "public_ip") {
+    const obs = result.public_ips;
+    for (const v of [4, 6]) {
+      const key = "ipv" + v;
+      if (obs[key] && obs[key] !== server[key]) {
+        detail.ip_quality.current = detail.ip_quality.current.filter(r => r.ip_version !== v);
+        detail.service_checks = detail.service_checks.filter(r => r.ip_version !== v);
+        server[key] = obs[key];
+      }
+      server[key + "_error"] = obs[key + "_error"];
+    }
+    server.local_ipv6 = obs.local_ipv6;
+    server.ipv6_source = obs.ipv6_source;
+  } else if (task === "speedtest") {
+    const run = result.speedtest;
+    if (run.task_id !== tracking.id) throw failure("invalid_response");
+    detail.speedtests = [{ ...run, created_at: result.created_at },
+      ...detail.speedtests.filter(s => s.task_id !== run.task_id)];
+    return;
+  } else {
+    const net = task === "net_quality";
+    const range = net ? state.netRange : state.metricsRange;
+    const series = await probeApi(base + (net ? "/net-quality" : "/metrics") + "?range=" + range, "GET", undefined, signal);
+    if (signal.aborted) return;
+    if (series.server_id !== server.id) throw failure("invalid_response");
+    if (state.detailData !== page) throw new Error("当前视图已变化，请刷新查看结果。");
+    if (net) {
+      page.netQuality = series;
+      return;
+    }
+    page.metricsSeries = series;
+    detail.latest_metrics = result.latest_metrics;
+    detail.latest_disk = result.latest_disk ?? result.latest_metrics;
+    detail.latest_rates = result.latest_rates ?? detail.latest_rates;
+  }
+  drawDetail();
 }
 
 async function loadCompare() {
@@ -545,19 +668,6 @@ async function loadCompare() {
     if (checked) state.compareIds.add(id);
     else state.compareIds.delete(id);
     try { await loadCompare(); } catch (err) { show(err); }
-  });
-}
-
-async function loadBilling() {
-  const own = io.session;
-  const { seq, signal } = nextViewSignal();
-  const data = await probeApi("/probe/api/billing", "GET", undefined, signal);
-  if (seq !== viewReqSeq || io.session !== own || state.view !== "billing") return;
-  renderBillingView($("view-billing"), data, async (id) => {
-    const det = await probeApi(`/probe/api/servers/${encodeURIComponent(id)}`);
-    if (io.session === own && state.view === "billing") {
-      openServerDialog({ ...det.server, billing: det.server.billing });
-    }
   });
 }
 
@@ -600,7 +710,6 @@ async function refreshCurrent() {
     if (state.view === "overview") await loadOverview();
     else if (state.view === "detail") return await loadDetail();
     else if (state.view === "compare") await loadCompare();
-    else if (state.view === "billing") await loadBilling();
     else if (state.view === "settings") await loadSettings();
     if (seq === refreshSeq) status("探针数据已更新。");
   } catch (err) {
@@ -610,16 +719,6 @@ async function refreshCurrent() {
       io.busy = false;
       io.lock();
     }
-  }
-}
-
-async function silentRefresh() {
-  if (document.hidden || !io.session || io.busy || state.detailActionBusy || document.querySelector("dialog[open]")) return;
-  try {
-    if (state.view === "overview") await loadOverview();
-    else if (state.view === "detail" && state.detailStatus === "ready" && !detailAbort) await loadDetail({ silent: true });
-  } catch (err) {
-    if (!err?.aborted) status(err.message, true);
   }
 }
 
@@ -656,7 +755,6 @@ Object.assign(io, {
   lock,
   disconnect,
   beforeLogout: clearSessionUi,
-  refresh: refreshCurrent,
   api: createSyncApi(io, access, failure, disconnect),
 });
 bindAccessControls(io, access, activate, on, show);
@@ -678,11 +776,6 @@ for (const pill of document.querySelectorAll("[data-status-filter]")) {
   });
 }
 
-on("probe-group-filter", "change", () => {
-  state.group = $("probe-group-filter").value;
-  if (state.overviewData) renderOverview(state.overviewData, state, handleOpenServer);
-});
-
 on("probe-sort", "change", () => {
   state.sort = $("probe-sort").value;
   if (state.overviewData) renderOverview(state.overviewData, state, handleOpenServer);
@@ -702,9 +795,12 @@ on("detail-server-switch", "change", () => {
 const detailTabButtons = [...document.querySelectorAll("[data-detail-tab]")];
 for (const btn of detailTabButtons) {
   btn.addEventListener("click", () => {
+    if (state.detailTab === btn.dataset.detailTab) return;
+    stopTracking();
+    closeServerScopedDialogs();
     state.detailTab = btn.dataset.detailTab;
     syncDetailTabSelection();
-    if (state.detailStatus === "ready") void loadDetail();
+    if (state.detailStatus !== "error") void loadDetail({ reuse: true });
   });
   btn.addEventListener("keydown", (event) => {
     const idx = detailTabButtons.indexOf(btn);
@@ -717,10 +813,12 @@ for (const btn of detailTabButtons) {
     if (next === undefined) return;
     event.preventDefault();
     const target = detailTabButtons[next];
+    stopTracking();
+    closeServerScopedDialogs();
     state.detailTab = target.dataset.detailTab;
     target.focus();
     syncDetailTabSelection();
-    if (state.detailStatus === "ready") void loadDetail();
+    if (state.detailStatus !== "error") void loadDetail({ reuse: true });
   });
 }
 
@@ -791,9 +889,22 @@ on("detail-delete-btn", "click", () => {
 bindDialogControls({
   onSubmitServer: async ({ mode, id, payload }) => {
     if (mode === "create") {
+      const session = io.session;
       const res = await probeApi("/probe/api/servers", "POST", payload);
+      if (session !== io.session) return null;
       notice(`已添加服务器 ${res.id}，请完成 Agent 注册。`);
-      await loadOverview();
+      if (state.view === "overview") void loadOverview().catch(show);
+      else {
+        state.overviewData = null;
+        if (state.view === "detail") {
+          const target = state.detailTarget;
+          void probeApi("/probe/api/overview").then(data => {
+            if (state.detailTarget !== target || session !== io.session) return;
+            state.overviewData = data;
+            syncDetailServerSwitch(target.id);
+          }).catch(show);
+        }
+      }
       return { enroll: res };
     } else {
       const own = io.session;
@@ -810,39 +921,23 @@ bindDialogControls({
         $("detail-name").textContent = payload.name;
         syncDetailServerSwitch(id);
         await loadDetail({ profileOnly: true });
-      } else if (state.view === "billing") {
-        await refreshCurrent();
       }
       return null;
     }
   },
   onConfirmSpeedtest: async (preset, serverId) => {
-    const target = state.detailTarget;
     const srv = getReadyDetailServer();
-    if (!srv || !serverId || srv.id !== serverId) {
+    if (!srv || state.detailTab !== "network" || !serverId || srv.id !== serverId) {
       throw failure("server_not_found");
     }
-    const targetId = srv.id;
-    const res = await probeApi(`/probe/api/servers/${encodeURIComponent(targetId)}/tasks`, "POST", {
-      task: "speedtest",
-      preset,
-      confirm_traffic: true,
-    });
-    if (state.detailTarget === target && getReadyDetailServer()?.id === targetId) {
-      notice(`已发起「${srv.name}」手动带宽测速任务：${res.task_id}`);
-      await loadDetail();
-    }
+    if (tracking) throw new Error("请等待当前检测结束后再确认测速。");
+    await submitMeasurement("speedtest", { preset, confirm_traffic: true });
   },
 });
 
-// React to workbench display zone updates.
 window.addEventListener("personal-hub-display-zone", () => {
-  if (io.session && !io.busy) void refreshCurrent();
+  if (getReadyDetailServer()) drawDetail();
+  else if (state.view === "overview" && state.overviewData) renderOverview(state.overviewData, state, handleOpenServer);
 });
-
-// Gentle 60s background refresh while visible & idle on overview/detail (race-guarded).
-setInterval(() => {
-  void silentRefresh();
-}, 60_000);
 
 io.lock();

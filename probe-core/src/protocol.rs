@@ -328,6 +328,12 @@ pub struct PublicIpObservation {
     pub ipv4_error: Option<String>,
     #[serde(default)]
     pub ipv6_error: Option<String>,
+    /// Usable Linux global unicast addresses, independent of the observed exit IP.
+    #[serde(default)]
+    pub local_ipv6: Option<Vec<std::net::Ipv6Addr>>,
+    /// Kernel route selection to the existing IPv6 trace target (no packet sent).
+    #[serde(default)]
+    pub ipv6_source: Option<std::net::Ipv6Addr>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

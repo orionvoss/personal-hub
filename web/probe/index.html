@@ -46,7 +46,6 @@
       <div class="probe-nav-row" role="tablist" aria-label="探针视图">
         <button type="button" class="probe-nav-btn" data-probe-view="overview" aria-selected="true">总览</button>
         <button type="button" class="probe-nav-btn" data-probe-view="compare" aria-selected="false">横向比较</button>
-        <button type="button" class="probe-nav-btn" data-probe-view="billing" aria-selected="false">费用管理</button>
         <button type="button" class="probe-nav-btn" data-probe-view="settings" aria-selected="false">探针设置</button>
       </div>
       <div class="probe-toolbar-actions">
@@ -59,10 +58,6 @@
       </div>
     </div>
     <div id="probe-filter-row" class="probe-filter-row">
-      <label class="probe-filter-field">
-        <span>分组</span>
-        <select id="probe-group-filter"><option value="">全部分组</option></select>
-      </label>
       <label class="probe-filter-field">
         <span>排序</span>
         <select id="probe-sort">
@@ -83,6 +78,9 @@
 
   <section id="view-overview" class="probe-view" aria-label="服务器总览">
     <div id="probe-cards" class="probe-cards"></div>
+    <div class="probe-legend probe-history-key" id="probe-history-key" hidden>
+      <span>低于 80 ms</span><span>80–179 ms</span><span>180 ms 及以上</span><span>超时</span><span>暂无有效数据</span>
+    </div>
     <div id="probe-empty" class="probe-empty" hidden>
       <h2>尚未接入服务器</h2>
       <p class="meta">主服务器自身会在启动采集后自动出现；点击“添加服务器”可生成远程 Agent 一次性接入凭据。</p>
@@ -121,7 +119,6 @@
   </section>
 
   <section id="view-compare" class="probe-view" aria-label="横向比较" hidden></section>
-  <section id="view-billing" class="probe-view" aria-label="费用管理" hidden></section>
   <section id="view-settings" class="probe-view" aria-label="探针设置" hidden></section>
 
   <footer class="probe-footer">探针数据独立保存于 probe.sqlite3，不进入业务模块设备同步流 · 网页刷新直接读取已采集数据</footer>
@@ -140,15 +137,12 @@
       <label>自定义 ID（可选）<input id="srv-custom-id" maxlength="64" placeholder="留空自动生成"></label>
       <label>地区代码<input id="srv-region-code" maxlength="8" placeholder="HK / JP / US / SG / CN"></label>
       <label>地区显示名<input id="srv-region-label" maxlength="32" placeholder="例如：香港"></label>
-      <label>分组<input id="srv-group" maxlength="32" placeholder="例如：主力 / 落地"></label>
-      <label>服务商<input id="srv-provider" maxlength="48" placeholder="例如：DMIT / Vultr"></label>
-      <label>套餐名称<input id="srv-plan" maxlength="64" placeholder="例如：LAX.Pro"></label>
       <label>排序权重<input id="srv-sort" type="number" min="-9999" max="9999" value="0"></label>
     </div>
     <fieldset class="probe-fieldset">
       <legend>流量额度与计费口径（可选）</legend>
       <div class="probe-form-grid">
-        <label>月度额度 (GiB)<input id="srv-quota-gb" type="number" min="0" step="0.1" placeholder="留空或 0 不显示进度条"></label>
+        <label>月度额度 (GiB)<input id="srv-quota-gb" type="number" min="0" step="any" placeholder="留空或 0 不显示进度条"></label>
         <label>每月重置日 (1-31)<input id="srv-reset-day" type="number" min="1" max="31" value="1"></label>
         <label>计费方式
           <select id="srv-traffic-mode">
@@ -160,11 +154,8 @@
       </div>
     </fieldset>
     <fieldset class="probe-fieldset">
-      <legend>费用与到期记录（独立展示，不产生记账流水）</legend>
+      <legend>付款记录</legend>
       <div class="probe-form-grid">
-        <label>购买价格<input id="srv-purchase-price" maxlength="16" placeholder="例如：36.90"></label>
-        <label>续费价格<input id="srv-renewal-price" maxlength="16" placeholder="例如：120.00"></label>
-        <label>币种<input id="srv-currency" maxlength="3" value="USD" placeholder="USD / CNY / EUR"></label>
         <label>付款周期
           <select id="srv-cycle">
             <option value="">未填写</option>
@@ -176,13 +167,12 @@
             <option value="triennial">三年付</option>
           </select>
         </label>
-        <label>购买日期<input id="srv-purchased-at" type="date"></label>
-        <label>到期日期<input id="srv-expires-at" type="date"></label>
+        <label>单价<input id="srv-price" maxlength="20" inputmode="decimal" placeholder="每个付款周期的金额"></label>
+        <label>币种<input id="srv-currency" maxlength="3" value="USD" placeholder="USD / CNY / EUR"></label>
+        <label>到期日<input id="srv-expires-at" type="date"></label>
       </div>
-      <label class="probe-check"><input type="checkbox" id="srv-auto-renew"> 已开启自动续费（仅作记录）</label>
-      <label>费用备注<input id="srv-billing-notes" maxlength="500" placeholder="例如：首年优惠码已用"></label>
     </fieldset>
-    <label>服务器备注<textarea id="srv-notes" rows="2" maxlength="1000"></textarea></label>
+    <label>备注<textarea id="srv-notes" rows="3" maxlength="3004"></textarea></label>
     <p id="server-form-error" class="error" role="alert"></p>
     <footer>
       <button type="button" id="server-dialog-cancel">取消</button>
@@ -196,16 +186,19 @@
     <h2 id="enroll-dialog-title">远程 Agent 一次性接入凭据</h2>
     <button type="button" id="enroll-dialog-close">关闭</button>
   </header>
-  <p class="meta">此一次性令牌将在 24 小时后过期，且在首次注册成功后立即作废并换取独立设备凭据。请勿将长期密钥写入脚本仓库或公开日志。</p>
   <div class="probe-enroll-block">
-    <label>服务器 ID<input id="enroll-server-id" readonly></label>
-    <label>一次性注册令牌（仅此次显示）<input id="enroll-token" readonly></label>
-    <label>注册命令（静默交互读入令牌，不写入 shell 历史；使用 personal-hub-agent 普通服务用户）<textarea id="enroll-command" rows="6" readonly></textarea></label>
-    <div class="actions">
-      <button type="button" id="enroll-copy-cmd" class="primary">复制注册命令</button>
-      <button type="button" id="enroll-copy-token">复制令牌</button>
+    <label>目标服务器 ID<input id="enroll-server-id" readonly></label>
+    <p id="enroll-hint" class="meta"></p>
+    <div id="enroll-quick">
+      <p>在目标 Debian 13 x86_64 的 root Bash 中粘贴执行一次。命令含短时凭证，可能留在剪贴板或终端历史中，请勿转发或截图。启动后返回总览手动刷新。</p>
+      <button type="button" id="enroll-copy-cmd" class="primary">复制安装命令</button>
+      <label>安装命令<textarea id="enroll-command" autocomplete="off" spellcheck="false" rows="5" readonly></textarea></label>
     </div>
-    <pre id="enroll-hint" class="probe-pre"></pre>
+    <details id="enroll-manual">
+      <summary>备用手动注册</summary>
+      <label>一次性注册令牌（24 小时有效，仅供安装器标准输入或受保护文件使用）<input id="enroll-token" autocomplete="off" readonly></label>
+      <button type="button" id="enroll-copy-token">复制备用令牌</button>
+    </details>
   </div>
   <p id="enroll-status" class="meta" role="status"></p>
   <footer>

@@ -16,7 +16,7 @@ use tokio::{
 };
 
 const PROBE_APP_ID: i32 = 0x5048_5052; // "PHPR"
-const PROBE_SCHEMA_VERSION: i32 = 1;
+const PROBE_SCHEMA_VERSION: i32 = 2;
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS probe_meta (
@@ -435,6 +435,27 @@ fn open_probe_file(path: &Path) -> Result<Connection, String> {
         [now.to_string()],
     )
     .map_err(|e| format!("cannot seed probe meta: {e}"))?;
+    if user_ver < 2 {
+        tx.execute_batch(
+            "ALTER TABLE servers ADD COLUMN install_hash BLOB;
+             ALTER TABLE servers ADD COLUMN install_expires_at INTEGER;
+             ALTER TABLE servers ADD COLUMN ipv6_local_json TEXT;
+             ALTER TABLE servers ADD COLUMN ipv6_source TEXT;
+             ALTER TABLE probe_tasks ADD COLUMN result_json TEXT;
+             UPDATE servers SET renewal_price_scaled=COALESCE(renewal_price_scaled,purchase_price_scaled),
+                notes=CASE WHEN billing_notes='' OR notes=billing_notes THEN notes
+                           WHEN notes='' THEN billing_notes ELSE notes || char(10,10) || billing_notes END;
+             UPDATE probe_tasks SET state='cancelled', message='服务已移除'
+                WHERE state IN ('pending','dispatched','running') AND json_extract(task_json,'$.service_id')='copilot';"
+        ).map_err(|e| format!("cannot migrate probe profiles: {e}"))?;
+        let mut cfg = load_agent_config(&tx).map_err(|e| e.to_string())?;
+        if cfg.enabled_services.iter().any(|s| s == "copilot") {
+            cfg.enabled_services.retain(|s| s != "copilot");
+            cfg.config_version += 1;
+            tx.execute("UPDATE probe_settings SET config_json=?1, config_version=?2, updated_at=?3 WHERE singleton=1",
+                params![serde_json::to_string(&cfg).map_err(|e|e.to_string())?, cfg.config_version, now]).map_err(|e|e.to_string())?;
+        }
+    }
     tx.pragma_update(None, "application_id", PROBE_APP_ID)
         .map_err(|e| format!("cannot set probe application_id: {e}"))?;
     tx.pragma_update(None, "user_version", PROBE_SCHEMA_VERSION)
@@ -442,6 +463,57 @@ fn open_probe_file(path: &Path) -> Result<Connection, String> {
     tx.commit()
         .map_err(|e| format!("cannot commit probe schema: {e}"))?;
     Ok(conn)
+}
+
+#[test]
+fn legacy_probe_profile_and_schedule_upgrade_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("probe.sqlite3");
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(SCHEMA_SQL).unwrap();
+    conn.execute_batch("PRAGMA user_version=1;
+        INSERT INTO servers(id,name,notes,billing_notes,purchase_price_scaled,renewal_price_scaled,created_at,updated_at)
+        VALUES('a','a','one','two',900,0,1,1),('b','b','same','same',1234,NULL,1,1),
+        ('c','c','','only',NULL,555,1,1);
+        INSERT INTO probe_tasks(task_id,server_id,task_json,state,created_at,updated_at)
+        VALUES('t','a','{\"type\":\"service_check\",\"service_id\":\"copilot\"}','pending',1,1);").unwrap();
+    let mut cfg = AgentConfig::default();
+    cfg.enabled_services = vec!["copilot".into(), "google".into()];
+    cfg.intervals.resource_interval_secs = 300;
+    conn.execute(
+        "INSERT INTO probe_settings VALUES(1,7,?1,1)",
+        [serde_json::to_string(&cfg).unwrap()],
+    )
+    .unwrap();
+    drop(conn);
+    for _ in 0..2 {
+        let conn = open_probe_file(&path).unwrap();
+        let cfg = load_agent_config(&conn).unwrap();
+        assert_eq!(cfg.config_version, 8);
+        assert_eq!(cfg.enabled_services, ["google"]);
+        assert_eq!(cfg.intervals.resource_interval_secs, 300);
+        assert_eq!(
+            conn.query_row("SELECT state FROM probe_tasks WHERE task_id='t'", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "cancelled"
+        );
+        for (id, notes, price) in [
+            ("a", "one\n\ntwo", 0),
+            ("b", "same", 1234),
+            ("c", "only", 555),
+        ] {
+            assert_eq!(
+                conn.query_row(
+                    "SELECT notes,renewal_price_scaled FROM servers WHERE id=?1",
+                    [id],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                )
+                .unwrap(),
+                (notes.to_owned(), price)
+            );
+        }
+    }
 }
 
 pub(crate) fn load_agent_config(conn: &Connection) -> rusqlite::Result<AgentConfig> {
@@ -464,10 +536,10 @@ pub(crate) fn ensure_local_server(conn: &Connection) -> rusqlite::Result<()> {
     let now = unix_now_secs();
     conn.execute(
         "INSERT OR IGNORE INTO servers(
-            id, name, region_code, region_label, group_name, provider, plan_name, notes,
+            id, name, region_code, region_label, notes,
             is_local, enabled, sort_order, revoked, currency, auto_renew, created_at, updated_at
         ) VALUES(
-            'local-hub', '主服务器 (本机)', '', '本机', '主控', '', '', 'Personal Hub 主节点自身采集',
+            'local-hub', '主服务器 (本机)', '', '本机', 'Personal Hub 主节点自身采集',
             1, 1, -100, 0, 'USD', 0, ?1, ?1
         )",
         [now],

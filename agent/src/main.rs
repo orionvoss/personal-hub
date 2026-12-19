@@ -178,7 +178,11 @@ async fn cmd_register(args: &[String]) -> Result<(), String> {
         .json()
         .await
         .map_err(|e| format!("invalid registration response: {e}"))?;
-    if parsed.server_id != server_id || !parsed.device_token.starts_with("phubp.") {
+    if parsed.server_id != server_id
+        || !parsed
+            .device_token
+            .starts_with(&format!("phubp.{server_id}."))
+    {
         return Err("server returned invalid agent identity".to_owned());
     }
 

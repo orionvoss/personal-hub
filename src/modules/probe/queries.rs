@@ -1,9 +1,7 @@
-//! Fast read queries for overview cards, detail tabs, time-series charts, comparison, and billing.
+//! Fast read queries for overview cards, detail tabs, time-series charts, and comparison.
 
 use super::{
-    billing::{
-        BillingCycle, ServerBillingRecord, format_price_scaled, remaining_days, summarize_billing,
-    },
+    billing::format_price_scaled,
     ip_quality::IP_PROVIDERS,
     runtime::expire_stale_tasks,
     secrets::ProbeSecrets,
@@ -105,9 +103,6 @@ struct ServerSummaryRow {
     name: String,
     region_code: String,
     region_label: String,
-    group_name: String,
-    provider: String,
-    plan_name: String,
     notes: String,
     is_local: bool,
     enabled: bool,
@@ -127,117 +122,121 @@ struct ServerSummaryRow {
     traffic_quota_bytes: Option<u64>,
     traffic_reset_day: u32,
     traffic_mode: String,
-    purchase_price_scaled: Option<i64>,
+    local_ipv6: Option<Value>,
+    ipv6_source: Option<String>,
     renewal_price_scaled: Option<i64>,
     currency: String,
     billing_cycle: Option<String>,
-    purchased_at: Option<String>,
     expires_at: Option<String>,
-    auto_renew: bool,
-    billing_notes: String,
 }
 
 fn load_server_rows(conn: &Connection) -> rusqlite::Result<Vec<ServerSummaryRow>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, region_code, region_label, group_name, provider, plan_name, notes,
+        "SELECT id, name, region_code, region_label, notes, ipv6_local_json, ipv6_source,
                 is_local, enabled, sort_order, revoked, device_token_hash IS NOT NULL,
                 agent_version, last_seen_at, static_info_json, latest_metrics_json,
                 latest_rates_json, latest_disk_json, ipv4, ipv6, ipv4_error, ipv6_error,
                 traffic_quota_bytes, traffic_reset_day, traffic_mode,
-                purchase_price_scaled, renewal_price_scaled, currency, billing_cycle,
-                purchased_at, expires_at, auto_renew, billing_notes
+                renewal_price_scaled, currency, billing_cycle, expires_at
          FROM servers
          ORDER BY sort_order ASC, is_local DESC, name COLLATE NOCASE ASC",
     )?;
     let rows = stmt
         .query_map([], |r| {
-            let si_s: Option<String> = r.get(15)?;
-            let lm_s: Option<String> = r.get(16)?;
-            let lr_s: Option<String> = r.get(17)?;
-            let ld_s: Option<String> = r.get(18)?;
+            let si_s: Option<String> = r.get(14)?;
+            let lm_s: Option<String> = r.get(15)?;
+            let lr_s: Option<String> = r.get(16)?;
+            let ld_s: Option<String> = r.get(17)?;
             Ok(ServerSummaryRow {
                 id: r.get(0)?,
                 name: r.get(1)?,
                 region_code: r.get(2)?,
                 region_label: r.get(3)?,
-                group_name: r.get(4)?,
-                provider: r.get(5)?,
-                plan_name: r.get(6)?,
-                notes: r.get(7)?,
-                is_local: r.get::<_, i64>(8)? != 0,
-                enabled: r.get::<_, i64>(9)? != 0,
-                sort_order: r.get(10)?,
-                revoked: r.get::<_, i64>(11)? != 0,
-                registered: r.get::<_, i64>(12)? != 0,
-                agent_version: r.get(13)?,
-                last_seen_at: r.get(14)?,
+                notes: r.get(4)?,
+                local_ipv6: r
+                    .get::<_, Option<String>>(5)?
+                    .and_then(|s| serde_json::from_str(&s).ok()),
+                ipv6_source: r.get(6)?,
+                is_local: r.get::<_, i64>(7)? != 0,
+                enabled: r.get::<_, i64>(8)? != 0,
+                sort_order: r.get(9)?,
+                revoked: r.get::<_, i64>(10)? != 0,
+                registered: r.get::<_, i64>(11)? != 0,
+                agent_version: r.get(12)?,
+                last_seen_at: r.get(13)?,
                 static_info: si_s.and_then(|s| serde_json::from_str(&s).ok()),
                 latest_metrics: lm_s.and_then(|s| serde_json::from_str(&s).ok()),
                 latest_rates: lr_s.and_then(|s| serde_json::from_str(&s).ok()),
                 latest_disk: ld_s.and_then(|s| serde_json::from_str(&s).ok()),
-                ipv4: r.get(19)?,
-                ipv6: r.get(20)?,
-                ipv4_error: r.get(21)?,
-                ipv6_error: r.get(22)?,
-                traffic_quota_bytes: r.get::<_, Option<i64>>(23)?.map(|v| v.max(0) as u64),
-                traffic_reset_day: r.get::<_, i64>(24)?.clamp(1, 31) as u32,
-                traffic_mode: r.get(25)?,
-                purchase_price_scaled: r.get(26)?,
-                renewal_price_scaled: r.get(27)?,
-                currency: r.get(28)?,
-                billing_cycle: r.get(29)?,
-                purchased_at: r.get(30)?,
-                expires_at: r.get(31)?,
-                auto_renew: r.get::<_, i64>(32)? != 0,
-                billing_notes: r.get(33)?,
+                ipv4: r.get(18)?,
+                ipv6: r.get(19)?,
+                ipv4_error: r.get(20)?,
+                ipv6_error: r.get(21)?,
+                traffic_quota_bytes: r.get::<_, Option<i64>>(22)?.map(|v| v.max(0) as u64),
+                traffic_reset_day: r.get::<_, i64>(23)?.clamp(1, 31) as u32,
+                traffic_mode: r.get(24)?,
+                renewal_price_scaled: r.get(25)?,
+                currency: r.get(26)?,
+                billing_cycle: r.get(27)?,
+                expires_at: r.get(28)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
-type CarrierMedians = (Option<i64>, HashMap<String, Option<f64>>);
+#[derive(Default)]
+struct CarrierRound {
+    delays: Vec<(f64, u64)>,
+    sent: u64,
+    failed: u64,
+    statuses: std::collections::BTreeSet<String>,
+}
 
-fn load_latest_carrier_medians(
-    conn: &Connection,
-    server_id: &str,
-) -> rusqlite::Result<CarrierMedians> {
-    let latest_ts: Option<i64> = conn
-        .query_row(
-            "SELECT MAX(ts) FROM net_quality_samples WHERE server_id=?1",
-            [server_id],
-            |r| r.get(0),
-        )
-        .optional()?
-        .flatten();
-    let mut map: HashMap<String, Option<f64>> = HashMap::new();
-    for c in ["telecom", "unicom", "mobile"] {
-        map.insert(c.to_owned(), None);
-    }
-    let Some(ts) = latest_ts else {
-        return Ok((None, map));
-    };
-    // Match exact latest round timestamp so manual checks never mix with earlier rounds.
+fn carrier_history(conn: &Connection, id: &str, limit: i64) -> rusqlite::Result<Vec<Value>> {
     let mut stmt = conn.prepare(
-        "SELECT carrier, median_ms, received FROM net_quality_samples
-         WHERE server_id=?1 AND ts = ?2 AND status='ok' AND median_ms IS NOT NULL AND received > 0",
+        "SELECT ts,carrier,status,sent,received,median_ms FROM net_quality_samples
+         WHERE server_id=?1 AND ts IN (
+            SELECT DISTINCT ts FROM net_quality_samples WHERE server_id=?1 ORDER BY ts DESC LIMIT ?2
+         )",
     )?;
-    let mut buckets: HashMap<String, Vec<(f64, u64)>> = HashMap::new();
-    let rows = stmt.query_map(params![server_id, ts], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, f64>(1)?,
-            r.get::<_, i64>(2)?.max(0) as u64,
-        ))
-    })?;
-    for row in rows {
-        let (carrier, med, recv) = row?;
-        buckets.entry(carrier).or_default().push((med, recv));
+    let mut rows = stmt.query(params![id, limit])?;
+    let mut rounds: BTreeMap<i64, BTreeMap<String, CarrierRound>> = BTreeMap::new();
+    while let Some(row) = rows.next()? {
+        let round = rounds.entry(row.get(0)?).or_default();
+        let sample = round.entry(row.get(1)?).or_default();
+        let status: String = row.get(2)?;
+        if is_measurable_net_status(&status) {
+            let sent = row.get::<_, i64>(3)?.max(0) as u64;
+            let received = row.get::<_, i64>(4)?.max(0) as u64;
+            sample.sent += sent;
+            sample.failed += sent.saturating_sub(received);
+            if status == "ok"
+                && let Some(ms) = row.get(5)?
+            {
+                sample.delays.push((ms, received));
+            }
+        }
+        sample.statuses.insert(status);
     }
-    for (carrier, mut vals) in buckets {
-        map.insert(carrier, weighted_median(&mut vals));
-    }
-    Ok((Some(ts), map))
+    Ok(rounds
+        .into_iter()
+        .map(|(ts, carriers)| {
+            let mut round = json!({"ts":ts});
+            for (carrier, mut s) in carriers {
+                let median = weighted_median(&mut s.delays);
+                let failure = (s.sent > 0).then(|| round2(100.0 * s.failed as f64 / s.sent as f64));
+                round[carrier] = json!({"ms":median, "fail_pct":failure, "statuses":s.statuses});
+            }
+            round
+        })
+        .collect())
+}
+
+fn latest_medians(history: &[Value]) -> Value {
+    let latest = history.last().unwrap_or(&Value::Null);
+    json!({"checked_at":latest["ts"], "telecom":latest["telecom"]["ms"],
+           "unicom":latest["unicom"]["ms"], "mobile":latest["mobile"]["ms"]})
 }
 
 fn cycle_traffic_stats(
@@ -309,20 +308,16 @@ pub(crate) async fn get_overview(
         let rows = load_server_rows(conn)?;
         let mut online_count = 0usize;
         let mut offline_count = 0usize;
-        let mut groups = std::collections::BTreeSet::new();
         let mut cards = Vec::with_capacity(rows.len());
 
         for r in rows {
-            if !r.group_name.is_empty() {
-                groups.insert(r.group_name.clone());
-            }
             let online = !r.revoked && is_online(r.last_seen_at, now, cfg.offline_timeout_secs);
             if online {
                 online_count += 1;
             } else {
                 offline_count += 1;
             }
-            let (net_ts, medians) = load_latest_carrier_medians(conn, &r.id)?;
+            let history = carrier_history(conn, &r.id, 30)?;
             let traffic = if r.traffic_quota_bytes.is_some() {
                 Some(cycle_traffic_stats(
                     conn,
@@ -354,8 +349,6 @@ pub(crate) async fn get_overview(
                 "name": r.name,
                 "region_code": r.region_code,
                 "region_label": r.region_label,
-                "group_name": r.group_name,
-                "provider": r.provider,
                 "is_local": r.is_local,
                 "revoked": r.revoked,
                 "registered": r.registered,
@@ -371,18 +364,15 @@ pub(crate) async fn get_overview(
                     "cpu_pct": m.cpu_pct,
                     "mem_used_pct": m.mem_used_pct,
                     "swap_used_pct": m.swap_used_pct,
+                    "swap_total_bytes": m.swap_total_bytes,
                     "disk_used_pct": m.disk_used_pct.or_else(|| r.latest_disk.as_ref().map(|d| d.disk_used_pct)),
                     "uptime_secs": m.uptime_secs,
                 })),
                 "latest_disk": r.latest_disk,
                 "rates": r.latest_rates,
                 "traffic": traffic,
-                "net_medians": {
-                    "checked_at": net_ts,
-                    "telecom": medians.get("telecom").copied().flatten(),
-                    "unicom": medians.get("unicom").copied().flatten(),
-                    "mobile": medians.get("mobile").copied().flatten(),
-                },
+                "net_medians": latest_medians(&history),
+                "net_history": history,
                 "sort_order": r.sort_order,
             }));
         }
@@ -397,11 +387,38 @@ pub(crate) async fn get_overview(
                 "offline": offline_count,
             },
             "health": health,
-            "groups": groups.into_iter().collect::<Vec<_>>(),
             "servers": cards,
         }))
     })
     .await
+}
+
+pub(crate) fn ip_rows(conn: &Connection, id: &str) -> rusqlite::Result<Vec<Value>> {
+    // Current IP quality snapshots (IPv4 & IPv6 separate)
+    let mut stmt_ip = conn.prepare(
+            "SELECT id,ip_version, ip, kind, source, status, score, score_scale, risk_level, checked_at, payload_json, error
+             FROM ip_quality_snapshots
+             WHERE server_id=?1 AND is_current=1
+             ORDER BY ip_version, source",
+        )?;
+    stmt_ip
+        .query_map([id], |row| {
+            let p_str: String = row.get(10)?;
+            Ok(json!({
+                "snapshot_id":row.get::<_,i64>(0)?, "ip_version": row.get::<_, i64>(1)?,
+                "ip": row.get::<_, String>(2)?,
+                "kind": row.get::<_, String>(3)?,
+                "source": row.get::<_, String>(4)?,
+                "status": row.get::<_, String>(5)?,
+                "score": row.get::<_, Option<i64>>(6)?,
+                "score_scale": row.get::<_, Option<String>>(7)?,
+                "risk_level": row.get::<_, Option<String>>(8)?,
+                "checked_at": row.get::<_, i64>(9)?,
+                "payload": serde_json::from_str::<Value>(&p_str).unwrap_or_else(|_| json!({})),
+                "error": row.get::<_, Option<String>>(11)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()
 }
 
 pub(crate) async fn get_server_detail(
@@ -485,8 +502,9 @@ pub(crate) async fn get_server_detail(
                SELECT service_id, ip_version, MAX(checked_at) AS max_ts
                FROM service_checks WHERE server_id=?1 GROUP BY service_id, ip_version
              ) latest ON sc.service_id=latest.service_id AND sc.ip_version=latest.ip_version AND sc.checked_at=latest.max_ts
-             WHERE sc.server_id=?1
-             ORDER BY sc.category, sc.service_id, sc.ip_version",
+             WHERE sc.server_id=?1 AND sc.service_id!='copilot'
+             AND sc.checked_at >= COALESCE((SELECT CASE sc.ip_version WHEN 4 THEN ipv4_changed_at ELSE ipv6_changed_at END FROM servers WHERE id=?1),0)
+             ORDER BY sc.category, sc.service_id, sc.ip_version, sc.id DESC",
         )?;
         let service_checks: Vec<Value> = stmt_svc
             .query_map([&r.id], |row| {
@@ -503,32 +521,7 @@ pub(crate) async fn get_server_detail(
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
-        // Current IP quality snapshots (IPv4 & IPv6 separate)
-        let mut stmt_ip = conn.prepare(
-            "SELECT ip_version, ip, kind, source, status, score, score_scale, risk_level, checked_at, payload_json, error
-             FROM ip_quality_snapshots
-             WHERE server_id=?1 AND is_current=1
-             ORDER BY ip_version, source",
-        )?;
-        let ip_rows: Vec<Value> = stmt_ip
-            .query_map([&r.id], |row| {
-                let p_str: String = row.get(9)?;
-                Ok(json!({
-                    "ip_version": row.get::<_, i64>(0)?,
-                    "ip": row.get::<_, String>(1)?,
-                    "kind": row.get::<_, String>(2)?,
-                    "source": row.get::<_, String>(3)?,
-                    "status": row.get::<_, String>(4)?,
-                    "score": row.get::<_, Option<i64>>(5)?,
-                    "score_scale": row.get::<_, Option<String>>(6)?,
-                    "risk_level": row.get::<_, Option<String>>(7)?,
-                    "checked_at": row.get::<_, i64>(8)?,
-                    "payload": serde_json::from_str::<Value>(&p_str).unwrap_or_else(|_| json!({})),
-                    "error": row.get::<_, Option<String>>(10)?,
-                }))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-
+        let ip_rows=ip_rows(conn,&r.id)?;
         // IP history changes (distinct IP observations)
         let mut stmt_ip_hist = conn.prepare(
             "SELECT ip_version, ip, MIN(checked_at) AS first_seen, MAX(checked_at) AS last_seen
@@ -574,7 +567,7 @@ pub(crate) async fn get_server_detail(
         // Active / pending tasks
         let mut stmt_tasks = conn.prepare(
             "SELECT task_id, task_json, state, message, created_at, updated_at
-             FROM probe_tasks WHERE server_id=?1 ORDER BY created_at DESC LIMIT 15",
+             FROM probe_tasks WHERE server_id=?1 AND json_extract(task_json,'$.service_id') IS NOT 'copilot' ORDER BY created_at DESC LIMIT 15",
         )?;
         let tasks: Vec<Value> = stmt_tasks
             .query_map([&r.id], |row| {
@@ -590,8 +583,7 @@ pub(crate) async fn get_server_detail(
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
-        let (net_ts, medians) = load_latest_carrier_medians(conn, &r.id)?;
-        let rem_days = remaining_days(r.expires_at.as_deref(), now, tz);
+        let medians = latest_medians(&carrier_history(conn, &r.id, 1)?);
 
         Ok(Some(json!({
             "server_time": now,
@@ -601,9 +593,8 @@ pub(crate) async fn get_server_detail(
                 "name": r.name,
                 "region_code": r.region_code,
                 "region_label": r.region_label,
-                "group_name": r.group_name,
-                "provider": r.provider,
-                "plan_name": r.plan_name,
+                "local_ipv6": r.local_ipv6,
+                "ipv6_source": r.ipv6_source,
                 "notes": r.notes,
                 "is_local": r.is_local,
                 "enabled": r.enabled,
@@ -621,27 +612,17 @@ pub(crate) async fn get_server_detail(
                 "traffic_reset_day": r.traffic_reset_day,
                 "traffic_mode": r.traffic_mode,
                 "billing": {
-                    "purchase_price": r.purchase_price_scaled.map(format_price_scaled),
-                    "renewal_price": r.renewal_price_scaled.map(format_price_scaled),
+                    "price": r.renewal_price_scaled.map(format_price_scaled),
                     "currency": r.currency,
                     "cycle": r.billing_cycle,
-                    "purchased_at": r.purchased_at,
                     "expires_at": r.expires_at,
-                    "remaining_days": rem_days,
-                    "auto_renew": r.auto_renew,
-                    "notes": r.billing_notes,
                 },
             },
             "static_info": r.static_info,
             "latest_metrics": r.latest_metrics,
             "latest_disk": r.latest_disk,
             "latest_rates": r.latest_rates,
-            "net_medians": {
-                "checked_at": net_ts,
-                "telecom": medians.get("telecom").copied().flatten(),
-                "unicom": medians.get("unicom").copied().flatten(),
-                "mobile": medians.get("mobile").copied().flatten(),
-            },
+            "net_medians": medians,
             "traffic": {
                 "cycle": traffic,
                 "today": { "rx_bytes": today_rx, "tx_bytes": today_tx },
@@ -1040,7 +1021,7 @@ pub(crate) async fn get_compare(db: &ProbeDb, ids: &[String], tz: Tz) -> Result<
                 continue;
             }
             let online = !r.revoked && is_online(r.last_seen_at, now, cfg.offline_timeout_secs);
-            let (_, medians) = load_latest_carrier_medians(conn, &r.id)?;
+            let medians = latest_medians(&carrier_history(conn, &r.id, 1)?);
             let traffic = cycle_traffic_stats(
                 conn,
                 &r.id,
@@ -1073,7 +1054,9 @@ pub(crate) async fn get_compare(db: &ProbeDb, ids: &[String], tz: Tz) -> Result<
             // Latest IP risk scores (separate per database, never averaged)
             let mut stmt_ip = conn.prepare(
                 "SELECT ip_version, source, status, score, risk_level, payload_json
-                 FROM ip_quality_snapshots WHERE server_id=?1 AND is_current=1 AND kind='risk'",
+                 FROM ip_quality_snapshots WHERE server_id=?1 AND is_current=1 AND kind='risk'
+                 AND ip=(SELECT CASE ip_version WHEN 4 THEN CASE WHEN ipv4_error IS NULL THEN ipv4 END
+                      ELSE CASE WHEN ipv6_error IS NULL THEN ipv6 END END FROM servers WHERE id=?1)",
             )?;
             let ip_risks: Vec<Value> = stmt_ip
                 .query_map([&r.id], |row| {
@@ -1093,7 +1076,9 @@ pub(crate) async fn get_compare(db: &ProbeDb, ids: &[String], tz: Tz) -> Result<
             // Key service statuses (latest IPv4 preferred, otherwise IPv6)
             let mut stmt_svc = conn.prepare(
                 "SELECT service_id, ip_version, status, region FROM service_checks
-                 WHERE server_id=?1 ORDER BY checked_at DESC LIMIT 200",
+                 WHERE server_id=?1 AND service_id!='copilot'
+                 AND checked_at >= COALESCE((SELECT CASE service_checks.ip_version WHEN 4 THEN ipv4_changed_at ELSE ipv6_changed_at END FROM servers WHERE id=?1),0)
+                 ORDER BY checked_at DESC LIMIT 200",
             )?;
             let mut svc_map: BTreeMap<String, Value> = BTreeMap::new();
             for row in stmt_svc.query_map([&r.id], |row| {
@@ -1116,7 +1101,6 @@ pub(crate) async fn get_compare(db: &ProbeDb, ids: &[String], tz: Tz) -> Result<
                 "name": r.name,
                 "region_code": r.region_code,
                 "region_label": r.region_label,
-                "provider": r.provider,
                 "online": online,
                 "specs": {
                     "cpu_cores": r.static_info.as_ref().map(|s| s.cpu_cores),
@@ -1129,76 +1113,19 @@ pub(crate) async fn get_compare(db: &ProbeDb, ids: &[String], tz: Tz) -> Result<
                     "disk_used_pct": m.disk_used_pct.or_else(|| r.latest_disk.as_ref().map(|d| d.disk_used_pct)),
                 })),
                 "net": {
-                    "telecom_ms": medians.get("telecom").copied().flatten(),
+                    "telecom_ms": medians["telecom"],
                     "telecom_loss": losses.get("telecom").copied(),
-                    "unicom_ms": medians.get("unicom").copied().flatten(),
+                    "unicom_ms": medians["unicom"],
                     "unicom_loss": losses.get("unicom").copied(),
-                    "mobile_ms": medians.get("mobile").copied().flatten(),
+                    "mobile_ms": medians["mobile"],
                     "mobile_loss": losses.get("mobile").copied(),
                 },
                 "traffic": traffic,
                 "ip_risks": ip_risks,
                 "services": svc_map.into_values().collect::<Vec<_>>(),
-                "billing": {
-                    "renewal_price": r.renewal_price_scaled.map(format_price_scaled),
-                    "purchase_price": r.purchase_price_scaled.map(format_price_scaled),
-                    "currency": r.currency,
-                    "cycle": r.billing_cycle,
-                    "expires_at": r.expires_at,
-                    "remaining_days": remaining_days(r.expires_at.as_deref(), now, tz),
-                },
             }));
         }
         Ok(json!({ "servers": items }))
-    })
-    .await
-}
-
-pub(crate) async fn get_billing(db: &ProbeDb, tz: Tz) -> Result<Value, String> {
-    let now = unix_now_secs();
-    db.call("query probe billing", move |conn| {
-        let rows = load_server_rows(conn)?;
-        let records: Vec<ServerBillingRecord> = rows
-            .iter()
-            .map(|r| ServerBillingRecord {
-                provider: r.provider.clone(),
-                region_label: r.region_label.clone(),
-                purchase_price_scaled: r.purchase_price_scaled,
-                renewal_price_scaled: r.renewal_price_scaled,
-                currency: r.currency.clone(),
-                cycle: r.billing_cycle.as_deref().and_then(BillingCycle::from_str),
-            })
-            .collect();
-        let summary = summarize_billing(&records);
-        let servers: Vec<Value> = rows
-            .into_iter()
-            .map(|r| {
-                let rem = remaining_days(r.expires_at.as_deref(), now, tz);
-                json!({
-                    "id": r.id,
-                    "name": r.name,
-                    "region_code": r.region_code,
-                    "region_label": r.region_label,
-                    "provider": r.provider,
-                    "plan_name": r.plan_name,
-                    "purchase_price": r.purchase_price_scaled.map(format_price_scaled),
-                    "renewal_price": r.renewal_price_scaled.map(format_price_scaled),
-                    "currency": r.currency,
-                    "cycle": r.billing_cycle,
-                    "purchased_at": r.purchased_at,
-                    "expires_at": r.expires_at,
-                    "remaining_days": rem,
-                    "auto_renew": r.auto_renew,
-                    "notes": r.billing_notes,
-                })
-            })
-            .collect();
-        Ok(json!({
-            "time_zone": tz.name(),
-            "disclaimer": "费用数据仅用于展示与统计，不自动续费，不自动生成记账流水。",
-            "summary": summary,
-            "servers": servers,
-        }))
     })
     .await
 }
@@ -1315,6 +1242,36 @@ mod tests {
         )
         .unwrap();
         conn
+    }
+
+    #[test]
+    fn recent_rounds_are_bounded_and_aligned() {
+        let conn = mem_db();
+        assert!(carrier_history(&conn, "s", 30).unwrap().is_empty());
+        for ts in 1..=32 {
+            for (id, carrier, status, rx, ms) in [
+                ("a", "telecom", "ok", 2, Some(10.0)),
+                ("b", "telecom", "ok", 8, Some(90.0)),
+                ("c", "mobile", "refused", 0, None),
+                ("d", "unicom", "timeout", 0, None),
+            ] {
+                if ts == 32 && id == "d" {
+                    continue;
+                }
+                conn.execute("INSERT INTO net_quality_samples(server_id,ts,target_id,carrier,region,ip_version,method,status,sent,received,loss_pct,median_ms)
+                VALUES('s',?1,?2,?3,'bj',4,'tcping',?4,10,?5,0,?6)",params![ts,id,carrier,status,rx,ms]).unwrap();
+            }
+        }
+        let h = carrier_history(&conn, "s", 30).unwrap();
+        assert_eq!(h.len(), 30);
+        assert_eq!(h[0]["ts"], 3);
+        assert_eq!(h[29]["ts"], 32);
+        assert_eq!(h[29]["telecom"]["ms"], 90.0);
+        assert_eq!(h[29]["telecom"]["fail_pct"], 50.0);
+        assert!(h[29]["mobile"]["fail_pct"].is_null());
+        assert_eq!(h[28]["unicom"]["fail_pct"], 100.0);
+        assert!(h[29]["unicom"].is_null());
+        assert!(latest_medians(&h)["unicom"].is_null());
     }
 
     #[test]
@@ -1448,9 +1405,10 @@ mod tests {
         )
         .unwrap();
 
-        let (lts, medians) = load_latest_carrier_medians(&conn, "s1").unwrap();
-        assert_eq!(lts, Some(now));
-        assert_eq!(medians.get("telecom").copied().flatten(), Some(40.0));
+        let history = carrier_history(&conn, "s1", 30).unwrap();
+        let latest = latest_medians(&history);
+        assert_eq!(latest["checked_at"], now);
+        assert_eq!(latest["telecom"], 40.0);
 
         let mut pairs = vec![(10.0, 2u64), (100.0, 18u64)];
         assert_eq!(weighted_median(&mut pairs), Some(100.0));

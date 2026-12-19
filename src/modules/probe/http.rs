@@ -73,7 +73,11 @@ pub(crate) fn routes(probe: Arc<ProbeState>) -> Router<Arc<crate::core::storage:
             post(refresh_ip_quality_handler),
         )
         .route("/probe/api/compare", get(compare_handler))
-        .route("/probe/api/billing", get(billing_handler))
+        .route(
+            "/probe/api/servers/{id}/tasks/{task_id}",
+            get(task_status_handler),
+        )
+        .route("/probe/api/servers/{id}/ip-quality", get(ip_status_handler))
         .route(
             "/probe/api/settings",
             get(get_settings_handler).put(put_settings_handler),
@@ -163,47 +167,90 @@ async fn authenticate_agent(probe: &ProbeState, headers: &HeaderMap) -> Result<S
     Ok(server_id)
 }
 
-fn server_origin_from_request(headers: &HeaderMap) -> String {
-    if let Ok(public) = std::env::var("PERSONAL_HUB_PUBLIC_ORIGIN") {
-        let trimmed = public.trim().trim_end_matches('/');
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
-        }
+fn trusted_origin(raw: &str) -> Option<String> {
+    let u = reqwest::Url::parse(raw.trim()).ok()?;
+    if u.scheme() != "https"
+        || !u.username().is_empty()
+        || u.password().is_some()
+        || u.query().is_some()
+        || u.fragment().is_some()
+        || u.path() != "/"
+    {
+        return None;
     }
-    let host = headers
-        .get(axum::http::header::HOST)
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("127.0.0.1:3000");
-    format!("http://{host}")
+    let host = u.host_str()?.trim_matches(['[', ']']).trim_end_matches('.');
+    match host.parse::<std::net::IpAddr>() {
+        Ok(ip) if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() => return None,
+        Ok(std::net::IpAddr::V4(ip)) if ip.is_private() || ip.is_link_local() => return None,
+        Ok(std::net::IpAddr::V6(ip))
+            if ip.to_ipv4_mapped().is_some()
+                || ip.is_unicast_link_local()
+                || ip.is_unique_local() =>
+        {
+            return None;
+        }
+        Err(_)
+            if !host.contains('.')
+                || host.ends_with(".localhost")
+                || !host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') =>
+        {
+            return None;
+        }
+        _ => {}
+    }
+    Some(u.origin().ascii_serialization())
 }
 
-fn build_install_command(origin: &str, server_id: &str) -> String {
-    let safe_origin = origin.replace('\'', "");
-    let insecure_env = if safe_origin.starts_with("http://") {
-        "env PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK=1 "
-    } else {
-        ""
-    };
-    format!(
-        "id -u personal-hub-agent >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin personal-hub-agent\n\
-install -d -m 700 -o personal-hub-agent -g personal-hub-agent /etc/personal-hub-agent /var/lib/personal-hub-agent\n\
-printf '粘贴一次性注册令牌并回车（不会回显或写入 shell 历史）: '\n\
-IFS= read -rs PHUB_TOKEN; printf '\\n'\n\
-printf '%s' \"$PHUB_TOKEN\" | runuser -u personal-hub-agent -- {insecure_env}/usr/local/bin/personal-hub-agent register --server '{safe_origin}' --server-id '{server_id}' --config /etc/personal-hub-agent/agent.json --spool /var/lib/personal-hub-agent/spool.json --token-stdin\n\
-unset PHUB_TOKEN && systemctl enable --now personal-hub-agent.service"
-    )
+#[test]
+fn only_configured_public_https_origins_are_accepted() {
+    for invalid in [
+        "http://public.example",
+        "https://127.0.0.1",
+        "https://localhost",
+        "https://[::1]",
+        "https://[::ffff:127.0.0.1]",
+        "https://user@hub.example",
+        "https://hub.example/path",
+        "https://hub.example?x=1",
+        "https://bad'host.example",
+    ] {
+        assert!(trusted_origin(invalid).is_none());
+    }
+    assert_eq!(
+        trusted_origin("https://hub.example:443/").as_deref(),
+        Some("https://hub.example")
+    );
 }
 
-fn build_quick_script_hint(origin: &str, server_id: &str) -> String {
-    let safe_origin = origin.replace('\'', "");
-    format!(
-        "# 首次安装（含 SHA-256 校验、创建专用普通用户与 systemd 单元，令牌不写入 shell 历史）：\n\
-install -m 600 /dev/null /tmp/phub-enroll.tok\n\
-printf '粘贴一次性注册令牌并回车: '; IFS= read -rs PHUB_TOKEN; printf '\\n'\n\
-printf '%s' \"$PHUB_TOKEN\" > /tmp/phub-enroll.tok; unset PHUB_TOKEN\n\
-./install-agent.sh --from-github --systemd --server '{safe_origin}' --server-id '{server_id}' --token-file /tmp/phub-enroll.tok\n\
-rm -f /tmp/phub-enroll.tok"
-    )
+const INSTALL_TTL: i64 = 600;
+
+fn enrollment(id: &str, now: i64) -> Result<(serde_json::Value, Vec<u8>, Vec<u8>), ApiError> {
+    let manual = format!(
+        "phubr_{}",
+        random_hex(24).map_err(|_| ApiError::internal())?
+    );
+    let short = format!(
+        "phubi_{}",
+        random_hex(32).map_err(|_| ApiError::internal())?
+    );
+    let command = std::env::var("PERSONAL_HUB_PUBLIC_ORIGIN")
+        .ok()
+        .and_then(|s| trusted_origin(&s))
+        .map(|origin| {
+            include_str!("../../../scripts/bootstrap-agent.sh")
+                .replace("@ORIGIN@", &origin)
+                .replace("@SERVER@", id)
+                .replace("@INSTALL@", &short)
+        });
+    let body = json!({"id":id, "install_command":command, "install_expires_at":now+INSTALL_TTL,
+        "enrollment_token":manual, "enrollment_expires_at":now+ENROLL_TTL_SECS});
+    Ok((
+        body,
+        sha256_bytes(&manual).to_vec(),
+        sha256_bytes(&short).to_vec(),
+    ))
 }
 
 // ── Owner Endpoints ──────────────────────────────────────────────────────────
@@ -224,22 +271,20 @@ async fn overview_handler(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BillingInput {
-    #[serde(default)]
-    purchase_price: Option<String>,
-    #[serde(default)]
-    renewal_price: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable")]
+    price: Option<Option<String>>,
     currency: Option<String>,
-    #[serde(default)]
-    cycle: Option<String>,
-    #[serde(default)]
-    purchased_at: Option<String>,
-    #[serde(default)]
-    expires_at: Option<String>,
-    #[serde(default)]
-    auto_renew: Option<bool>,
-    #[serde(default)]
-    notes: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    cycle: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    expires_at: Option<Option<String>>,
+}
+
+// A missing key leaves the old value intact. An explicit null clears it.
+fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -252,12 +297,6 @@ struct CreateServerRequest {
     region_code: Option<String>,
     #[serde(default)]
     region_label: Option<String>,
-    #[serde(default)]
-    group_name: Option<String>,
-    #[serde(default)]
-    provider: Option<String>,
-    #[serde(default)]
-    plan_name: Option<String>,
     #[serde(default)]
     notes: Option<String>,
     #[serde(default)]
@@ -281,80 +320,57 @@ fn validate_optional_date(raw: Option<&str>) -> Result<Option<String>, ApiError>
     Ok(Some(s.to_owned()))
 }
 
+#[derive(Default)]
 struct ParsedBilling {
-    purchase: Option<i64>,
-    renewal: Option<i64>,
-    currency: String,
+    price: Option<i64>,
+    currency: Option<String>,
     cycle: Option<String>,
-    purchased_at: Option<String>,
     expires_at: Option<String>,
-    auto_renew: bool,
-    notes: String,
 }
 
 fn parse_billing_fields(b: Option<&BillingInput>) -> Result<ParsedBilling, ApiError> {
     let Some(b) = b else {
-        return Ok(ParsedBilling {
-            purchase: None,
-            renewal: None,
-            currency: "USD".to_owned(),
-            cycle: None,
-            purchased_at: None,
-            expires_at: None,
-            auto_renew: false,
-            notes: String::new(),
-        });
+        return Ok(ParsedBilling::default());
     };
-    let purchase = match b
-        .purchase_price
+    let price = b
+        .price
+        .as_ref()
+        .and_then(|s| s.as_deref())
+        .filter(|s| !s.trim().is_empty())
+        .map(parse_price_scaled)
+        .transpose()
+        .map_err(ApiError::bad_request)?;
+    let currency = b
+        .currency
         .as_deref()
-        .map(str::trim)
+        .map(validate_currency)
+        .transpose()
+        .map_err(ApiError::bad_request)?;
+    let cycle = b
+        .cycle
+        .as_ref()
+        .and_then(|s| s.as_deref())
         .filter(|s| !s.is_empty())
-    {
-        Some(raw) => Some(parse_price_scaled(raw).map_err(ApiError::bad_request)?),
-        None => None,
-    };
-    let renewal = match b
-        .renewal_price
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(raw) => Some(parse_price_scaled(raw).map_err(ApiError::bad_request)?),
-        None => None,
-    };
-    let currency = match b.currency.as_deref().filter(|s| !s.trim().is_empty()) {
-        Some(c) => validate_currency(c).map_err(ApiError::bad_request)?,
-        None => "USD".to_owned(),
-    };
-    let cycle = match b.cycle.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(c) => BillingCycle::from_str(c)
-            .ok_or_else(|| ApiError::bad_request("invalid_billing_cycle"))?
-            .as_str()
-            .to_owned()
-            .into(),
-        None => None,
-    };
-    let purchased_at = validate_optional_date(b.purchased_at.as_deref())?;
-    let expires_at = validate_optional_date(b.expires_at.as_deref())?;
-    let auto_renew = b.auto_renew.unwrap_or(false);
-    let notes = b
-        .notes
-        .clone()
-        .unwrap_or_default()
-        .chars()
-        .take(500)
-        .collect();
+        .map(|s| {
+            BillingCycle::from_str(s)
+                .map(|v| v.as_str().to_owned())
+                .ok_or_else(|| ApiError::bad_request("invalid_billing_cycle"))
+        })
+        .transpose()?;
+    let expires_at = validate_optional_date(b.expires_at.as_ref().and_then(|s| s.as_deref()))?;
     Ok(ParsedBilling {
-        purchase,
-        renewal,
+        price,
         currency,
         cycle,
-        purchased_at,
         expires_at,
-        auto_renew,
-        notes,
     })
+}
+
+fn checked_notes(notes: Option<String>) -> Result<Option<String>, ApiError> {
+    if notes.as_ref().is_some_and(|s| s.chars().count() > 1502) {
+        return Err(ApiError::bad_request("notes_too_long"));
+    }
+    Ok(notes)
 }
 
 fn clean_text(raw: Option<String>, max_chars: usize) -> String {
@@ -406,22 +422,15 @@ async fn create_server_handler(
     };
     let region_code = clean_text(input.region_code, 8).to_ascii_uppercase();
     let region_label = clean_text(input.region_label, 32);
-    let group_name = clean_text(input.group_name, 32);
-    let provider = clean_text(input.provider, 48);
-    let plan_name = clean_text(input.plan_name, 64);
-    let notes = clean_text(input.notes, 1000);
+    let notes = checked_notes(input.notes)?;
     let sort_order = input.sort_order.unwrap_or(0).clamp(-9999, 9999);
     let quota_bytes = parse_quota_bytes(input.traffic_quota_gb)?;
     let reset_day = input.traffic_reset_day.unwrap_or(1).clamp(1, 31) as i64;
     let traffic_mode = parse_traffic_mode(input.traffic_mode)?;
     let billing = parse_billing_fields(input.billing.as_ref())?;
 
-    let enroll_token = format!(
-        "phubr_{}",
-        random_hex(24).map_err(|_| ApiError::internal())?
-    );
-    let enroll_hash = sha256_bytes(&enroll_token);
     let now = unix_now_secs();
+    let (body, enroll_hash, install_hash) = enrollment(&id, now)?;
     let expires = now + ENROLL_TTL_SECS;
 
     let sid = id.clone();
@@ -430,43 +439,13 @@ async fn create_server_handler(
         .call("create probe server", move |conn| {
             conn.execute(
                 "INSERT INTO servers(
-                    id, name, region_code, region_label, group_name, provider, plan_name, notes,
-                    is_local, enabled, sort_order, enrollment_token_hash, enrollment_expires_at,
-                    revoked, traffic_quota_bytes, traffic_reset_day, traffic_mode,
-                    purchase_price_scaled, renewal_price_scaled, currency, billing_cycle,
-                    purchased_at, expires_at, auto_renew, billing_notes, created_at, updated_at
-                ) VALUES(
-                    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                    0, 1, ?9, ?10, ?11,
-                    0, ?12, ?13, ?14,
-                    ?15, ?16, ?17, ?18,
-                    ?19, ?20, ?21, ?22, ?23, ?23
-                )",
-                params![
-                    &sid,
-                    &name,
-                    &region_code,
-                    &region_label,
-                    &group_name,
-                    &provider,
-                    &plan_name,
-                    &notes,
-                    sort_order,
-                    enroll_hash.as_slice(),
-                    expires,
-                    quota_bytes,
-                    reset_day,
-                    &traffic_mode,
-                    billing.purchase,
-                    billing.renewal,
-                    &billing.currency,
-                    billing.cycle.as_deref(),
-                    billing.purchased_at.as_deref(),
-                    billing.expires_at.as_deref(),
-                    billing.auto_renew as i64,
-                    &billing.notes,
-                    now
-                ],
+                    id,name,region_code,region_label,notes,sort_order,enrollment_token_hash,enrollment_expires_at,
+                    install_hash,install_expires_at,traffic_quota_bytes,traffic_reset_day,traffic_mode,
+                    renewal_price_scaled,currency,billing_cycle,expires_at,created_at,updated_at
+                ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?18)",
+                params![sid,name,region_code,region_label,notes.unwrap_or_default(),sort_order,
+                    enroll_hash,expires,install_hash,now+INSTALL_TTL,quota_bytes,reset_day,traffic_mode,
+                    billing.price,billing.currency.as_deref().unwrap_or("USD"),billing.cycle,billing.expires_at,now],
             )
         })
         .await
@@ -478,16 +457,9 @@ async fn create_server_handler(
             }
         })?;
 
-    let origin = server_origin_from_request(&headers);
     Ok(Reply {
         status: StatusCode::CREATED,
-        body: json!({
-            "id": id,
-            "enrollment_token": enroll_token,
-            "enrollment_expires_at": expires,
-            "register_command": build_install_command(&origin, &id),
-            "install_hint": build_quick_script_hint(&origin, &id),
-        }),
+        body,
     })
 }
 
@@ -518,19 +490,13 @@ struct UpdateServerRequest {
     #[serde(default)]
     region_label: Option<String>,
     #[serde(default)]
-    group_name: Option<String>,
-    #[serde(default)]
-    provider: Option<String>,
-    #[serde(default)]
-    plan_name: Option<String>,
-    #[serde(default)]
     notes: Option<String>,
     #[serde(default)]
     sort_order: Option<i64>,
     #[serde(default)]
     enabled: Option<bool>,
-    #[serde(default)]
-    traffic_quota_gb: Option<f64>,
+    #[serde(default, deserialize_with = "nullable")]
+    traffic_quota_gb: Option<Option<f64>>,
     #[serde(default)]
     traffic_reset_day: Option<u32>,
     #[serde(default)]
@@ -554,17 +520,18 @@ async fn update_server_handler(
     if name.is_empty() || name.chars().count() > 64 {
         return Err(ApiError::bad_request("invalid_server_name"));
     }
-    let region_code = clean_text(input.region_code, 8).to_ascii_uppercase();
-    let region_label = clean_text(input.region_label, 32);
-    let group_name = clean_text(input.group_name, 32);
-    let provider = clean_text(input.provider, 48);
-    let plan_name = clean_text(input.plan_name, 64);
-    let notes = clean_text(input.notes, 1000);
-    let sort_order = input.sort_order.unwrap_or(0).clamp(-9999, 9999);
-    let enabled = input.enabled.unwrap_or(true);
-    let quota_bytes = parse_quota_bytes(input.traffic_quota_gb)?;
-    let reset_day = input.traffic_reset_day.unwrap_or(1).clamp(1, 31) as i64;
-    let traffic_mode = parse_traffic_mode(input.traffic_mode)?;
+    let region_code = input
+        .region_code
+        .map(|s| clean_text(Some(s), 8).to_ascii_uppercase());
+    let region_label = input.region_label.map(|s| clean_text(Some(s), 32));
+    let notes = checked_notes(input.notes)?;
+    let sort_order = input.sort_order.map(|v| v.clamp(-9999, 9999));
+    let quota_bytes = parse_quota_bytes(input.traffic_quota_gb.flatten())?;
+    let reset_day = input.traffic_reset_day.map(|v| v.clamp(1, 31));
+    let traffic_mode = input
+        .traffic_mode
+        .map(|v| parse_traffic_mode(Some(v)))
+        .transpose()?;
     let billing = parse_billing_fields(input.billing.as_ref())?;
     let now = unix_now_secs();
     let sid = id.clone();
@@ -574,37 +541,18 @@ async fn update_server_handler(
         .call("update probe server", move |conn| {
             conn.execute(
                 "UPDATE servers SET
-                    name=?2, region_code=?3, region_label=?4, group_name=?5, provider=?6,
-                    plan_name=?7, notes=?8, sort_order=?9, enabled=?10,
-                    traffic_quota_bytes=?11, traffic_reset_day=?12, traffic_mode=?13,
-                    purchase_price_scaled=?14, renewal_price_scaled=?15, currency=?16,
-                    billing_cycle=?17, purchased_at=?18, expires_at=?19, auto_renew=?20,
-                    billing_notes=?21, updated_at=?22
-                 WHERE id=?1",
-                params![
-                    &sid,
-                    &name,
-                    &region_code,
-                    &region_label,
-                    &group_name,
-                    &provider,
-                    &plan_name,
-                    &notes,
-                    sort_order,
-                    enabled as i64,
-                    quota_bytes,
-                    reset_day,
-                    &traffic_mode,
-                    billing.purchase,
-                    billing.renewal,
-                    &billing.currency,
-                    billing.cycle.as_deref(),
-                    billing.purchased_at.as_deref(),
-                    billing.expires_at.as_deref(),
-                    billing.auto_renew as i64,
-                    &billing.notes,
-                    now
-                ],
+                    name=?2, region_code=COALESCE(?3,region_code), region_label=COALESCE(?4,region_label),
+                    notes=COALESCE(?5,notes), sort_order=COALESCE(?6,sort_order), enabled=COALESCE(?7,enabled),
+                    traffic_quota_bytes=CASE WHEN ?8 THEN ?9 ELSE traffic_quota_bytes END,
+                    traffic_reset_day=COALESCE(?10,traffic_reset_day),traffic_mode=COALESCE(?11,traffic_mode),
+                    renewal_price_scaled=CASE WHEN ?12 THEN ?13 ELSE renewal_price_scaled END,
+                    currency=COALESCE(?14,currency),billing_cycle=CASE WHEN ?15 THEN ?16 ELSE billing_cycle END,
+                    expires_at=CASE WHEN ?17 THEN ?18 ELSE expires_at END,updated_at=?19 WHERE id=?1",
+                params![sid,name,region_code,region_label,notes,sort_order,input.enabled,input.traffic_quota_gb.is_some(),
+                        quota_bytes,reset_day,traffic_mode,
+                        input.billing.as_ref().is_some_and(|b|b.price.is_some()),billing.price,billing.currency,
+                        input.billing.as_ref().is_some_and(|b|b.cycle.is_some()),billing.cycle,
+                        input.billing.as_ref().is_some_and(|b|b.expires_at.is_some()),billing.expires_at,now],
             )
         })
         .await
@@ -651,35 +599,24 @@ async fn regen_enrollment_handler(
     if !valid_probe_id(&id) || id == "local-hub" {
         return Err(ApiError::bad_request("invalid_server_id"));
     }
-    let enroll_token = format!(
-        "phubr_{}",
-        random_hex(24).map_err(|_| ApiError::internal())?
-    );
-    let enroll_hash = sha256_bytes(&enroll_token);
     let now = unix_now_secs();
+    let (body, enroll_hash, install_hash) = enrollment(&id, now)?;
     let expires = now + ENROLL_TTL_SECS;
     let sid = id.clone();
     let probe_db = probe.require_db()?;
     let updated = probe_db
         .call("regenerate enrollment token", move |conn| {
             conn.execute(
-                "UPDATE servers SET enrollment_token_hash=?2, enrollment_expires_at=?3, revoked=0, updated_at=?4 WHERE id=?1 AND is_local=0",
-                params![&sid, enroll_hash.as_slice(), expires, now],
+                "UPDATE servers SET enrollment_token_hash=?2, enrollment_expires_at=?3, revoked=0, updated_at=?4, install_hash=?5, install_expires_at=?6 WHERE id=?1 AND is_local=0 AND device_token_hash IS NULL",
+                params![&sid, enroll_hash, expires, now,install_hash,now+INSTALL_TTL],
             )
         })
         .await
         .map_err(|_| ApiError::internal())?;
     if updated == 0 {
-        return Err(ApiError::not_found("server_not_found"));
+        return Err(ApiError::conflict("already_registered"));
     }
-    let origin = server_origin_from_request(&headers);
-    Ok(Reply::ok(json!({
-        "id": id,
-        "enrollment_token": enroll_token,
-        "enrollment_expires_at": expires,
-        "register_command": build_install_command(&origin, &id),
-        "install_hint": build_quick_script_hint(&origin, &id),
-    })))
+    Ok(Reply::ok(body))
 }
 
 async fn revoke_agent_handler(
@@ -697,7 +634,7 @@ async fn revoke_agent_handler(
     let updated = probe_db
         .call("revoke agent credential", move |conn| {
             conn.execute(
-                "UPDATE servers SET revoked=1, device_token_hash=NULL, enrollment_token_hash=NULL, enrollment_expires_at=NULL, updated_at=?2 WHERE id=?1 AND is_local=0",
+                "UPDATE servers SET revoked=1, device_token_hash=NULL, install_hash=NULL, install_expires_at=NULL, enrollment_token_hash=NULL, enrollment_expires_at=NULL, updated_at=?2 WHERE id=?1 AND is_local=0",
                 params![&sid, now],
             )
         })
@@ -893,6 +830,55 @@ async fn trigger_task_handler(
     })))
 }
 
+async fn task_status_handler(
+    State(probe): State<Arc<ProbeState>>,
+    headers: HeaderMap,
+    Path((id, tid)): Path<(String, String)>,
+) -> Result<Reply, ApiError> {
+    verify_owner(&probe, &headers).await?;
+    if !valid_probe_id(&id) || !valid_probe_id(&tid) {
+        return Err(ApiError::bad_request("invalid_id"));
+    }
+    let status = probe.require_db()?
+        .call("read manual task", move |conn| {
+            conn.query_row(
+                "SELECT state,message,result_json FROM probe_tasks WHERE server_id=?1 AND task_id=?2",
+                params![id,tid],
+                |row| {
+                    let result = row.get::<_, Option<String>>(2)?
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+                    Ok(json!({
+                        "server_id": id, "task_id": tid,
+                        "state": row.get::<_, String>(0)?,
+                        "message": row.get::<_, Option<String>>(1)?,
+                        "result": result
+                    }))
+                },
+            ).optional()
+        })
+        .await
+        .map_err(|_|ApiError::internal())?
+        .ok_or_else(||ApiError::not_found("task_not_found"))?;
+    Ok(Reply::ok(status))
+}
+
+async fn ip_status_handler(
+    State(probe): State<Arc<ProbeState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Reply, ApiError> {
+    verify_owner(&probe, &headers).await?;
+    if !valid_probe_id(&id) {
+        return Err(ApiError::bad_request("invalid_id"));
+    }
+    let quality = probe
+        .require_db()?
+        .call("read IP results", move |conn| queries::ip_rows(conn, &id))
+        .await
+        .map_err(|_| ApiError::internal())?;
+    Ok(Reply::ok(json!({"current":quality})))
+}
+
 async fn cancel_task_handler(
     State(probe): State<Arc<ProbeState>>,
     headers: HeaderMap,
@@ -936,22 +922,35 @@ async fn refresh_ip_quality_handler(
     if !valid_probe_id(&id) {
         return Err(ApiError::bad_request("invalid_server_id"));
     }
-    let req_v = body.map(|Json(b)| b.ip_version).unwrap_or(None);
+    let req_v = body
+        .map_err(|_| ApiError::bad_request("invalid_json"))?
+        .0
+        .ip_version;
+    if req_v.is_some_and(|v| v != 4 && v != 6) {
+        return Err(ApiError::bad_request("invalid_ip_version"));
+    }
     let sid = id.clone();
     let probe_db = probe.require_db()?;
-    let ips: Option<(Option<String>, Option<String>)> = probe_db
+    let ips: Option<(Option<String>, Option<String>, i64)> = probe_db
         .call("load server ips for refresh", move |conn| {
-            conn.query_row("SELECT ipv4, ipv6 FROM servers WHERE id=?1", [&sid], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            conn.query_row(
+                "SELECT CASE WHEN ipv4_error IS NULL THEN ipv4 END,
+                        CASE WHEN ipv6_error IS NULL THEN ipv6 END,
+                        (SELECT COALESCE(MAX(id),0) FROM ip_quality_snapshots
+                         WHERE server_id=?1 AND is_current=1)
+                 FROM servers WHERE id=?1",
+                [&sid],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
             .optional()
         })
         .await
         .map_err(|_| ApiError::internal())?;
-    let Some((v4, v6)) = ips else {
+    let Some((v4, v6, after)) = ips else {
         return Err(ApiError::not_found("server_not_found"));
     };
 
+    let addresses = json!({"4":v4,"6":v6});
     let mut started = Vec::new();
     if req_v.is_none_or(|v| v == 4)
         && let Some(ip) = v4
@@ -965,7 +964,9 @@ async fn refresh_ip_quality_handler(
     {
         started.push(6);
     }
-    Ok(Reply::ok(json!({ "started_families": started })))
+    Ok(Reply::ok(
+        json!({ "started_families": started,"addresses":addresses,"after":after }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1003,19 +1004,6 @@ async fn compare_handler(
     Ok(Reply::ok(body))
 }
 
-async fn billing_handler(
-    State(probe): State<Arc<ProbeState>>,
-    headers: HeaderMap,
-) -> Result<Reply, ApiError> {
-    verify_owner(&probe, &headers).await?;
-    let probe_db = probe.require_db()?;
-    let tz = probe.hub_time_zone().await;
-    let body = queries::get_billing(&probe_db, tz)
-        .await
-        .map_err(|_| ApiError::internal())?;
-    Ok(Reply::ok(body))
-}
-
 async fn get_settings_handler(
     State(probe): State<Arc<ProbeState>>,
     headers: HeaderMap,
@@ -1041,6 +1029,7 @@ async fn put_settings_handler(
             return Err(ApiError::bad_request("unknown_net_target"));
         }
     }
+    cfg.enabled_services.retain(|s| s != "copilot");
     for svc in &cfg.enabled_services {
         if find_service(svc).is_none() {
             return Err(ApiError::bad_request("unknown_service_id"));
@@ -1185,7 +1174,8 @@ async fn agent_register_handler(
     if !valid_probe_id(&req.server_id) || req.server_id == "local-hub" {
         return Err(ApiError::bad_request("invalid_server_id"));
     }
-    if !req.enrollment_token.starts_with("phubr_") {
+    let install = req.enrollment_token.starts_with("phubi_");
+    if !install && !req.enrollment_token.starts_with("phubr_") {
         return Err(ApiError::unauthorized());
     }
     let enroll_hash = sha256_bytes(&req.enrollment_token);
@@ -1203,11 +1193,13 @@ async fn agent_register_handler(
     let probe_db = probe.require_db()?;
     let cfg = probe_db
         .call("register probe agent", move |conn| {
-            let tx = conn.transaction()?;
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let row: Option<(Option<Vec<u8>>, Option<i64>, i64)> = tx
                 .query_row(
-                    "SELECT enrollment_token_hash, enrollment_expires_at, revoked FROM servers WHERE id=?1 AND is_local=0",
-                    [&sid],
+                    "SELECT CASE WHEN ?2 THEN install_hash ELSE enrollment_token_hash END,
+                     CASE WHEN ?2 THEN install_expires_at ELSE enrollment_expires_at END, revoked
+                     FROM servers WHERE id=?1 AND is_local=0 AND device_token_hash IS NULL",
+                    params![sid, install],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()?;
@@ -1215,7 +1207,7 @@ async fn agent_register_handler(
                 return Ok(None);
             };
             if revoked != 0
-                || exp < now
+                || exp <= now
                 || expected.len() != 32
                 || !bool::from(expected.as_slice().ct_eq(&enroll_hash))
             {
@@ -1224,7 +1216,7 @@ async fn agent_register_handler(
             // Consume one-time enrollment token atomically and issue independent device credential.
             tx.execute(
                 "UPDATE servers SET
-                    enrollment_token_hash=NULL,
+                    install_hash=NULL, install_expires_at=NULL, enrollment_token_hash=NULL,
                     enrollment_expires_at=NULL,
                     device_token_hash=?2,
                     revoked=0,
@@ -1233,7 +1225,13 @@ async fn agent_register_handler(
                     last_seen_at=?5,
                     updated_at=?5
                  WHERE id=?1",
-                params![&sid, device_hash.as_slice(), &agent_ver, static_json.as_deref(), now],
+                params![
+                    &sid,
+                    device_hash.as_slice(),
+                    &agent_ver,
+                    static_json.as_deref(),
+                    now
+                ],
             )?;
             let cfg = load_agent_config(&tx)?;
             tx.commit()?;
@@ -1305,6 +1303,23 @@ async fn agent_report_handler(
     }
     if batch.items.len() > MAX_REPORT_BATCH_ITEMS {
         return Err(ApiError::bad_request("batch_too_large"));
+    }
+    if batch
+        .items
+        .iter()
+        .filter_map(|item| item.public_ips.as_ref())
+        .any(|obs| {
+            [(false, &obs.ipv4), (true, &obs.ipv6)]
+                .into_iter()
+                .any(|(v6, value)| {
+                    value.as_ref().is_some_and(|ip| {
+                        !ip.parse()
+                            .is_ok_and(|addr| probe_core::public_ip::valid_exit(addr, v6))
+                    })
+                })
+        })
+    {
+        return Err(ApiError::bad_request("invalid_ip_family"));
     }
     let client_cfg_ver = q.ok().and_then(|Query(q)| q.config_version);
     let tz = probe.hub_time_zone().await;

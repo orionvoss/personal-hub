@@ -31,13 +31,8 @@ impl StagedConfigFile {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .ok_or_else(|| "config path must have a parent directory".to_owned())?;
-        if let Ok(meta) = fs::symlink_metadata(path)
-            && (meta.file_type().is_symlink() || !meta.is_file())
-        {
-            return Err(format!(
-                "config path {} must be a regular file (not a symlink or directory)",
-                path.display()
-            ));
+        if path.try_exists().map_err(|e| e.to_string())? || path.is_symlink() {
+            return Err("existing agent config, refusing to replace registration".into());
         }
         if !parent.exists() {
             fs::create_dir_all(parent)
@@ -48,17 +43,6 @@ impl StagedConfigFile {
         if !parent_meta.is_dir() {
             return Err(format!(
                 "config parent {} is not a directory",
-                parent.display()
-            ));
-        }
-        if let Ok(existing) = fs::symlink_metadata(path)
-            && (parent_meta.mode() & 0o1000 != 0)
-            && existing.uid() != rustix::process::geteuid().as_raw()
-        {
-            return Err(format!(
-                "cannot replace existing config {} owned by uid {} in sticky directory {}",
-                path.display(),
-                existing.uid(),
                 parent.display()
             ));
         }
@@ -108,8 +92,9 @@ impl StagedConfigFile {
         drop(file);
         fs::set_permissions(&self.tmp_path, fs::Permissions::from_mode(0o600))
             .map_err(|e| format!("cannot chmod config: {e}"))?;
-        fs::rename(&self.tmp_path, &self.target_path)
+        fs::hard_link(&self.tmp_path, &self.target_path)
             .map_err(|e| format!("cannot publish config atomically: {e}"))?;
+        fs::remove_file(&self.tmp_path).map_err(|e| e.to_string())?;
         self.committed = true;
         Ok(())
     }

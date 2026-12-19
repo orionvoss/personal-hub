@@ -163,6 +163,7 @@ fn probe_end_to_end_isolation_dedup_ip_billing_and_backup() {
     cmd.env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "0")
         .env("PERSONAL_HUB_PROBE_ALLOW_LOOPBACK_TEST", "1")
         .env("PERSONAL_HUB_PROBE_IP_MOCK_BASE", &mock_url)
+        .env("PERSONAL_HUB_PROBE_SERVICE_MOCK_BASE", &mock_url)
         .env(
             "PERSONAL_HUB_PROBE_PUBLIC_IPV4_URL",
             format!("{mock_url}/ipv4"),
@@ -213,14 +214,12 @@ fn probe_end_to_end_isolation_dedup_ip_billing_and_backup() {
             "name": "香港 01",
             "region_code": "HK",
             "region_label": "香港",
-            "group_name": "主力",
-            "provider": "DMIT",
+            "notes":"原备注",
             "traffic_quota_gb": 100.0,
             "traffic_reset_day": 1,
             "traffic_mode": "both",
             "billing": {
-                "purchase_price": "36.90",
-                "renewal_price": "120.00",
+                "price": "120.0001",
                 "currency": "USD",
                 "cycle": "annual",
                 "expires_at": "2027-12-01"
@@ -241,11 +240,8 @@ fn probe_end_to_end_isolation_dedup_ip_billing_and_backup() {
             "name": "北京 01",
             "region_code": "CN",
             "region_label": "北京",
-            "group_name": "国内",
-            "provider": "Aliyun",
             "billing": {
-                "purchase_price": "99.00",
-                "renewal_price": "300.00",
+                "price": "0",
                 "currency": "CNY",
                 "cycle": "annual",
                 "expires_at": "2027-06-01"
@@ -484,24 +480,82 @@ fn probe_end_to_end_isolation_dedup_ip_billing_and_backup() {
         "changing public IP must replace stale current IP snapshots"
     );
 
-    // 8. Exact multi-currency billing summary (no float cross-currency mixing).
-    let bill = request(
-        &f,
-        &s.address,
-        Some(&owner_hdr),
-        "GET",
-        "/probe/api/billing",
-        None,
-    );
-    assert_eq!(bill.status, 200);
-    let by_c = bill.body["summary"]["by_currency"].as_array().unwrap();
-    assert_eq!(by_c.len(), 2);
-    let usd = by_c.iter().find(|c| c["currency"] == "USD").unwrap();
-    assert_eq!(usd["monthly_renewal"], "10.00");
-    assert_eq!(usd["annual_renewal"], "120.00");
-    let cny = by_c.iter().find(|c| c["currency"] == "CNY").unwrap();
-    assert_eq!(cny["monthly_renewal"], "25.00");
-    assert_eq!(cny["annual_renewal"], "300.00");
+    // 8. PUT preserves omitted fields, including quota, and clearing is durable.
+    let update = |payload| {
+        request(
+            &f,
+            &s.address,
+            Some(&owner_hdr),
+            "PUT",
+            "/probe/api/servers/hk-01",
+            Some(&payload),
+        )
+        .status
+    };
+    let get = |id: &str| {
+        request(
+            &f,
+            &s.address,
+            Some(&owner_hdr),
+            "GET",
+            &format!("/probe/api/servers/{id}"),
+            None,
+        )
+        .body["server"]
+            .clone()
+    };
+    assert_eq!(update(json!({"name":"renamed"})), 200);
+    let hk = get("hk-01");
+    assert_eq!(hk["billing"]["price"], "120.0001");
+    assert_eq!(hk["billing"]["currency"], "USD");
+    assert_eq!(hk["billing"]["expires_at"], "2027-12-01");
+    assert_eq!(hk["notes"], "原备注");
+    assert_eq!(hk["traffic_quota_bytes"], 100_i64 << 30);
+    assert_eq!(get("cn-01")["billing"]["price"], "0.00");
+    assert_eq!(get("cn-01")["billing"]["currency"], "CNY");
+    for _ in 0..2 {
+        assert_eq!(
+            update(json!({"name":"renamed","notes":"","billing":{"price":null}})),
+            200
+        );
+        let server = get("hk-01");
+        assert_eq!(server["notes"], "");
+        assert!(server["billing"]["price"].is_null());
+        assert_eq!(server["billing"]["cycle"], "annual");
+    }
+    for (n, obs) in [
+        json!({"ipv6_error":"no_route","local_ipv6":["2001:db8::1"]}),
+        json!({"ipv6":"2001:db8::2"}),
+        json!({"ipv6_error":"timeout"}),
+        json!({"ipv6":"2001:db8::2"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let report = json!({"server_id":"hk-01","agent_version":"test","items":[{
+            "report_id":format!("v6-{n}"),"ts":now,"boot_id":"b2","public_ips":obs
+        }]});
+        assert_eq!(
+            raw_http(
+                &s.address,
+                "POST",
+                "/probe/agent/report",
+                Some(&dev_tok1),
+                Some(&report)
+            )
+            .0,
+            200
+        );
+        let server = get("hk-01");
+        assert_eq!(server["ipv6_error"], obs["ipv6_error"]);
+        if n == 0 {
+            assert_eq!(server["local_ipv6"], obs["local_ipv6"]);
+            assert!(server["ipv6"].is_null());
+        } else {
+            assert_eq!(server["ipv6"], "2001:db8::2");
+        }
+    }
+    assert!(c1.body["install_command"].is_null());
 
     // 9. Speedtest requires explicit traffic confirmation.
     let deny_st = request(
@@ -626,6 +680,7 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
         cmd.env("PERSONAL_HUB_BIND", addr)
             .env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1")
             .env("PERSONAL_HUB_PROBE_ALLOW_LOOPBACK_TEST", "1")
+            .env("PERSONAL_HUB_PUBLIC_ORIGIN", "https://fixture.example.org")
             .env("PERSONAL_HUB_PROBE_SERVICE_MOCK_BASE", &mock_url)
             .env(
                 "PERSONAL_HUB_PROBE_PUBLIC_IPV4_URL",
@@ -689,15 +744,54 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
     );
     assert_eq!(created.status, 201);
     let enroll_tok = created.body["enrollment_token"].as_str().unwrap();
-    let reg_cmd = created.body["register_command"].as_str().unwrap();
-    let hint_cmd = created.body["install_hint"].as_str().unwrap();
+    let reg_cmd = created.body["install_command"].as_str().unwrap();
     assert!(
-        !reg_cmd.contains(enroll_tok) && !hint_cmd.contains(enroll_tok),
+        !reg_cmd.contains(enroll_tok) && !reg_cmd.contains("phubr_") && !reg_cmd.contains("phubp."),
         "generated install commands must never embed plaintext enrollment token"
     );
+    assert!(reg_cmd.contains("phubi_") && reg_cmd.contains("--token-stdin"));
     assert!(
-        reg_cmd.contains("runuser -u personal-hub-agent"),
-        "generated register command must drop privileges to personal-hub-agent"
+        include_str!("../../scripts/install-agent.sh").contains("runuser -u personal-hub-agent")
+    );
+    let path = format!(
+        "/probe/api/servers/local-hub/tasks/{}",
+        trigger_svc.body["task_id"].as_str().unwrap()
+    );
+    let done = request(&f, &s.address, Some(&owner_hdr), "GET", &path, None);
+    assert_eq!(done.body["state"], "completed");
+    assert!(
+        !done.body["result"]["service_checks"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        request(
+            &f,
+            &s.address,
+            Some(&owner_hdr),
+            "GET",
+            &path.replace("local-hub", "edge-01"),
+            None
+        )
+        .status,
+        404
+    );
+    assert_eq!(
+        request(&f, &s.address, None, "GET", &path, None).status,
+        401
+    );
+    assert_eq!(
+        request(
+            &f,
+            &s.address,
+            Some(&owner_hdr),
+            "POST",
+            "/probe/api/servers/edge-01/tasks",
+            Some(&json!({"task":"service_check","service_id":"copilot"}))
+        )
+        .status,
+        400
     );
 
     // Update collection interval to minimum allowed (30s) via settings API.
@@ -710,6 +804,11 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
         None,
     );
     let mut cfg = settings.body["config"].clone();
+    assert_eq!(settings.body["services"].as_array().unwrap().len(), 16);
+    cfg["enabled_services"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("copilot"));
     cfg["intervals"]["resource_interval_secs"] = json!(30);
     let put_cfg = request(
         &f,
@@ -775,6 +874,82 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
             .unwrap()
             .success()
     );
+
+    // Execute the generated command unchanged. The fixture substitutes local
+    // release downloads and maps systemd deployment to the real prefix installer.
+    if rustix::process::geteuid().is_root() {
+        use std::io::Write;
+        let create = request(
+            &f,
+            &s.address,
+            Some(&owner_hdr),
+            "POST",
+            "/probe/api/servers",
+            Some(&json!({"id":"quick","name":"one paste"})),
+        );
+        let renew = || {
+            request(
+                &f,
+                &s.address,
+                Some(&owner_hdr),
+                "POST",
+                "/probe/api/servers/quick/enrollment",
+                Some(&json!({})),
+            )
+            .body
+        };
+        let run = |body: &serde_json::Value, mode: &str| {
+            let command = body["install_command"]
+                .as_str()
+                .expect("missing generated command");
+            assert!(!command.contains(body["enrollment_token"].as_str().unwrap()));
+            let mut child = Command::new("bash")
+                .arg(
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("tests/device_sync/probe-install.sh"),
+                )
+                .args([pkg_out.to_str().unwrap(), &bind_addr, mode])
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(command.as_bytes())
+                .unwrap();
+            assert!(child.wait().unwrap().success(), "install case {mode}");
+        };
+        run(&create.body, "bad-checksum");
+        run(&create.body, "bad-internal");
+        run(&create.body, "wrong-server");
+        let expired = renew();
+        run(&create.body, "superseded");
+        let db = Connection::open(f.db.parent().unwrap().join("probe.sqlite3")).unwrap();
+        db.execute(
+            "UPDATE servers SET install_expires_at=0 WHERE id='quick'",
+            [],
+        )
+        .unwrap();
+        run(&expired, "expired");
+        let revoked = renew();
+        request(
+            &f,
+            &s.address,
+            Some(&owner_hdr),
+            "POST",
+            "/probe/api/servers/quick/revoke",
+            Some(&json!({})),
+        );
+        run(&revoked, "revoked");
+        let valid = renew();
+        run(&valid, "first");
+        run(&valid, "repeat");
+        run(&valid, "replay");
+        assert_eq!(raw_http(&s.address,"POST","/probe/agent/register",None,Some(&json!({
+            "server_id":"quick","agent_version":"test","enrollment_token":valid["enrollment_token"]
+        }))).0,401);
+    }
 
     // Install via install-agent.sh --prefix (registers using --token-file).
     let inst = Command::new("bash")

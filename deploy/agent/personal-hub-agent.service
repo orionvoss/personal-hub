@@ -6,7 +6,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+Type=exec
 User=personal-hub-agent
 Group=personal-hub-agent
 ExecStart=/usr/local/bin/personal-hub-agent run --config /etc/personal-hub-agent/agent.json --spool /var/lib/personal-hub-agent/spool.json

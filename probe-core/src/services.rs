@@ -11,12 +11,7 @@ use crate::{
     protocol::{ServiceCheckResult, ServiceCheckStatus},
     read_bounded_body,
 };
-use std::{
-    collections::BTreeSet,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio::sync::{Semaphore, watch};
 
 const REQ_TIMEOUT: Duration = Duration::from_secs(8);
@@ -35,7 +30,7 @@ pub struct ServiceDef {
     pub note: &'static str,
 }
 
-/// 17 services across AI, Streaming, Music, Social, and Other (Steam excluded).
+/// 16 services across AI, Streaming, Music, Social, and Other (Steam excluded).
 pub const SERVICES: &[ServiceDef] = &[
     ServiceDef {
         id: "chatgpt",
@@ -63,15 +58,6 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv6: true,
         default_enabled: true,
         note: "检查 Gemini 地区不支持提示与平台返回地区码（INNERTUBE_CONTEXT_GL）",
-    },
-    ServiceDef {
-        id: "copilot",
-        label: "Copilot",
-        category: "ai",
-        supports_ipv4: true,
-        supports_ipv6: true,
-        default_enabled: true,
-        note: "检查 Copilot 地区不支持标记；无登录态入口可达记为部分可用",
     },
     ServiceDef {
         id: "grok",
@@ -213,20 +199,7 @@ struct HttpSnapshot {
 }
 
 fn build_client(ip_version: u8) -> Result<reqwest::Client, String> {
-    let mut b = reqwest::Client::builder()
-        .timeout(REQ_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(UA);
-    if loopback_test_enabled() {
-        b = b.no_proxy();
-    } else {
-        b = if ip_version == 6 {
-            b.local_address(IpAddr::V6(Ipv6Addr::UNSPECIFIED))
-        } else {
-            b.local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
-        };
-    }
-    b.build().map_err(|e| format!("client init: {e}"))
+    crate::public_ip::family_client(ip_version == 6, REQ_TIMEOUT, UA)
 }
 
 fn service_url(service_id: &str, default_url: &str) -> String {
@@ -251,13 +224,11 @@ fn service_url(service_id: &str, default_url: &str) -> String {
 }
 
 async fn fetch_snapshot(client: &reqwest::Client, url: &str) -> Result<HttpSnapshot, String> {
-    let resp = client.get(url).send().await.map_err(|e| {
-        if e.is_timeout() {
-            "timeout".to_owned()
-        } else {
-            "connect_failed".to_owned()
-        }
-    })?;
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(crate::public_ip::request_error)?;
     let status = resp.status().as_u16();
     let location = resp
         .headers()
@@ -525,29 +496,6 @@ pub fn evaluate_single_snapshot(
                 ServiceCheckStatus::Uncertain,
                 region,
                 Some(format!("无法确认可用性 (HTTP {})", snap.status)),
-            )
-        }
-        "copilot" => {
-            if lower.contains("not available in your region")
-                || lower.contains("region_not_supported")
-            {
-                return (
-                    ServiceCheckStatus::RegionBlocked,
-                    None,
-                    Some("返回地区不支持标记".to_owned()),
-                );
-            }
-            if snap.status == 200 && lower.contains("copilot") {
-                return (
-                    ServiceCheckStatus::Partial,
-                    None,
-                    Some("公开入口可达且未见地区封锁（未验证登录态使用）".to_owned()),
-                );
-            }
-            (
-                ServiceCheckStatus::Uncertain,
-                None,
-                Some(format!("无法确认 (HTTP {})", snap.status)),
             )
         }
         "grok" => {
@@ -1090,7 +1038,6 @@ async fn check_single(
     let default_url = match def.id {
         "claude" => "https://claude.ai/login",
         "gemini" => "https://gemini.google.com/",
-        "copilot" => "https://copilot.microsoft.com/",
         "grok" => "https://grok.com/",
         "disney_plus" => "https://www.disneyplus.com/",
         "youtube" => "https://www.youtube.com/premium",
@@ -1222,6 +1169,25 @@ pub async fn run_service_checks(
         }
     }
     results
+}
+
+#[tokio::test]
+async fn service_uses_real_ipv6_socket() {
+    use std::io::{Read, Write};
+    let socket = std::net::TcpListener::bind("[::1]:0").unwrap();
+    let url = format!("http://localhost:{}/", socket.local_addr().unwrap().port());
+    let peer = std::thread::spawn(move || {
+        let (mut stream, peer) = socket.accept().unwrap();
+        assert!(peer.is_ipv6());
+        let mut buf = [0; 1024];
+        assert!(stream.read(&mut buf).unwrap() > 0);
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+    });
+    let result = fetch_snapshot(&build_client(6).unwrap(), &url)
+        .await
+        .unwrap();
+    assert_eq!(result.status, 200);
+    peer.join().unwrap();
 }
 
 #[cfg(test)]

@@ -1094,7 +1094,7 @@ async fn ip_scheduler_loop(state: Arc<ProbeState>, mut shutdown_rx: watch::Recei
                 let cfg = load_agent_config(conn)?;
                 let risk_cutoff = now - cfg.intervals.ip_risk_interval_secs as i64;
                 let meta_cutoff = now - cfg.intervals.ip_meta_interval_secs as i64;
-                let mut stmt = conn.prepare("SELECT id, ipv4, ipv6 FROM servers WHERE revoked=0")?;
+                let mut stmt = conn.prepare("SELECT id, CASE WHEN ipv4_error IS NULL THEN ipv4 END, CASE WHEN ipv6_error IS NULL THEN ipv6 END FROM servers WHERE revoked=0")?;
                 let rows = stmt
                     .query_map([], |r| {
                         Ok((

@@ -1,5 +1,5 @@
 import { node } from "/assets/shared/dom.js";
-import { cycleLabel, formatBytes, formatMs, formatPct, formatSpecBytes } from "./format.js";
+import { formatBytes, formatMs, formatPct, formatSpecBytes } from "./format.js";
 
 export function renderCompareView(container, data, allServers, selectedIds, touched, onToggleServer) {
   container.replaceChildren();
@@ -45,7 +45,6 @@ export function renderCompareView(container, data, allServers, selectedIds, touc
   };
 
   addRow("连接状态", (s) => s.online ? "在线" : "未连接");
-  addRow("服务商", (s) => s.provider || "—");
   addRow("硬件规格", (s) => `${s.specs?.cpu_cores || "—"}核 / ${formatSpecBytes(s.specs?.mem_total_bytes)} / ${formatSpecBytes(s.specs?.disk_total_bytes)}`);
   addRow("CPU / 内存 / 硬盘", (s) => `${formatPct(s.metrics?.cpu_pct)} / ${formatPct(s.metrics?.mem_used_pct)} / ${formatPct(s.metrics?.disk_used_pct)}`);
   addRow("电信中位 / 24h TCP失败率", (s) => `${formatMs(s.net?.telecom_ms)} / ${s.net?.telecom_loss != null ? s.net.telecom_loss + "%" : "—"}`);
@@ -67,8 +66,6 @@ export function renderCompareView(container, data, allServers, selectedIds, touc
     }).filter(Boolean);
     return found.length ? found.join(" · ") : "—";
   });
-  addRow("续费价格 / 周期", (s) => s.billing?.renewal_price ? `${s.billing.renewal_price} ${s.billing.currency} / ${cycleLabel(s.billing.cycle)}` : "—");
-  addRow("到期剩余天数", (s) => s.billing?.remaining_days != null ? s.billing.remaining_days + " 天" : "—");
 
   table.append(tb);
   wrap.append(table);

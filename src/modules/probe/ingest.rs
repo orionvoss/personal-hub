@@ -40,6 +40,7 @@ pub(crate) fn ingest_report_items(
         .unwrap_or((None, None));
 
     for item in ordered {
+        let mut task_rates = None;
         let inserted = tx.execute(
             "INSERT OR IGNORE INTO agent_reports_dedup(server_id, report_id, received_at)
              VALUES(?1, ?2, ?3)",
@@ -65,6 +66,7 @@ pub(crate) fn ingest_report_items(
             } else {
                 apply_network_sample(&tx, server_id, item.ts, &item.boot_id, &m.nics, tz)?
             };
+            task_rates = rates;
             let rx_bps = rates.map(|r| r.rx_bps);
             let tx_bps = rates.map(|r| r.tx_bps);
 
@@ -244,6 +246,16 @@ pub(crate) fn ingest_report_items(
         }
 
         if let Some(obs) = &item.public_ips {
+            tx.execute(
+                "UPDATE servers SET ipv6_local_json=?2, ipv6_source=?3 WHERE id=?1",
+                params![
+                    server_id,
+                    obs.local_ipv6
+                        .as_ref()
+                        .map(|ips| serde_json::json!(ips).to_string()),
+                    obs.ipv6_source.map(|ip| ip.to_string())
+                ],
+            )?;
             if let Some(new_v4) = &obs.ipv4 {
                 if cur_ipv4.as_deref() != Some(new_v4.as_str()) {
                     tx.execute(
@@ -252,7 +264,7 @@ pub(crate) fn ingest_report_items(
                     )?;
                     tx.execute(
                         "UPDATE servers SET ipv4=?2, ipv4_error=NULL, ipv4_changed_at=?3 WHERE id=?1",
-                        params![server_id, new_v4, now],
+                        params![server_id, new_v4, item.ts],
                     )?;
                     cur_ipv4 = Some(new_v4.clone());
                     changed_ips.push((4, new_v4.clone()));
@@ -277,7 +289,7 @@ pub(crate) fn ingest_report_items(
                     )?;
                     tx.execute(
                         "UPDATE servers SET ipv6=?2, ipv6_error=NULL, ipv6_changed_at=?3 WHERE id=?1",
-                        params![server_id, new_v6, now],
+                        params![server_id, new_v6, item.ts],
                     )?;
                     cur_ipv6 = Some(new_v6.clone());
                     changed_ips.push((6, new_v6.clone()));
@@ -297,6 +309,9 @@ pub(crate) fn ingest_report_items(
 
         if let Some(checks) = &item.service_checks {
             for c in checks {
+                if probe_core::services::find_service(&c.service_id).is_none() {
+                    continue;
+                }
                 tx.execute(
                     "INSERT INTO service_checks(
                         server_id, service_id, category, ip_version, status, region,
@@ -360,25 +375,48 @@ pub(crate) fn ingest_report_items(
 
         if let Some(tu) = &item.task_update {
             // Protect terminal states (cancelled / completed / failed) from late agent overwrites.
-            let current_state: Option<String> = tx
-                .query_row(
-                    "SELECT state FROM probe_tasks WHERE task_id=?1 AND server_id=?2",
-                    params![&tu.task_id, server_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if matches!(
-                current_state.as_deref(),
-                Some("pending" | "dispatched" | "running")
-            ) {
+            let active: Option<String> = tx.query_row(
+                "SELECT task_json FROM probe_tasks WHERE task_id=?1 AND server_id=?2 AND state IN ('pending','dispatched','running')",
+                params![tu.task_id,server_id],|r|r.get(0)).optional()?;
+            if let Some(task) = active {
+                // Keep the exact manual result, even if a scheduled report arrives before the next GET.
+                use probe_core::TaskType;
+                use serde_json::json;
+                let result = match serde_json::from_str::<TaskType>(&task) {
+                    Ok(TaskType::ServiceCheck {
+                        service_id,
+                        ip_version,
+                    }) => {
+                        let checks: Vec<_> = item
+                            .service_checks
+                            .iter()
+                            .flatten()
+                            .filter(|c| {
+                                probe_core::services::find_service(&c.service_id).is_some()
+                                    && service_id.as_ref().is_none_or(|s| s == &c.service_id)
+                                    && ip_version.is_none_or(|v| v == c.ip_version)
+                            })
+                            .collect();
+                        json!({"service_checks":checks})
+                    }
+                    Ok(TaskType::CollectMetrics) => {
+                        json!({"latest_metrics":item.metrics,"latest_disk":item.disk_sample,"latest_rates":task_rates})
+                    }
+                    Ok(TaskType::PublicIp) => json!({"public_ips":item.public_ips}),
+                    Ok(TaskType::Speedtest { .. }) => {
+                        json!({"speedtest":item.speedtest_result,"created_at":now})
+                    }
+                    _ => json!({}),
+                };
                 tx.execute(
-                    "UPDATE probe_tasks SET state=?2, message=?3, updated_at=?4 WHERE task_id=?1 AND server_id=?5",
+                    "UPDATE probe_tasks SET state=?2, message=?3, updated_at=?4, result_json=?6 WHERE task_id=?1 AND server_id=?5",
                     params![
                         &tu.task_id,
                         tu.state.as_str(),
                         tu.message.as_deref(),
                         now,
-                        server_id
+                        server_id,
+                        result.to_string()
                     ],
                 )?;
             }

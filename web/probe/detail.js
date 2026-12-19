@@ -2,13 +2,13 @@ import { node } from "/assets/shared/dom.js";
 import { buildLineChart, buildTrafficBarChart } from "./charts.js";
 import {
   carrierLabel,
-  categoryLabel,
   cycleLabel,
   formatBytes,
   formatDateTime,
   formatMs,
   formatPct,
   formatSpeed,
+  formatShortTime,
   formatUptime,
   ipStatusMeta,
   netStatusLabel,
@@ -91,7 +91,7 @@ export function renderDetailView({
     s.revoked ? "已撤销" : s.online ? "在线" : s.registered || s.is_local ? "未连接" : "待接入",
     si ? si.os_name : "等待上报系统信息",
     s.agent_version ? "Agent v" + s.agent_version : "",
-    s.last_seen_at ? "最近上报 " + formatDateTime(s.last_seen_at) : "从未上报",
+    s.last_seen_at ? "最近联系 " + formatDateTime(s.last_seen_at) : "从未上报",
   ].filter(Boolean);
   document.getElementById("detail-subtitle").textContent = subParts.join(" · ");
 
@@ -104,16 +104,29 @@ export function renderDetailView({
   else if (activeTab === "services") renderServicesTab(body, detail, actions);
   else if (activeTab === "ip") renderIpTab(body, detail, actions);
   else if (activeTab === "info") renderInfoTab(body, detail, actions);
+  if (activeTab !== "network") renderPending(detail);
+}
+
+export function renderPending(detail) {
+  document.getElementById("probe-task-progress")?.remove();
+  const body = document.getElementById("detail-body");
+  const pending = detail.tasks?.filter(t => ["pending", "running", "dispatched"].includes(t.state)) || [];
+  if (pending.length) {
+    const labels = { service_check: "服务检查", public_ip: "公网地址", collect_metrics: "资源采集", net_quality: "三网", speedtest: "带宽测速" };
+    const progress = node("p", "待完成任务 · " + pending.map(t => labels[t.task.type] || "检测").join("、"), "meta");
+    progress.id = "probe-task-progress";
+    body.append(progress);
+  }
 }
 
 function renderSummaryTab(body, detail, metricsSeries, metricsRange, actions) {
   const m = detail.latest_metrics;
   const r = detail.latest_rates;
   const d = detail.latest_disk;
-  const diskPct = m?.disk_used_pct ?? d?.disk_used_pct ?? null;
-  const diskTotal = m?.disk_total_bytes ?? d?.disk_total_bytes ?? null;
+  const diskPct = d?.disk_used_pct ?? m?.disk_used_pct ?? null;
+  const diskTotal = d?.disk_total_bytes ?? m?.disk_total_bytes ?? null;
   const diskAvail = m?.disk_avail_bytes ?? d?.disk_avail_bytes ?? null;
-  const diskMounts = m?.disks?.length ? m.disks : (d?.disks || []);
+  const diskMounts = d?.disks?.length ? d.disks : (m?.disks || []);
   const top = node("div", undefined, "probe-panel");
   const head = node("div", undefined, "probe-panel-head");
   head.append(node("h3", "当前资源状态"));
@@ -126,7 +139,7 @@ function renderSummaryTab(body, detail, metricsSeries, metricsRange, actions) {
   grid.append(
     statBox("CPU 占用", m ? formatPct(m.cpu_pct) : "—", m ? `Steal ${formatPct(m.cpu_steal_pct)} · 负载 ${m.load1}/${m.load5}/${m.load15}` : ""),
     statBox("内存占用", m ? formatPct(m.mem_used_pct) : "—", m ? `${formatBytes(m.mem_used_bytes)} / ${formatBytes(m.mem_total_bytes)} (已剔除可回收缓存)` : ""),
-    statBox("Swap 占用", m ? formatPct(m.swap_used_pct) : "—", m ? `${formatBytes(m.swap_used_bytes)} / ${formatBytes(m.swap_total_bytes)}` : ""),
+    statBox("Swap 占用", m?.swap_total_bytes === 0 ? "未启用" : formatPct(m?.swap_used_pct), m ? `${formatBytes(m.swap_used_bytes)} / ${formatBytes(m.swap_total_bytes)}` : ""),
     statBox("磁盘占用", diskPct != null ? formatPct(diskPct) : "—", diskTotal ? `剩余 ${formatBytes(diskAvail)} / ${formatBytes(diskTotal)}` : ""),
     statBox("周期平均上行", r ? formatSpeed(r.tx_bps) : "—", r ? `采样间隔 ${r.interval_secs} 秒` : ""),
     statBox("周期平均下行", r ? formatSpeed(r.rx_bps) : "—", m ? formatUptime(m.uptime_secs) : ""),
@@ -404,78 +417,118 @@ function renderTrafficTab(body, detail) {
   body.append(monthlyPanel);
 }
 
+function families(s) {
+  return [4, 6].filter((v) => s["ipv" + v + "_error"] !== "not_configured"
+    && (s["ipv" + v] || (v === 6 && (s.local_ipv6?.length || s.ipv6_source))));
+}
+
+function addressLines(s, v) {
+  const ip = s["ipv" + v];
+  const error = s["ipv" + v + "_error"];
+  const lines = [];
+  if (ip) lines.push([(error ? "上次成功的公网 " : "公网 ") + "IPv" + v, ip]);
+  if (v === 6 && s.local_ipv6?.length) lines.push(["本机全局 IPv6", s.local_ipv6.join("\n")]);
+  if (v === 6 && s.ipv6_source) lines.push(["IPv6 选路源地址", s.ipv6_source]);
+  if (error) lines.push(["IPv" + v + " 出口待确认", error]);
+  return lines;
+}
+
+function addressNote(s) {
+  const known = families(s);
+  const reasons = [4, 6].filter(v => !known.includes(v))
+    .map(v => s["ipv" + v + "_error"]).filter(e => e && e !== "not_configured");
+  if (reasons.length) return "出口待确认（" + reasons.join("、") + "），可在 IP 质量页重查。";
+  return known.length ? "" : "等待公网地址上报，可在 IP 质量页重查。";
+}
+
+function serviceLine(row, entry, v, dual) {
+  const meta = entry ? serviceStatusMeta(entry.status) : { label: "待检测", cls: "" };
+  row.className = "probe-service-line " + meta.cls;
+  const label = (dual ? "IPv" + v + " " : "") + meta.label + (entry?.region ? " · " + entry.region : "");
+  const time = node("time", formatShortTime(entry?.checked_at, "24h"));
+  time.title = formatDateTime(entry?.checked_at);
+  row.replaceChildren(node("span", label), time);
+}
+
+// Reuse the card, buttons and disclosure node so that focus and expanded state survive.
+export function updateServiceRows(entries) {
+  for (const card of document.querySelectorAll(".probe-service")) {
+    const rows = card.querySelectorAll("[data-family]");
+    for (const row of rows) {
+      const v = Number(row.dataset.family);
+      const entry = entries.find(c => c.service_id === card.dataset.service && c.ip_version === v);
+      if (!entry) continue;
+      serviceLine(row, entry, v, rows.length > 1);
+      card.querySelector("[data-note='" + v + "']").textContent =
+        "IPv" + v + " · " + formatDateTime(entry.checked_at) + (entry.detail ? " · " + entry.detail : "");
+    }
+  }
+}
+
 function renderServicesTab(body, detail, actions) {
-  const panel = node("div", undefined, "probe-panel");
+  const available = families(detail.server);
   const head = node("div", undefined, "probe-panel-head");
-  head.append(node("h3", "互联网服务可用性及平台识别地区"));
-  const allBtn = node("button", "重测全部服务");
-  allBtn.type = "button";
-  allBtn.onclick = () => actions.triggerTask("service_check", {});
-  head.append(allBtn);
-  panel.append(
-    head,
-    node("p", "仅从目标 VPS 实际出口检测公开可验证特征。不使用 IP 数据库地理位置替代平台地区；无可靠依据时诚实标为“无法确认”。不含 Steam 检测。", "probe-disclaimer"),
-  );
-
-  const byKey = new Map();
-  for (const row of detail.service_checks || []) {
-    byKey.set(`${row.service_id}:v${row.ip_version}`, row);
-  }
-
-  const wrap = node("div", undefined, "probe-table-wrap");
-  const table = node("table");
-  table.innerHTML = "<thead><tr><th>分类</th><th>服务</th><th>IPv4</th><th>IPv6</th><th>检测时间</th><th>说明</th><th>操作</th></tr></thead>";
-  const tb = node("tbody");
-
-  const renderBadge = (entry, supported) => {
-    const td = node("td");
-    if (!supported) {
-      td.append(node("span", "不适用", "meta"));
-      return td;
+  head.append(node("h3", "服务可用性"));
+  body.append(head);
+  const note = addressNote(detail.server);
+  if (note) body.append(node("p", note, "meta"));
+  for (const v of available) {
+    if (detail.server["ipv" + v + "_error"]) {
+      body.append(node("p", "IPv" + v + " 出口待确认 · " + detail.server["ipv" + v + "_error"], "meta"));
     }
-    if (!entry) {
-      td.append(node("span", "待检测", "probe-badge"));
-      return td;
-    }
-    const meta = serviceStatusMeta(entry.status);
-    const label = entry.region ? `${meta.label} (${entry.region})` : meta.label;
-    td.append(node("span", label, "probe-badge " + meta.cls));
-    return td;
-  };
-
-  for (const def of detail.service_catalog || []) {
-    const v4 = byKey.get(`${def.id}:v4`);
-    const v6 = byKey.get(`${def.id}:v6`);
-    const latestTs = Math.max(v4?.checked_at || 0, v6?.checked_at || 0) || null;
-    const note = v4?.detail || v6?.detail || def.note;
-    const tr = node("tr");
-    tr.append(
-      node("td", categoryLabel(def.category)),
-      node("td", def.label),
-      renderBadge(v4, def.supports_ipv4),
-      renderBadge(v6, def.supports_ipv6),
-      node("td", formatDateTime(latestTs)),
-      node("td", note),
-    );
-    const actTd = node("td");
-    const btn = node("button", "重测");
-    btn.type = "button";
-    btn.onclick = () => actions.triggerTask("service_check", { service_id: def.id });
-    actTd.append(btn);
-    tr.append(actTd);
-    tb.append(tr);
   }
-  table.append(tb);
-  wrap.append(table);
-  panel.append(wrap);
-  body.append(panel);
+  if (!available.length) return;
+  function run(versions, id) {
+    const options = {};
+    if (id) options.service_id = id;
+    if (versions.length === 1) options.ip_version = versions[0];
+    actions.triggerTask("service_check", options);
+  }
+  const all = node("button", "重测全部服务");
+  all.onclick = () => run(available);
+  head.append(all);
+  const grid = node("div", undefined, "probe-services");
+  for (const def of detail.service_catalog) {
+    const versions = available.filter(v => def["supports_ipv" + v]);
+    if (!versions.length) continue;
+    const card = node("article", undefined, "probe-service");
+    card.dataset.service = def.id;
+    const info = node("details");
+    const summary = node("summary", def.label);
+    summary.title = "展开检测说明";
+    info.append(summary);
+    const retry = node("button", "↻", "probe-retest");
+    retry.setAttribute("aria-label", "重测 " + def.label);
+    retry.onclick = () => run(versions, def.id);
+    for (const v of versions) {
+      const row = node("span");
+      row.dataset.family = v;
+      serviceLine(row, null, v, versions.length > 1);
+      summary.append(row);
+      const desc = node("p");
+      desc.dataset.note = v;
+      info.append(desc);
+      if (versions.length > 1) {
+        const single = node("button", "仅测 IPv" + v);
+        single.setAttribute("aria-label", "重测 " + def.label + " IPv" + v);
+        single.onclick = () => run([v], def.id);
+        info.append(single);
+      }
+    }
+    info.append(node("p", def.note, "meta"));
+    card.append(info, retry);
+    grid.append(card);
+  }
+  body.append(grid);
+  updateServiceRows(detail.service_checks);
+  body.append(node("p", "地区仅来自平台响应。展开服务名称查看检测日期、说明与错误。", "meta"));
 }
 
 function renderIpTab(body, detail, actions) {
   const s = detail.server;
   const top = node("div", undefined, "probe-panel");
   const head = node("div", undefined, "probe-panel-head");
-  head.append(node("h3", "IP 属性与多库风险信誉（IPv4 / IPv6 分离）"));
+  head.append(node("h3", "IP 属性与风险信誉"));
   const btns = node("div", undefined, "probe-inline-actions");
   const checkIpBtn = node("button", "重查公网 IP");
   checkIpBtn.type = "button";
@@ -483,7 +536,9 @@ function renderIpTab(body, detail, actions) {
   const refreshBtn = node("button", "重新查询 IP 质量");
   refreshBtn.type = "button";
   refreshBtn.onclick = () => actions.refreshIpQuality();
-  btns.append(checkIpBtn, refreshBtn);
+  const available = families(s);
+  btns.append(checkIpBtn);
+  if (available.some(v => s["ipv" + v] && !s["ipv" + v + "_error"])) btns.append(refreshBtn);
   head.append(btns);
   top.append(
     head,
@@ -493,13 +548,14 @@ function renderIpTab(body, detail, actions) {
   const cur = detail.ip_quality?.current || [];
   const providers = new Map((detail.ip_quality?.providers || []).map((p) => [p.id, p]));
 
-  for (const fam of [4, 6]) {
-    const ipStr = fam === 4 ? s.ipv4 : s.ipv6;
-    const ipErr = fam === 4 ? s.ipv4_error : s.ipv6_error;
-    const rows = cur.filter((r) => r.ip_version === fam);
-
+  if (addressNote(s)) top.append(node("p", addressNote(s), "meta"));
+  for (const fam of available) {
+    const ipStr = s["ipv" + fam];
     const famPanel = node("div", undefined, "probe-panel");
-    famPanel.append(node("h3", `IPv${fam}: ${ipStr || ("未获取" + (ipErr ? " (" + ipErr + ")" : ""))}`));
+    for (const line of addressLines(s, fam)) famPanel.append(kvItem(...line));
+    top.append(famPanel);
+    if (!ipStr || s["ipv" + fam + "_error"]) continue;
+    const rows = cur.filter(r => r.ip_version === fam && r.ip === ipStr);
 
     // Detect cross-database risk disagreement
     const riskLevels = new Set(rows.filter((r) => r.kind === "risk" && r.status === "ok" && r.risk_level).map((r) => r.risk_level));
@@ -550,11 +606,10 @@ function renderIpTab(body, detail, actions) {
     table.append(tb);
     wrap.append(table);
     famPanel.append(wrap);
-    top.append(famPanel);
   }
 
   // IP history
-  const hist = detail.ip_quality?.history || [];
+  const hist = (detail.ip_quality?.history || []).filter(h => available.includes(h.ip_version));
   if (hist.length) {
     const hp = node("div", undefined, "probe-panel");
     hp.append(node("h3", "历史公网 IP 变更记录"));
@@ -598,26 +653,20 @@ function renderInfoTab(body, detail) {
     kvItem("Swap 总量", si ? formatBytes(si.swap_total_bytes) : null),
     kvItem("Agent 版本", s.is_local ? "内置主控采集" : s.agent_version),
     kvItem("主要网卡", si?.primary_nics?.join(", ")),
-    kvItem("分组", s.group_name),
-    kvItem("服务商", s.provider),
-    kvItem("套餐", s.plan_name),
+    ...families(s).flatMap(v => addressLines(s, v).map(line => kvItem(...line))),
     kvItem("备注", s.notes),
   );
   sysPanel.append(kv);
+  if (addressNote(s)) sysPanel.append(node("p", addressNote(s), "meta"));
   body.append(sysPanel);
 
   const bPanel = node("div", undefined, "probe-panel");
-  bPanel.append(node("h3", "费用与到期信息"));
+  bPanel.append(node("h3", "付款记录"));
   const bkv = node("div", undefined, "probe-kv-grid");
   bkv.append(
-    kvItem("购买价格", b.purchase_price ? `${b.purchase_price} ${b.currency}` : null),
-    kvItem("续费价格", b.renewal_price ? `${b.renewal_price} ${b.currency}` : null),
     kvItem("付款周期", cycleLabel(b.cycle)),
-    kvItem("购买日期", b.purchased_at),
-    kvItem("到期日期", b.expires_at),
-    kvItem("剩余有效天数", b.remaining_days != null ? b.remaining_days + " 天" : null),
-    kvItem("自动续费记录", b.auto_renew ? "已开启" : "未开启"),
-    kvItem("费用备注", b.notes),
+    kvItem("单价", b.price != null ? b.price + " " + b.currency : null),
+    kvItem("到期日", b.expires_at),
   );
   bPanel.append(bkv);
   body.append(bPanel);

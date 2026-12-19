@@ -1,3 +1,5 @@
+import { formatDateTime } from "./format.js";
+
 let serverDialogVersion = 0;
 let speedtestDialogVersion = 0;
 
@@ -12,24 +14,17 @@ export function openServerDialog(existing = null) {
   document.getElementById("srv-name").value = existing?.name || "";
   document.getElementById("srv-region-code").value = existing?.region_code || "";
   document.getElementById("srv-region-label").value = existing?.region_label || "";
-  document.getElementById("srv-group").value = existing?.group_name || "";
-  document.getElementById("srv-provider").value = existing?.provider || "";
-  document.getElementById("srv-plan").value = existing?.plan_name || "";
   document.getElementById("srv-sort").value = String(existing?.sort_order ?? 0);
   document.getElementById("srv-quota-gb").value = existing?.traffic_quota_bytes
-    ? String(Math.round((existing.traffic_quota_bytes / (1024 * 1024 * 1024)) * 100) / 100)
+    ? String(existing.traffic_quota_bytes / 1024 ** 3)
     : "";
   document.getElementById("srv-reset-day").value = String(existing?.traffic_reset_day ?? 1);
   document.getElementById("srv-traffic-mode").value = existing?.traffic_mode || "both";
   const b = existing?.billing || {};
-  document.getElementById("srv-purchase-price").value = b.purchase_price || "";
-  document.getElementById("srv-renewal-price").value = b.renewal_price || "";
+  document.getElementById("srv-price").value = b.price ?? "";
   document.getElementById("srv-currency").value = b.currency || "USD";
   document.getElementById("srv-cycle").value = b.cycle || "";
-  document.getElementById("srv-purchased-at").value = b.purchased_at || "";
   document.getElementById("srv-expires-at").value = b.expires_at || "";
-  document.getElementById("srv-auto-renew").checked = !!b.auto_renew;
-  document.getElementById("srv-billing-notes").value = b.notes || "";
   document.getElementById("srv-notes").value = existing?.notes || "";
   document.getElementById("server-form-error").textContent = "";
   dlg.showModal();
@@ -39,28 +34,22 @@ export function readServerForm() {
   const mode = document.getElementById("srv-mode").value;
   const id = document.getElementById("srv-id").value;
   const quotaRaw = document.getElementById("srv-quota-gb").value.trim();
+  if ([...document.getElementById("srv-notes").value].length > 1502) throw new Error("备注最多 1502 个字符。");
   const payload = {
     name: document.getElementById("srv-name").value.trim(),
     region_code: document.getElementById("srv-region-code").value.trim(),
     region_label: document.getElementById("srv-region-label").value.trim(),
-    group_name: document.getElementById("srv-group").value.trim(),
-    provider: document.getElementById("srv-provider").value.trim(),
-    plan_name: document.getElementById("srv-plan").value.trim(),
     sort_order: Number(document.getElementById("srv-sort").value || 0),
     traffic_quota_gb: quotaRaw ? Number(quotaRaw) : null,
     traffic_reset_day: Number(document.getElementById("srv-reset-day").value || 1),
     traffic_mode: document.getElementById("srv-traffic-mode").value,
     billing: {
-      purchase_price: document.getElementById("srv-purchase-price").value.trim() || null,
-      renewal_price: document.getElementById("srv-renewal-price").value.trim() || null,
+      price: document.getElementById("srv-price").value.trim() || null,
       currency: document.getElementById("srv-currency").value.trim() || "USD",
       cycle: document.getElementById("srv-cycle").value || null,
-      purchased_at: document.getElementById("srv-purchased-at").value || null,
       expires_at: document.getElementById("srv-expires-at").value || null,
-      auto_renew: document.getElementById("srv-auto-renew").checked,
-      notes: document.getElementById("srv-billing-notes").value.trim(),
     },
-    notes: document.getElementById("srv-notes").value.trim(),
+    notes: document.getElementById("srv-notes").value,
   };
   if (mode === "create") {
     const customId = document.getElementById("srv-custom-id").value.trim();
@@ -70,6 +59,7 @@ export function readServerForm() {
 }
 
 export function clearEnrollDialog() {
+  document.getElementById("enroll-manual").open = false;
   document.getElementById("enroll-server-id").value = "";
   document.getElementById("enroll-token").value = "";
   document.getElementById("enroll-command").value = "";
@@ -125,8 +115,11 @@ export function clearAllDialogs() {
 export function openEnrollDialog(data) {
   document.getElementById("enroll-server-id").value = data.id || "";
   document.getElementById("enroll-token").value = data.enrollment_token || "";
-  document.getElementById("enroll-command").value = data.register_command || "";
-  document.getElementById("enroll-hint").textContent = data.install_hint || "";
+  document.getElementById("enroll-command").value = data.install_command || "";
+  document.getElementById("enroll-quick").hidden = !data.install_command;
+  document.getElementById("enroll-hint").textContent = data.install_command
+    ? "安装凭证有效期 10 分钟，截止 " + formatDateTime(data.install_expires_at) + "。任一方式成功注册后两份凭证同时失效。"
+    : "请为 Hub 配置 PERSONAL_HUB_PUBLIC_ORIGIN 为可信的公网 HTTPS 地址，重启后重新生成接入凭据。";
   document.getElementById("enroll-status").textContent = "";
   document.getElementById("enroll-dialog").showModal();
 }
@@ -145,7 +138,7 @@ export function bindDialogControls({ onSubmitServer, onConfirmSpeedtest }) {
     errEl.textContent = "";
     try {
       const result = await onSubmitServer(readServerForm());
-      if (version !== serverDialogVersion) return;
+      if (!sDlg.open || version !== serverDialogVersion) return;
       sDlg.close();
       if (result?.enroll) openEnrollDialog(result.enroll);
     } catch (err) {
@@ -162,9 +155,10 @@ export function bindDialogControls({ onSubmitServer, onConfirmSpeedtest }) {
   document.getElementById("enroll-copy-cmd").onclick = async () => {
     try {
       await navigator.clipboard.writeText(document.getElementById("enroll-command").value);
-      document.getElementById("enroll-status").textContent = "已复制注册命令。";
+      document.getElementById("enroll-status").textContent = "已复制安装命令，请在目标服务器执行。";
     } catch {
-      document.getElementById("enroll-status").textContent = "无法自动复制，请手动选择复制。";
+      document.getElementById("enroll-command").select();
+      document.getElementById("enroll-status").textContent = "请手动复制已选中的命令。";
     }
   };
   document.getElementById("enroll-copy-token").onclick = async () => {
@@ -172,7 +166,8 @@ export function bindDialogControls({ onSubmitServer, onConfirmSpeedtest }) {
       await navigator.clipboard.writeText(document.getElementById("enroll-token").value);
       document.getElementById("enroll-status").textContent = "已复制一次性令牌。";
     } catch {
-      document.getElementById("enroll-status").textContent = "无法自动复制，请手动选择复制。";
+      document.getElementById("enroll-command").select();
+      document.getElementById("enroll-status").textContent = "请手动复制已选中的命令。";
     }
   };
 
