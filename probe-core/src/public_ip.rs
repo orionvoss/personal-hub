@@ -1,6 +1,9 @@
 //! Separate IPv4 and IPv6 public IP discovery using controlled endpoints.
 
-use crate::{loopback_test_enabled, parse_loopback_http_url, protocol::PublicIpObservation};
+use crate::{
+    loopback_test_enabled, parse_loopback_http_url, protocol::PublicIpObservation,
+    read_bounded_body,
+};
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     time::Duration,
@@ -81,12 +84,11 @@ async fn query_family(endpoints: &[String], expect_v6: bool) -> (Option<String>,
             last_err = Some(format!("http_{}", resp.status().as_u16()));
             continue;
         }
-        let Ok(bytes) = resp.bytes().await else {
+        let Ok((bytes, _truncated)) = read_bounded_body(resp, MAX_BODY).await else {
             last_err = Some("read_failed".to_owned());
             continue;
         };
-        let slice = &bytes[..bytes.len().min(MAX_BODY)];
-        let Ok(text) = std::str::from_utf8(slice) else {
+        let Ok(text) = std::str::from_utf8(&bytes) else {
             last_err = Some("invalid_utf8".to_owned());
             continue;
         };

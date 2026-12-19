@@ -17,6 +17,112 @@ pub struct AgentFileConfig {
     pub spool_path: Option<PathBuf>,
 }
 
+pub struct StagedConfigFile {
+    tmp_path: PathBuf,
+    target_path: PathBuf,
+    committed: bool,
+}
+
+impl StagedConfigFile {
+    /// Pre-create and verify write permission for a 0600 temp config file BEFORE
+    /// consuming any one-time enrollment token against the server.
+    pub fn prepare(path: &Path) -> Result<Self, String> {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .ok_or_else(|| "config path must have a parent directory".to_owned())?;
+        if let Ok(meta) = fs::symlink_metadata(path)
+            && (meta.file_type().is_symlink() || !meta.is_file())
+        {
+            return Err(format!(
+                "config path {} must be a regular file (not a symlink or directory)",
+                path.display()
+            ));
+        }
+        if !parent.exists() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create config directory {}: {e}", parent.display()))?;
+        }
+        let parent_meta = fs::metadata(parent)
+            .map_err(|e| format!("cannot stat config directory {}: {e}", parent.display()))?;
+        if !parent_meta.is_dir() {
+            return Err(format!(
+                "config parent {} is not a directory",
+                parent.display()
+            ));
+        }
+        if let Ok(existing) = fs::symlink_metadata(path)
+            && (parent_meta.mode() & 0o1000 != 0)
+            && existing.uid() != rustix::process::geteuid().as_raw()
+        {
+            return Err(format!(
+                "cannot replace existing config {} owned by uid {} in sticky directory {}",
+                path.display(),
+                existing.uid(),
+                parent.display()
+            ));
+        }
+        let tmp_name = format!(
+            ".{}.tmp.{}",
+            path.file_name().and_then(|n| n.to_str()).unwrap_or("agent"),
+            probe_core::random_hex(6)?
+        );
+        let tmp_path = parent.join(tmp_name);
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(&tmp_path)
+            .map_err(|e| {
+                format!(
+                    "cannot create temp config file in {}: {e} (check directory ownership and permissions before consuming enrollment token)",
+                    parent.display()
+                )
+            })?;
+        drop(file);
+        if let Err(e) = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600)) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("cannot chmod temp config: {e}"));
+        }
+        Ok(Self {
+            tmp_path,
+            target_path: path.to_owned(),
+            committed: false,
+        })
+    }
+
+    pub fn commit(mut self, cfg: &AgentFileConfig) -> Result<(), String> {
+        let data = serde_json::to_vec_pretty(cfg)
+            .map_err(|e| format!("cannot serialize agent config: {e}"))?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(&self.tmp_path)
+            .map_err(|e| format!("cannot reopen temp config file: {e}"))?;
+        file.write_all(&data)
+            .and_then(|()| file.write_all(b"\n"))
+            .and_then(|()| file.sync_all())
+            .map_err(|e| format!("cannot write temp config file: {e}"))?;
+        drop(file);
+        fs::set_permissions(&self.tmp_path, fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("cannot chmod config: {e}"))?;
+        fs::rename(&self.tmp_path, &self.target_path)
+            .map_err(|e| format!("cannot publish config atomically: {e}"))?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for StagedConfigFile {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = fs::remove_file(&self.tmp_path);
+        }
+    }
+}
+
 impl AgentFileConfig {
     pub fn load(path: &Path) -> Result<Self, String> {
         let meta = fs::symlink_metadata(path)
@@ -43,44 +149,9 @@ impl AgentFileConfig {
         Ok(cfg)
     }
 
+    #[allow(dead_code)]
     pub fn save_atomic(&self, path: &Path) -> Result<(), String> {
-        let parent = path
-            .parent()
-            .ok_or_else(|| "config path must have a parent directory".to_owned())?;
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("cannot create config directory {}: {e}", parent.display()))?;
-        }
-        let data = serde_json::to_vec_pretty(self)
-            .map_err(|e| format!("cannot serialize agent config: {e}"))?;
-        let tmp_name = format!(
-            ".{}.tmp.{}",
-            path.file_name().and_then(|n| n.to_str()).unwrap_or("agent"),
-            probe_core::random_hex(6)?
-        );
-        let tmp_path = parent.join(tmp_name);
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-            .open(&tmp_path)
-            .map_err(|e| format!("cannot create temp config file: {e}"))?;
-        file.write_all(&data)
-            .and_then(|()| file.write_all(b"\n"))
-            .and_then(|()| file.sync_all())
-            .map_err(|e| {
-                let _ = fs::remove_file(&tmp_path);
-                format!("cannot write temp config file: {e}")
-            })?;
-        drop(file);
-        fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("cannot chmod config: {e}"))?;
-        fs::rename(&tmp_path, path).map_err(|e| {
-            let _ = fs::remove_file(&tmp_path);
-            format!("cannot publish config atomically: {e}")
-        })?;
-        Ok(())
+        StagedConfigFile::prepare(path)?.commit(self)
     }
 
     pub fn resolved_spool_path(&self, config_path: &Path, override_path: Option<&Path>) -> PathBuf {

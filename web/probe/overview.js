@@ -90,7 +90,7 @@ export function renderOverview(data, state, onOpenServer) {
   }
 
   const note = document.getElementById("probe-overview-note");
-  note.textContent = "显示 " + list.length + " / " + (data.servers || []).length + " 台 · 延迟为最近一轮各运营商有效点位中位数";
+  note.textContent = "显示 " + list.length + " / " + (data.servers || []).length + " 台 · VPS 主动 TCPing（最近一轮有效观测点加权中位数）";
 
   const grid = document.getElementById("probe-cards");
   const empty = document.getElementById("probe-empty");

@@ -600,8 +600,15 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
         l.local_addr().unwrap().to_string()
     };
 
-    let (mock_url, stop_mock, mock_thread) = spawn_mock_http(|path| match path {
-        "/chatgpt" => (200, "text/plain", "fl=1\nloc=HK\n".to_owned()),
+    let (mock_url, stop_mock, mock_thread) = spawn_mock_http(|path| {
+        match path {
+        "/chatgpt" => (200, "text/html", "<html>ChatGPT</html>".to_owned()),
+        "/chatgpt/api" => (
+            401,
+            "application/json",
+            r#"{"error":{"type":"invalid_request_error","message":"You didn't provide an API key."}}"#.to_owned(),
+        ),
+        "/chatgpt/trace" => (200, "text/plain", "fl=1\nloc=HK\n".to_owned()),
         "/claude" => (403, "text/html", "app-unavailable-in-region".to_owned()),
         "/google" => (
             200,
@@ -611,6 +618,7 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
         "/youtube" => (200, "text/html", "<html>ok</html>".to_owned()),
         "/ipv4" => (200, "text/plain", "203.0.113.55\n".to_owned()),
         _ => (404, "text/plain", "missing".to_owned()),
+    }
     });
 
     let start_server = |f: &Fixture, addr: &str| {
@@ -649,7 +657,7 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
         );
         let checks = det.body["service_checks"].as_array().unwrap();
         if checks.iter().any(|c| {
-            c["service_id"] == "chatgpt" && c["status"] == "available" && c["region"] == "HK"
+            c["service_id"] == "chatgpt" && c["status"] == "available" && c["region"].is_null()
         }) && checks
             .iter()
             .any(|c| c["service_id"] == "claude" && c["status"] == "region_blocked")
@@ -681,6 +689,16 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
     );
     assert_eq!(created.status, 201);
     let enroll_tok = created.body["enrollment_token"].as_str().unwrap();
+    let reg_cmd = created.body["register_command"].as_str().unwrap();
+    let hint_cmd = created.body["install_hint"].as_str().unwrap();
+    assert!(
+        !reg_cmd.contains(enroll_tok) && !hint_cmd.contains(enroll_tok),
+        "generated install commands must never embed plaintext enrollment token"
+    );
+    assert!(
+        reg_cmd.contains("runuser -u personal-hub-agent"),
+        "generated register command must drop privileges to personal-hub-agent"
+    );
 
     // Update collection interval to minimum allowed (30s) via settings API.
     let settings = request(
@@ -973,4 +991,630 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
 
     stop_mock.store(true, std::sync::atomic::Ordering::Relaxed);
     let _ = mock_thread.join();
+}
+
+#[test]
+fn probe_non_root_agent_systemd_permissions_and_preflight() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+    let euid = rustix::process::geteuid().as_raw();
+    assert_eq!(
+        euid, 0,
+        "expected root test environment to validate runuser -u nobody"
+    );
+    let agent_bin = Path::new(BINARY).with_file_name("personal-hub-agent");
+    assert!(agent_bin.is_file());
+
+    let f = Fixture::new();
+    let owner_hdr = f.add("perm-owner");
+    let mut cmd = f.command();
+    cmd.env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1")
+        .env("PERSONAL_HUB_PROBE_ALLOW_LOOPBACK_TEST", "1");
+    let mut s = Server::start_command(&f, cmd);
+
+    let created = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "POST",
+        "/probe/api/servers",
+        Some(&json!({"id":"perm-01","name":"权限验收 01"})),
+    );
+    assert_eq!(created.status, 201);
+    let tok = created.body["enrollment_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Mirror /etc and /var/lib layout on Debian 13.
+    let sandbox_root = f.directory.path().join("systemd-equiv");
+    fs::create_dir(&sandbox_root).unwrap();
+    fs::set_permissions(&sandbox_root, fs::Permissions::from_mode(0o755)).unwrap();
+    let etc_dir = sandbox_root.join("etc-personal-hub-agent");
+    let state_dir = sandbox_root.join("var-lib-personal-hub-agent");
+    fs::create_dir(&etc_dir).unwrap();
+    fs::create_dir(&state_dir).unwrap();
+
+    // Copy executable to world-executable path so nobody can invoke it without touching target/.
+    let bin_copy = sandbox_root.join("personal-hub-agent");
+    fs::copy(&agent_bin, &bin_copy).unwrap();
+    fs::set_permissions(&bin_copy, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Write root-owned 0600 token file (piped onto stdin by root, never directly readable by nobody).
+    let tok_file = sandbox_root.join("enroll.tok");
+    let mut tf = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tok_file)
+        .unwrap();
+    tf.write_all(tok.as_bytes()).unwrap();
+    drop(tf);
+
+    let cfg_path = etc_dir.join("agent.json");
+    let spool_path = state_dir.join("spool.json");
+    let server_url = format!("http://{}", s.address);
+    let euid = rustix::process::geteuid().as_raw();
+
+    if euid == 0 {
+        match chown(&etc_dir, Some(0), Some(65534)) {
+            Ok(()) => {
+                use std::os::unix::process::CommandExt;
+                let mut parent_tmp = sandbox_root.parent().unwrap().to_path_buf();
+                let mut restored_parents = Vec::new();
+                while parent_tmp.as_os_str() != "/" {
+                    let mode = fs::metadata(&parent_tmp).unwrap().mode() & 0o777;
+                    if mode & 0o001 == 0 {
+                        let _ = fs::set_permissions(
+                            &parent_tmp,
+                            fs::Permissions::from_mode(mode | 0o001),
+                        );
+                        restored_parents.push((parent_tmp.clone(), mode));
+                    }
+                    if parent_tmp == Path::new("/tmp") {
+                        break;
+                    }
+                    let Some(p) = parent_tmp.parent() else {
+                        break;
+                    };
+                    parent_tmp = p.to_path_buf();
+                }
+
+                // 1. Reproduce original broken permission (root:65534 0750):
+                // must fail preflight AND must NOT consume the one-time enrollment token.
+                fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o750)).unwrap();
+                chown(&state_dir, Some(65534), Some(65534)).unwrap();
+                fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+                let stdin_bad = File::open(&tok_file).unwrap();
+                let bad = Command::new("runuser")
+                    .args(["-u", "nobody", "--"])
+                    .arg(&bin_copy)
+                    .args([
+                        "register",
+                        "--server",
+                        &server_url,
+                        "--server-id",
+                        "perm-01",
+                        "--config",
+                        cfg_path.to_str().unwrap(),
+                        "--spool",
+                        spool_path.to_str().unwrap(),
+                        "--token-stdin",
+                    ])
+                    .env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1")
+                    .stdin(Stdio::from(stdin_bad))
+                    .output()
+                    .unwrap();
+                assert!(
+                    !bad.status.success(),
+                    "root:nobody 0750 must fail preflight"
+                );
+                let bad_err = String::from_utf8_lossy(&bad.stderr);
+                assert!(
+                    bad_err.contains("cannot create temp config file"),
+                    "unexpected preflight error: {bad_err}"
+                );
+                assert!(!cfg_path.exists());
+
+                // 2. Fix ownership to nobody:nobody 0700 (exact fixed install-agent.sh layout):
+                // the SAME unconsumed enrollment token must now succeed!
+                chown(&etc_dir, Some(65534), Some(65534)).unwrap();
+                fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o700)).unwrap();
+                let stdin_ok = File::open(&tok_file).unwrap();
+                let ok = Command::new("runuser")
+                    .args(["-u", "nobody", "--"])
+                    .arg(&bin_copy)
+                    .args([
+                        "register",
+                        "--server",
+                        &server_url,
+                        "--server-id",
+                        "perm-01",
+                        "--config",
+                        cfg_path.to_str().unwrap(),
+                        "--spool",
+                        spool_path.to_str().unwrap(),
+                        "--token-stdin",
+                    ])
+                    .env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1")
+                    .stdin(Stdio::from(stdin_ok))
+                    .output()
+                    .unwrap();
+                assert!(
+                    ok.status.success(),
+                    "non-root register must succeed with 0700 service-user dir: {}",
+                    String::from_utf8_lossy(&ok.stderr)
+                );
+                let meta = fs::metadata(&cfg_path).unwrap();
+                assert_eq!(meta.uid(), 65534);
+                assert_eq!(meta.mode() & 0o777, 0o600);
+
+                // Token is now consumed (second attempt rejected with 401).
+                let (reuse, _) = raw_http(
+                    &s.address,
+                    "POST",
+                    "/probe/agent/register",
+                    None,
+                    Some(
+                        &json!({"server_id":"perm-01","enrollment_token":tok,"agent_version":"0.1.0"}),
+                    ),
+                );
+                assert_eq!(reuse, 401);
+
+                // 3. Tighten config dir to 0500 (simulating ProtectSystem=strict read-only /etc):
+                // drop uid/gid directly (mirroring systemd User=/Group=) so SIGINT hits agent directly.
+                fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o500)).unwrap();
+                let mut agent = Command::new(&bin_copy)
+                    .args([
+                        "run",
+                        "--config",
+                        cfg_path.to_str().unwrap(),
+                        "--spool",
+                        spool_path.to_str().unwrap(),
+                    ])
+                    .uid(65534)
+                    .gid(65534)
+                    .env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1")
+                    .env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1")
+                    .env("PERSONAL_HUB_AGENT_POLL_SECS", "1")
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+
+                let mut reported = false;
+                for _ in 0..40 {
+                    let ov = request(
+                        &f,
+                        &s.address,
+                        Some(&owner_hdr),
+                        "GET",
+                        "/probe/api/overview",
+                        None,
+                    );
+                    if ov.body["servers"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|x| x["id"] == "perm-01" && x["metrics"].is_object())
+                    {
+                        reported = true;
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(150));
+                }
+                let _ = Command::new("kill")
+                    .args(["-INT", &agent.id().to_string()])
+                    .status();
+                let _ = agent.wait();
+                let _ = fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o700));
+                for (p, mode) in restored_parents {
+                    let _ = fs::set_permissions(p, fs::Permissions::from_mode(mode));
+                }
+                s.stop();
+                assert!(
+                    reported,
+                    "non-root agent under read-only 0500 config dir must report metrics"
+                );
+                println!(
+                    "verified real non-root nobody (uid 65534) systemd-equivalent permissions"
+                );
+            }
+            Err(err) if matches!(err.raw_os_error(), Some(22) | Some(1)) => {
+                // Single-uid sandbox user namespace where uid 65534 is unmapped:
+                // verify preflight fails cleanly without consuming the enrollment token.
+                let bad_target = etc_dir.join("agent-as-dir");
+                fs::create_dir(&bad_target).unwrap();
+                let stdin_bad = File::open(&tok_file).unwrap();
+                let bad = Command::new(&bin_copy)
+                    .args([
+                        "register",
+                        "--server",
+                        &server_url,
+                        "--server-id",
+                        "perm-01",
+                        "--config",
+                        bad_target.to_str().unwrap(),
+                        "--token-stdin",
+                    ])
+                    .env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1")
+                    .stdin(Stdio::from(stdin_bad))
+                    .output()
+                    .unwrap();
+                assert!(!bad.status.success());
+                let (ok_after, _) = raw_http(
+                    &s.address,
+                    "POST",
+                    "/probe/agent/register",
+                    None,
+                    Some(
+                        &json!({"server_id":"perm-01","enrollment_token":tok,"agent_version":"0.1.0"}),
+                    ),
+                );
+                assert_eq!(ok_after, 200, "preflight failure must not consume token");
+                s.stop();
+            }
+            Err(err) => panic!("unexpected chown error: {err}"),
+        }
+    } else {
+        fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let stdin_bad = File::open(&tok_file).unwrap();
+        let bad = Command::new(&bin_copy)
+            .args([
+                "register",
+                "--server",
+                &server_url,
+                "--server-id",
+                "perm-01",
+                "--config",
+                cfg_path.to_str().unwrap(),
+                "--spool",
+                spool_path.to_str().unwrap(),
+                "--token-stdin",
+            ])
+            .env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1")
+            .stdin(Stdio::from(stdin_bad))
+            .output()
+            .unwrap();
+        assert!(!bad.status.success());
+        assert!(String::from_utf8_lossy(&bad.stderr).contains("cannot create temp config file"));
+
+        fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let stdin_ok = File::open(&tok_file).unwrap();
+        let ok = Command::new(&bin_copy)
+            .args([
+                "register",
+                "--server",
+                &server_url,
+                "--server-id",
+                "perm-01",
+                "--config",
+                cfg_path.to_str().unwrap(),
+                "--spool",
+                spool_path.to_str().unwrap(),
+                "--token-stdin",
+            ])
+            .env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1")
+            .stdin(Stdio::from(stdin_ok))
+            .output()
+            .unwrap();
+        assert!(ok.status.success());
+        assert_eq!(fs::metadata(&cfg_path).unwrap().mode() & 0o777, 0o600);
+        s.stop();
+    }
+}
+
+#[test]
+fn probe_intervals_traffic_heartbeat_speedtest_and_cancellation() {
+    let f = Fixture::new();
+    let owner_hdr = f.add("life-owner");
+    let bind_addr = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().to_string()
+    };
+    let start_srv = |f: &Fixture, addr: &str| {
+        let mut cmd = f.command();
+        cmd.env("PERSONAL_HUB_BIND", addr)
+            .env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1")
+            .env("PERSONAL_HUB_PROBE_ALLOW_LOOPBACK_TEST", "1");
+        Server::start_command(f, cmd)
+    };
+    let mut s = start_srv(&f, &bind_addr);
+
+    let c = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "POST",
+        "/probe/api/servers",
+        Some(&json!({"id":"node-1","name":"节点 1"})),
+    );
+    let tok = c.body["enrollment_token"].as_str().unwrap().to_owned();
+    let (_, rbody) = raw_http(
+        &s.address,
+        "POST",
+        "/probe/agent/register",
+        None,
+        Some(&json!({"server_id":"node-1","enrollment_token":tok,"agent_version":"0.1.0"})),
+    );
+    let dev_tok = rbody["device_token"].as_str().unwrap().to_owned();
+
+    // 1. traffic_sample-only reports update traffic_daily without inserting metrics_raw.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let t_batch = json!({
+        "server_id": "node-1",
+        "agent_version": "0.1.0",
+        "items": [
+            {"report_id":"ts1","ts":now-120,"boot_id":"b1","traffic_sample":{"nics":[{"name":"eth0","rx_bytes":100,"tx_bytes":50}],"net_rx_bytes_total":100,"net_tx_bytes_total":50}},
+            {"report_id":"ts2","ts":now-60,"boot_id":"b1","traffic_sample":{"nics":[{"name":"eth0","rx_bytes":400,"tx_bytes":200}],"net_rx_bytes_total":400,"net_tx_bytes_total":200}}
+        ]
+    });
+    let (st_ts, _) = raw_http(
+        &s.address,
+        "POST",
+        "/probe/agent/report?config_version=1",
+        Some(&dev_tok),
+        Some(&t_batch),
+    );
+    assert_eq!(st_ts, 200);
+    let pconn = Connection::open(f.db.parent().unwrap().join("probe.sqlite3")).unwrap();
+    let mraw_cnt: i64 = pconn
+        .query_row(
+            "SELECT COUNT(*) FROM metrics_raw WHERE server_id='node-1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        mraw_cnt, 0,
+        "traffic_sample must not fabricate metrics_raw rows"
+    );
+    let det = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "GET",
+        "/probe/api/servers/node-1",
+        None,
+    );
+    assert_eq!(det.body["traffic"]["cycle"]["rx_bytes"], 300);
+    assert_eq!(det.body["traffic"]["cycle"]["tx_bytes"], 150);
+
+    // 2. Heartbeat poll independently updates last_seen_at.
+    pconn
+        .execute(
+            "UPDATE servers SET last_seen_at=?1 WHERE id='node-1'",
+            [now - 600],
+        )
+        .unwrap();
+    let (hb_st, _) = raw_http(
+        &s.address,
+        "GET",
+        "/probe/agent/tasks?config_version=1&heartbeat=1",
+        Some(&dev_tok),
+        None,
+    );
+    assert_eq!(hb_st, 200);
+    let seen_after: i64 = pconn
+        .query_row(
+            "SELECT last_seen_at FROM servers WHERE id='node-1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        seen_after >= now - 2,
+        "heartbeat=1 must refresh last_seen_at"
+    );
+
+    // 3. Parallel speedtest on same server rejected with 409 Conflict.
+    let st1 = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "POST",
+        "/probe/api/servers/node-1/tasks",
+        Some(&json!({"task":"speedtest","preset":"small","confirm_traffic":true})),
+    );
+    assert_eq!(st1.status, 200);
+    let tid1 = st1.body["task_id"].as_str().unwrap().to_owned();
+    let st2 = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "POST",
+        "/probe/api/servers/node-1/tasks",
+        Some(&json!({"task":"speedtest","preset":"small","confirm_traffic":true})),
+    );
+    assert_eq!(st2.status, 409);
+    assert_eq!(st2.body["error"], "speedtest_already_running");
+
+    // 4. Cancelled task cannot be overwritten by a late Completed report.
+    let can = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "POST",
+        &format!("/probe/api/servers/node-1/tasks/{tid1}/cancel"),
+        Some(&json!({})),
+    );
+    assert_eq!(can.status, 200);
+    let late = json!({
+        "server_id": "node-1",
+        "agent_version": "0.1.0",
+        "items": [{
+            "report_id": "late-st",
+            "ts": now,
+            "boot_id": "b1",
+            "speedtest_result": {
+                "task_id": tid1, "preset": "small", "status": "completed",
+                "download_mbps": 100.0, "upload_mbps": 50.0,
+                "bytes_downloaded": 1000, "bytes_uploaded": 500,
+                "duration_ms": 100, "provider": "cloudflare"
+            },
+            "task_update": {"task_id": tid1, "state": "completed"}
+        }]
+    });
+    let (ls, _) = raw_http(
+        &s.address,
+        "POST",
+        "/probe/agent/report?config_version=1",
+        Some(&dev_tok),
+        Some(&late),
+    );
+    assert_eq!(ls, 200);
+    let t_state: String = pconn
+        .query_row(
+            "SELECT state FROM probe_tasks WHERE task_id=?1",
+            [&tid1],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(t_state, "cancelled");
+    let sr_status: String = pconn
+        .query_row(
+            "SELECT status FROM speedtest_runs WHERE task_id=?1",
+            [&tid1],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(sr_status, "cancelled");
+
+    // 5. Enqueue a new speedtest + dispatch a non-speedtest task, then restart main server:
+    // both must be marked failed on startup instead of sticking in dispatched or replaying.
+    let st3 = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "POST",
+        "/probe/api/servers/node-1/tasks",
+        Some(&json!({"task":"speedtest","preset":"small","confirm_traffic":true})),
+    );
+    assert_eq!(st3.status, 200);
+    let tid3 = st3.body["task_id"].as_str().unwrap().to_owned();
+    let cm = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "POST",
+        "/probe/api/servers/node-1/tasks",
+        Some(&json!({"task":"collect_metrics"})),
+    );
+    let tid_cm = cm.body["task_id"].as_str().unwrap().to_owned();
+    pconn
+        .execute(
+            "UPDATE probe_tasks SET state='dispatched' WHERE task_id=?1",
+            [&tid_cm],
+        )
+        .unwrap();
+    s.stop();
+
+    let mut s2 = start_srv(&f, &bind_addr);
+    let st3_state: String = pconn
+        .query_row(
+            "SELECT state FROM probe_tasks WHERE task_id=?1",
+            [&tid3],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let cm_state: String = pconn
+        .query_row(
+            "SELECT state FROM probe_tasks WHERE task_id=?1",
+            [&tid_cm],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(st3_state, "failed");
+    assert_eq!(cm_state, "failed");
+    let (poll_st, poll_body) = raw_http(
+        &s2.address,
+        "GET",
+        "/probe/agent/tasks?config_version=1",
+        Some(&dev_tok),
+        None,
+    );
+    assert_eq!(poll_st, 200);
+    assert!(poll_body["pending_tasks"].as_array().unwrap().is_empty());
+    s2.stop();
+}
+
+#[test]
+fn probe_fault_isolation_preserves_five_business_modules() {
+    // Case A: Corrupt probe.sqlite3 must NOT prevent Personal Hub or 5 business modules from starting.
+    let f = Fixture::new();
+    let owner_hdr = f.add("fault-owner");
+    let probe_db = f.db.parent().unwrap().join("probe.sqlite3");
+    fs::write(&probe_db, b"not-a-valid-sqlite-database").unwrap();
+
+    let mut cmd = f.command();
+    cmd.env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1");
+    let mut s = Server::start_command(&f, cmd);
+    assert_eq!(
+        request(&f, &s.address, None, "GET", "/health", None).status,
+        200
+    );
+    assert_eq!(
+        request(&f, &s.address, Some(&owner_hdr), "GET", "/todos", None).status,
+        200
+    );
+    let pv = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "GET",
+        "/probe/api/overview",
+        None,
+    );
+    assert_eq!(pv.status, 503);
+    assert_eq!(pv.body["error"], "probe_db_unavailable");
+    let fake_dev_tok = format!("phubp.edge-01.{}", "a".repeat(64));
+    let (ag_st, ag_body) = raw_http(
+        &s.address,
+        "GET",
+        "/probe/agent/tasks",
+        Some(&fake_dev_tok),
+        None,
+    );
+    assert_eq!(ag_st, 503);
+    assert_eq!(ag_body["error"], "probe_db_unavailable");
+    s.stop();
+
+    // Case B: Corrupt/insecure .probe.key with valid probe.sqlite3 keeps probe readable & degrades keys cleanly.
+    let _ = fs::remove_file(&probe_db);
+    let probe_key = f.db.parent().unwrap().join(".probe.key");
+    fs::write(&probe_key, b"short-bad-key").unwrap();
+    fs::set_permissions(&probe_key, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let mut cmd2 = f.command();
+    cmd2.env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1");
+    let mut s2 = Server::start_command(&f, cmd2);
+    assert_eq!(
+        request(&f, &s2.address, None, "GET", "/health", None).status,
+        200
+    );
+    let ov = request(
+        &f,
+        &s2.address,
+        Some(&owner_hdr),
+        "GET",
+        "/probe/api/overview",
+        None,
+    );
+    assert_eq!(ov.status, 200);
+    assert_eq!(ov.body["health"]["key_ok"], false);
+    assert_eq!(ov.body["health"]["key_error"], "probe_key_unavailable");
+    let put_k = request(
+        &f,
+        &s2.address,
+        Some(&owner_hdr),
+        "PUT",
+        "/probe/api/api-keys",
+        Some(&json!({"provider":"abuseipdb","api_key":"test-key-123456"})),
+    );
+    assert_eq!(put_k.status, 503);
+    assert_eq!(put_k.body["error"], "probe_key_unavailable");
+    s2.stop();
 }

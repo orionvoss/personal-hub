@@ -9,6 +9,7 @@
 use crate::{
     loopback_test_enabled, parse_loopback_http_url,
     protocol::{ServiceCheckResult, ServiceCheckStatus},
+    read_bounded_body,
 };
 use std::{
     collections::BTreeSet,
@@ -43,7 +44,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: true,
         default_enabled: true,
-        note: "读取 OpenAI / Cloudflare trace 地区与地区限制响应",
+        note: "联合校验 OpenAI API 未授权地区响应与 Web 入口；仅 trace loc= 标为无法确认",
     },
     ServiceDef {
         id: "claude",
@@ -52,7 +53,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: true,
         default_enabled: true,
-        note: "检查 Anthropic 公开页面与地区限制/质询状态",
+        note: "检查 Anthropic 地区封锁与风控质询；无登录态入口可达记为部分可用",
     },
     ServiceDef {
         id: "gemini",
@@ -61,7 +62,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: true,
         default_enabled: true,
-        note: "检查 Gemini 公开响应中的地区不支持标记与地区码",
+        note: "检查 Gemini 地区不支持提示与平台返回地区码（INNERTUBE_CONTEXT_GL）",
     },
     ServiceDef {
         id: "copilot",
@@ -70,7 +71,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: true,
         default_enabled: true,
-        note: "检查 Microsoft Copilot 公开响应与地区限制",
+        note: "检查 Copilot 地区不支持标记；无登录态入口可达记为部分可用",
     },
     ServiceDef {
         id: "grok",
@@ -79,7 +80,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: true,
         default_enabled: true,
-        note: "检查 Grok 公开入口可访问性与挑战/地区限制",
+        note: "检查 Grok 地区限制与风控质询；无登录态入口可达记为部分可用",
     },
     ServiceDef {
         id: "netflix",
@@ -88,7 +89,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: true,
         default_enabled: true,
-        note: "区分非自制剧完整解锁、仅自制剧与地区不支持",
+        note: "跟进同域最多 1 次重定向，区分非自制剧完整支持、仅自制剧与地区不支持",
     },
     ServiceDef {
         id: "disney_plus",
@@ -97,7 +98,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: true,
         default_enabled: true,
-        note: "检查 Disney+ 地区限制重定向与页面可用标记",
+        note: "跟进同域最多 1 次重定向，检查错误码 73 与地区重定向路径",
     },
     ServiceDef {
         id: "youtube",
@@ -124,7 +125,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: true,
         default_enabled: true,
-        note: "检查 Spotify 公开地区页面与不可用提示",
+        note: "检查 Spotify 地区限制及明确地区码（cc-lang / country 字段）",
     },
     ServiceDef {
         id: "youtube_music",
@@ -142,7 +143,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: false,
         default_enabled: true,
-        note: "读取 TikTok trace/页面明确返回的 region 字段",
+        note: "读取 TikTok 页面明确返回的 region 字段",
     },
     ServiceDef {
         id: "reddit",
@@ -151,7 +152,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: true,
         default_enabled: true,
-        note: "检查 Reddit 公开入口拦截/地区限制状态",
+        note: "检查 Reddit 风控拦截；无登录态公开入口可达记为部分可用",
     },
     ServiceDef {
         id: "instagram",
@@ -160,7 +161,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: true,
         default_enabled: true,
-        note: "无登录态常仅能确认可达性或风控拦截",
+        note: "无登录态常仅能确认可达性或风控拦截，诚实标为无法确认",
     },
     ServiceDef {
         id: "x",
@@ -169,7 +170,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: true,
         default_enabled: true,
-        note: "检查 X 公开入口可达性与 Cloudflare/质询状态",
+        note: "检查 X 质询与拦截；无登录态公开入口可达记为部分可用",
     },
     ServiceDef {
         id: "google",
@@ -178,7 +179,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: true,
         default_enabled: true,
-        note: "区分正常返回与异常流量/验证码页面",
+        note: "区分正常返回与异常流量/验证码（/sorry/）页面",
     },
     ServiceDef {
         id: "github",
@@ -187,7 +188,7 @@ pub const SERVICES: &[ServiceDef] = &[
         supports_ipv4: true,
         supports_ipv6: false,
         default_enabled: true,
-        note: "检查 GitHub 公开 API meta/状态响应",
+        note: "严格校验 GitHub API /meta 响应特征字段",
     },
 ];
 
@@ -236,6 +237,7 @@ fn service_url(service_id: &str, default_url: &str) -> String {
         let path = match service_id {
             "netflix_orig" => "/netflix/orig",
             "netflix_non_orig" => "/netflix/non_orig",
+            "chatgpt_api" => "/chatgpt/api",
             "chatgpt_trace" => "/chatgpt/trace",
             other => {
                 u.set_path(&format!("/{other}"));
@@ -267,8 +269,10 @@ async fn fetch_snapshot(client: &reqwest::Client, url: &str) -> Result<HttpSnaps
         .iter()
         .filter_map(|(k, v)| Some((k.as_str().to_ascii_lowercase(), v.to_str().ok()?.to_owned())))
         .collect();
-    let bytes = resp.bytes().await.map_err(|_| "read_failed".to_owned())?;
-    let body = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_BODY_BYTES)]).into_owned();
+    let (bytes, _truncated) = read_bounded_body(resp, MAX_BODY_BYTES)
+        .await
+        .map_err(|_| "read_failed".to_owned())?;
+    let body = String::from_utf8_lossy(&bytes).into_owned();
     Ok(HttpSnapshot {
         status,
         location,
@@ -309,6 +313,71 @@ fn extract_trace_loc(body: &str) -> Option<String> {
     None
 }
 
+fn extract_locale_region(location: &str, cc_first: bool) -> Option<String> {
+    // Parse paths like /zh-hk/..., /en-us/..., /hk-en/..., or /sg/title/...
+    let path = reqwest::Url::parse(location)
+        .ok()
+        .map(|u| u.path().to_owned())
+        .unwrap_or_else(|| location.to_owned());
+    for seg in path.split('/').filter(|s| !s.is_empty()).take(3) {
+        if let Some((a, b)) = seg.split_once('-')
+            && a.len() == 2
+            && b.len() == 2
+            && a.bytes().all(|c| c.is_ascii_alphabetic())
+            && b.bytes().all(|c| c.is_ascii_alphabetic())
+        {
+            let code = (if cc_first { a } else { b }).to_ascii_uppercase();
+            if is_valid_country_code(&code) {
+                return Some(code);
+            }
+        }
+    }
+    None
+}
+
+fn resolve_same_host_redirect(base_url: &str, location: &str) -> Option<String> {
+    let base = reqwest::Url::parse(base_url).ok()?;
+    let target = base.join(location).ok()?;
+    if target.host_str() == base.host_str()
+        && target.scheme() == base.scheme()
+        && target.port() == base.port()
+    {
+        Some(target.to_string())
+    } else {
+        None
+    }
+}
+
+async fn fetch_same_host_once(client: &reqwest::Client, url: &str) -> Result<HttpSnapshot, String> {
+    let first = fetch_snapshot(client, url).await?;
+    if matches!(first.status, 301 | 302 | 303 | 307 | 308)
+        && let Some(loc) = first.location.clone()
+        && let Some(next_url) = resolve_same_host_redirect(url, &loc)
+    {
+        let mut second = fetch_snapshot(client, &next_url).await?;
+        if second.location.is_none() {
+            second.location = Some(loc);
+        }
+        return Ok(second);
+    }
+    Ok(first)
+}
+
+fn openai_api_region_blocked(body_lower: &str) -> bool {
+    body_lower.contains("unsupported_country")
+        || body_lower.contains("unsupported_country_region_territory")
+        || body_lower.contains("country is not supported")
+        || body_lower.contains("not available in your country")
+}
+
+fn openai_api_auth_ok(status: u16, body_lower: &str) -> bool {
+    status == 401
+        && (body_lower.contains("invalid_request_error")
+            || body_lower.contains("didn't provide an api key")
+            || body_lower.contains("missing bearer")
+            || body_lower.contains("incorrect api key"))
+}
+
 fn has_cf_challenge(snap: &HttpSnapshot) -> bool {
     let lower = snap.body.to_ascii_lowercase();
     lower.contains("cf-challenge")
@@ -336,28 +405,38 @@ pub fn evaluate_single_snapshot(
     let lower = snap.body.to_ascii_lowercase();
     match service_id {
         "chatgpt" => {
-            if lower.contains("unsupported_country") || lower.contains("country is not supported") {
+            if openai_api_region_blocked(&lower) {
                 return (
                     ServiceCheckStatus::RegionBlocked,
-                    extract_trace_loc(body).or_else(|| extract_quoted_field(body, "country")),
-                    Some("平台返回地区不支持".to_owned()),
+                    extract_quoted_field(body, "country"),
+                    Some("平台明确返回地区不支持".to_owned()),
                 );
             }
             if snap.status == 403 || has_cf_challenge(&snap) {
                 return (
                     ServiceCheckStatus::Uncertain,
-                    extract_trace_loc(body),
+                    None,
                     Some(format!("HTTP {} / 触发风控质询", snap.status)),
                 );
             }
-            if snap.status == 200
-                && (lower.contains("chatgpt") || lower.contains("openai") || lower.contains("loc="))
-            {
-                let loc = extract_trace_loc(body);
+            // Bare /cdn-cgi/trace only proves Cloudflare edge reachability, never full service access.
+            if lower.contains("loc=") && !lower.contains("chatgpt") && !lower.contains("openai") {
+                let edge = extract_trace_loc(body)
+                    .map(|c| format!("（边缘定位 {c}）"))
+                    .unwrap_or_default();
                 return (
-                    ServiceCheckStatus::Available,
-                    loc,
-                    Some("公开入口可访问且未返回地区封锁".to_owned()),
+                    ServiceCheckStatus::Uncertain,
+                    None,
+                    Some(format!(
+                        "仅 Cloudflare 边缘 trace 可达{edge}，不能证明 ChatGPT 服务可用"
+                    )),
+                );
+            }
+            if snap.status == 200 && (lower.contains("chatgpt") || lower.contains("openai")) {
+                return (
+                    ServiceCheckStatus::Partial,
+                    None,
+                    Some("仅 Web 公开入口可达，API 与登录态未证实".to_owned()),
                 );
             }
             (
@@ -388,9 +467,9 @@ pub fn evaluate_single_snapshot(
             }
             if snap.status == 200 && (lower.contains("claude") || lower.contains("anthropic")) {
                 return (
-                    ServiceCheckStatus::Available,
+                    ServiceCheckStatus::Partial,
                     None,
-                    Some("未返回地区限制（不代表完整账号可用性）".to_owned()),
+                    Some("公开入口可达且未见地区封锁（未验证登录态使用）".to_owned()),
                 );
             }
             (
@@ -413,26 +492,33 @@ pub fn evaluate_single_snapshot(
                     Some("页面提示当前地区暂不支持".to_owned()),
                 );
             }
-            let region = extract_quoted_field(body, "2,1,200,\"")
-                .or_else(|| {
-                    let marker = "INNERTUBE_CONTEXT_GL\":\"";
-                    body.find(marker).and_then(|pos| {
+            let region = {
+                let marker = "INNERTUBE_CONTEXT_GL\":\"";
+                body.find(marker)
+                    .and_then(|pos| {
                         let c = body[pos + marker.len()..].get(..2)?.to_ascii_uppercase();
                         is_valid_country_code(&c).then_some(c)
                     })
-                })
-                .or_else(|| {
-                    let marker = ",2,1,200,\"";
-                    body.find(marker).and_then(|pos| {
-                        let c = body[pos + marker.len()..].get(..2)?.to_ascii_uppercase();
-                        is_valid_country_code(&c).then_some(c)
+                    .or_else(|| {
+                        let marker = ",2,1,200,\"";
+                        body.find(marker).and_then(|pos| {
+                            let c = body[pos + marker.len()..].get(..2)?.to_ascii_uppercase();
+                            is_valid_country_code(&c).then_some(c)
+                        })
                     })
-                });
+            };
             if snap.status == 200 && lower.contains("gemini") {
+                if region.is_some() {
+                    return (
+                        ServiceCheckStatus::Available,
+                        region,
+                        Some("已读取平台地区码且未见地区封锁".to_owned()),
+                    );
+                }
                 return (
-                    ServiceCheckStatus::Available,
-                    region,
-                    Some("公开页面可访问，未见地区限制提示".to_owned()),
+                    ServiceCheckStatus::Partial,
+                    None,
+                    Some("公开入口可达，未提取到平台地区码".to_owned()),
                 );
             }
             (
@@ -453,9 +539,9 @@ pub fn evaluate_single_snapshot(
             }
             if snap.status == 200 && lower.contains("copilot") {
                 return (
-                    ServiceCheckStatus::Available,
+                    ServiceCheckStatus::Partial,
                     None,
-                    Some("公开入口可访问且未见地区封锁".to_owned()),
+                    Some("公开入口可达且未见地区封锁（未验证登录态使用）".to_owned()),
                 );
             }
             (
@@ -483,9 +569,9 @@ pub fn evaluate_single_snapshot(
             }
             if snap.status == 200 && lower.contains("grok") {
                 return (
-                    ServiceCheckStatus::Available,
+                    ServiceCheckStatus::Partial,
                     None,
-                    Some("公开入口可访问".to_owned()),
+                    Some("公开入口可达且未见地区封锁（未验证登录态使用）".to_owned()),
                 );
             }
             (
@@ -509,16 +595,22 @@ pub fn evaluate_single_snapshot(
                     Some("地区不支持".to_owned()),
                 );
             }
-            let region = snap.location.as_deref().and_then(|loc| {
-                let seg = loc.split('/').nth(3)?;
-                let code = seg.split('-').next_back()?.to_ascii_uppercase();
-                is_valid_country_code(&code).then_some(code)
-            });
+            let region = snap
+                .location
+                .as_deref()
+                .and_then(|loc| extract_locale_region(loc, false));
             if snap.status == 200 && lower.contains("disney") {
+                if region.is_some() {
+                    return (
+                        ServiceCheckStatus::Available,
+                        region,
+                        Some("已识别地区重定向且页面未见地区封锁".to_owned()),
+                    );
+                }
                 return (
-                    ServiceCheckStatus::Available,
-                    region,
-                    Some("公开页面未见地区封锁".to_owned()),
+                    ServiceCheckStatus::Partial,
+                    None,
+                    Some("公开页面可达，未识别到明确地区路径".to_owned()),
                 );
             }
             (
@@ -592,18 +684,23 @@ pub fn evaluate_single_snapshot(
                     Some("地区不支持".to_owned()),
                 );
             }
-            let region = snap.location.as_deref().and_then(|l| {
-                let seg = l
-                    .split('/')
-                    .find(|s| s.len() == 5 && s.as_bytes()[2] == b'-')?;
-                let cc = seg[3..5].to_ascii_uppercase();
-                is_valid_country_code(&cc).then_some(cc)
+            let region = extract_quoted_field(body, "country").or_else(|| {
+                snap.location
+                    .as_deref()
+                    .and_then(|l| extract_locale_region(l, true))
             });
             if snap.status == 200 && lower.contains("spotify") {
+                if region.is_some() {
+                    return (
+                        ServiceCheckStatus::Available,
+                        region,
+                        Some("已读取 Spotify 明确地区码".to_owned()),
+                    );
+                }
                 return (
-                    ServiceCheckStatus::Available,
-                    region,
-                    Some("公开入口可访问".to_owned()),
+                    ServiceCheckStatus::Partial,
+                    None,
+                    Some("公开入口可达，未取得明确地区码".to_owned()),
                 );
             }
             (
@@ -649,9 +746,9 @@ pub fn evaluate_single_snapshot(
             }
             if snap.status == 200 && lower.contains("reddit") {
                 return (
-                    ServiceCheckStatus::Available,
+                    ServiceCheckStatus::Partial,
                     None,
-                    Some("公开响应可访问".to_owned()),
+                    Some("公开入口可达且未见风控拦截（未验证登录态使用）".to_owned()),
                 );
             }
             (
@@ -692,9 +789,9 @@ pub fn evaluate_single_snapshot(
             }
             if snap.status == 200 && (lower.contains("twitter") || lower.contains("x.com")) {
                 return (
-                    ServiceCheckStatus::Available,
+                    ServiceCheckStatus::Partial,
                     None,
-                    Some("公开入口可访问".to_owned()),
+                    Some("公开入口可达（未验证登录态使用）".to_owned()),
                 );
             }
             (
@@ -704,7 +801,13 @@ pub fn evaluate_single_snapshot(
             )
         }
         "google" => {
-            if lower.contains("unusual traffic") || snap.status == 429 {
+            if lower.contains("unusual traffic")
+                || snap.status == 429
+                || snap
+                    .location
+                    .as_deref()
+                    .is_some_and(|l| l.contains("/sorry/"))
+            {
                 return (
                     ServiceCheckStatus::Partial,
                     None,
@@ -729,20 +832,13 @@ pub fn evaluate_single_snapshot(
                 return (
                     ServiceCheckStatus::Available,
                     None,
-                    Some("GitHub API meta 正常响应".to_owned()),
-                );
-            }
-            if snap.status == 200 && lower.contains("\"message\"") {
-                return (
-                    ServiceCheckStatus::Available,
-                    None,
-                    Some("GitHub API 返回 JSON 响应".to_owned()),
+                    Some("GitHub API /meta 特征校验通过".to_owned()),
                 );
             }
             (
                 ServiceCheckStatus::Uncertain,
                 None,
-                Some(format!("无法确认 (HTTP {})", snap.status)),
+                Some(format!("未取得 /meta 有效响应 (HTTP {})", snap.status)),
             )
         }
         _ => (
@@ -750,6 +846,143 @@ pub fn evaluate_single_snapshot(
             None,
             Some("无可靠公开判定规则".to_owned()),
         ),
+    }
+}
+
+async fn check_chatgpt(
+    client: &reqwest::Client,
+    checked_at: i64,
+    ip_version: u8,
+) -> ServiceCheckResult {
+    let web_url = service_url("chatgpt", "https://chatgpt.com/");
+    let api_url = service_url("chatgpt_api", "https://api.openai.com/v1/models");
+    let trace_url = service_url("chatgpt_trace", "https://chatgpt.com/cdn-cgi/trace");
+
+    let web = fetch_snapshot(client, &web_url).await;
+    let api = fetch_snapshot(client, &api_url).await;
+    let edge_loc = fetch_snapshot(client, &trace_url)
+        .await
+        .ok()
+        .filter(|s| s.status == 200)
+        .and_then(|s| extract_trace_loc(&s.body));
+    let edge_note = edge_loc
+        .as_deref()
+        .map(|c| format!("（边缘 trace: {c}，仅作路由参考）"))
+        .unwrap_or_default();
+
+    let web_blocked = web
+        .as_ref()
+        .is_ok_and(|s| openai_api_region_blocked(&s.body.to_ascii_lowercase()));
+    let api_blocked = api
+        .as_ref()
+        .is_ok_and(|s| openai_api_region_blocked(&s.body.to_ascii_lowercase()));
+    if web_blocked || api_blocked {
+        let region = api
+            .as_ref()
+            .ok()
+            .and_then(|s| extract_quoted_field(&s.body, "country"))
+            .or_else(|| {
+                web.as_ref()
+                    .ok()
+                    .and_then(|s| extract_quoted_field(&s.body, "country"))
+            });
+        let http_status = api
+            .as_ref()
+            .ok()
+            .map(|s| s.status)
+            .or_else(|| web.as_ref().ok().map(|s| s.status));
+        return ServiceCheckResult {
+            service_id: "chatgpt".to_owned(),
+            category: "ai".to_owned(),
+            ip_version,
+            status: ServiceCheckStatus::RegionBlocked,
+            region,
+            http_status,
+            detail: Some(format!("平台明确返回地区不支持{edge_note}")),
+            checked_at,
+        };
+    }
+
+    let api_ok = api
+        .as_ref()
+        .is_ok_and(|s| openai_api_auth_ok(s.status, &s.body.to_ascii_lowercase()));
+    let web_ok = web.as_ref().is_ok_and(|s| {
+        let lower = s.body.to_ascii_lowercase();
+        s.status == 200
+            && !has_cf_challenge(s)
+            && (lower.contains("chatgpt") || lower.contains("openai"))
+    });
+    let web_http = web.as_ref().ok().map(|s| s.status);
+    let api_http = api.as_ref().ok().map(|s| s.status);
+
+    if api_ok && web_ok {
+        return ServiceCheckResult {
+            service_id: "chatgpt".to_owned(),
+            category: "ai".to_owned(),
+            ip_version,
+            status: ServiceCheckStatus::Available,
+            region: None,
+            http_status: web_http,
+            detail: Some(format!(
+                "OpenAI API 与 Web 入口均通过地区校验（未验证登录态对话）{edge_note}"
+            )),
+            checked_at,
+        };
+    }
+    if api_ok {
+        return ServiceCheckResult {
+            service_id: "chatgpt".to_owned(),
+            category: "ai".to_owned(),
+            ip_version,
+            status: ServiceCheckStatus::Partial,
+            region: None,
+            http_status: api_http,
+            detail: Some(format!(
+                "OpenAI API 通过地区校验，但 Web 入口触发风控或不可达{edge_note}"
+            )),
+            checked_at,
+        };
+    }
+    if web_ok {
+        return ServiceCheckResult {
+            service_id: "chatgpt".to_owned(),
+            category: "ai".to_owned(),
+            ip_version,
+            status: ServiceCheckStatus::Partial,
+            region: None,
+            http_status: web_http,
+            detail: Some(format!(
+                "仅 ChatGPT Web 公开入口可达，API 未证实{edge_note}"
+            )),
+            checked_at,
+        };
+    }
+    if web.is_err() && api.is_err() && edge_loc.is_none() {
+        return ServiceCheckResult {
+            service_id: "chatgpt".to_owned(),
+            category: "ai".to_owned(),
+            ip_version,
+            status: ServiceCheckStatus::ConnectFailed,
+            region: None,
+            http_status: None,
+            detail: web.err().or_else(|| api.err()),
+            checked_at,
+        };
+    }
+    let detail = if let Some(loc) = edge_loc {
+        format!("仅 Cloudflare 边缘 trace 可达（边缘定位 {loc}），不能证明 ChatGPT 服务可用")
+    } else {
+        format!("无法确认可用性（Web: {:?}, API: {:?}）", web_http, api_http)
+    };
+    ServiceCheckResult {
+        service_id: "chatgpt".to_owned(),
+        category: "ai".to_owned(),
+        ip_version,
+        status: ServiceCheckStatus::Uncertain,
+        region: None,
+        http_status: web_http.or(api_http),
+        detail: Some(detail),
+        checked_at,
     }
 }
 
@@ -761,7 +994,7 @@ async fn check_netflix(
     let non_orig_url = service_url("netflix_non_orig", "https://www.netflix.com/title/81280792");
     let orig_url = service_url("netflix_orig", "https://www.netflix.com/title/70143836");
 
-    let non_orig = match fetch_snapshot(client, &non_orig_url).await {
+    let non_orig = match fetch_same_host_once(client, &non_orig_url).await {
         Ok(s) => s,
         Err(err) => {
             return ServiceCheckResult {
@@ -776,11 +1009,10 @@ async fn check_netflix(
             };
         }
     };
-    let region = non_orig.location.as_deref().and_then(|loc| {
-        let seg = loc.split('/').nth(3)?;
-        let code = seg.split('-').next_back()?.to_ascii_uppercase();
-        is_valid_country_code(&code).then_some(code)
-    });
+    let region = non_orig
+        .location
+        .as_deref()
+        .and_then(|loc| extract_locale_region(loc, false));
     if non_orig.status == 200
         && !non_orig.body.to_ascii_lowercase().contains("notavailable")
         && non_orig.body.to_ascii_lowercase().contains("netflix")
@@ -792,18 +1024,17 @@ async fn check_netflix(
             status: ServiceCheckStatus::Available,
             region,
             http_status: Some(non_orig.status),
-            detail: Some("非自制剧页面可访问（完整解锁）".to_owned()),
+            detail: Some("非自制剧页面可访问（完整支持）".to_owned()),
             checked_at,
         };
     }
 
-    let orig = fetch_snapshot(client, &orig_url).await;
+    let orig = fetch_same_host_once(client, &orig_url).await;
     if let Ok(o) = orig {
-        let orig_region = o.location.as_deref().and_then(|loc| {
-            let seg = loc.split('/').nth(3)?;
-            let code = seg.split('-').next_back()?.to_ascii_uppercase();
-            is_valid_country_code(&code).then_some(code)
-        });
+        let orig_region = o
+            .location
+            .as_deref()
+            .and_then(|loc| extract_locale_region(loc, false));
         if o.status == 200 && o.body.to_ascii_lowercase().contains("netflix") {
             return ServiceCheckResult {
                 service_id: "netflix".to_owned(),
@@ -853,8 +1084,10 @@ async fn check_single(
     if def.id == "netflix" {
         return check_netflix(client, checked_at, ip_version).await;
     }
+    if def.id == "chatgpt" {
+        return check_chatgpt(client, checked_at, ip_version).await;
+    }
     let default_url = match def.id {
-        "chatgpt" => "https://chatgpt.com/cdn-cgi/trace",
         "claude" => "https://claude.ai/login",
         "gemini" => "https://gemini.google.com/",
         "copilot" => "https://copilot.microsoft.com/",
@@ -885,7 +1118,12 @@ async fn check_single(
     };
 
     let url = service_url(def.id, default_url);
-    let snap = match fetch_snapshot(client, &url).await {
+    let snap = if def.id == "disney_plus" {
+        fetch_same_host_once(client, &url).await
+    } else {
+        fetch_snapshot(client, &url).await
+    };
+    let snap = match snap {
         Ok(s) => s,
         Err(err) => {
             return ServiceCheckResult {
@@ -1033,10 +1271,65 @@ mod tests {
         );
         assert_eq!(st_g, ServiceCheckStatus::Partial);
 
-        let (st_t, reg_t, _) = evaluate_single_snapshot("chatgpt", 200, None, "fl=1\nloc=JP\n");
-        assert_eq!(st_t, ServiceCheckStatus::Available);
-        assert_eq!(reg_t.as_deref(), Some("JP"));
+        let (st_t, reg_t, det_t) = evaluate_single_snapshot("chatgpt", 200, None, "fl=1\nloc=JP\n");
+        assert_eq!(st_t, ServiceCheckStatus::Uncertain);
+        assert_eq!(reg_t, None);
+        assert!(det_t.unwrap_or_default().contains("JP"));
+
+        let (st_blk, _, _) = evaluate_single_snapshot(
+            "chatgpt",
+            403,
+            None,
+            r#"{"error":{"code":"unsupported_country_region_territory"}}"#,
+        );
+        assert_eq!(st_blk, ServiceCheckStatus::RegionBlocked);
+
+        let (st_cl_ok, _, _) =
+            evaluate_single_snapshot("claude", 200, None, "<html>Claude login</html>");
+        assert_eq!(st_cl_ok, ServiceCheckStatus::Partial);
+
+        let (st_gh_bad, _, _) =
+            evaluate_single_snapshot("github", 200, None, r#"{"message":"rate limit"}"#);
+        assert_eq!(st_gh_bad, ServiceCheckStatus::Uncertain);
+
+        let (st_sp, reg_sp, _) = evaluate_single_snapshot(
+            "spotify",
+            200,
+            Some("https://open.spotify.com/hk-en/"),
+            "<html>Spotify</html>",
+        );
+        assert_eq!(st_sp, ServiceCheckStatus::Available);
+        assert_eq!(reg_sp.as_deref(), Some("HK"));
 
         assert!(find_service("steam").is_none());
+    }
+
+    #[tokio::test]
+    async fn bounded_body_read_caps_oversized_response() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let body = vec![b'A'; 512 * 1024];
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(hdr.as_bytes());
+                let _ = s.write_all(&body);
+            }
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let resp = client
+            .get(format!("http://{addr}/big"))
+            .send()
+            .await
+            .unwrap();
+        let (bytes, truncated) = read_bounded_body(resp, 4096).await.unwrap();
+        assert_eq!(bytes.len(), 4096);
+        assert!(truncated);
+        let _ = srv.join();
     }
 }

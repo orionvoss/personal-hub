@@ -22,12 +22,14 @@
 | IP 风险评分与信誉 | 24 小时 | 主服务器执行，保留各数据库原始分与风险因子，不平均合并 |
 | IP 基础属性 | 7 天 | 含纯 Rust RFC 1035 PTR 反向解析 |
 | 静态 OS / 硬件信息 | 启动时 | 内核、架构、虚拟化、CPU 型号、核数、boot_id |
-| 带宽测速 | 仅手动 | Cloudflare 公共测速，触发前显式确认流量档位（35 / 70 MiB），支持取消 |
+| 带宽测速 | 仅手动 | Cloudflare 公共测速，严格遵守总超时与传输上限（35 / 70 MiB，末块精确截断），禁止同服务器并行重复测速 |
 
-## 数据保留与备份
+## 数据保留、备份、故障隔离与恢复
 
-- 2 分钟原始指标：7 天；15 分钟汇总：30 天；1 小时汇总：1 年。
+- 2 分钟原始指标：7 天；15 分钟汇总：30 天；1 小时汇总：1 年（图表按全时间范围分桶聚合，绝不截断最新数据）。
 - 三网测量原始记录：90 天；每日汇总与每日流量：长期；服务检测：90 天；IP 属性与风险变更记录：长期。
+- 故障隔离：若 `probe.sqlite3` 损坏或无法打开，Personal Hub 会明确记录错误日志并将探针路由降级为 `503 probe_db_unavailable`，**其余五个业务模块照常启动运行**。若 `.probe.key` 异常或与库内密文不匹配，探针面板与免 Key 数据源仍继续工作，仅加密保存/解密第三方 API Key 降级提示。
+- **重要：成对备份与迁移 `probe.sqlite3` 与 `.probe.key`**：`probe-backup` 仅备份 SQLite 数据，**不包含 `.probe.key`**（默认位于 `probe.sqlite3` 同目录，或 `PERSONAL_HUB_PROBE_KEY_FILE` 指定路径）。迁移或恢复时必须将原 `.probe.key` 一并保留（权限 `0600`，属主为 Hub 服务用户，切勿输出文件内容）；若 `.probe.key` 确实遗失，所有服务器档案、流量、费用与历史仍可正常恢复，仅需在「探针设置」重新保存第三方 IP API Key。
 - 备份、恢复与清理（不干扰主业务库）：
 
 ```sh
@@ -38,8 +40,8 @@
 
 ## 统计口径与限制
 
-1. **三网网络质量**：由 VPS 主动向国内各运营商观测点发起 TCPing，没有国内观测节点时不能代表国内用户单向访问 VPS 的体验。
-2. **服务可用性**：不登录真实账号、不测付费内容、不规避验证码或地区限制；仅在平台响应明确返回地区码时展示地区，绝不用 IP 地理位置代替；无法确认时诚实标注「无法确认」。
+1. **三网网络质量**：由目标 VPS 主动向国内各运营商观测点发起（非国内观测节点单向回测），采用非 root TCPing 端口连接探测。表中比例为**按有效探测包加权的 TCP 连接失败率（不等同于 ICMP 真实网络丢包率）**；明确区分 `连接成功`、`连接超时`、`目标拒绝连接`、`协议/地址族不支持`、`连接异常` 与 `无有效样本`，不可测样本不作为 100% 丢包计入运营商均值；首页卡片与明细仅使用严格同轮次 `MAX(ts)` 数据。
+2. **服务可用性**：不登录真实账号、不测付费内容、不规避验证码或地区限制。ChatGPT 联合校验 OpenAI API 未授权地区响应与 Web 入口，仅 Cloudflare `/cdn-cgi/trace` 返回 `loc=` 时诚实标为「无法确认」（不补造平台地区）；无登录态仅入口可达的 AI/社交服务标为「部分/入口可达」。仅在平台响应明确返回地区码时展示地区，绝不用 IP 地理位置代替。
 3. **IP 风险评分**：各数据源评分模型不同，面板按数据库分别展示原始分与状态（`ok` / `not_configured` / `quota_exceeded` / `failed` / `unsupported`）。免 Key 源：`ipapi.is`（可选 Key 提升额度）、`ipwho.is`、`IP2Location.io`（可选 Key）、`DB-IP`、`IPinfo`（可选 Token）；需免费 API Key：`AbuseIPDB`、`ipregistry`、`IPQualityScore`、`Scamalytics`（`用户名:密钥`）。
 4. **费用管理**：采用定点整数（精度 0.0001）存储与汇总，多币种独立统计，仅用于展示，不自动续费、不自动产生记账流水。
 
@@ -48,13 +50,16 @@
 主程序沿用 `personal-hub-<标签>.tar.gz` 与 `personal-hub-linux-x86_64.sha256`；Agent 使用独立 `personal-hub-agent-<标签>.tar.gz` 与 `personal-hub-agent-linux-x86_64.sha256`。
 
 - **主服务器升级**：`update-personal-hub`（升级时若存在 `probe.sqlite3`，自动在 `backups/` 生成升级前探针备份）。
-- **Agent 首次安装（Debian 13 systemd，从 GitHub Release）**：
+- **Agent 首次安装（Debian 13 systemd，最小权限普通用户 `personal-hub-agent`）**：
+  - 安装器创建 `personal-hub-agent:personal-hub-agent` 属主、`0700` 权限的 `/etc/personal-hub-agent` 与 `/var/lib/personal-hub-agent`；注册时先验证配置目录可写并预建 `0600` 临时文件，再消耗一次性令牌；注册完成后 systemd 运行期通过 `ProtectSystem=strict` 仅开放 `/var/lib/personal-hub-agent` 可写，配置目录保持只读。
+  - 令牌通过静默交互输入或 `0600` 临时文件经 stdin 传入，**不写入 shell 历史或命令参数**。
 
 ```sh
 # 先在网页「探针 → 添加服务器」取得一次性令牌并写入权限为 0600 的临时文件
 install -m 600 /dev/null /tmp/phub-enroll.tok
-read -rs TOKEN && printf '%s' "$TOKEN" > /tmp/phub-enroll.tok && unset TOKEN
-# 安装脚本会校验 SHA-256、创建专用用户、注册并启动 systemd 服务
+printf '粘贴一次性注册令牌并回车: '; IFS= read -rs PHUB_TOKEN; printf '\n'
+printf '%s' "$PHUB_TOKEN" > /tmp/phub-enroll.tok; unset PHUB_TOKEN
+# 安装脚本会校验 SHA-256、创建专用用户、校验目录/配置权限、注册并启动 systemd 服务
 ./install-agent.sh --from-github --systemd \
   --server https://你的域名 \
   --server-id 服务器ID \

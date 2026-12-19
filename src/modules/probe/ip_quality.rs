@@ -6,7 +6,9 @@
 //! - Invalidates previous IP snapshots when a server's public IP changes.
 
 use super::{secrets::ProbeSecrets, storage::ProbeDb};
-use probe_core::{loopback_test_enabled, parse_loopback_http_url, unix_now_secs};
+use probe_core::{
+    loopback_test_enabled, parse_loopback_http_url, read_bounded_body, unix_now_secs,
+};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -120,6 +122,13 @@ pub(crate) fn is_valid_key_provider(provider: &str) -> bool {
         .any(|p| p.id == provider && (p.requires_key || p.supports_optional_key))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IpRefreshScope {
+    All,
+    RiskOnly,
+    MetaOnly,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct SourceResult {
     pub(crate) source: String,
@@ -132,10 +141,14 @@ pub(crate) struct SourceResult {
     pub(crate) error: Option<String>,
 }
 
-fn provider_url(provider: &str, ip: &str, api_key: Option<&str>) -> Option<String> {
-    if loopback_test_enabled()
-        && let Ok(base) = std::env::var("PERSONAL_HUB_PROBE_IP_MOCK_BASE")
-        && let Ok(mut u) = parse_loopback_http_url(&base)
+fn provider_url_with_base(
+    provider: &str,
+    ip: &str,
+    api_key: Option<&str>,
+    mock_base: Option<&str>,
+) -> Option<String> {
+    if let Some(base) = mock_base
+        && let Ok(mut u) = parse_loopback_http_url(base)
     {
         u.set_path(&format!("/ip/{provider}/{ip}"));
         return Some(u.to_string());
@@ -402,8 +415,9 @@ async fn query_provider(
     def: &IpProviderDef,
     ip: &str,
     api_key: Option<String>,
+    mock_base: Option<&str>,
 ) -> SourceResult {
-    if def.requires_key && api_key.is_none() && !loopback_test_enabled() {
+    if def.requires_key && api_key.is_none() && mock_base.is_none() {
         return SourceResult {
             source: def.id.to_owned(),
             kind: def.kind.to_owned(),
@@ -415,7 +429,7 @@ async fn query_provider(
             error: Some("未配置 API Key".to_owned()),
         };
     }
-    let Some(url) = provider_url(def.id, ip, api_key.as_deref()) else {
+    let Some(url) = provider_url_with_base(def.id, ip, api_key.as_deref(), mock_base) else {
         return SourceResult {
             source: def.id.to_owned(),
             kind: def.kind.to_owned(),
@@ -478,7 +492,7 @@ async fn query_provider(
             error: Some(format!("HTTP {}", status.as_u16())),
         };
     }
-    let Ok(bytes) = resp.bytes().await else {
+    let Ok((bytes, truncated)) = read_bounded_body(resp, 64 * 1024).await else {
         return SourceResult {
             source: def.id.to_owned(),
             kind: def.kind.to_owned(),
@@ -490,7 +504,19 @@ async fn query_provider(
             error: Some("响应读取失败".to_owned()),
         };
     };
-    let Ok(parsed) = serde_json::from_slice::<Value>(&bytes[..bytes.len().min(64 * 1024)]) else {
+    if truncated {
+        return SourceResult {
+            source: def.id.to_owned(),
+            kind: def.kind.to_owned(),
+            status: "failed".to_owned(),
+            score: None,
+            score_scale: def.score_scale.map(str::to_owned),
+            risk_level: None,
+            payload: json!({}),
+            error: Some("响应体积超过 64 KiB 上限".to_owned()),
+        };
+    }
+    let Ok(parsed) = serde_json::from_slice::<Value>(&bytes) else {
         return SourceResult {
             source: def.id.to_owned(),
             kind: def.kind.to_owned(),
@@ -665,10 +691,37 @@ fn decode_ptr_response(pkt: &[u8]) -> Option<String> {
 /// Run IP quality lookup for a server's specific IPv4 or IPv6 address and persist snapshots.
 pub(crate) async fn refresh_server_ip_quality(
     db: &ProbeDb,
-    secrets: &ProbeSecrets,
+    secrets: Option<&ProbeSecrets>,
     server_id: &str,
     ip_version: u8,
     ip_str: &str,
+    scope: IpRefreshScope,
+) -> Result<Vec<SourceResult>, String> {
+    let mock_base = if loopback_test_enabled() {
+        std::env::var("PERSONAL_HUB_PROBE_IP_MOCK_BASE").ok()
+    } else {
+        None
+    };
+    refresh_server_ip_quality_inner(
+        db,
+        secrets,
+        server_id,
+        ip_version,
+        ip_str,
+        scope,
+        mock_base.as_deref(),
+    )
+    .await
+}
+
+async fn refresh_server_ip_quality_inner(
+    db: &ProbeDb,
+    secrets: Option<&ProbeSecrets>,
+    server_id: &str,
+    ip_version: u8,
+    ip_str: &str,
+    scope: IpRefreshScope,
+    mock_base: Option<&str>,
 ) -> Result<Vec<SourceResult>, String> {
     let ip_addr: IpAddr = ip_str
         .parse()
@@ -687,9 +740,27 @@ pub(crate) async fn refresh_server_ip_quality(
         .await?;
 
     let mut decrypted = std::collections::HashMap::new();
+    let mut key_errors = std::collections::HashMap::new();
     for (prov, enc) in stored_keys {
-        if let Ok(plain) = secrets.open(&prov, &enc) {
-            decrypted.insert(prov, plain.as_str().to_owned());
+        match secrets {
+            Some(s) => match s.open(&prov, &enc) {
+                Ok(plain) => {
+                    decrypted.insert(prov, plain.as_str().to_owned());
+                }
+                Err(_) => {
+                    key_errors.insert(
+                        prov,
+                        "已保存的 API Key 与当前 .probe.key 不匹配，请恢复原 .probe.key 或重新保存"
+                            .to_owned(),
+                    );
+                }
+            },
+            None => {
+                key_errors.insert(
+                    prov,
+                    "探针密钥 .probe.key 异常，无法读取已加密 API Key".to_owned(),
+                );
+            }
         }
     }
 
@@ -697,52 +768,75 @@ pub(crate) async fn refresh_server_ip_quality(
         .timeout(LOOKUP_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("personal-hub-probe/0.1");
-    if loopback_test_enabled() {
+    if loopback_test_enabled() || mock_base.is_some() {
         cb = cb.no_proxy();
     }
     let client = cb
         .build()
         .map_err(|e| format!("ip lookup client error: {e}"))?;
 
-    let ptr = lookup_ptr(ip_addr).await;
+    let want_meta = matches!(scope, IpRefreshScope::All | IpRefreshScope::MetaOnly);
+    let want_risk = matches!(scope, IpRefreshScope::All | IpRefreshScope::RiskOnly);
 
     let mut results = Vec::with_capacity(IP_PROVIDERS.len() + 1);
-    if let Some(hostname) = ptr {
-        results.push(SourceResult {
-            source: "ptr_dns".to_owned(),
-            kind: "meta".to_owned(),
-            status: "ok".to_owned(),
-            score: None,
-            score_scale: None,
-            risk_level: None,
-            payload: json!({"ptr": hostname}),
-            error: None,
-        });
-    } else {
-        results.push(SourceResult {
-            source: "ptr_dns".to_owned(),
-            kind: "meta".to_owned(),
-            status: if loopback_test_enabled() {
-                "unsupported"
-            } else {
-                "failed"
-            }
-            .to_owned(),
-            score: None,
-            score_scale: None,
-            risk_level: None,
-            payload: json!({}),
-            error: Some("无 PTR 记录或解析超时".to_owned()),
-        });
+    if want_meta {
+        let ptr = lookup_ptr(ip_addr).await;
+        if let Some(hostname) = ptr {
+            results.push(SourceResult {
+                source: "ptr_dns".to_owned(),
+                kind: "meta".to_owned(),
+                status: "ok".to_owned(),
+                score: None,
+                score_scale: None,
+                risk_level: None,
+                payload: json!({"ptr": hostname}),
+                error: None,
+            });
+        } else {
+            results.push(SourceResult {
+                source: "ptr_dns".to_owned(),
+                kind: "meta".to_owned(),
+                status: if loopback_test_enabled() {
+                    "unsupported"
+                } else {
+                    "failed"
+                }
+                .to_owned(),
+                score: None,
+                score_scale: None,
+                risk_level: None,
+                payload: json!({}),
+                error: Some("无 PTR 记录或解析超时".to_owned()),
+            });
+        }
     }
 
     for def in IP_PROVIDERS {
+        let included = (def.kind == "meta" && want_meta) || (def.kind == "risk" && want_risk);
+        if !included {
+            continue;
+        }
+        if let Some(err_msg) = key_errors.get(def.id)
+            && def.requires_key
+        {
+            results.push(SourceResult {
+                source: def.id.to_owned(),
+                kind: def.kind.to_owned(),
+                status: "failed".to_owned(),
+                score: None,
+                score_scale: def.score_scale.map(str::to_owned),
+                risk_level: None,
+                payload: json!({}),
+                error: Some(err_msg.clone()),
+            });
+            continue;
+        }
         let key = decrypted.get(def.id).cloned();
-        results.push(query_provider(&client, def, ip_str, key).await);
+        results.push(query_provider(&client, def, ip_str, key, mock_base).await);
     }
 
-    // Persist atomically: clear is_current for previous rows of this (server_id, ip_version)
-    // and insert fresh rows while preserving historical records.
+    // Persist atomically: clear is_current ONLY for the refreshed scope kind(s)
+    // and insert fresh rows while preserving historical records and untouched kinds.
     let sid = server_id.to_owned();
     let ip_owned = ip_str.to_owned();
     let to_save = results.clone();
@@ -761,10 +855,26 @@ pub(crate) async fn refresh_server_ip_quality(
         if current_ip.as_deref() != Some(ip_owned.as_str()) {
             return Ok(());
         }
-        tx.execute(
-            "UPDATE ip_quality_snapshots SET is_current=0 WHERE server_id=?1 AND ip_version=?2 AND is_current=1",
-            params![&sid, ip_version as i64],
-        )?;
+        match scope {
+            IpRefreshScope::All => {
+                tx.execute(
+                    "UPDATE ip_quality_snapshots SET is_current=0 WHERE server_id=?1 AND ip_version=?2 AND is_current=1",
+                    params![&sid, ip_version as i64],
+                )?;
+            }
+            IpRefreshScope::RiskOnly => {
+                tx.execute(
+                    "UPDATE ip_quality_snapshots SET is_current=0 WHERE server_id=?1 AND ip_version=?2 AND kind='risk' AND is_current=1",
+                    params![&sid, ip_version as i64],
+                )?;
+            }
+            IpRefreshScope::MetaOnly => {
+                tx.execute(
+                    "UPDATE ip_quality_snapshots SET is_current=0 WHERE server_id=?1 AND ip_version=?2 AND kind='meta' AND is_current=1",
+                    params![&sid, ip_version as i64],
+                )?;
+            }
+        }
         for r in &to_save {
             tx.execute(
                 "INSERT INTO ip_quality_snapshots(
@@ -793,4 +903,193 @@ pub(crate) async fn refresh_server_ip_quality(
     .await?;
 
     Ok(results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    #[tokio::test]
+    async fn ip_refresh_scope_queries_only_requested_kind_and_preserves_untouched_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = ProbeDb::open(dir.path().join("probe.sqlite3"))
+            .await
+            .unwrap();
+        db.call("seed server for scope test", |conn| {
+            conn.execute(
+                "INSERT INTO servers(id, name, ipv4, is_local, enabled, created_at, updated_at)
+                 VALUES('s1', 'test', '203.0.113.9', 0, 1, 1, 1)",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::clone(&stop);
+        let hits = Arc::new(Mutex::new(Vec::<String>::new()));
+        let hits_srv = Arc::clone(&hits);
+
+        let srv = std::thread::spawn(move || {
+            while !stop_flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let mut reader = BufReader::new(stream.try_clone().unwrap());
+                        let mut first = String::new();
+                        if reader.read_line(&mut first).is_ok() {
+                            let path = first.split_whitespace().nth(1).unwrap_or("");
+                            if let Some(rest) = path.strip_prefix("/ip/")
+                                && let Some((prov, _)) = rest.split_once('/')
+                            {
+                                hits_srv.lock().unwrap().push(prov.to_owned());
+                            }
+                            let body = r#"{"success":true,"country_code":"HK","is_datacenter":true,"data":{"abuseConfidenceScore":10}}"#;
+                            let resp = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = stream.write_all(resp.as_bytes());
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let base = format!("http://{addr}");
+        let meta_ids: std::collections::BTreeSet<&str> = IP_PROVIDERS
+            .iter()
+            .filter(|p| p.kind == "meta")
+            .map(|p| p.id)
+            .collect();
+        let risk_ids: std::collections::BTreeSet<&str> = IP_PROVIDERS
+            .iter()
+            .filter(|p| p.kind == "risk")
+            .map(|p| p.id)
+            .collect();
+
+        // 1. All populates both meta and risk rows.
+        refresh_server_ip_quality_inner(
+            &db,
+            None,
+            "s1",
+            4,
+            "203.0.113.9",
+            IpRefreshScope::All,
+            Some(&base),
+        )
+        .await
+        .unwrap();
+        let meta_ts_before: i64 = db
+            .call("read meta ts", |conn| {
+                conn.query_row(
+                    "SELECT MAX(checked_at) FROM ip_quality_snapshots WHERE server_id='s1' AND kind='meta' AND is_current=1",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .await
+            .unwrap();
+        hits.lock().unwrap().clear();
+
+        // Backdate meta timestamp so any accidental overwrite is immediately detectable.
+        db.call("backdate meta ts", |conn| {
+            conn.execute(
+                "UPDATE ip_quality_snapshots SET checked_at=1000 WHERE server_id='s1' AND kind='meta'",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+        assert!(meta_ts_before > 1000);
+
+        // 2. RiskOnly queries ONLY risk providers and leaves meta current rows untouched.
+        refresh_server_ip_quality_inner(
+            &db,
+            None,
+            "s1",
+            4,
+            "203.0.113.9",
+            IpRefreshScope::RiskOnly,
+            Some(&base),
+        )
+        .await
+        .unwrap();
+        {
+            let recorded: std::collections::BTreeSet<String> =
+                hits.lock().unwrap().drain(..).collect();
+            assert!(!recorded.is_empty());
+            for id in &recorded {
+                assert!(risk_ids.contains(id.as_str()), "unexpected meta hit: {id}");
+            }
+        }
+        let meta_ts_after_risk: i64 = db
+            .call("read meta ts after risk", |conn| {
+                conn.query_row(
+                    "SELECT MAX(checked_at) FROM ip_quality_snapshots WHERE server_id='s1' AND kind='meta' AND is_current=1",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(meta_ts_after_risk, 1000);
+
+        // 3. MetaOnly queries ONLY meta providers and leaves risk current rows untouched.
+        db.call("backdate risk ts", |conn| {
+            conn.execute(
+                "UPDATE ip_quality_snapshots SET checked_at=2000 WHERE server_id='s1' AND kind='risk'",
+                [],
+            )
+        })
+        .await
+        .unwrap();
+        refresh_server_ip_quality_inner(
+            &db,
+            None,
+            "s1",
+            4,
+            "203.0.113.9",
+            IpRefreshScope::MetaOnly,
+            Some(&base),
+        )
+        .await
+        .unwrap();
+        {
+            let recorded: std::collections::BTreeSet<String> =
+                hits.lock().unwrap().drain(..).collect();
+            assert!(!recorded.is_empty());
+            for id in &recorded {
+                assert!(meta_ids.contains(id.as_str()), "unexpected risk hit: {id}");
+            }
+        }
+        let risk_ts_after_meta: i64 = db
+            .call("read risk ts after meta", |conn| {
+                conn.query_row(
+                    "SELECT MAX(checked_at) FROM ip_quality_snapshots WHERE server_id='s1' AND kind='risk' AND is_current=1",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(risk_ts_after_meta, 2000);
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = srv.join();
+        let _ = Arc::new(db).close().await;
+    }
 }

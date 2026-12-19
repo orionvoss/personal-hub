@@ -98,8 +98,8 @@ export const categoryLabel = (c) => ({
 
 export function serviceStatusMeta(st) {
   return {
-    available: { label: "可访问", cls: "is-ok" },
-    partial: { label: "部分可用", cls: "is-warn" },
+    available: { label: "平台支持", cls: "is-ok" },
+    partial: { label: "部分/入口可达", cls: "is-warn" },
     region_blocked: { label: "地区不支持", cls: "is-bad" },
     connect_failed: { label: "连接失败", cls: "is-bad" },
     uncertain: { label: "无法确认", cls: "" },
@@ -108,10 +108,11 @@ export function serviceStatusMeta(st) {
 
 export function netStatusLabel(st) {
   return {
-    ok: "正常",
-    timeout: "测量超时",
+    ok: "连接成功",
+    timeout: "连接超时",
+    refused: "目标拒绝连接",
     network_error: "连接异常",
-    unsupported: "不支持测量",
+    unsupported: "协议/地址族不支持",
     no_samples: "无有效样本",
   }[st] || st;
 }

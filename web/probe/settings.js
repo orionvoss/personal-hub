@@ -112,6 +112,13 @@ export function renderSettingsView(container, data, callbacks) {
     node("h2", "IP 质量数据源与免费 API Key"),
     node("p", "密钥仅在主服务器使用独立 .probe.key 加密存储，绝不发送到远程 Agent，也不会回显完整密钥。Scamalytics 格式为「用户名:密钥」。", "probe-disclaimer"),
   );
+  const health = data.health;
+  if (health && !health.key_ok) {
+    const warnMsg = health.undecryptable_keys > 0
+      ? `警告：有 ${health.undecryptable_keys} 个已保存的 API Key 无法用当前 .probe.key 解密（常见于恢复 probe.sqlite3 后未同步恢复原 .probe.key）。请恢复原密钥文件或在下方重新保存。`
+      : "警告：探针密钥 .probe.key 不可用（请检查文件权限 0600 及属主），当前无法保存或解密第三方 API Key。";
+    keyPanel.append(node("p", warnMsg, "probe-disclaimer probe-diff-warn"));
+  }
   const kWrap = node("div", undefined, "probe-table-wrap");
   const kTable = node("table");
   kTable.innerHTML = "<thead><tr><th>数据源</th><th>Key 要求</th><th>当前状态</th><th>免费额度说明</th><th>配置 / 更新</th></tr></thead>";

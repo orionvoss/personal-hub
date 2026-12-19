@@ -200,7 +200,7 @@
   <div class="probe-enroll-block">
     <label>服务器 ID<input id="enroll-server-id" readonly></label>
     <label>一次性注册令牌（仅此次显示）<input id="enroll-token" readonly></label>
-    <label>注册命令（通过标准输入传入令牌）<textarea id="enroll-command" rows="4" readonly></textarea></label>
+    <label>注册命令（静默交互读入令牌，不写入 shell 历史；使用 personal-hub-agent 普通服务用户）<textarea id="enroll-command" rows="6" readonly></textarea></label>
     <div class="actions">
       <button type="button" id="enroll-copy-cmd" class="primary">复制注册命令</button>
       <button type="button" id="enroll-copy-token">复制令牌</button>

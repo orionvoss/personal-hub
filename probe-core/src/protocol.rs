@@ -215,6 +215,13 @@ pub struct NicCounter {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TrafficSample {
+    pub nics: Vec<NicCounter>,
+    pub net_rx_bytes_total: u64,
+    pub net_tx_bytes_total: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ResourceMetrics {
     pub cpu_pct: f64,
     pub cpu_steal_pct: f64,
@@ -251,6 +258,7 @@ pub struct ResourceMetrics {
 pub enum NetSampleStatus {
     Ok,
     Timeout,
+    Refused,
     NetworkError,
     Unsupported,
     NoSamples,
@@ -261,6 +269,7 @@ impl NetSampleStatus {
         match self {
             Self::Ok => "ok",
             Self::Timeout => "timeout",
+            Self::Refused => "refused",
             Self::NetworkError => "network_error",
             Self::Unsupported => "unsupported",
             Self::NoSamples => "no_samples",
@@ -285,6 +294,12 @@ pub struct NetQualitySample {
     pub p95_ms: Option<f64>,
     pub max_ms: Option<f64>,
     pub jitter_ms: Option<f64>,
+    #[serde(default)]
+    pub timeout_count: u32,
+    #[serde(default)]
+    pub refused_count: u32,
+    #[serde(default)]
+    pub error_count: u32,
     #[serde(default)]
     pub error: Option<String>,
 }
@@ -457,6 +472,8 @@ pub struct ReportItem {
     #[serde(default)]
     pub metrics: Option<ResourceMetrics>,
     #[serde(default)]
+    pub traffic_sample: Option<TrafficSample>,
+    #[serde(default)]
     pub net_quality_round: Option<NetQualityRound>,
     #[serde(default)]
     pub public_ips: Option<PublicIpObservation>,
@@ -483,6 +500,10 @@ pub struct ReportAck {
     pub server_time: i64,
     #[serde(default)]
     pub config: Option<AgentConfig>,
+    #[serde(default)]
+    pub pending_tasks: Vec<PendingTask>,
+    #[serde(default)]
+    pub cancelled_task_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

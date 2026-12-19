@@ -41,6 +41,37 @@ pub fn parse_loopback_http_url(raw: &str) -> Result<reqwest::Url, String> {
     Ok(url)
 }
 
+/// Stream an HTTP response body with a strict upper bound so oversized responses
+/// never allocate unbounded RAM. Returns `(bytes, truncated)`.
+pub async fn read_bounded_body(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<(Vec<u8>, bool), String> {
+    let mut buf = Vec::with_capacity(max_bytes.min(8192));
+    let mut truncated = false;
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("read_failed: {e}"))?
+    {
+        if chunk.is_empty() {
+            continue;
+        }
+        let remaining = max_bytes.saturating_sub(buf.len());
+        if remaining == 0 {
+            truncated = true;
+            break;
+        }
+        if chunk.len() > remaining {
+            buf.extend_from_slice(&chunk[..remaining]);
+            truncated = true;
+            break;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok((buf, truncated))
+}
+
 /// Current Unix timestamp in seconds.
 pub fn unix_now_secs() -> i64 {
     std::time::SystemTime::now()

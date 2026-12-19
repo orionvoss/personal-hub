@@ -6,9 +6,9 @@
 use super::{
     billing::{BillingCycle, parse_price_scaled, validate_currency},
     ingest::ingest_report_items,
-    ip_quality::is_valid_key_provider,
+    ip_quality::{IpRefreshScope, is_valid_key_provider},
     queries,
-    runtime::ProbeState,
+    runtime::{ProbeState, expire_stale_tasks},
     secrets::mask_key_hint,
     storage::{load_agent_config, prune_history_older_than},
 };
@@ -136,9 +136,9 @@ async fn authenticate_agent(probe: &ProbeState, headers: &HeaderMap) -> Result<S
     let server_id = parts[1].to_owned();
     let token_hash = sha256_bytes(&token);
     let sid = server_id.clone();
+    let probe_db = probe.require_db()?;
 
-    let allowed = probe
-        .probe_db
+    let allowed = probe_db
         .call("authenticate probe agent", move |conn| {
             let row: Option<(Option<Vec<u8>>, i64, i64)> = conn
                 .query_row(
@@ -177,20 +177,32 @@ fn server_origin_from_request(headers: &HeaderMap) -> String {
     format!("http://{host}")
 }
 
-fn build_install_command(origin: &str, server_id: &str, enrollment_token: &str) -> String {
-    let insecure_flag = if origin.starts_with("http://") {
-        "PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK=1 "
+fn build_install_command(origin: &str, server_id: &str) -> String {
+    let safe_origin = origin.replace('\'', "");
+    let insecure_env = if safe_origin.starts_with("http://") {
+        "env PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK=1 "
     } else {
         ""
     };
     format!(
-        "install -d -m 700 /etc/personal-hub-agent && printf '%s' '{enrollment_token}' | {insecure_flag}personal-hub-agent register --server '{origin}' --server-id '{server_id}' --config /etc/personal-hub-agent/agent.json --token-stdin"
+        "id -u personal-hub-agent >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin personal-hub-agent\n\
+install -d -m 700 -o personal-hub-agent -g personal-hub-agent /etc/personal-hub-agent /var/lib/personal-hub-agent\n\
+printf '粘贴一次性注册令牌并回车（不会回显或写入 shell 历史）: '\n\
+IFS= read -rs PHUB_TOKEN; printf '\\n'\n\
+printf '%s' \"$PHUB_TOKEN\" | runuser -u personal-hub-agent -- {insecure_env}/usr/local/bin/personal-hub-agent register --server '{safe_origin}' --server-id '{server_id}' --config /etc/personal-hub-agent/agent.json --spool /var/lib/personal-hub-agent/spool.json --token-stdin\n\
+unset PHUB_TOKEN && systemctl enable --now personal-hub-agent.service"
     )
 }
 
 fn build_quick_script_hint(origin: &str, server_id: &str) -> String {
+    let safe_origin = origin.replace('\'', "");
     format!(
-        "# 首次安装二进制与 systemd 后，运行一次注册（令牌通过标准输入传入，避免进入 systemd 配置或 URL）：\n# install-agent.sh --server '{origin}' --server-id '{server_id}' --token-file /path/to/token.txt --systemd"
+        "# 首次安装（含 SHA-256 校验、创建专用普通用户与 systemd 单元，令牌不写入 shell 历史）：\n\
+install -m 600 /dev/null /tmp/phub-enroll.tok\n\
+printf '粘贴一次性注册令牌并回车: '; IFS= read -rs PHUB_TOKEN; printf '\\n'\n\
+printf '%s' \"$PHUB_TOKEN\" > /tmp/phub-enroll.tok; unset PHUB_TOKEN\n\
+./install-agent.sh --from-github --systemd --server '{safe_origin}' --server-id '{server_id}' --token-file /tmp/phub-enroll.tok\n\
+rm -f /tmp/phub-enroll.tok"
     )
 }
 
@@ -201,8 +213,9 @@ async fn overview_handler(
     headers: HeaderMap,
 ) -> Result<Reply, ApiError> {
     verify_owner(&probe, &headers).await?;
+    let probe_db = probe.require_db()?;
     let tz = probe.hub_time_zone().await;
-    let body = queries::get_overview(&probe.probe_db, tz)
+    let body = queries::get_overview(&probe_db, tz, probe.secrets_opt(), probe.key_error())
         .await
         .map_err(|_| ApiError::internal())?;
     Ok(Reply::ok(body))
@@ -412,8 +425,8 @@ async fn create_server_handler(
     let expires = now + ENROLL_TTL_SECS;
 
     let sid = id.clone();
-    probe
-        .probe_db
+    let probe_db = probe.require_db()?;
+    probe_db
         .call("create probe server", move |conn| {
             conn.execute(
                 "INSERT INTO servers(
@@ -472,7 +485,7 @@ async fn create_server_handler(
             "id": id,
             "enrollment_token": enroll_token,
             "enrollment_expires_at": expires,
-            "register_command": build_install_command(&origin, &id, &enroll_token),
+            "register_command": build_install_command(&origin, &id),
             "install_hint": build_quick_script_hint(&origin, &id),
         }),
     })
@@ -487,8 +500,9 @@ async fn server_detail_handler(
     if !valid_probe_id(&id) {
         return Err(ApiError::bad_request("invalid_server_id"));
     }
+    let probe_db = probe.require_db()?;
     let tz = probe.hub_time_zone().await;
-    let body = queries::get_server_detail(&probe.probe_db, &id, tz)
+    let body = queries::get_server_detail(&probe_db, &id, tz)
         .await
         .map_err(|_| ApiError::internal())?
         .ok_or_else(|| ApiError::not_found("server_not_found"))?;
@@ -554,9 +568,9 @@ async fn update_server_handler(
     let billing = parse_billing_fields(input.billing.as_ref())?;
     let now = unix_now_secs();
     let sid = id.clone();
+    let probe_db = probe.require_db()?;
 
-    let updated = probe
-        .probe_db
+    let updated = probe_db
         .call("update probe server", move |conn| {
             conn.execute(
                 "UPDATE servers SET
@@ -614,8 +628,8 @@ async fn delete_server_handler(
         return Err(ApiError::bad_request("cannot_delete_local_server"));
     }
     let sid = id.clone();
-    let deleted = probe
-        .probe_db
+    let probe_db = probe.require_db()?;
+    let deleted = probe_db
         .call("delete probe server", move |conn| {
             conn.execute("DELETE FROM servers WHERE id=?1 AND is_local=0", [&sid])
         })
@@ -645,8 +659,8 @@ async fn regen_enrollment_handler(
     let now = unix_now_secs();
     let expires = now + ENROLL_TTL_SECS;
     let sid = id.clone();
-    let updated = probe
-        .probe_db
+    let probe_db = probe.require_db()?;
+    let updated = probe_db
         .call("regenerate enrollment token", move |conn| {
             conn.execute(
                 "UPDATE servers SET enrollment_token_hash=?2, enrollment_expires_at=?3, revoked=0, updated_at=?4 WHERE id=?1 AND is_local=0",
@@ -663,7 +677,7 @@ async fn regen_enrollment_handler(
         "id": id,
         "enrollment_token": enroll_token,
         "enrollment_expires_at": expires,
-        "register_command": build_install_command(&origin, &id, &enroll_token),
+        "register_command": build_install_command(&origin, &id),
         "install_hint": build_quick_script_hint(&origin, &id),
     })))
 }
@@ -679,8 +693,8 @@ async fn revoke_agent_handler(
     }
     let now = unix_now_secs();
     let sid = id.clone();
-    let updated = probe
-        .probe_db
+    let probe_db = probe.require_db()?;
+    let updated = probe_db
         .call("revoke agent credential", move |conn| {
             conn.execute(
                 "UPDATE servers SET revoked=1, device_token_hash=NULL, enrollment_token_hash=NULL, enrollment_expires_at=NULL, updated_at=?2 WHERE id=?1 AND is_local=0",
@@ -717,7 +731,8 @@ async fn server_metrics_handler(
     if !matches!(range, "24h" | "7d" | "30d") {
         return Err(ApiError::bad_request("invalid_range"));
     }
-    let body = queries::get_metrics_series(&probe.probe_db, &id, range)
+    let probe_db = probe.require_db()?;
+    let body = queries::get_metrics_series(&probe_db, &id, range)
         .await
         .map_err(|_| ApiError::internal())?;
     Ok(Reply::ok(body))
@@ -738,8 +753,9 @@ async fn server_net_quality_handler(
     if !matches!(range, "24h" | "7d" | "30d") {
         return Err(ApiError::bad_request("invalid_range"));
     }
+    let probe_db = probe.require_db()?;
     let tz = probe.hub_time_zone().await;
-    let body = queries::get_net_quality(&probe.probe_db, &id, range, tz)
+    let body = queries::get_net_quality(&probe_db, &id, range, tz)
         .await
         .map_err(|_| ApiError::internal())?;
     Ok(Reply::ok(body))
@@ -806,36 +822,56 @@ async fn trigger_task_handler(
     };
 
     let sid = id.clone();
-    let is_local: Option<bool> = probe
-        .probe_db
-        .call("check server exists for task", move |conn| {
-            conn.query_row("SELECT is_local!=0 FROM servers WHERE id=?1", [&sid], |r| {
-                r.get(0)
-            })
-            .optional()
-        })
-        .await
-        .map_err(|_| ApiError::internal())?;
-    let Some(is_local) = is_local else {
-        return Err(ApiError::not_found("server_not_found"));
-    };
-
+    let probe_db = probe.require_db()?;
     let task_id = format!("t-{}", random_hex(8).map_err(|_| ApiError::internal())?);
     let now = unix_now_secs();
     let task_json = serde_json::to_string(&task_type).map_err(|_| ApiError::internal())?;
+    let is_speedtest = matches!(task_type, TaskType::Speedtest { .. });
     let tid = task_id.clone();
-    let sid = id.clone();
-    probe
-        .probe_db
-        .call("enqueue probe task", move |conn| {
-            conn.execute(
+
+    let enqueue_res = probe_db
+        .call("enqueue probe task atomically", move |conn| {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let _ = expire_stale_tasks(&tx, now)?;
+            let is_local: Option<bool> = tx
+                .query_row("SELECT is_local!=0 FROM servers WHERE id=?1", [&sid], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            let Some(is_local) = is_local else {
+                return Ok(Err("not_found"));
+            };
+            if is_speedtest {
+                let active_count: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM probe_tasks
+                     WHERE server_id=?1 AND state IN ('pending','dispatched','running')
+                       AND task_json LIKE '%\"type\":\"speedtest\"%'",
+                    [&sid],
+                    |r| r.get(0),
+                )?;
+                if active_count > 0 {
+                    return Ok(Err("speedtest_already_running"));
+                }
+            }
+            tx.execute(
                 "INSERT INTO probe_tasks(task_id, server_id, task_json, state, created_at, updated_at)
                  VALUES(?1, ?2, ?3, 'pending', ?4, ?4)",
                 params![&tid, &sid, &task_json, now],
-            )
+            )?;
+            tx.commit()?;
+            Ok(Ok(is_local))
         })
         .await
         .map_err(|_| ApiError::internal())?;
+
+    let is_local = match enqueue_res {
+        Ok(v) => v,
+        Err("not_found") => return Err(ApiError::not_found("server_not_found")),
+        Err("speedtest_already_running") => {
+            return Err(ApiError::conflict("speedtest_already_running"));
+        }
+        Err(_) => return Err(ApiError::internal()),
+    };
 
     if is_local {
         let _ = probe.enqueue_local_task(task_id.clone(), task_type).await;
@@ -869,8 +905,8 @@ async fn cancel_task_handler(
     let now = unix_now_secs();
     let sid = id.clone();
     let tid = task_id.clone();
-    probe
-        .probe_db
+    let probe_db = probe.require_db()?;
+    probe_db
         .call("cancel probe task", move |conn| {
             conn.execute(
                 "UPDATE probe_tasks SET state='cancelled', updated_at=?3 WHERE task_id=?1 AND server_id=?2 AND state IN ('pending','dispatched','running')",
@@ -902,8 +938,8 @@ async fn refresh_ip_quality_handler(
     }
     let req_v = body.map(|Json(b)| b.ip_version).unwrap_or(None);
     let sid = id.clone();
-    let ips: Option<(Option<String>, Option<String>)> = probe
-        .probe_db
+    let probe_db = probe.require_db()?;
+    let ips: Option<(Option<String>, Option<String>)> = probe_db
         .call("load server ips for refresh", move |conn| {
             conn.query_row("SELECT ipv4, ipv6 FROM servers WHERE id=?1", [&sid], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -919,13 +955,13 @@ async fn refresh_ip_quality_handler(
     let mut started = Vec::new();
     if req_v.is_none_or(|v| v == 4)
         && let Some(ip) = v4
-        && probe.spawn_ip_refresh(id.clone(), 4, ip)
+        && probe.spawn_ip_refresh(id.clone(), 4, ip, IpRefreshScope::All)
     {
         started.push(4);
     }
     if req_v.is_none_or(|v| v == 6)
         && let Some(ip) = v6
-        && probe.spawn_ip_refresh(id.clone(), 6, ip)
+        && probe.spawn_ip_refresh(id.clone(), 6, ip, IpRefreshScope::All)
     {
         started.push(6);
     }
@@ -959,8 +995,9 @@ async fn compare_handler(
             return Err(ApiError::bad_request("invalid_server_id"));
         }
     }
+    let probe_db = probe.require_db()?;
     let tz = probe.hub_time_zone().await;
-    let body = queries::get_compare(&probe.probe_db, &ids, tz)
+    let body = queries::get_compare(&probe_db, &ids, tz)
         .await
         .map_err(|_| ApiError::internal())?;
     Ok(Reply::ok(body))
@@ -971,8 +1008,9 @@ async fn billing_handler(
     headers: HeaderMap,
 ) -> Result<Reply, ApiError> {
     verify_owner(&probe, &headers).await?;
+    let probe_db = probe.require_db()?;
     let tz = probe.hub_time_zone().await;
-    let body = queries::get_billing(&probe.probe_db, tz)
+    let body = queries::get_billing(&probe_db, tz)
         .await
         .map_err(|_| ApiError::internal())?;
     Ok(Reply::ok(body))
@@ -983,7 +1021,8 @@ async fn get_settings_handler(
     headers: HeaderMap,
 ) -> Result<Reply, ApiError> {
     verify_owner(&probe, &headers).await?;
-    let body = queries::get_settings(&probe.probe_db)
+    let probe_db = probe.require_db()?;
+    let body = queries::get_settings(&probe_db, probe.secrets_opt(), probe.key_error())
         .await
         .map_err(|_| ApiError::internal())?;
     Ok(Reply::ok(body))
@@ -1013,8 +1052,8 @@ async fn put_settings_handler(
     }
 
     let now = unix_now_secs();
-    let new_ver = probe
-        .probe_db
+    let probe_db = probe.require_db()?;
+    let new_ver = probe_db
         .call("update probe settings", move |conn| {
             let ver: i64 = conn
                 .query_row(
@@ -1059,16 +1098,19 @@ async fn put_api_key_handler(
     if trimmed.is_empty() || trimmed.len() > 2048 {
         return Err(ApiError::bad_request("invalid_api_key"));
     }
-    let sealed = probe
+    let secrets = probe
         .secrets
+        .as_ref()
+        .map_err(|code| ApiError::service_unavailable(code))?;
+    let probe_db = probe.require_db()?;
+    let sealed = secrets
         .seal(&input.provider, trimmed)
         .map_err(|_| ApiError::internal())?;
     let hint = mask_key_hint(trimmed);
     let prov = input.provider.clone();
     let h = hint.clone();
     let now = unix_now_secs();
-    probe
-        .probe_db
+    probe_db
         .call("save encrypted ip api key", move |conn| {
             conn.execute(
                 "INSERT INTO probe_api_keys(provider, encrypted_value, hint, updated_at)
@@ -1097,8 +1139,8 @@ async fn delete_api_key_handler(
         return Err(ApiError::bad_request("unknown_ip_provider"));
     }
     let p = provider.clone();
-    probe
-        .probe_db
+    let probe_db = probe.require_db()?;
+    probe_db
         .call("delete ip api key", move |conn| {
             conn.execute("DELETE FROM probe_api_keys WHERE provider=?1", [&p])
         })
@@ -1121,8 +1163,8 @@ async fn prune_handler(
     verify_owner(&probe, &headers).await?;
     let Json(input) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
     let days = input.older_than_days.clamp(1, 3650);
-    let deleted = probe
-        .probe_db
+    let probe_db = probe.require_db()?;
+    let deleted = probe_db
         .call("prune probe history", move |conn| {
             prune_history_older_than(conn, days)
         })
@@ -1158,8 +1200,8 @@ async fn agent_register_handler(
         .as_ref()
         .and_then(|s| serde_json::to_string(s).ok());
 
-    let cfg = probe
-        .probe_db
+    let probe_db = probe.require_db()?;
+    let cfg = probe_db
         .call("register probe agent", move |conn| {
             let tx = conn.transaction()?;
             let row: Option<(Option<Vec<u8>>, Option<i64>, i64)> = tx
@@ -1216,6 +1258,39 @@ struct AgentReportQuery {
     config_version: Option<i64>,
 }
 
+async fn collect_agent_directives(
+    probe: &ProbeState,
+    probe_db: &crate::modules::probe::storage::ProbeDb,
+    server_id: &str,
+    now: i64,
+) -> (Vec<PendingTask>, Vec<String>) {
+    let (pending_tasks, mut mem_cancelled) = probe.take_pending_for_agent(server_id, now);
+    let pending_ids: Vec<String> = pending_tasks.iter().map(|t| t.task_id.clone()).collect();
+    let sid = server_id.to_owned();
+    let db_cancelled = probe_db
+        .call("expire, dispatch, and read recent cancellations", move |conn| {
+            let _ = expire_stale_tasks(conn, now)?;
+            for tid in &pending_ids {
+                conn.execute(
+                    "UPDATE probe_tasks SET state='dispatched', updated_at=?2 WHERE task_id=?1 AND server_id=?3 AND state='pending'",
+                    params![tid, now, &sid],
+                )?;
+            }
+            let mut stmt = conn.prepare(
+                "SELECT task_id FROM probe_tasks WHERE server_id=?1 AND state='cancelled' AND updated_at>=?2",
+            )?;
+            let ids = stmt
+                .query_map(params![&sid, now - 120], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(ids)
+        })
+        .await
+        .unwrap_or_default();
+    let mut cancel_set: std::collections::BTreeSet<String> = mem_cancelled.drain(..).collect();
+    cancel_set.extend(db_cancelled);
+    (pending_tasks, cancel_set.into_iter().collect())
+}
+
 async fn agent_report_handler(
     State(probe): State<Arc<ProbeState>>,
     headers: HeaderMap,
@@ -1223,6 +1298,7 @@ async fn agent_report_handler(
     body: Result<Json<ReportBatch>, JsonRejection>,
 ) -> Result<Reply, ApiError> {
     let authed_server_id = authenticate_agent(&probe, &headers).await?;
+    let probe_db = probe.require_db()?;
     let Json(batch) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
     if batch.server_id != authed_server_id {
         return Err(ApiError::unauthorized());
@@ -1236,8 +1312,7 @@ async fn agent_report_handler(
     let items = batch.items;
     let sid = authed_server_id.clone();
 
-    let outcome = probe
-        .probe_db
+    let mut outcome = probe_db
         .call("ingest agent report batch", move |conn| {
             ingest_report_items(conn, &sid, &agent_ver, &items, tz, client_cfg_ver)
         })
@@ -1245,8 +1320,14 @@ async fn agent_report_handler(
         .map_err(|_| ApiError::internal())?;
 
     for (ipv, ip) in outcome.changed_ips {
-        probe.spawn_ip_refresh(authed_server_id.clone(), ipv, ip);
+        probe.spawn_ip_refresh(authed_server_id.clone(), ipv, ip, IpRefreshScope::All);
     }
+
+    let now = unix_now_secs();
+    let (pending_tasks, cancelled_task_ids) =
+        collect_agent_directives(&probe, &probe_db, &authed_server_id, now).await;
+    outcome.ack.pending_tasks = pending_tasks;
+    outcome.ack.cancelled_task_ids = cancelled_task_ids;
 
     Ok(Reply::ok(json!(outcome.ack)))
 }
@@ -1255,6 +1336,8 @@ async fn agent_report_handler(
 struct AgentTasksQuery {
     #[serde(default)]
     config_version: Option<i64>,
+    #[serde(default)]
+    heartbeat: Option<u8>,
 }
 
 async fn agent_tasks_handler(
@@ -1263,12 +1346,27 @@ async fn agent_tasks_handler(
     q: Result<Query<AgentTasksQuery>, QueryRejection>,
 ) -> Result<Reply, ApiError> {
     let authed_server_id = authenticate_agent(&probe, &headers).await?;
-    let client_ver = q.ok().and_then(|Query(q)| q.config_version).unwrap_or(0);
+    let probe_db = probe.require_db()?;
+    let (client_ver, is_heartbeat) = match q {
+        Ok(Query(q)) => (q.config_version.unwrap_or(0), q.heartbeat == Some(1)),
+        Err(_) => (0, false),
+    };
+    let now = unix_now_secs();
+    if is_heartbeat {
+        let sid = authed_server_id.clone();
+        let _ = probe_db
+            .call("record agent heartbeat", move |conn| {
+                conn.execute(
+                    "UPDATE servers SET last_seen_at=?2, updated_at=?2 WHERE id=?1 AND is_local=0",
+                    params![&sid, now],
+                )
+            })
+            .await;
+    }
     let current_ver = probe.cached_config_version();
 
     let config = if client_ver != current_ver {
-        probe
-            .probe_db
+        probe_db
             .call("load agent config on version change", |conn| {
                 load_agent_config(conn)
             })
@@ -1278,30 +1376,15 @@ async fn agent_tasks_handler(
         None
     };
 
-    let (pending_tasks, cancelled_task_ids) = probe.take_pending_for_agent(&authed_server_id);
-    if !pending_tasks.is_empty() {
-        let task_ids: Vec<String> = pending_tasks.iter().map(|t| t.task_id.clone()).collect();
-        let now = unix_now_secs();
-        let _ = probe
-            .probe_db
-            .call("mark tasks dispatched", move |conn| {
-                for tid in task_ids {
-                    conn.execute(
-                        "UPDATE probe_tasks SET state='dispatched', updated_at=?2 WHERE task_id=?1 AND state='pending'",
-                        params![&tid, now],
-                    )?;
-                }
-                Ok(())
-            })
-            .await;
-    }
+    let (pending_tasks, cancelled_task_ids) =
+        collect_agent_directives(&probe, &probe_db, &authed_server_id, now).await;
 
     let resp = TasksPollResponse {
         config_version: current_ver,
         config,
         pending_tasks,
         cancelled_task_ids,
-        server_time: unix_now_secs(),
+        server_time: now,
     };
     Ok(Reply::ok(json!(resp)))
 }

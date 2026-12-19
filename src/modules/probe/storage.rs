@@ -518,7 +518,9 @@ pub(crate) fn rollup_and_prune(
         [],
     )?;
 
-    // Daily net quality rollups (using UTC day for rollup bucket stability; peak hours 12:00-16:00 UTC = 20:00-24:00 CST)
+    // Daily net quality rollups (using UTC day for rollup bucket stability; peak hours 12:00-16:00 UTC = 20:00-24:00 CST).
+    // TCP failure rate is sample-weighted across measurable outcomes ('ok'/'timeout') only;
+    // unmeasurable targets ('refused'/'unsupported'/'network_error'/'no_samples') are excluded.
     tx.execute(
         "INSERT OR REPLACE INTO net_quality_daily(
             server_id, day, carrier, region, ip_version, samples, ok_samples,
@@ -530,11 +532,35 @@ pub(crate) fn rollup_and_prune(
             carrier, region, ip_version,
             COUNT(*),
             SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END),
-            ROUND(AVG(CASE WHEN status = 'ok' THEN median_ms END), 2),
-            ROUND(AVG(loss_pct), 2),
-            ROUND(AVG(CASE WHEN status = 'ok' THEN jitter_ms END), 2),
-            ROUND(AVG(CASE WHEN status = 'ok' AND CAST(strftime('%H', ts, 'unixepoch') AS INTEGER) BETWEEN 12 AND 15 THEN median_ms END), 2),
-            ROUND(AVG(CASE WHEN status = 'ok' AND CAST(strftime('%H', ts, 'unixepoch') AS INTEGER) NOT BETWEEN 12 AND 15 THEN median_ms END), 2)
+            ROUND(
+                SUM(CASE WHEN status = 'ok' AND received > 0 AND median_ms IS NOT NULL THEN median_ms * received ELSE 0.0 END)
+                / NULLIF(SUM(CASE WHEN status = 'ok' AND received > 0 AND median_ms IS NOT NULL THEN received ELSE 0 END), 0),
+                2
+            ),
+            CASE
+                WHEN SUM(CASE WHEN status IN ('ok', 'timeout') AND sent > 0 THEN sent ELSE 0 END) > 0 THEN
+                    ROUND(
+                        SUM(CASE WHEN status IN ('ok', 'timeout') AND sent > 0 THEN MAX(sent - received, 0) ELSE 0 END) * 100.0
+                        / SUM(CASE WHEN status IN ('ok', 'timeout') AND sent > 0 THEN sent ELSE 0 END),
+                        2
+                    )
+                ELSE NULL
+            END,
+            ROUND(
+                SUM(CASE WHEN status = 'ok' AND received > 0 AND jitter_ms IS NOT NULL THEN jitter_ms * received ELSE 0.0 END)
+                / NULLIF(SUM(CASE WHEN status = 'ok' AND received > 0 AND jitter_ms IS NOT NULL THEN received ELSE 0 END), 0),
+                2
+            ),
+            ROUND(
+                SUM(CASE WHEN status = 'ok' AND received > 0 AND median_ms IS NOT NULL AND CAST(strftime('%H', ts, 'unixepoch') AS INTEGER) BETWEEN 12 AND 15 THEN median_ms * received ELSE 0.0 END)
+                / NULLIF(SUM(CASE WHEN status = 'ok' AND received > 0 AND median_ms IS NOT NULL AND CAST(strftime('%H', ts, 'unixepoch') AS INTEGER) BETWEEN 12 AND 15 THEN received ELSE 0 END), 0),
+                2
+            ),
+            ROUND(
+                SUM(CASE WHEN status = 'ok' AND received > 0 AND median_ms IS NOT NULL AND CAST(strftime('%H', ts, 'unixepoch') AS INTEGER) NOT BETWEEN 12 AND 15 THEN median_ms * received ELSE 0.0 END)
+                / NULLIF(SUM(CASE WHEN status = 'ok' AND received > 0 AND median_ms IS NOT NULL AND CAST(strftime('%H', ts, 'unixepoch') AS INTEGER) NOT BETWEEN 12 AND 15 THEN received ELSE 0 END), 0),
+                2
+            )
         FROM net_quality_samples
         GROUP BY server_id, day, carrier, region, ip_version",
         [],

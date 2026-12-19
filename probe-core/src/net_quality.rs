@@ -258,7 +258,9 @@ pub struct RttStats {
     pub jitter_ms: Option<f64>,
 }
 
-/// Exact latency/loss/jitter calculation without synthetic values.
+/// Exact latency, TCP connection failure rate, and jitter calculation without synthetic values.
+/// Note: for TCPing, `loss_pct` represents the TCP connection failure rate `(sent - received) / sent * 100`,
+/// which is NOT identical to ICMP packet loss and must only be aggregated for measurable statuses (`ok`/`timeout`).
 pub fn compute_rtt_stats(rtts: &[f64], sent: u32) -> RttStats {
     let received = rtts.len() as u32;
     let loss_pct = if sent == 0 {
@@ -316,16 +318,15 @@ fn classify_io_error(err: &std::io::Error) -> NetSampleStatus {
     use std::io::ErrorKind;
     match err.kind() {
         ErrorKind::TimedOut => NetSampleStatus::Timeout,
+        ErrorKind::ConnectionRefused => NetSampleStatus::Refused,
         ErrorKind::NetworkUnreachable
         | ErrorKind::HostUnreachable
         | ErrorKind::AddrNotAvailable => NetSampleStatus::Unsupported,
-        ErrorKind::ConnectionRefused
-        | ErrorKind::ConnectionReset
-        | ErrorKind::ConnectionAborted => NetSampleStatus::NetworkError,
+        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted => NetSampleStatus::NetworkError,
         _ => {
             if let Some(code) = err.raw_os_error() {
                 // ENETUNREACH=101, EHOSTUNREACH=113, EAFNOSUPPORT=97, EADDRNOTAVAIL=99
-                if matches!(code, 97 | 99 | 101) {
+                if matches!(code, 97 | 99 | 101 | 113) {
                     return NetSampleStatus::Unsupported;
                 }
             }
@@ -354,6 +355,7 @@ async fn probe_single_target(
     let mut rtts = Vec::with_capacity(packets as usize);
     let mut sent = 0u32;
     let mut timeout_count = 0u32;
+    let mut refused_count = 0u32;
     let mut unsupported_count = 0u32;
     let mut net_error_count = 0u32;
     let mut last_error: Option<String> = None;
@@ -378,12 +380,15 @@ async fn probe_single_target(
                 let cls = classify_io_error(&err);
                 match cls {
                     NetSampleStatus::Unsupported => unsupported_count += 1,
+                    NetSampleStatus::Refused => refused_count += 1,
                     NetSampleStatus::Timeout => timeout_count += 1,
                     _ => net_error_count += 1,
                 }
                 last_error = Some(err.kind().to_string());
-                // Fail fast on unsupported address family (e.g., IPv6 absent).
-                if cls == NetSampleStatus::Unsupported && sent >= 2 && rtts.is_empty() {
+                // Fail fast on unsupported address family or target port refusing connections.
+                if (cls == NetSampleStatus::Unsupported && sent >= 2 && rtts.is_empty())
+                    || (cls == NetSampleStatus::Refused && refused_count >= 3 && rtts.is_empty())
+                {
                     break;
                 }
             }
@@ -406,16 +411,29 @@ async fn probe_single_target(
     } else if !rtts.is_empty() {
         NetSampleStatus::Ok
     } else if unsupported_count > 0
+        && unsupported_count >= refused_count
         && unsupported_count >= timeout_count
         && unsupported_count >= net_error_count
     {
         NetSampleStatus::Unsupported
+    } else if refused_count > 0
+        && refused_count >= timeout_count
+        && refused_count >= net_error_count
+    {
+        NetSampleStatus::Refused
     } else if timeout_count > 0 && timeout_count >= net_error_count {
         NetSampleStatus::Timeout
     } else if net_error_count > 0 {
         NetSampleStatus::NetworkError
     } else {
         NetSampleStatus::NoSamples
+    };
+
+    // Unmeasurable outcomes (refused / unsupported / network_error / no_samples) must not look like 100% loss.
+    let reported_loss_pct = if matches!(status, NetSampleStatus::Ok | NetSampleStatus::Timeout) {
+        stats.loss_pct
+    } else {
+        0.0
     };
 
     NetQualitySample {
@@ -427,13 +445,16 @@ async fn probe_single_target(
         status,
         sent,
         received: stats.received,
-        loss_pct: stats.loss_pct,
+        loss_pct: reported_loss_pct,
         min_ms: stats.min_ms,
         avg_ms: stats.avg_ms,
         median_ms: stats.median_ms,
         p95_ms: stats.p95_ms,
         max_ms: stats.max_ms,
         jitter_ms: stats.jitter_ms,
+        timeout_count,
+        refused_count,
+        error_count: unsupported_count.saturating_add(net_error_count),
         error: if status == NetSampleStatus::Ok {
             None
         } else {
@@ -511,5 +532,46 @@ mod tests {
         let stats = compute_rtt_stats(&[40.0, 10.0, 30.0, 20.0], 4);
         assert_eq!(stats.median_ms, Some(25.0));
         assert_eq!(stats.loss_pct, 0.0);
+    }
+
+    #[test]
+    fn classifies_refused_timeout_and_unsupported_distinctly() {
+        assert_eq!(
+            classify_io_error(&std::io::Error::from(std::io::ErrorKind::ConnectionRefused)),
+            NetSampleStatus::Refused
+        );
+        assert_eq!(
+            classify_io_error(&std::io::Error::from(std::io::ErrorKind::TimedOut)),
+            NetSampleStatus::Timeout
+        );
+        assert_eq!(
+            classify_io_error(&std::io::Error::from_raw_os_error(101)),
+            NetSampleStatus::Unsupported
+        );
+        assert_eq!(
+            classify_io_error(&std::io::Error::from_raw_os_error(113)),
+            NetSampleStatus::Unsupported
+        );
+    }
+
+    #[tokio::test]
+    async fn closed_loopback_port_reports_refused_without_100pct_loss() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let target = ResolvedTarget {
+            id: "test-closed".to_owned(),
+            carrier: "telecom".to_owned(),
+            region: "bj".to_owned(),
+            ip_version: 4,
+            addr,
+        };
+        let (_tx, rx) = watch::channel(false);
+        let sample = probe_single_target(target, 5, rx).await;
+        assert_eq!(sample.status, NetSampleStatus::Refused);
+        assert_eq!(sample.received, 0);
+        assert_eq!(sample.refused_count, sample.sent);
+        assert_eq!(sample.loss_pct, 0.0);
+        assert!(sample.sent <= 3, "should fail fast on refused port");
     }
 }

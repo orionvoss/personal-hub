@@ -168,24 +168,27 @@ function renderNetworkTab(body, detail, netQuality, netRange, actions) {
   head.append(btns);
   top.append(
     head,
-    node("p", netQuality?.methodology || "测量由 VPS 主动发起（非国内观察节点单向回测），采用非 root TCPing。", "probe-disclaimer"),
+    node("p", netQuality?.methodology || "测量方向：由目标 VPS 主动向国内观测点发起（非国内节点单向回测）。方法：非 root TCPing；失败率不等同于 ICMP 丢包率。", "probe-disclaimer"),
   );
 
-  // Peak vs off-peak comparison
+  // Peak vs off-peak comparison (sample-weighted over measurable ok/timeout probes across full range)
   const peakRows = netQuality?.peak_comparison || [];
   const pWrap = node("div", undefined, "probe-table-wrap");
   const pTable = node("table");
-  pTable.innerHTML = "<thead><tr><th>运营商</th><th>晚高峰中位 (20:00-24:00)</th><th>晚高峰丢包</th><th>非高峰中位</th><th>非高峰丢包</th><th>样本数 (高/非高)</th></tr></thead>";
+  pTable.innerHTML = "<thead><tr><th>运营商</th><th>晚高峰中位 (20:00-24:00)</th><th>晚高峰 TCP 失败率</th><th>非高峰中位</th><th>非高峰 TCP 失败率</th><th>可测样本 (高/非高)</th></tr></thead>";
   const ptb = node("tbody");
   for (const row of peakRows) {
     const tr = node("tr");
+    const pkFail = row.peak_fail_rate_pct ?? row.peak_loss_pct;
+    const offFail = row.offpeak_fail_rate_pct ?? row.offpeak_loss_pct;
+    const unm = (row.peak_unmeasurable_samples || 0) + (row.offpeak_unmeasurable_samples || 0);
     [
       carrierLabel(row.carrier),
       formatMs(row.peak_median_ms),
-      row.peak_loss_pct != null ? row.peak_loss_pct + "%" : "—",
+      pkFail != null ? pkFail + "%" : "—",
       formatMs(row.offpeak_median_ms),
-      row.offpeak_loss_pct != null ? row.offpeak_loss_pct + "%" : "—",
-      `${row.peak_samples} / ${row.offpeak_samples}`,
+      offFail != null ? offFail + "%" : "—",
+      `${row.peak_samples} / ${row.offpeak_samples}` + (unm ? ` (排除不可测 ${unm})` : ""),
     ].forEach((t) => tr.append(node("td", t)));
     ptb.append(tr);
   }
@@ -194,40 +197,34 @@ function renderNetworkTab(body, detail, netQuality, netRange, actions) {
   top.append(pWrap);
   body.append(top);
 
-  // Trend chart grouped by timestamp buckets
+  // Pre-aggregated time-bucketed trend chart (covers full 24h / 7d / 30d window including latest bucket)
   const seriesMap = netQuality?.series || {};
   const tsSet = new Set();
   for (const arr of Object.values(seriesMap)) {
     for (const item of arr) tsSet.add(item.ts);
   }
   const labels = [...tsSet].sort((a, b) => a - b);
-  const bucketMedian = (carrier) => {
-    const byTs = new Map();
+  const bucketLookup = (carrier) => {
+    const map = new Map();
     for (const item of (seriesMap[carrier] || [])) {
-      if (item.status !== "ok" || !Number.isFinite(item.median_ms)) continue;
-      if (!byTs.has(item.ts)) byTs.set(item.ts, []);
-      byTs.get(item.ts).push(item.median_ms);
+      map.set(item.ts, Number.isFinite(item.median_ms) ? item.median_ms : null);
     }
-    return labels.map((ts) => {
-      const arr = byTs.get(ts);
-      if (!arr || !arr.length) return null;
-      arr.sort((a, b) => a - b);
-      const m = Math.floor(arr.length / 2);
-      return arr.length % 2 ? arr[m] : (arr[m - 1] + arr[m]) / 2;
-    });
+    return labels.map((ts) => map.has(ts) ? map.get(ts) : null);
   };
+  const bSecs = netQuality?.bucket_secs || 300;
+  const bLabel = bSecs >= 3600 ? `${bSecs / 3600} 小时` : `${Math.round(bSecs / 60)} 分钟`;
 
   const chartPanel = node("div", undefined, "probe-panel");
   chartPanel.append(
-    node("h3", "延迟中位数趋势"),
+    node("h3", `延迟中位数趋势（全范围分桶粒度：${bLabel}）`),
     buildLineChart({
       labels,
       range: netRange,
       unit: "ms",
       series: [
-        { name: "电信", values: bucketMedian("telecom"), lineClass: "probe-line-ct", dotClass: "probe-legend-ct" },
-        { name: "联通", values: bucketMedian("unicom"), lineClass: "probe-line-cu", dotClass: "probe-legend-cu" },
-        { name: "移动", values: bucketMedian("mobile"), lineClass: "probe-line-cm", dotClass: "probe-legend-cm" },
+        { name: "电信", values: bucketLookup("telecom"), lineClass: "probe-line-ct", dotClass: "probe-legend-ct" },
+        { name: "联通", values: bucketLookup("unicom"), lineClass: "probe-line-cu", dotClass: "probe-legend-cu" },
+        { name: "移动", values: bucketLookup("mobile"), lineClass: "probe-line-cm", dotClass: "probe-legend-cm" },
       ],
     }),
   );
@@ -235,16 +232,16 @@ function renderNetworkTab(body, detail, netQuality, netRange, actions) {
 
   // Detailed latest targets
   const detPanel = node("div", undefined, "probe-panel");
-  detPanel.append(node("h3", "各地区观测点明细（最近一轮）"));
+  detPanel.append(node("h3", "各地区观测点明细（最近一轮，VPS → 国内）"));
   const wrap = node("div", undefined, "probe-table-wrap");
   const table = node("table");
-  table.innerHTML = "<thead><tr><th>运营商</th><th>地区</th><th>栈</th><th>状态</th><th>中位</th><th>平均</th><th>P95</th><th>最低/最高</th><th>抖动</th><th>丢包率</th><th>包数</th><th>测量时间</th></tr></thead>";
+  table.innerHTML = "<thead><tr><th>运营商</th><th>地区</th><th>栈</th><th>方法</th><th>状态</th><th>中位</th><th>平均</th><th>P95</th><th>最低/最高</th><th>抖动</th><th>TCP 失败率</th><th>包数</th><th>测量时间</th></tr></thead>";
   const tb = node("tbody");
   const latest = netQuality?.latest || [];
   if (!latest.length) {
     const tr = node("tr");
     const td = node("td", "尚无三网测量记录");
-    td.colSpan = 12;
+    td.colSpan = 13;
     tr.append(td);
     tb.append(tr);
   }
@@ -254,9 +251,15 @@ function renderNetworkTab(body, detail, netQuality, netRange, actions) {
       node("td", carrierLabel(s.carrier)),
       node("td", regionLabel(s.region)),
       node("td", "IPv" + s.ip_version),
+      node("td", (s.method || "tcping").toUpperCase()),
     );
     const stTd = node("td");
-    stTd.append(node("span", netStatusLabel(s.status), "probe-badge " + (s.status === "ok" ? "is-ok" : s.status === "unsupported" ? "" : "is-bad")));
+    const badgeCls = s.status === "ok" ? "is-ok" : (s.status === "unsupported" || s.status === "refused" || s.status === "no_samples") ? "" : "is-bad";
+    const badge = node("span", netStatusLabel(s.status), "probe-badge " + badgeCls);
+    if (s.error) badge.title = s.error;
+    stTd.append(badge);
+    const measurable = s.status === "ok" || s.status === "timeout";
+    const failVal = measurable ? (s.fail_rate_pct ?? s.loss_pct) : null;
     tr.append(
       stTd,
       node("td", formatMs(s.median_ms)),
@@ -264,7 +267,7 @@ function renderNetworkTab(body, detail, netQuality, netRange, actions) {
       node("td", formatMs(s.p95_ms)),
       node("td", `${formatMs(s.min_ms)} / ${formatMs(s.max_ms)}`),
       node("td", formatMs(s.jitter_ms)),
-      node("td", s.loss_pct + "%"),
+      node("td", failVal != null ? failVal + "%" : "—"),
       node("td", `${s.received}/${s.sent}`),
       node("td", formatDateTime(s.ts)),
     );

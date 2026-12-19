@@ -36,10 +36,8 @@ need install
 need mktemp
 
 work=
-tmp_tok=
 cleanup() {
     [[ -n $work && -d $work && ! -L $work ]] && rm -rf -- "$work"
-    [[ -n $tmp_tok && -f $tmp_tok ]] && rm -f -- "$tmp_tok"
     return 0
 }
 trap cleanup EXIT
@@ -101,23 +99,28 @@ fi
 if ! id -u personal-hub-agent >/dev/null 2>&1; then
     useradd --system --no-create-home --shell /usr/sbin/nologin personal-hub-agent
 fi
-install -d -m 750 -o root -g personal-hub-agent /etc/personal-hub-agent
+install -d -m 700 -o personal-hub-agent -g personal-hub-agent /etc/personal-hub-agent
 install -d -m 700 -o personal-hub-agent -g personal-hub-agent /var/lib/personal-hub-agent
 install -m 755 "$agent_bin" /usr/local/bin/personal-hub-agent
 install -m 644 "$unit_src" /etc/systemd/system/personal-hub-agent.service
 systemctl daemon-reload
 
 if [[ -n $server && -n $server_id && -n $token_file ]]; then
-    [[ -f $token_file ]] || die "token file missing: $token_file"
-    # Ensure one-time token file is readable strictly by the service user during registration.
-    tmp_tok=$(mktemp /etc/personal-hub-agent/.enroll.XXXXXX)
-    install -m 600 -o personal-hub-agent -g personal-hub-agent "$token_file" "$tmp_tok"
+    [[ -f $token_file && ! -L $token_file ]] || die "token file missing or not a regular file: $token_file"
+    tok_mode=$(stat -c %a -- "$token_file")
+    (( (8#$tok_mode & 077) == 0 )) || die 'token file must not be group or world readable (expected 0600)'
+    # Root opens the 0600 token file onto stdin so no second secret copy touches disk.
     runuser -u personal-hub-agent -- /usr/local/bin/personal-hub-agent register \
         --server "$server" --server-id "$server_id" \
         --config /etc/personal-hub-agent/agent.json \
         --spool /var/lib/personal-hub-agent/spool.json \
-        --token-file "$tmp_tok"
-    rm -f -- "$tmp_tok"
+        --token-stdin < "$token_file"
+    [[ -f /etc/personal-hub-agent/agent.json && ! -L /etc/personal-hub-agent/agent.json ]] \
+        || die 'registration finished without creating /etc/personal-hub-agent/agent.json'
+    cfg_owner=$(stat -c %U -- /etc/personal-hub-agent/agent.json)
+    cfg_mode=$(stat -c %a -- /etc/personal-hub-agent/agent.json)
+    [[ $cfg_owner == personal-hub-agent && $cfg_mode == 600 ]] \
+        || die "unexpected agent config ownership or mode: ${cfg_owner} ${cfg_mode} (expected personal-hub-agent 600)"
 fi
 
 if [[ -f /etc/personal-hub-agent/agent.json ]]; then

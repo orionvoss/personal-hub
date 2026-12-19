@@ -48,9 +48,9 @@ export function renderCompareView(container, data, allServers, selectedIds, touc
   addRow("服务商", (s) => s.provider || "—");
   addRow("硬件规格", (s) => `${s.specs?.cpu_cores || "—"}核 / ${formatSpecBytes(s.specs?.mem_total_bytes)} / ${formatSpecBytes(s.specs?.disk_total_bytes)}`);
   addRow("CPU / 内存 / 硬盘", (s) => `${formatPct(s.metrics?.cpu_pct)} / ${formatPct(s.metrics?.mem_used_pct)} / ${formatPct(s.metrics?.disk_used_pct)}`);
-  addRow("电信中位 / 24h丢包", (s) => `${formatMs(s.net?.telecom_ms)} / ${s.net?.telecom_loss != null ? s.net.telecom_loss + "%" : "—"}`);
-  addRow("联通中位 / 24h丢包", (s) => `${formatMs(s.net?.unicom_ms)} / ${s.net?.unicom_loss != null ? s.net.unicom_loss + "%" : "—"}`);
-  addRow("移动中位 / 24h丢包", (s) => `${formatMs(s.net?.mobile_ms)} / ${s.net?.mobile_loss != null ? s.net.mobile_loss + "%" : "—"}`);
+  addRow("电信中位 / 24h TCP失败率", (s) => `${formatMs(s.net?.telecom_ms)} / ${s.net?.telecom_loss != null ? s.net.telecom_loss + "%" : "—"}`);
+  addRow("联通中位 / 24h TCP失败率", (s) => `${formatMs(s.net?.unicom_ms)} / ${s.net?.unicom_loss != null ? s.net.unicom_loss + "%" : "—"}`);
+  addRow("移动中位 / 24h TCP失败率", (s) => `${formatMs(s.net?.mobile_ms)} / ${s.net?.mobile_loss != null ? s.net.mobile_loss + "%" : "—"}`);
   addRow("剩余流量", (s) => s.traffic?.remaining_bytes != null ? `${formatBytes(s.traffic.remaining_bytes)} (${formatPct(s.traffic.used_pct)})` : "未设额度");
   addRow("IP 风险原始评分", (s) => {
     const ok = (s.ip_risks || []).filter((r) => r.status === "ok" && r.score != null);

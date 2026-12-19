@@ -87,6 +87,12 @@ impl ApiError {
             code: "internal_error",
         }
     }
+    pub(crate) fn service_unavailable(code: &'static str) -> Self {
+        Self {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            code,
+        }
+    }
     pub(crate) fn limited() -> Self {
         Self {
             status: StatusCode::TOO_MANY_REQUESTS,

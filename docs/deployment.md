@@ -160,7 +160,7 @@ cargo test --locked --test device_sync \
 
 ## 探针与远程 Agent
 
-主服务升级保留 `personal-hub-<标签>.tar.gz` 与 `personal-hub-linux-x86_64.sha256` 约定不变，升级时如存在 `probe.sqlite3` 会额外创建 `backups/pre-upgrade-probe-*.sqlite3` 备份。远程 VPS 使用独立的 `personal-hub-agent-<标签>.tar.gz` 与 `personal-hub-agent-linux-x86_64.sha256`，安装、升级、卸载与 systemd 状态检查详见[探针文档](probe.md#发布升级与-agent-部署)。
+主服务升级保留 `personal-hub-<标签>.tar.gz` 与 `personal-hub-linux-x86_64.sha256` 约定不变，升级时如存在 `probe.sqlite3` 会额外创建 `backups/pre-upgrade-probe-*.sqlite3` 备份。探针数据库或其加密密钥 `.probe.key` 异常时，主服务仍会隔离故障并继续运行其余五个业务模块（探针接口返回 `503`）。备份或迁移 `probe.sqlite3` 时务必单独成对保管 `.probe.key`（0600，属主为 Hub 服务用户），否则已保存的第三方 IP API Key 将无法解密。远程 VPS 使用独立的 `personal-hub-agent-<标签>.tar.gz` 与 `personal-hub-agent-linux-x86_64.sha256`（专用普通用户 `personal-hub-agent`，`/etc/personal-hub-agent` 与 `/var/lib/personal-hub-agent` 均为 `0700`），安装、升级、卸载与 systemd 状态检查详见[探针文档](probe.md#发布升级与-agent-部署)。
 
 ## 目标环境上线验收
 

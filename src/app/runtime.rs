@@ -102,22 +102,57 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
     let result = if let Some(command) = command {
         identity::run(&database, command).await.map_err(Into::into)
     } else {
-        let probe_db = Arc::new(
-            crate::modules::probe::storage::ProbeDb::open(config.probe_db_path.clone()).await?,
-        );
+        // Isolate probe database/key faults so the five business modules always remain available.
         let key_path = config.probe_key_file.clone().unwrap_or_else(|| {
             crate::modules::probe::secrets::default_key_path(&config.probe_db_path)
         });
-        let probe_secrets =
-            Arc::new(crate::modules::probe::secrets::ProbeSecrets::load_or_create(&key_path)?);
-        let probe_state = Arc::new(crate::modules::probe::ProbeState::new(
-            Arc::clone(&probe_db),
-            Arc::clone(&database),
-            probe_secrets,
-        ));
-        let probe_runtime =
-            crate::modules::probe::ProbeRuntime::start(Arc::clone(&probe_state)).await?;
-        info!(path = %config.probe_db_path.display(), "probe database ready");
+        let (probe_db, probe_state, probe_runtime) =
+            match crate::modules::probe::storage::ProbeDb::open(config.probe_db_path.clone()).await
+            {
+                Ok(db) => {
+                    let db = Arc::new(db);
+                    let secrets = match crate::modules::probe::secrets::ProbeSecrets::load_or_create(
+                        &key_path,
+                    ) {
+                        Ok(s) => Ok(Arc::new(s)),
+                        Err(err) => {
+                            error!(path = %key_path.display(), %err, "probe key unavailable; IP API keys disabled while probe & 5 business modules continue");
+                            Err("probe_key_unavailable")
+                        }
+                    };
+                    let state = Arc::new(crate::modules::probe::ProbeState::new(
+                        Arc::clone(&db),
+                        Arc::clone(&database),
+                        secrets,
+                    ));
+                    let rt = match crate::modules::probe::ProbeRuntime::start(Arc::clone(&state))
+                        .await
+                    {
+                        Ok(rt) => {
+                            info!(path = %config.probe_db_path.display(), "probe database ready");
+                            Some(rt)
+                        }
+                        Err(err) => {
+                            error!(path = %config.probe_db_path.display(), %err, "probe runtime failed to start; continuing in degraded probe mode");
+                            state.mark_db_unavailable("probe_db_unavailable");
+                            None
+                        }
+                    };
+                    (Some(db), state, rt)
+                }
+                Err(err) => {
+                    error!(
+                        path = %config.probe_db_path.display(),
+                        %err,
+                        "probe database failed to open; starting Personal Hub in degraded probe mode while preserving all 5 business modules"
+                    );
+                    let state = Arc::new(crate::modules::probe::ProbeState::degraded(
+                        Arc::clone(&database),
+                        "probe_db_unavailable",
+                    ));
+                    (None, state, None)
+                }
+            };
 
         crate::modules::mail::recover_inflight(Arc::clone(&database)).await?;
         let result = serve(
@@ -128,8 +163,12 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
             probe_state,
         )
         .await;
-        probe_runtime.shutdown().await;
-        probe_db.close().await?;
+        if let Some(rt) = probe_runtime {
+            rt.shutdown().await;
+        }
+        if let Some(db) = probe_db {
+            let _ = db.close().await;
+        }
         crate::modules::mail::shutdown(Arc::clone(&database)).await?;
         result
     };

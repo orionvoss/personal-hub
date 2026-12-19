@@ -60,7 +60,11 @@ pub(crate) fn ingest_report_items(
         }
 
         if let Some(m) = &item.metrics {
-            let rates = apply_network_sample(&tx, server_id, item.ts, &item.boot_id, &m.nics, tz)?;
+            let rates = if m.nics.is_empty() {
+                None
+            } else {
+                apply_network_sample(&tx, server_id, item.ts, &item.boot_id, &m.nics, tz)?
+            };
             let rx_bps = rates.map(|r| r.rx_bps);
             let tx_bps = rates.map(|r| r.tx_bps);
 
@@ -130,6 +134,17 @@ pub(crate) fn ingest_report_items(
                     params![server_id, metrics_json],
                 )?;
             }
+        }
+
+        if let Some(tsamp) = &item.traffic_sample
+            && let Some(rates) =
+                apply_network_sample(&tx, server_id, item.ts, &item.boot_id, &tsamp.nics, tz)?
+        {
+            let rates_json = serde_json::to_string(&rates).unwrap_or_else(|_| "{}".to_owned());
+            tx.execute(
+                "UPDATE servers SET latest_rates_json=?2 WHERE id=?1",
+                params![server_id, rates_json],
+            )?;
         }
 
         if let Some(round) = &item.net_quality_round {
@@ -239,6 +254,24 @@ pub(crate) fn ingest_report_items(
         }
 
         if let Some(st) = &item.speedtest_result {
+            let existing_state: Option<String> = tx
+                .query_row(
+                    "SELECT state FROM probe_tasks WHERE task_id=?1 AND server_id=?2",
+                    params![&st.task_id, server_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let (effective_status, effective_err) =
+                if existing_state.as_deref() == Some("cancelled") {
+                    (
+                        "cancelled",
+                        st.error
+                            .as_deref()
+                            .or(Some("任务已取消，忽略迟到的完成状态")),
+                    )
+                } else {
+                    (st.status.as_str(), st.error.as_deref())
+                };
             tx.execute(
                 "INSERT OR REPLACE INTO speedtest_runs(
                     task_id, server_id, preset, status, download_mbps, upload_mbps,
@@ -248,30 +281,43 @@ pub(crate) fn ingest_report_items(
                     &st.task_id,
                     server_id,
                     st.preset.as_str(),
-                    &st.status,
+                    effective_status,
                     st.download_mbps,
                     st.upload_mbps,
                     st.bytes_downloaded as i64,
                     st.bytes_uploaded as i64,
                     st.duration_ms as i64,
                     &st.provider,
-                    st.error.as_deref(),
+                    effective_err,
                     now,
                 ],
             )?;
         }
 
         if let Some(tu) = &item.task_update {
-            tx.execute(
-                "UPDATE probe_tasks SET state=?2, message=?3, updated_at=?4 WHERE task_id=?1 AND server_id=?5",
-                params![
-                    &tu.task_id,
-                    tu.state.as_str(),
-                    tu.message.as_deref(),
-                    now,
-                    server_id
-                ],
-            )?;
+            // Protect terminal states (cancelled / completed / failed) from late agent overwrites.
+            let current_state: Option<String> = tx
+                .query_row(
+                    "SELECT state FROM probe_tasks WHERE task_id=?1 AND server_id=?2",
+                    params![&tu.task_id, server_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if matches!(
+                current_state.as_deref(),
+                Some("pending" | "dispatched" | "running")
+            ) {
+                tx.execute(
+                    "UPDATE probe_tasks SET state=?2, message=?3, updated_at=?4 WHERE task_id=?1 AND server_id=?5",
+                    params![
+                        &tu.task_id,
+                        tu.state.as_str(),
+                        tu.message.as_deref(),
+                        now,
+                        server_id
+                    ],
+                )?;
+            }
         }
 
         tx.execute(
@@ -300,6 +346,8 @@ pub(crate) fn ingest_report_items(
             config_version,
             server_time: now,
             config: send_cfg,
+            pending_tasks: Vec::new(),
+            cancelled_task_ids: Vec::new(),
         },
         changed_ips,
     })

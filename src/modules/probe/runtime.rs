@@ -1,25 +1,28 @@
 //! Probe background runtime: local VPS self-collection, staggered IP quality checks,
-//! periodic rollups/retention, and zero-DB-hit pending task cache for agent polling.
+//! periodic rollups/retention, stale task expiration, and zero-DB-hit pending task cache.
 
 use super::{
     ingest::ingest_report_items,
-    ip_quality::refresh_server_ip_quality,
+    ip_quality::{IpRefreshScope, refresh_server_ip_quality},
     secrets::ProbeSecrets,
     storage::{ProbeDb, ensure_local_server, load_agent_config, rollup_and_prune},
 };
-use crate::core::{dates, storage::Database};
+use crate::core::{dates, http::ApiError, storage::Database};
 use chrono_tz::Tz;
 use probe_core::{
-    AGENT_VERSION, PendingTask, ReportItem, TaskState, TaskType, TaskUpdate,
+    AGENT_VERSION, PendingTask, ReportItem, TaskState, TaskType, TaskUpdate, loopback_test_enabled,
     net_quality::run_net_quality_round,
     public_ip::detect_public_ips,
     random_hex,
     services::run_service_checks,
     speedtest::run_manual_speedtest,
-    sysinfo::{CpuSampler, collect_resource_metrics, collect_static_info, read_boot_id},
+    sysinfo::{
+        CpuSampler, collect_resource_metrics, collect_static_info, collect_traffic_sample,
+        read_boot_id,
+    },
     unix_now_secs,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -41,10 +44,11 @@ struct TaskCache {
 }
 
 pub(crate) struct ProbeState {
-    pub(crate) probe_db: Arc<ProbeDb>,
+    probe_db: Mutex<Result<Arc<ProbeDb>, &'static str>>,
     pub(crate) main_db: Arc<Database>,
-    pub(crate) secrets: Arc<ProbeSecrets>,
+    pub(crate) secrets: Result<Arc<ProbeSecrets>, &'static str>,
     task_cache: Mutex<TaskCache>,
+    config_watch: watch::Sender<i64>,
     local_tx: Mutex<Option<mpsc::Sender<LocalTaskCommand>>>,
     local_speedtest_cancel: Mutex<Option<(String, watch::Sender<bool>)>>,
     ip_inflight: Arc<Mutex<HashSet<(String, u8)>>>,
@@ -54,17 +58,68 @@ impl ProbeState {
     pub(crate) fn new(
         probe_db: Arc<ProbeDb>,
         main_db: Arc<Database>,
-        secrets: Arc<ProbeSecrets>,
+        secrets: Result<Arc<ProbeSecrets>, &'static str>,
     ) -> Self {
+        let (config_watch, _) = watch::channel(1i64);
         Self {
-            probe_db,
+            probe_db: Mutex::new(Ok(probe_db)),
             main_db,
             secrets,
             task_cache: Mutex::new(TaskCache::default()),
+            config_watch,
             local_tx: Mutex::new(None),
             local_speedtest_cancel: Mutex::new(None),
             ip_inflight: Arc::new(Mutex::new(HashSet::new())),
         }
+    }
+
+    pub(crate) fn degraded(main_db: Arc<Database>, db_error: &'static str) -> Self {
+        let (config_watch, _) = watch::channel(1i64);
+        Self {
+            probe_db: Mutex::new(Err(db_error)),
+            main_db,
+            secrets: Err("probe_db_unavailable"),
+            task_cache: Mutex::new(TaskCache::default()),
+            config_watch,
+            local_tx: Mutex::new(None),
+            local_speedtest_cancel: Mutex::new(None),
+            ip_inflight: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+
+    pub(crate) fn mark_db_unavailable(&self, db_error: &'static str) {
+        if let Ok(mut g) = self.probe_db.lock() {
+            *g = Err(db_error);
+        }
+    }
+
+    pub(crate) fn require_db(&self) -> Result<Arc<ProbeDb>, ApiError> {
+        match self.probe_db.lock() {
+            Ok(g) => match &*g {
+                Ok(db) => Ok(Arc::clone(db)),
+                Err(code) => Err(ApiError::service_unavailable(code)),
+            },
+            Err(_) => Err(ApiError::service_unavailable("probe_db_unavailable")),
+        }
+    }
+
+    pub(crate) fn db_opt(&self) -> Option<Arc<ProbeDb>> {
+        self.probe_db
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().ok().cloned())
+    }
+
+    pub(crate) fn secrets_opt(&self) -> Option<&ProbeSecrets> {
+        self.secrets.as_deref().ok()
+    }
+
+    pub(crate) fn key_error(&self) -> Option<&'static str> {
+        self.secrets.as_ref().err().copied()
+    }
+
+    pub(crate) fn subscribe_config(&self) -> watch::Receiver<i64> {
+        self.config_watch.subscribe()
     }
 
     pub(crate) async fn hub_time_zone(&self) -> Tz {
@@ -82,6 +137,7 @@ impl ProbeState {
         if let Ok(mut cache) = self.task_cache.lock() {
             cache.config_version = version;
         }
+        let _ = self.config_watch.send(version);
     }
 
     pub(crate) fn cached_config_version(&self) -> i64 {
@@ -104,20 +160,49 @@ impl ProbeState {
     pub(crate) fn take_pending_for_agent(
         &self,
         server_id: &str,
+        now: i64,
     ) -> (Vec<PendingTask>, Vec<String>) {
         let Ok(mut cache) = self.task_cache.lock() else {
             return (Vec::new(), Vec::new());
         };
+        let (st_pend_ttl, _, other_pend_ttl, _) = task_ttls();
         let pending = cache
             .pending_by_server
             .remove(server_id)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| {
+                let ttl = if matches!(t.task, TaskType::Speedtest { .. }) {
+                    st_pend_ttl
+                } else {
+                    other_pend_ttl
+                };
+                now.saturating_sub(t.created_at) <= ttl
+            })
+            .collect();
         let cancelled = cache
             .cancelled_by_server
             .remove(server_id)
             .map(|s| s.into_iter().collect())
             .unwrap_or_default();
         (pending, cancelled)
+    }
+
+    pub(crate) fn purge_expired_pending(&self, now: i64) {
+        let (st_pend_ttl, _, other_pend_ttl, _) = task_ttls();
+        if let Ok(mut cache) = self.task_cache.lock() {
+            cache.pending_by_server.retain(|_, list| {
+                list.retain(|t| {
+                    let ttl = if matches!(t.task, TaskType::Speedtest { .. }) {
+                        st_pend_ttl
+                    } else {
+                        other_pend_ttl
+                    };
+                    now.saturating_sub(t.created_at) <= ttl
+                });
+                !list.is_empty()
+            });
+        }
     }
 
     pub(crate) fn clear_server_cache(&self, server_id: &str) {
@@ -158,13 +243,17 @@ impl ProbeState {
         }
     }
 
-    /// Spawn an async IP quality refresh for `(server_id, ip_version, ip)` with single-flight protection.
+    /// Spawn an async IP quality refresh for `(server_id, ip_version, ip, scope)` with single-flight protection.
     pub(crate) fn spawn_ip_refresh(
         self: &Arc<Self>,
         server_id: String,
         ip_version: u8,
         ip: String,
+        scope: IpRefreshScope,
     ) -> bool {
+        let Some(probe_db) = self.db_opt() else {
+            return false;
+        };
         let key = (server_id.clone(), ip_version);
         {
             let Ok(mut set) = self.ip_inflight.lock() else {
@@ -177,11 +266,12 @@ impl ProbeState {
         let state = Arc::clone(self);
         tokio::spawn(async move {
             let res = refresh_server_ip_quality(
-                &state.probe_db,
-                &state.secrets,
+                &probe_db,
+                state.secrets_opt(),
                 &server_id,
                 ip_version,
                 &ip,
+                scope,
             )
             .await;
             if let Err(err) = res {
@@ -195,6 +285,46 @@ impl ProbeState {
     }
 }
 
+pub(crate) fn task_ttls() -> (i64, i64, i64, i64) {
+    if loopback_test_enabled()
+        && let Ok(raw) = std::env::var("PERSONAL_HUB_PROBE_TASK_TIMEOUT_SECS")
+        && let Ok(secs) = raw.parse::<i64>()
+        && (1..=3600).contains(&secs)
+    {
+        return (secs, secs, secs, secs);
+    }
+    // (speedtest_pending, speedtest_inflight, other_pending, other_inflight)
+    (120, 90, 300, 300)
+}
+
+/// Fail stale pending/dispatched/running tasks so disconnected agents or lost responses
+/// never leave tasks permanently stuck or replay old high-traffic speedtests.
+pub(crate) fn expire_stale_tasks(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
+    let (st_pend_ttl, st_run_ttl, other_pend_ttl, other_run_ttl) = task_ttls();
+    let mut changed = 0usize;
+    changed += conn.execute(
+        "UPDATE probe_tasks SET state='failed', message='任务超时未下发（Agent 离线或未响应）', updated_at=?1
+         WHERE state='pending' AND task_json LIKE '%\"type\":\"speedtest\"%' AND created_at < ?2",
+        params![now, now - st_pend_ttl],
+    )?;
+    changed += conn.execute(
+        "UPDATE probe_tasks SET state='failed', message='测速响应超时（可能已断线或网络中断）', updated_at=?1
+         WHERE state IN ('dispatched','running') AND task_json LIKE '%\"type\":\"speedtest\"%' AND updated_at < ?2",
+        params![now, now - st_run_ttl],
+    )?;
+    changed += conn.execute(
+        "UPDATE probe_tasks SET state='failed', message='等待下发超时', updated_at=?1
+         WHERE state='pending' AND task_json NOT LIKE '%\"type\":\"speedtest\"%' AND created_at < ?2",
+        params![now, now - other_pend_ttl],
+    )?;
+    changed += conn.execute(
+        "UPDATE probe_tasks SET state='failed', message='执行结果超时未回报', updated_at=?1
+         WHERE state IN ('dispatched','running') AND task_json NOT LIKE '%\"type\":\"speedtest\"%' AND updated_at < ?2",
+        params![now, now - other_run_ttl],
+    )?;
+    Ok(changed)
+}
+
 pub(crate) struct ProbeRuntime {
     shutdown_tx: watch::Sender<bool>,
     handles: Vec<tokio::task::JoinHandle<()>>,
@@ -202,13 +332,30 @@ pub(crate) struct ProbeRuntime {
 
 impl ProbeRuntime {
     pub(crate) async fn start(state: Arc<ProbeState>) -> Result<Self, String> {
-        let (cfg_ver, pending_rows) = state
-            .probe_db
-            .call("initialize probe runtime state", |conn| {
+        let probe_db = state
+            .db_opt()
+            .ok_or_else(|| "probe database unavailable".to_owned())?;
+        let now = unix_now_secs();
+        let (cfg_ver, pending_rows) = probe_db
+            .call("initialize probe runtime state", move |conn| {
                 ensure_local_server(conn)?;
+                // Reset in-flight tasks from before restart and abort un-started speedtests.
+                conn.execute(
+                    "UPDATE probe_tasks SET state='failed', message='主服务器重启，任务状态已重置', updated_at=?1
+                     WHERE state IN ('dispatched','running')",
+                    [now],
+                )?;
+                conn.execute(
+                    "UPDATE probe_tasks SET state='failed', message='主服务器重启，已中止待执行测速以防重复消耗流量', updated_at=?1
+                     WHERE state='pending' AND task_json LIKE '%\"type\":\"speedtest\"%'",
+                    [now],
+                )?;
+                let _ = expire_stale_tasks(conn, now)?;
                 let cfg = load_agent_config(conn)?;
                 let mut stmt = conn.prepare(
-                    "SELECT task_id, server_id, task_json, created_at FROM probe_tasks WHERE state='pending' ORDER BY created_at ASC",
+                    "SELECT task_id, server_id, task_json, created_at FROM probe_tasks
+                     WHERE state='pending' AND task_json NOT LIKE '%\"type\":\"speedtest\"%'
+                     ORDER BY created_at ASC",
                 )?;
                 let rows = stmt
                     .query_map([], |r| {
@@ -247,6 +394,9 @@ impl ProbeRuntime {
         }
 
         let mut handles = Vec::new();
+        let st_maint = Arc::clone(&state);
+        let rx_maint = shutdown_rx.clone();
+        handles.push(tokio::spawn(maintenance_loop(st_maint, rx_maint)));
 
         let auto_disabled =
             std::env::var_os("PERSONAL_HUB_PROBE_DISABLE_AUTO").is_some_and(|v| v == "1");
@@ -256,10 +406,6 @@ impl ProbeRuntime {
             handles.push(tokio::spawn(local_collector_loop(
                 st_local, local_rx, rx_local,
             )));
-
-            let st_maint = Arc::clone(&state);
-            let rx_maint = shutdown_rx.clone();
-            handles.push(tokio::spawn(maintenance_loop(st_maint, rx_maint)));
 
             let st_ip = Arc::clone(&state);
             let rx_ip = shutdown_rx.clone();
@@ -291,6 +437,13 @@ impl ProbeRuntime {
 
 fn new_id() -> String {
     random_hex(12).unwrap_or_else(|_| format!("{:x}", probe_core::unix_now_ms()))
+}
+
+fn recompute_deadline(last: Option<Instant>, interval_secs: u64, now: Instant) -> Instant {
+    match last {
+        Some(prev) => (prev + Duration::from_secs(interval_secs)).max(now),
+        None => now,
+    }
 }
 
 async fn local_manual_only_loop(
@@ -328,30 +481,52 @@ async fn local_collector_loop(
     let static_info = collect_static_info();
     let mut cpu_sampler = CpuSampler::new();
     let mut sent_static = false;
+    let mut cfg_rx = state.subscribe_config();
 
-    let now = Instant::now();
-    let mut next_metrics = now;
-    let mut next_disk = now;
-    let mut next_net = now + Duration::from_secs(45);
-    let mut next_ip = now + Duration::from_secs(10);
-    let mut next_svc = now + Duration::from_secs(90);
+    let start = Instant::now();
+    let mut last_metrics: Option<Instant> = None;
+    let mut last_traffic: Option<Instant> = None;
+    let mut last_heartbeat: Option<Instant> = None;
+    let mut last_disk: Option<Instant> = None;
+    let mut last_net: Option<Instant> = None;
+    let mut last_ip: Option<Instant> = None;
+    let mut last_svc: Option<Instant> = None;
+
+    let mut next_metrics = start;
+    let mut next_traffic = start;
+    let mut next_heartbeat = start;
+    let mut next_disk = start;
+    let mut next_net = start + Duration::from_secs(45);
+    let mut next_ip = start + Duration::from_secs(10);
+    let mut next_svc = start + Duration::from_secs(90);
 
     loop {
         if *shutdown_rx.borrow() {
             break;
         }
-        let cfg = state
-            .probe_db
+        let Some(probe_db) = state.db_opt() else {
+            break;
+        };
+        let cfg = probe_db
             .call("load local probe config", |conn| load_agent_config(conn))
             .await
             .unwrap_or_default();
         let now = Instant::now();
 
-        if now >= next_metrics {
-            let include_disk = now >= next_disk || !sent_static;
-            let metrics =
-                collect_resource_metrics(&mut cpu_sampler, cfg.nic_filter.as_deref(), include_disk)
-                    .await;
+        let metrics_due = now >= next_metrics;
+        let traffic_due =
+            now >= next_traffic || (metrics_due && next_traffic <= now + Duration::from_secs(1));
+        let disk_due = now >= next_disk || !sent_static;
+        let mut reported = false;
+
+        if metrics_due {
+            let metrics = collect_resource_metrics(
+                &mut cpu_sampler,
+                cfg.nic_filter.as_deref(),
+                disk_due,
+                traffic_due,
+            )
+            .await;
             let item = ReportItem {
                 report_id: new_id(),
                 ts: unix_now_secs(),
@@ -363,6 +538,7 @@ async fn local_collector_loop(
                     None
                 },
                 metrics: Some(metrics),
+                traffic_sample: None,
                 net_quality_round: None,
                 public_ips: None,
                 service_checks: None,
@@ -370,11 +546,60 @@ async fn local_collector_loop(
                 task_update: None,
             };
             ingest_local_item(&state, item).await;
-            next_metrics =
-                Instant::now() + Duration::from_secs(cfg.intervals.resource_interval_secs);
-            if include_disk {
-                next_disk = Instant::now() + Duration::from_secs(cfg.intervals.disk_interval_secs);
+            reported = true;
+            let after = Instant::now();
+            last_metrics = Some(after);
+            next_metrics = after + Duration::from_secs(cfg.intervals.resource_interval_secs);
+            if traffic_due {
+                last_traffic = Some(after);
+                next_traffic = after + Duration::from_secs(cfg.intervals.traffic_interval_secs);
             }
+            if disk_due {
+                last_disk = Some(after);
+                next_disk = after + Duration::from_secs(cfg.intervals.disk_interval_secs);
+            }
+        } else if traffic_due {
+            let tsamp = collect_traffic_sample(cfg.nic_filter.as_deref());
+            ingest_local_item(
+                &state,
+                ReportItem {
+                    report_id: new_id(),
+                    ts: unix_now_secs(),
+                    boot_id: boot_id.clone(),
+                    static_info: None,
+                    metrics: None,
+                    traffic_sample: Some(tsamp),
+                    net_quality_round: None,
+                    public_ips: None,
+                    service_checks: None,
+                    speedtest_result: None,
+                    task_update: None,
+                },
+            )
+            .await;
+            reported = true;
+            let after = Instant::now();
+            last_traffic = Some(after);
+            next_traffic = after + Duration::from_secs(cfg.intervals.traffic_interval_secs);
+        }
+
+        if reported {
+            let after = Instant::now();
+            last_heartbeat = Some(after);
+            next_heartbeat = after + Duration::from_secs(cfg.intervals.heartbeat_interval_secs);
+        } else if now >= next_heartbeat {
+            let ts = unix_now_secs();
+            let _ = probe_db
+                .call("update local heartbeat", move |conn| {
+                    conn.execute(
+                        "UPDATE servers SET last_seen_at=?1, updated_at=?1 WHERE id='local-hub'",
+                        [ts],
+                    )
+                })
+                .await;
+            let after = Instant::now();
+            last_heartbeat = Some(after);
+            next_heartbeat = after + Duration::from_secs(cfg.intervals.heartbeat_interval_secs);
         }
 
         if now >= next_net {
@@ -393,6 +618,7 @@ async fn local_collector_loop(
                         boot_id: b,
                         static_info: None,
                         metrics: None,
+                        traffic_sample: None,
                         net_quality_round: Some(round),
                         public_ips: None,
                         service_checks: None,
@@ -402,6 +628,7 @@ async fn local_collector_loop(
                 )
                 .await;
             });
+            last_net = Some(now);
             next_net = now + Duration::from_secs(cfg.intervals.net_quality_interval_secs);
         }
 
@@ -418,6 +645,7 @@ async fn local_collector_loop(
                         boot_id: b,
                         static_info: None,
                         metrics: None,
+                        traffic_sample: None,
                         net_quality_round: None,
                         public_ips: Some(obs),
                         service_checks: None,
@@ -427,6 +655,7 @@ async fn local_collector_loop(
                 )
                 .await;
             });
+            last_ip = Some(now);
             next_ip = now + Duration::from_secs(cfg.intervals.public_ip_interval_secs);
         }
 
@@ -445,6 +674,7 @@ async fn local_collector_loop(
                         boot_id: b,
                         static_info: None,
                         metrics: None,
+                        traffic_sample: None,
                         net_quality_round: None,
                         public_ips: None,
                         service_checks: Some(checks),
@@ -454,23 +684,94 @@ async fn local_collector_loop(
                 )
                 .await;
             });
+            last_svc = Some(now);
             next_svc = now + Duration::from_secs(cfg.intervals.services_interval_secs);
         }
 
-        let wake = next_metrics.min(next_net).min(next_ip).min(next_svc);
+        let wake = next_metrics
+            .min(next_traffic)
+            .min(next_heartbeat)
+            .min(next_net)
+            .min(next_ip)
+            .min(next_svc);
         let sleep_dur = wake
             .saturating_duration_since(Instant::now())
-            .min(Duration::from_secs(15))
+            .min(Duration::from_secs(60))
             .max(Duration::from_millis(200));
 
         tokio::select! {
             _ = shutdown_rx.changed() => if *shutdown_rx.borrow() { break; },
+            Ok(()) = cfg_rx.changed() => {
+                // Reload config immediately and pull deadlines forward if intervals were shortened.
+                if let Ok(new_cfg) = probe_db.call("reload local probe config", |conn| load_agent_config(conn)).await {
+                    let now = Instant::now();
+                    next_metrics = recompute_deadline(last_metrics, new_cfg.intervals.resource_interval_secs, now);
+                    next_traffic = recompute_deadline(last_traffic, new_cfg.intervals.traffic_interval_secs, now);
+                    next_heartbeat = recompute_deadline(last_heartbeat, new_cfg.intervals.heartbeat_interval_secs, now);
+                    if last_disk.is_some() {
+                        next_disk = recompute_deadline(last_disk, new_cfg.intervals.disk_interval_secs, now);
+                    }
+                    if last_net.is_some() {
+                        next_net = recompute_deadline(last_net, new_cfg.intervals.net_quality_interval_secs, now);
+                    }
+                    if last_ip.is_some() {
+                        next_ip = recompute_deadline(last_ip, new_cfg.intervals.public_ip_interval_secs, now);
+                    }
+                    if last_svc.is_some() {
+                        next_svc = recompute_deadline(last_svc, new_cfg.intervals.services_interval_secs, now);
+                    }
+                }
+            }
             Some(cmd) = local_rx.recv() => {
                 handle_local_task(&state, cmd, &mut cpu_sampler, &boot_id, None, &shutdown_rx).await;
             }
             _ = tokio::time::sleep(sleep_dur) => {}
         }
     }
+}
+
+async fn mark_local_task_state(
+    state: &Arc<ProbeState>,
+    task_id: &str,
+    new_state: &str,
+    msg: Option<&str>,
+) {
+    let Some(probe_db) = state.db_opt() else {
+        return;
+    };
+    let tid = task_id.to_owned();
+    let st = new_state.to_owned();
+    let m = msg.map(str::to_owned);
+    let now = unix_now_secs();
+    let _ = probe_db
+        .call("update local task state", move |conn| {
+            conn.execute(
+                "UPDATE probe_tasks SET state=?2, message=?3, updated_at=?4
+                 WHERE task_id=?1 AND server_id='local-hub' AND state IN ('pending','dispatched','running')",
+                params![tid, st, m, now],
+            )
+        })
+        .await;
+}
+
+async fn local_task_is_cancelled(state: &Arc<ProbeState>, task_id: &str) -> bool {
+    let Some(probe_db) = state.db_opt() else {
+        return true;
+    };
+    let tid = task_id.to_owned();
+    probe_db
+        .call("check local task cancelled", move |conn| {
+            conn.query_row(
+                "SELECT state='cancelled' FROM probe_tasks WHERE task_id=?1 AND server_id='local-hub'",
+                [tid],
+                |r| r.get(0),
+            )
+            .optional()
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false)
 }
 
 async fn handle_local_task(
@@ -481,15 +782,23 @@ async fn handle_local_task(
     static_info: Option<probe_core::StaticInfo>,
     shutdown_rx: &watch::Receiver<bool>,
 ) {
-    let cfg = state
-        .probe_db
+    let Some(probe_db) = state.db_opt() else {
+        return;
+    };
+    let tid = cmd.task_id;
+    if local_task_is_cancelled(state, &tid).await {
+        return;
+    }
+    let cfg = probe_db
         .call("load config for local task", |conn| load_agent_config(conn))
         .await
         .unwrap_or_default();
-    let tid = cmd.task_id;
+
     match cmd.task {
         TaskType::CollectMetrics => {
-            let m = collect_resource_metrics(cpu_sampler, cfg.nic_filter.as_deref(), true).await;
+            mark_local_task_state(state, &tid, "running", None).await;
+            let m =
+                collect_resource_metrics(cpu_sampler, cfg.nic_filter.as_deref(), true, true).await;
             ingest_local_item(
                 state,
                 ReportItem {
@@ -498,6 +807,7 @@ async fn handle_local_task(
                     boot_id: boot_id.to_owned(),
                     static_info,
                     metrics: Some(m),
+                    traffic_sample: None,
                     net_quality_round: None,
                     public_ips: None,
                     service_checks: None,
@@ -512,6 +822,7 @@ async fn handle_local_task(
             .await;
         }
         TaskType::NetQuality => {
+            mark_local_task_state(state, &tid, "running", None).await;
             let st = Arc::clone(state);
             let cancel = shutdown_rx.clone();
             let b = boot_id.to_owned();
@@ -530,6 +841,7 @@ async fn handle_local_task(
                         boot_id: b,
                         static_info: None,
                         metrics: None,
+                        traffic_sample: None,
                         net_quality_round: Some(round),
                         public_ips: None,
                         service_checks: None,
@@ -545,6 +857,7 @@ async fn handle_local_task(
             });
         }
         TaskType::PublicIp => {
+            mark_local_task_state(state, &tid, "running", None).await;
             let st = Arc::clone(state);
             let b = boot_id.to_owned();
             tokio::spawn(async move {
@@ -557,6 +870,7 @@ async fn handle_local_task(
                         boot_id: b,
                         static_info: None,
                         metrics: None,
+                        traffic_sample: None,
                         net_quality_round: None,
                         public_ips: Some(obs),
                         service_checks: None,
@@ -575,6 +889,7 @@ async fn handle_local_task(
             service_id,
             ip_version,
         } => {
+            mark_local_task_state(state, &tid, "running", None).await;
             let st = Arc::clone(state);
             let cancel = shutdown_rx.clone();
             let b = boot_id.to_owned();
@@ -594,6 +909,7 @@ async fn handle_local_task(
                         boot_id: b,
                         static_info: None,
                         metrics: None,
+                        traffic_sample: None,
                         net_quality_round: None,
                         public_ips: None,
                         service_checks: Some(checks),
@@ -610,9 +926,23 @@ async fn handle_local_task(
         }
         TaskType::Speedtest { preset } => {
             let (cancel_tx, cancel_rx) = watch::channel(false);
-            if let Ok(mut g) = state.local_speedtest_cancel.lock() {
-                *g = Some((tid.clone(), cancel_tx.clone()));
+            let acquired = {
+                if let Ok(mut g) = state.local_speedtest_cancel.lock() {
+                    if g.is_some() {
+                        false
+                    } else {
+                        *g = Some((tid.clone(), cancel_tx.clone()));
+                        true
+                    }
+                } else {
+                    false
+                }
+            };
+            if !acquired {
+                mark_local_task_state(state, &tid, "failed", Some("已有测速任务正在执行")).await;
+                return;
             }
+            mark_local_task_state(state, &tid, "running", None).await;
             let st = Arc::clone(state);
             let b = boot_id.to_owned();
             let mut shut = shutdown_rx.clone();
@@ -645,6 +975,7 @@ async fn handle_local_task(
                         boot_id: b,
                         static_info: None,
                         metrics: None,
+                        traffic_sample: None,
                         net_quality_round: None,
                         public_ips: None,
                         service_checks: None,
@@ -663,10 +994,12 @@ async fn handle_local_task(
 }
 
 async fn ingest_local_item(state: &Arc<ProbeState>, item: ReportItem) {
+    let Some(probe_db) = state.db_opt() else {
+        return;
+    };
     let tz = state.hub_time_zone().await;
     let items = [item];
-    let res = state
-        .probe_db
+    let res = probe_db
         .call("ingest local probe sample", move |conn| {
             ingest_report_items(conn, "local-hub", AGENT_VERSION, &items, tz, None)
         })
@@ -674,7 +1007,7 @@ async fn ingest_local_item(state: &Arc<ProbeState>, item: ReportItem) {
     match res {
         Ok(outcome) => {
             for (ipv, ip) in outcome.changed_ips {
-                state.spawn_ip_refresh("local-hub".to_owned(), ipv, ip);
+                state.spawn_ip_refresh("local-hub".to_owned(), ipv, ip, IpRefreshScope::All);
             }
         }
         Err(err) => warn!(error = %err, "local probe sample ingest failed"),
@@ -682,45 +1015,55 @@ async fn ingest_local_item(state: &Arc<ProbeState>, item: ReportItem) {
 }
 
 async fn maintenance_loop(state: Arc<ProbeState>, mut shutdown_rx: watch::Receiver<bool>) {
-    // Run rollups periodically (every 6 hours) without causing write spikes.
-    let mut first = true;
+    let mut next_rollup = Instant::now() + Duration::from_secs(120);
     loop {
-        let wait = if first {
-            first = false;
-            Duration::from_secs(120)
-        } else {
-            Duration::from_secs(6 * 3600)
-        };
         tokio::select! {
             _ = shutdown_rx.changed() => if *shutdown_rx.borrow() { break; },
-            _ = tokio::time::sleep(wait) => {}
+            _ = tokio::time::sleep(Duration::from_secs(30)) => {}
         }
-        let now = unix_now_secs();
-        match state
-            .probe_db
-            .call("rollup and prune probe history", move |conn| {
-                rollup_and_prune(conn, now)
+        let Some(probe_db) = state.db_opt() else {
+            break;
+        };
+        let now_secs = unix_now_secs();
+        state.purge_expired_pending(now_secs);
+        let _ = probe_db
+            .call("expire stale probe tasks", move |conn| {
+                expire_stale_tasks(conn, now_secs)
             })
-            .await
-        {
-            Ok((_, pruned)) => info!(pruned, "probe history rollup and prune complete"),
-            Err(err) => warn!(error = %err, "probe rollup failed"),
+            .await;
+
+        if Instant::now() >= next_rollup {
+            match probe_db
+                .call("rollup and prune probe history", move |conn| {
+                    rollup_and_prune(conn, now_secs)
+                })
+                .await
+            {
+                Ok((_, pruned)) => info!(pruned, "probe history rollup and prune complete"),
+                Err(err) => warn!(error = %err, "probe rollup failed"),
+            }
+            next_rollup = Instant::now() + Duration::from_secs(6 * 3600);
         }
     }
 }
 
 async fn ip_scheduler_loop(state: Arc<ProbeState>, mut shutdown_rx: watch::Receiver<bool>) {
+    let mut cfg_rx = state.subscribe_config();
     loop {
         tokio::select! {
             _ = shutdown_rx.changed() => if *shutdown_rx.borrow() { break; },
+            Ok(()) = cfg_rx.changed() => {}
             _ = tokio::time::sleep(Duration::from_secs(300)) => {}
         }
+        let Some(probe_db) = state.db_opt() else {
+            break;
+        };
         let now = unix_now_secs();
-        let candidates = state
-            .probe_db
+        let candidates = probe_db
             .call("find stale ip quality entries", move |conn| {
                 let cfg = load_agent_config(conn)?;
-                let cutoff = now - cfg.intervals.ip_risk_interval_secs as i64;
+                let risk_cutoff = now - cfg.intervals.ip_risk_interval_secs as i64;
+                let meta_cutoff = now - cfg.intervals.ip_meta_interval_secs as i64;
                 let mut stmt = conn.prepare("SELECT id, ipv4, ipv6 FROM servers WHERE revoked=0")?;
                 let rows = stmt
                     .query_map([], |r| {
@@ -735,16 +1078,32 @@ async fn ip_scheduler_loop(state: Arc<ProbeState>, mut shutdown_rx: watch::Recei
                 for (sid, v4, v6) in rows {
                     for (ipv, ip_opt) in [(4u8, v4), (6u8, v6)] {
                         let Some(ip) = ip_opt else { continue };
-                        let last: Option<i64> = conn
+                        let last_risk: Option<i64> = conn
                             .query_row(
-                                "SELECT MAX(checked_at) FROM ip_quality_snapshots WHERE server_id=?1 AND ip_version=?2 AND ip=?3 AND is_current=1",
+                                "SELECT MAX(checked_at) FROM ip_quality_snapshots WHERE server_id=?1 AND ip_version=?2 AND ip=?3 AND kind='risk' AND is_current=1",
                                 params![&sid, ipv as i64, &ip],
                                 |r| r.get(0),
                             )
                             .optional()?
                             .flatten();
-                        if last.is_none_or(|ts| ts < cutoff) {
-                            due.push((sid.clone(), ipv, ip));
+                        let last_meta: Option<i64> = conn
+                            .query_row(
+                                "SELECT MAX(checked_at) FROM ip_quality_snapshots WHERE server_id=?1 AND ip_version=?2 AND ip=?3 AND kind='meta' AND is_current=1",
+                                params![&sid, ipv as i64, &ip],
+                                |r| r.get(0),
+                            )
+                            .optional()?
+                            .flatten();
+                        let need_risk = last_risk.is_none_or(|ts| ts < risk_cutoff);
+                        let need_meta = last_meta.is_none_or(|ts| ts < meta_cutoff);
+                        let scope = match (need_risk, need_meta) {
+                            (true, true) => Some(IpRefreshScope::All),
+                            (true, false) => Some(IpRefreshScope::RiskOnly),
+                            (false, true) => Some(IpRefreshScope::MetaOnly),
+                            (false, false) => None,
+                        };
+                        if let Some(sc) = scope {
+                            due.push((sid.clone(), ipv, ip, sc));
                         }
                     }
                 }
@@ -753,9 +1112,27 @@ async fn ip_scheduler_loop(state: Arc<ProbeState>, mut shutdown_rx: watch::Recei
             .await
             .unwrap_or_default();
 
-        // Stagger: refresh at most 1 IP per 5-minute tick so free API tiers aren't burst-hit.
-        if let Some((sid, ipv, ip)) = candidates.into_iter().next() {
-            state.spawn_ip_refresh(sid, ipv, ip);
+        // Stagger: refresh at most 1 IP per tick so free API tiers aren't burst-hit.
+        if let Some((sid, ipv, ip, scope)) = candidates.into_iter().next() {
+            state.spawn_ip_refresh(sid, ipv, ip, scope);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recompute_deadline_pulls_forward_when_interval_shortened() {
+        let t0 = Instant::now();
+        let now = t0 + Duration::from_secs(40);
+        // Previously 120s interval would wake at t0+120; shortening to 30s pulls deadline to now.
+        assert_eq!(recompute_deadline(Some(t0), 30, now), now);
+        // Shortening to 60s pulls deadline to t0+60 (not t0+120).
+        assert_eq!(
+            recompute_deadline(Some(t0), 60, now),
+            t0 + Duration::from_secs(60)
+        );
     }
 }

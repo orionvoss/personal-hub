@@ -65,6 +65,26 @@ export function readServerForm() {
   return { mode, id, payload };
 }
 
+export function clearEnrollDialog() {
+  document.getElementById("enroll-server-id").value = "";
+  document.getElementById("enroll-token").value = "";
+  document.getElementById("enroll-command").value = "";
+  document.getElementById("enroll-hint").textContent = "";
+  document.getElementById("enroll-status").textContent = "";
+}
+
+export function clearAllDialogs() {
+  for (const id of ["server-dialog", "enroll-dialog", "speedtest-dialog"]) {
+    const dlg = document.getElementById(id);
+    if (dlg?.open) dlg.close();
+  }
+  document.getElementById("server-form").reset();
+  document.getElementById("srv-id").value = "";
+  document.getElementById("server-form-error").textContent = "";
+  document.getElementById("speedtest-error").textContent = "";
+  clearEnrollDialog();
+}
+
 export function openEnrollDialog(data) {
   document.getElementById("enroll-server-id").value = data.id || "";
   document.getElementById("enroll-token").value = data.enrollment_token || "";
@@ -92,6 +112,7 @@ export function bindDialogControls({ onSubmitServer, onConfirmSpeedtest }) {
   });
 
   const eDlg = document.getElementById("enroll-dialog");
+  eDlg.addEventListener("close", clearEnrollDialog);
   document.getElementById("enroll-dialog-close").onclick = () => eDlg.close();
   document.getElementById("enroll-dialog-done").onclick = () => eDlg.close();
   document.getElementById("enroll-copy-cmd").onclick = async () => {

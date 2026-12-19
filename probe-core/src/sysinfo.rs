@@ -2,6 +2,7 @@
 
 use crate::protocol::{
     DiskMount, MAX_DISK_MOUNTS, MAX_NIC_ENTRIES, NicCounter, ResourceMetrics, StaticInfo,
+    TrafficSample,
 };
 use std::{collections::BTreeSet, fs, path::Path, time::Duration};
 
@@ -681,10 +682,26 @@ pub fn collect_disks() -> (Vec<DiskMount>, u64, u64, u64, f64) {
     (disks, total_all, used_all, avail_all, pct_all)
 }
 
+pub fn collect_traffic_sample(nic_filter: Option<&[String]>) -> TrafficSample {
+    let nics = collect_network(nic_filter);
+    let net_rx_bytes_total = nics
+        .iter()
+        .fold(0u64, |acc, n| acc.saturating_add(n.rx_bytes));
+    let net_tx_bytes_total = nics
+        .iter()
+        .fold(0u64, |acc, n| acc.saturating_add(n.tx_bytes));
+    TrafficSample {
+        nics,
+        net_rx_bytes_total,
+        net_tx_bytes_total,
+    }
+}
+
 pub async fn collect_resource_metrics(
     cpu_sampler: &mut CpuSampler,
     nic_filter: Option<&[String]>,
     include_disks: bool,
+    include_nics: bool,
 ) -> ResourceMetrics {
     let (cpu_pct, cpu_steal_pct) = cpu_sampler.sample().await;
     let mem = collect_memory();
@@ -708,13 +725,12 @@ pub async fn collect_resource_metrics(
             (None, None, None, None, None)
         };
 
-    let nics = collect_network(nic_filter);
-    let net_rx_bytes_total = nics
-        .iter()
-        .fold(0u64, |acc, n| acc.saturating_add(n.rx_bytes));
-    let net_tx_bytes_total = nics
-        .iter()
-        .fold(0u64, |acc, n| acc.saturating_add(n.tx_bytes));
+    let (nics, net_rx_bytes_total, net_tx_bytes_total) = if include_nics {
+        let s = collect_traffic_sample(nic_filter);
+        (s.nics, s.net_rx_bytes_total, s.net_tx_bytes_total)
+    } else {
+        (Vec::new(), 0, 0)
+    };
 
     ResourceMetrics {
         cpu_pct,

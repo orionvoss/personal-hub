@@ -4,7 +4,7 @@ mod config;
 mod runner;
 mod spool;
 
-use config::{AgentFileConfig, read_token_file, validate_server_url};
+use config::{AgentFileConfig, StagedConfigFile, read_token_file, validate_server_url};
 use probe_core::{AGENT_VERSION, RegisterRequest, RegisterResponse, sysinfo::collect_static_info};
 use std::{
     io::{self, Read},
@@ -122,6 +122,8 @@ async fn cmd_register(args: &[String]) -> Result<(), String> {
         return Err("invalid --server-id".to_owned());
     }
     let config_path = config_path.ok_or("--config is required")?;
+    // Preflight config directory writeability BEFORE reading/consuming the one-time token.
+    let staged_cfg = StagedConfigFile::prepare(&config_path)?;
 
     let enrollment_token = match (token_file, token_stdin) {
         (Some(path), false) => read_token_file(&path)?,
@@ -186,7 +188,11 @@ async fn cmd_register(args: &[String]) -> Result<(), String> {
         device_token: parsed.device_token,
         spool_path,
     };
-    file_cfg.save_atomic(&config_path)?;
+    staged_cfg.commit(&file_cfg).map_err(|e| {
+        format!(
+            "{e}; NOTE: the one-time enrollment token was already consumed on the server — fix disk/permissions and regenerate a new token in 探针 → 服务器详情 → 接入凭据"
+        )
+    })?;
     info!(
         config = %config_path.display(),
         server_id = %file_cfg.server_id,
