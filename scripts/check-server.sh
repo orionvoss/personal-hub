@@ -15,14 +15,15 @@ printf 'Acceptance UTC: %s\n' "$(date -u +%FT%TZ)"
 # Runtime and required acceptance do not depend on Python or Node. Rust's
 # resource regression checks the shipped native module graph; core UI behavior
 # is accepted in a real browser, including offline/crypto/conflict boundaries.
-for file in deploy/common.sh scripts/install.sh scripts/personal-hubctl scripts/package-release.sh scripts/check-install.sh \
+for file in deploy/common.sh scripts/install.sh scripts/personal-hubctl scripts/update-personal-hub scripts/package-release.sh scripts/check-install.sh \
+    scripts/package-agent-release.sh scripts/install-agent.sh scripts/upgrade-agent.sh scripts/uninstall-agent.sh \
     scripts/mail-download-mox.sh scripts/mail-hosted-fixture.sh \
     scripts/mail-hosted-hub-fixture.sh scripts/mail-resource-check.sh; do
     bash -n "$file"
 done
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
-cargo build --locked --target-dir "$1/target"
-printf 'server-check=passed; process/resource regressions included in cargo test; private fixtures cleaned on drop\n'
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo build --workspace --locked --target-dir "$1/target"
+cargo test --workspace --locked
+printf 'server-check=passed; workspace checks and process/resource regressions included; private fixtures cleaned on drop\n'
 CHECK

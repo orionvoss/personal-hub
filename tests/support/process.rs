@@ -27,7 +27,8 @@ impl Fixture {
         command
             .current_dir(self.directory.path())
             .env("PERSONAL_HUB_DB_PATH", &self.db)
-            .env("PERSONAL_HUB_BIND", "127.0.0.1:0");
+            .env("PERSONAL_HUB_BIND", "127.0.0.1:0")
+            .env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1");
         command
     }
 

@@ -13,6 +13,8 @@ mod mail;
 mod material;
 #[path = "device_sync/mcp/mod.rs"]
 mod mcp;
+#[path = "device_sync/probe.rs"]
+mod probe;
 #[path = "device_sync/time/mod.rs"]
 mod time;
 #[path = "device_sync/vault.rs"]

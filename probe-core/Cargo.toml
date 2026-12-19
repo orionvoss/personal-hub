@@ -1,0 +1,18 @@
+[package]
+name = "probe-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Shared collectors, protocol types, and allowlisted network probes for Personal Hub"
+
+[dependencies]
+getrandom = "0.4"
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "query", "native-tls-no-alpn"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tracing = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }

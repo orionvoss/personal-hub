@@ -158,6 +158,10 @@ cargo test --locked --test device_sync \
 
 2026-11-11 上述精确 Rust 场景通过，1 项成功、0 失败，耗时 2.86 秒；自建实例已优雅停止并由夹具清理。该次定向结果保存在本地忽略目录 `target/install-acceptance.log`，未重复运行其它场景。它证明当前安装／备份恢复／同二进制升级闭环，不构成跨版本回滚、真实公网 TLS 或长期运行性能的保证。
 
+## 探针与远程 Agent
+
+主服务升级保留 `personal-hub-<标签>.tar.gz` 与 `personal-hub-linux-x86_64.sha256` 约定不变，升级时如存在 `probe.sqlite3` 会额外创建 `backups/pre-upgrade-probe-*.sqlite3` 备份。远程 VPS 使用独立的 `personal-hub-agent-<标签>.tar.gz` 与 `personal-hub-agent-linux-x86_64.sha256`，安装、升级、卸载与 systemd 状态检查详见[探针文档](probe.md#发布升级与-agent-部署)。
+
 ## 目标环境上线验收
 
 上线时由所有者指定 VPS、域名、真实测试邮箱和操作窗口。先确定新库路径、对应密钥和回退版本，再以新前缀初始化当前版本。已有 schema 24 可直接升级到 25，升级前按正常流程备份。保留旧前缀和旧备份，网页及 MCP 以新世代接入。若需要带入旧非邮件业务数据，按显式导入方案另行核对。[邮件数据切换](mail.md#schema-24-数据切换)

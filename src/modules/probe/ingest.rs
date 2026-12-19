@@ -1,0 +1,306 @@
+//! Transactional report ingestion with deduplication, monotonic traffic accounting,
+//! and IP-change snapshot invalidation.
+
+use super::{storage::load_agent_config, traffic::apply_network_sample};
+use chrono_tz::Tz;
+use probe_core::{AgentConfig, ReportAck, ReportItem, unix_now_secs};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+
+#[derive(Debug)]
+pub(crate) struct IngestOutcome {
+    pub(crate) ack: ReportAck,
+    pub(crate) changed_ips: Vec<(u8, String)>,
+}
+
+pub(crate) fn ingest_report_items(
+    conn: &mut Connection,
+    server_id: &str,
+    agent_version: &str,
+    items: &[ReportItem],
+    tz: Tz,
+    client_config_version: Option<i64>,
+) -> rusqlite::Result<IngestOutcome> {
+    let now = unix_now_secs();
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut accepted = 0usize;
+    let mut deduplicated = 0usize;
+    let mut changed_ips: Vec<(u8, String)> = Vec::new();
+
+    // Sort by timestamp ascending so buffered offline batches apply in chronological order.
+    let mut ordered: Vec<&ReportItem> = items.iter().collect();
+    ordered.sort_by_key(|i| i.ts);
+
+    let (mut cur_ipv4, mut cur_ipv6): (Option<String>, Option<String>) = tx
+        .query_row(
+            "SELECT ipv4, ipv6 FROM servers WHERE id=?1",
+            [server_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or((None, None));
+
+    for item in ordered {
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO agent_reports_dedup(server_id, report_id, received_at)
+             VALUES(?1, ?2, ?3)",
+            params![server_id, &item.report_id, now],
+        )?;
+        if inserted == 0 {
+            deduplicated += 1;
+            continue;
+        }
+        accepted += 1;
+
+        if let Some(si) = &item.static_info {
+            let si_json = serde_json::to_string(si).unwrap_or_else(|_| "{}".to_owned());
+            tx.execute(
+                "UPDATE servers SET static_info_json=?2, updated_at=?3 WHERE id=?1",
+                params![server_id, si_json, now],
+            )?;
+        }
+
+        if let Some(m) = &item.metrics {
+            let rates = apply_network_sample(&tx, server_id, item.ts, &item.boot_id, &m.nics, tz)?;
+            let rx_bps = rates.map(|r| r.rx_bps);
+            let tx_bps = rates.map(|r| r.tx_bps);
+
+            tx.execute(
+                "INSERT OR REPLACE INTO metrics_raw(
+                    server_id, ts, cpu_pct, cpu_steal_pct, load1, load5, load15,
+                    mem_total_bytes, mem_avail_bytes, mem_used_bytes, mem_used_pct,
+                    swap_total_bytes, swap_used_bytes, swap_used_pct,
+                    disk_total_bytes, disk_used_bytes, disk_avail_bytes, disk_used_pct,
+                    rx_bps, tx_bps, uptime_secs
+                ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                params![
+                    server_id,
+                    item.ts,
+                    m.cpu_pct,
+                    m.cpu_steal_pct,
+                    m.load1,
+                    m.load5,
+                    m.load15,
+                    m.mem_total_bytes as i64,
+                    m.mem_avail_bytes as i64,
+                    m.mem_used_bytes as i64,
+                    m.mem_used_pct,
+                    m.swap_total_bytes as i64,
+                    m.swap_used_bytes as i64,
+                    m.swap_used_pct,
+                    m.disk_total_bytes.map(|v| v as i64),
+                    m.disk_used_bytes.map(|v| v as i64),
+                    m.disk_avail_bytes.map(|v| v as i64),
+                    m.disk_used_pct,
+                    rx_bps,
+                    tx_bps,
+                    m.uptime_secs as i64,
+                ],
+            )?;
+
+            // Preserve previous disk snapshot if this 2-minute tick didn't refresh disks.
+            let prev_latest: Option<String> = tx
+                .query_row(
+                    "SELECT latest_metrics_json FROM servers WHERE id=?1",
+                    [server_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten();
+            let mut merged = m.clone();
+            if merged.disk_total_bytes.is_none()
+                && let Some(prev_str) = prev_latest
+                && let Ok(prev_m) = serde_json::from_str::<probe_core::ResourceMetrics>(&prev_str)
+            {
+                merged.disk_total_bytes = prev_m.disk_total_bytes;
+                merged.disk_used_bytes = prev_m.disk_used_bytes;
+                merged.disk_avail_bytes = prev_m.disk_avail_bytes;
+                merged.disk_used_pct = prev_m.disk_used_pct;
+                merged.disks = prev_m.disks;
+            }
+            let metrics_json = serde_json::to_string(&merged).unwrap_or_else(|_| "{}".to_owned());
+            if let Some(rates) = rates {
+                let rates_json = serde_json::to_string(&rates).unwrap_or_else(|_| "{}".to_owned());
+                tx.execute(
+                    "UPDATE servers SET latest_metrics_json=?2, latest_rates_json=?3 WHERE id=?1",
+                    params![server_id, metrics_json, rates_json],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE servers SET latest_metrics_json=?2 WHERE id=?1",
+                    params![server_id, metrics_json],
+                )?;
+            }
+        }
+
+        if let Some(round) = &item.net_quality_round {
+            for s in &round.samples {
+                tx.execute(
+                    "INSERT INTO net_quality_samples(
+                        server_id, ts, target_id, carrier, region, ip_version, method,
+                        status, sent, received, loss_pct, min_ms, avg_ms, median_ms,
+                        p95_ms, max_ms, jitter_ms, error
+                    ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                    params![
+                        server_id,
+                        round.ts,
+                        &s.target_id,
+                        &s.carrier,
+                        &s.region,
+                        s.ip_version as i64,
+                        &s.method,
+                        s.status.as_str(),
+                        s.sent as i64,
+                        s.received as i64,
+                        s.loss_pct,
+                        s.min_ms,
+                        s.avg_ms,
+                        s.median_ms,
+                        s.p95_ms,
+                        s.max_ms,
+                        s.jitter_ms,
+                        s.error.as_deref(),
+                    ],
+                )?;
+            }
+        }
+
+        if let Some(obs) = &item.public_ips {
+            if let Some(new_v4) = &obs.ipv4 {
+                if cur_ipv4.as_deref() != Some(new_v4.as_str()) {
+                    tx.execute(
+                        "UPDATE ip_quality_snapshots SET is_current=0 WHERE server_id=?1 AND ip_version=4 AND is_current=1",
+                        [server_id],
+                    )?;
+                    tx.execute(
+                        "UPDATE servers SET ipv4=?2, ipv4_error=NULL, ipv4_changed_at=?3 WHERE id=?1",
+                        params![server_id, new_v4, now],
+                    )?;
+                    cur_ipv4 = Some(new_v4.clone());
+                    changed_ips.push((4, new_v4.clone()));
+                } else {
+                    tx.execute(
+                        "UPDATE servers SET ipv4_error=NULL WHERE id=?1",
+                        [server_id],
+                    )?;
+                }
+            } else if let Some(err) = &obs.ipv4_error {
+                tx.execute(
+                    "UPDATE servers SET ipv4_error=?2 WHERE id=?1",
+                    params![server_id, err],
+                )?;
+            }
+
+            if let Some(new_v6) = &obs.ipv6 {
+                if cur_ipv6.as_deref() != Some(new_v6.as_str()) {
+                    tx.execute(
+                        "UPDATE ip_quality_snapshots SET is_current=0 WHERE server_id=?1 AND ip_version=6 AND is_current=1",
+                        [server_id],
+                    )?;
+                    tx.execute(
+                        "UPDATE servers SET ipv6=?2, ipv6_error=NULL, ipv6_changed_at=?3 WHERE id=?1",
+                        params![server_id, new_v6, now],
+                    )?;
+                    cur_ipv6 = Some(new_v6.clone());
+                    changed_ips.push((6, new_v6.clone()));
+                } else {
+                    tx.execute(
+                        "UPDATE servers SET ipv6_error=NULL WHERE id=?1",
+                        [server_id],
+                    )?;
+                }
+            } else if let Some(err) = &obs.ipv6_error {
+                tx.execute(
+                    "UPDATE servers SET ipv6_error=?2 WHERE id=?1",
+                    params![server_id, err],
+                )?;
+            }
+        }
+
+        if let Some(checks) = &item.service_checks {
+            for c in checks {
+                tx.execute(
+                    "INSERT INTO service_checks(
+                        server_id, service_id, category, ip_version, status, region,
+                        http_status, detail, checked_at
+                    ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![
+                        server_id,
+                        &c.service_id,
+                        &c.category,
+                        c.ip_version as i64,
+                        c.status.as_str(),
+                        c.region.as_deref(),
+                        c.http_status.map(|v| v as i64),
+                        c.detail.as_deref(),
+                        c.checked_at,
+                    ],
+                )?;
+            }
+        }
+
+        if let Some(st) = &item.speedtest_result {
+            tx.execute(
+                "INSERT OR REPLACE INTO speedtest_runs(
+                    task_id, server_id, preset, status, download_mbps, upload_mbps,
+                    bytes_downloaded, bytes_uploaded, duration_ms, provider, error, created_at
+                ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    &st.task_id,
+                    server_id,
+                    st.preset.as_str(),
+                    &st.status,
+                    st.download_mbps,
+                    st.upload_mbps,
+                    st.bytes_downloaded as i64,
+                    st.bytes_uploaded as i64,
+                    st.duration_ms as i64,
+                    &st.provider,
+                    st.error.as_deref(),
+                    now,
+                ],
+            )?;
+        }
+
+        if let Some(tu) = &item.task_update {
+            tx.execute(
+                "UPDATE probe_tasks SET state=?2, message=?3, updated_at=?4 WHERE task_id=?1 AND server_id=?5",
+                params![
+                    &tu.task_id,
+                    tu.state.as_str(),
+                    tu.message.as_deref(),
+                    now,
+                    server_id
+                ],
+            )?;
+        }
+
+        tx.execute(
+            "UPDATE servers SET last_seen_at=?2, agent_version=?3, last_boot_id=?4, updated_at=?5 WHERE id=?1",
+            params![
+                server_id,
+                now.max(item.ts),
+                agent_version,
+                &item.boot_id,
+                now
+            ],
+        )?;
+    }
+
+    let cfg: AgentConfig = load_agent_config(&tx)?;
+    let config_version = cfg.config_version;
+    let send_cfg = match client_config_version {
+        Some(v) if v == config_version => None,
+        _ => Some(cfg),
+    };
+    tx.commit()?;
+    Ok(IngestOutcome {
+        ack: ReportAck {
+            accepted,
+            deduplicated,
+            config_version,
+            server_time: now,
+            config: send_cfg,
+        },
+        changed_ips,
+    })
+}

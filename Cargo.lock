@@ -1495,6 +1495,7 @@ dependencies = [
  "native-tls",
  "openssl",
  "percent-encoding",
+ "probe-core",
  "reqwest",
  "rmcp",
  "rpassword",
@@ -1510,6 +1511,20 @@ dependencies = [
  "tracing-subscriber",
  "windows-sys",
  "zeroize",
+]
+
+[[package]]
+name = "personal-hub-agent"
+version = "0.1.0"
+dependencies = [
+ "probe-core",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1607,6 +1622,20 @@ name = "precomputed-hash"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
+
+[[package]]
+name = "probe-core"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "proc-macro2"

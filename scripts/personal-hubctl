@@ -10,6 +10,7 @@ if [[ $command == help ]]; then
     printf '%s\n' 'personal-hubctl [--prefix ABS] start|stop|serve|status|diagnose' \
         '  owner init|convert|rotate|status|revoke-all' '  mail-key' \
         '  backup [NEW_ABSOLUTE_DIRECTORY] | check BACKUP | restore BACKUP NEW_DIRECTORY' \
+        '  probe-backup [NEW_ABSOLUTE_FILE] | probe-restore BACKUP_FILE NEW_FILE | probe-prune DAYS' \
         '  upgrade EXTRACTED_RELEASE_DIRECTORY [NEW_LABEL]' \
         '  check-update [RELEASE_LABEL] | upgrade-github [RELEASE_LABEL]'
     exit 0
@@ -100,5 +101,21 @@ case $command in
         phub_absolute "$1"; phub_absolute "$2"
         "$binary" backup restore "$1" "$2"
         printf 'Restored to a new path. Active configuration is unchanged; select the restored database explicitly while stopped.\n' ;;
+    probe-backup)
+        (($# <= 1)) || phub_die 'probe-backup takes at most one new file path';
+        probe_db=${PERSONAL_HUB_PROBE_DB_PATH:-$(dirname -- "$PERSONAL_HUB_DB_PATH")/probe.sqlite3}
+        [[ -f $probe_db ]] || phub_die 'probe database is not initialized';
+        destination=${1:-$prefix/backups/probe-$(date -u +%Y%m%dT%H%M%SZ)-$$.sqlite3}
+        phub_absolute "$destination"
+        "$binary" probe backup "$probe_db" "$destination" ;;
+    probe-restore)
+        (($# == 2)) || phub_die 'probe-restore requires a backup file and a new file path';
+        phub_absolute "$1"; phub_absolute "$2"
+        "$binary" probe restore "$1" "$2" ;;
+    probe-prune)
+        (($# == 1)) || phub_die 'probe-prune requires retention days';
+        probe_db=${PERSONAL_HUB_PROBE_DB_PATH:-$(dirname -- "$PERSONAL_HUB_DB_PATH")/probe.sqlite3}
+        [[ -f $probe_db ]] || phub_die 'probe database is not initialized';
+        "$binary" probe prune "$probe_db" "$1" ;;
     *) phub_die 'unknown command; use help' ;;
 esac

@@ -21,13 +21,16 @@ jobs:
         shell: bash
         run: |
           rustup toolchain install stable --profile minimal
-          cargo +stable build --locked --release --bin personal-hub
+          cargo +stable build --locked --release --workspace --bins
           label="$(TZ=UTC git show -s --format=%cd --date=format-local:%Y.%m.%d "$GITHUB_SHA")-${GITHUB_SHA:0:7}"
           directory="$RUNNER_TEMP/personal-hub-release"
           mkdir -- "$directory"
           scripts/package-release.sh --binary "$PWD/target/release/personal-hub" \
             --version "$label" --output "$directory/personal-hub-$label.tar.gz"
+          scripts/package-agent-release.sh --binary "$PWD/target/release/personal-hub-agent" \
+            --version "$label" --output "$directory/personal-hub-agent-$label.tar.gz"
           (cd -- "$directory"; sha256sum -- "personal-hub-$label.tar.gz" >personal-hub-linux-x86_64.sha256)
+          (cd -- "$directory"; sha256sum -- "personal-hub-agent-$label.tar.gz" >personal-hub-agent-linux-x86_64.sha256)
           printf 'label=%s\n' "$label" >>"$GITHUB_OUTPUT"
       - name: Publish binary and checksum
         shell: bash
@@ -36,6 +39,10 @@ jobs:
           RELEASE_LABEL: ${{ steps.package.outputs.label }}
         run: |
           directory="$RUNNER_TEMP/personal-hub-release"
-          gh release create "$RELEASE_LABEL" "$directory/personal-hub-$RELEASE_LABEL.tar.gz" \
-            "$directory/personal-hub-linux-x86_64.sha256" --repo "$GITHUB_REPOSITORY" \
+          gh release create "$RELEASE_LABEL" \
+            "$directory/personal-hub-$RELEASE_LABEL.tar.gz" \
+            "$directory/personal-hub-linux-x86_64.sha256" \
+            "$directory/personal-hub-agent-$RELEASE_LABEL.tar.gz" \
+            "$directory/personal-hub-agent-linux-x86_64.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Personal Hub $RELEASE_LABEL" --generate-notes --latest

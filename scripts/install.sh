@@ -66,6 +66,14 @@ if [[ $upgrade == true && -e $PERSONAL_HUB_DB_PATH ]]; then
     printf 'Opening the selected database with the new binary; owner status applies pending migrations.\n'
     "$new_binary" owner status
 fi
+if [[ $upgrade == true ]]; then
+    probe_db=${PERSONAL_HUB_PROBE_DB_PATH:-$(dirname -- "$PERSONAL_HUB_DB_PATH")/probe.sqlite3}
+    if [[ -f $probe_db ]]; then
+        probe_backup=$prefix/backups/pre-upgrade-probe-$(date -u +%Y%m%dT%H%M%SZ)-$$.sqlite3
+        "$new_binary" probe backup "$probe_db" "$probe_backup"
+        printf 'Probe upgrade backup: %s\n' "$probe_backup"
+    fi
+fi
 switch=$(mktemp -d "$prefix/.switch.XXXXXX")
 ln -s "releases/$release_id" "$switch/current"
 mv -Tf -- "$switch/current" "$prefix/current"

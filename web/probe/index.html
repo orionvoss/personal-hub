@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-Hans" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>探针 · Personal Hub</title>
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#141821">
+  <script src="/assets/shared/theme-init.js"></script>
+  <link rel="stylesheet" href="/assets/shared/basecoat-1.1.0.min.css">
+  <link rel="stylesheet" href="/assets/shared/workspace.css">
+  <link rel="stylesheet" href="/assets/probe/style.css">
+  <script type="module" src="/assets/shared/workspace.js"></script>
+  <script type="module" src="/assets/probe/page.js"></script>
+</head>
+<body class="workspace" data-module="probe">
+<!-- workspace-header -->
+<main id="main-content" tabindex="-1">
+  <section id="workspace-login" class="workspace-login" aria-label="所有者登录" hidden>
+    <form id="login-form">
+      <label>访问密钥<input id="login-key" type="password" autocomplete="off" required></label>
+      <button id="connect" class="primary">登录</button>
+    </form>
+  </section>
+  <p id="workspace-alert" class="workspace-alert" role="status" hidden></p>
+  <details id="workspace-state" class="workspace-state">
+    <summary>状态与本机草稿</summary>
+    <div class="workspace-state-content">
+      <p id="status" role="status" aria-live="polite">正在接入…</p>
+      <section class="access" aria-label="会话管理">
+        <div class="actions">
+          <button id="logout" hidden>退出登录</button>
+          <button id="reconnect-online">联网核对会话</button>
+          <button id="reconnect">重新接入探针</button>
+          <button id="retained-export">导出保留操作</button>
+        </div>
+        <button id="baseline" hidden>重建同步基线</button>
+      </section>
+    </div>
+  </details>
+  <h1>探针</h1>
+
+  <section id="probe-toolbar" class="probe-toolbar" aria-label="探针导航与筛选">
+    <div class="probe-toolbar-top">
+      <div class="probe-nav-row" role="tablist" aria-label="探针视图">
+        <button type="button" class="probe-nav-btn" data-probe-view="overview" aria-selected="true">总览</button>
+        <button type="button" class="probe-nav-btn" data-probe-view="compare" aria-selected="false">横向比较</button>
+        <button type="button" class="probe-nav-btn" data-probe-view="billing" aria-selected="false">费用管理</button>
+        <button type="button" class="probe-nav-btn" data-probe-view="settings" aria-selected="false">探针设置</button>
+      </div>
+      <div class="probe-toolbar-actions">
+        <div id="probe-counts" class="probe-counts" aria-label="在线状态统计">
+          <button type="button" class="probe-count-pill is-active" data-status-filter="all">全部 <strong id="count-total">0</strong></button>
+          <button type="button" class="probe-count-pill is-online" data-status-filter="online">在线 <strong id="count-online">0</strong></button>
+          <button type="button" class="probe-count-pill is-offline" data-status-filter="offline">未连接 <strong id="count-offline">0</strong></button>
+        </div>
+        <button type="button" id="probe-add-btn" class="primary">添加服务器</button>
+      </div>
+    </div>
+    <div id="probe-filter-row" class="probe-filter-row">
+      <label class="probe-filter-field">
+        <span>分组</span>
+        <select id="probe-group-filter"><option value="">全部分组</option></select>
+      </label>
+      <label class="probe-filter-field">
+        <span>排序</span>
+        <select id="probe-sort">
+          <option value="order">默认顺序</option>
+          <option value="name">名称</option>
+          <option value="cpu">CPU 占用</option>
+          <option value="mem">内存占用</option>
+          <option value="disk">硬盘占用</option>
+          <option value="telecom">电信延迟</option>
+          <option value="status">在线优先</option>
+        </select>
+      </label>
+      <span id="probe-overview-note" class="meta probe-overview-note"></span>
+    </div>
+  </section>
+
+  <section id="probe-notice" class="probe-notice" role="status" hidden></section>
+
+  <section id="view-overview" class="probe-view" aria-label="服务器总览">
+    <div id="probe-cards" class="probe-cards"></div>
+    <div id="probe-empty" class="probe-empty" hidden>
+      <h2>尚未接入服务器</h2>
+      <p class="meta">主服务器自身会在启动采集后自动出现；点击“添加服务器”可生成远程 Agent 一次性接入凭据。</p>
+    </div>
+  </section>
+
+  <section id="view-detail" class="probe-view" aria-label="服务器详情" hidden>
+    <div class="probe-detail-header">
+      <div class="probe-detail-left">
+        <button type="button" id="detail-back">← 返回总览</button>
+        <div class="probe-detail-title">
+          <h2 id="detail-name">服务器</h2>
+          <p id="detail-subtitle" class="meta"></p>
+        </div>
+      </div>
+      <div class="probe-detail-right">
+        <label class="probe-switch-label">
+          <span>切换服务器</span>
+          <select id="detail-server-switch"></select>
+        </label>
+        <button type="button" id="detail-edit-btn">编辑</button>
+        <button type="button" id="detail-enroll-btn" hidden>接入凭据</button>
+        <button type="button" id="detail-revoke-btn" class="danger" hidden>撤销凭据</button>
+        <button type="button" id="detail-delete-btn" class="danger" hidden>移除</button>
+      </div>
+    </div>
+    <div id="detail-tabs" class="probe-detail-tabs" role="tablist" aria-label="详情标签页">
+      <button type="button" class="probe-tab-btn" data-detail-tab="summary" aria-selected="true">概览</button>
+      <button type="button" class="probe-tab-btn" data-detail-tab="network" aria-selected="false">网络质量</button>
+      <button type="button" class="probe-tab-btn" data-detail-tab="traffic" aria-selected="false">流量统计</button>
+      <button type="button" class="probe-tab-btn" data-detail-tab="services" aria-selected="false">服务可用性</button>
+      <button type="button" class="probe-tab-btn" data-detail-tab="ip" aria-selected="false">IP 质量</button>
+      <button type="button" class="probe-tab-btn" data-detail-tab="info" aria-selected="false">服务器信息</button>
+    </div>
+    <div id="detail-body" class="probe-detail-body"></div>
+  </section>
+
+  <section id="view-compare" class="probe-view" aria-label="横向比较" hidden></section>
+  <section id="view-billing" class="probe-view" aria-label="费用管理" hidden></section>
+  <section id="view-settings" class="probe-view" aria-label="探针设置" hidden></section>
+
+  <footer class="probe-footer">探针数据独立保存于 probe.sqlite3，不进入业务模块设备同步流 · 网页刷新直接读取已采集数据</footer>
+</main>
+
+<dialog id="server-dialog" class="probe-dialog" aria-labelledby="server-dialog-title">
+  <form id="server-form" autocomplete="off">
+    <header>
+      <h2 id="server-dialog-title">添加服务器</h2>
+      <button type="button" id="server-dialog-close">关闭</button>
+    </header>
+    <input type="hidden" id="srv-mode" value="create">
+    <input type="hidden" id="srv-id" value="">
+    <div class="probe-form-grid">
+      <label>名称<input id="srv-name" required maxlength="64" placeholder="例如：香港 01"></label>
+      <label>自定义 ID（可选）<input id="srv-custom-id" maxlength="64" placeholder="留空自动生成"></label>
+      <label>地区代码<input id="srv-region-code" maxlength="8" placeholder="HK / JP / US / SG / CN"></label>
+      <label>地区显示名<input id="srv-region-label" maxlength="32" placeholder="例如：香港"></label>
+      <label>分组<input id="srv-group" maxlength="32" placeholder="例如：主力 / 落地"></label>
+      <label>服务商<input id="srv-provider" maxlength="48" placeholder="例如：DMIT / Vultr"></label>
+      <label>套餐名称<input id="srv-plan" maxlength="64" placeholder="例如：LAX.Pro"></label>
+      <label>排序权重<input id="srv-sort" type="number" min="-9999" max="9999" value="0"></label>
+    </div>
+    <fieldset class="probe-fieldset">
+      <legend>流量额度与计费口径（可选）</legend>
+      <div class="probe-form-grid">
+        <label>月度额度 (GiB)<input id="srv-quota-gb" type="number" min="0" step="0.1" placeholder="留空或 0 不显示进度条"></label>
+        <label>每月重置日 (1-31)<input id="srv-reset-day" type="number" min="1" max="31" value="1"></label>
+        <label>计费方式
+          <select id="srv-traffic-mode">
+            <option value="both">双向累计（入站+出站）</option>
+            <option value="outbound">仅出站（上传）</option>
+            <option value="inbound">仅入站（下载）</option>
+          </select>
+        </label>
+      </div>
+    </fieldset>
+    <fieldset class="probe-fieldset">
+      <legend>费用与到期记录（独立展示，不产生记账流水）</legend>
+      <div class="probe-form-grid">
+        <label>购买价格<input id="srv-purchase-price" maxlength="16" placeholder="例如：36.90"></label>
+        <label>续费价格<input id="srv-renewal-price" maxlength="16" placeholder="例如：120.00"></label>
+        <label>币种<input id="srv-currency" maxlength="3" value="USD" placeholder="USD / CNY / EUR"></label>
+        <label>付款周期
+          <select id="srv-cycle">
+            <option value="">未填写</option>
+            <option value="monthly">月付</option>
+            <option value="quarterly">季付</option>
+            <option value="semiannual">半年付</option>
+            <option value="annual">年付</option>
+            <option value="biennial">两年付</option>
+            <option value="triennial">三年付</option>
+          </select>
+        </label>
+        <label>购买日期<input id="srv-purchased-at" type="date"></label>
+        <label>到期日期<input id="srv-expires-at" type="date"></label>
+      </div>
+      <label class="probe-check"><input type="checkbox" id="srv-auto-renew"> 已开启自动续费（仅作记录）</label>
+      <label>费用备注<input id="srv-billing-notes" maxlength="500" placeholder="例如：首年优惠码已用"></label>
+    </fieldset>
+    <label>服务器备注<textarea id="srv-notes" rows="2" maxlength="1000"></textarea></label>
+    <p id="server-form-error" class="error" role="alert"></p>
+    <footer>
+      <button type="button" id="server-dialog-cancel">取消</button>
+      <button type="submit" id="server-dialog-submit" class="primary">保存</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog id="enroll-dialog" class="probe-dialog" aria-labelledby="enroll-dialog-title">
+  <header>
+    <h2 id="enroll-dialog-title">远程 Agent 一次性接入凭据</h2>
+    <button type="button" id="enroll-dialog-close">关闭</button>
+  </header>
+  <p class="meta">此一次性令牌将在 24 小时后过期，且在首次注册成功后立即作废并换取独立设备凭据。请勿将长期密钥写入脚本仓库或公开日志。</p>
+  <div class="probe-enroll-block">
+    <label>服务器 ID<input id="enroll-server-id" readonly></label>
+    <label>一次性注册令牌（仅此次显示）<input id="enroll-token" readonly></label>
+    <label>注册命令（通过标准输入传入令牌）<textarea id="enroll-command" rows="4" readonly></textarea></label>
+    <div class="actions">
+      <button type="button" id="enroll-copy-cmd" class="primary">复制注册命令</button>
+      <button type="button" id="enroll-copy-token">复制令牌</button>
+    </div>
+    <pre id="enroll-hint" class="probe-pre"></pre>
+  </div>
+  <p id="enroll-status" class="meta" role="status"></p>
+  <footer>
+    <button type="button" id="enroll-dialog-done">完成</button>
+  </footer>
+</dialog>
+
+<dialog id="speedtest-dialog" class="probe-dialog" aria-labelledby="speedtest-dialog-title">
+  <header>
+    <h2 id="speedtest-dialog-title">手动带宽测速确认</h2>
+    <button type="button" id="speedtest-dialog-close">关闭</button>
+  </header>
+  <p>带宽测速永远不会自动执行。点击确认后，目标 VPS 将向 Cloudflare 公共测速端点发起一次有限流量测速。</p>
+  <div class="probe-form-grid">
+    <label>测速档位
+      <select id="speedtest-preset">
+        <option value="small">轻量档：下载 25 MiB + 上传 10 MiB（预计消耗约 35 MiB）</option>
+        <option value="medium">标准档：下载 50 MiB + 上传 20 MiB（预计消耗约 70 MiB）</option>
+      </select>
+    </label>
+  </div>
+  <p class="meta">执行期间可随时点击“取消任务”中止，硬超时 45 秒。若 VPS 流量额度紧张请谨慎选择。</p>
+  <p id="speedtest-error" class="error" role="alert"></p>
+  <footer>
+    <button type="button" id="speedtest-cancel">取消</button>
+    <button type="button" id="speedtest-confirm" class="primary">确认消耗流量并测速</button>
+  </footer>
+</dialog>
+</body>
+</html>

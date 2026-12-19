@@ -1,6 +1,6 @@
 # Replace this DNS name and configure the same PERSONAL_HUB_PUBLIC_ORIGIN.
 hub.example.invalid {
-    @shell path / /calendar /finance /materials /mail /vault /service-worker.js /assets/*
+    @shell path / /calendar /finance /materials /mail /vault /probe /service-worker.js /assets/*
     encode @shell zstd gzip
 
     # 32 MiB raw file uploads; app-specific JSON/attachment limits still apply.

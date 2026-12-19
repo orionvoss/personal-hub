@@ -1,0 +1,29 @@
+# Hardened systemd unit for Personal Hub Probe Agent (Debian 13 x86_64).
+# Installed by scripts/install-agent.sh --systemd.
+[Unit]
+Description=Personal Hub Probe Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=personal-hub-agent
+Group=personal-hub-agent
+ExecStart=/usr/local/bin/personal-hub-agent run --config /etc/personal-hub-agent/agent.json --spool /var/lib/personal-hub-agent/spool.json
+KillSignal=SIGINT
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/personal-hub-agent /etc/personal-hub-agent
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=64M
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

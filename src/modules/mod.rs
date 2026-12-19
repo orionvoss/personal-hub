@@ -2,6 +2,8 @@
 pub(crate) mod finance;
 pub(crate) mod mail;
 pub(crate) mod material;
+#[cfg(target_os = "linux")]
+pub(crate) mod probe;
 #[cfg(test)]
 mod query_plans;
 pub(crate) mod time;

@@ -1,0 +1,650 @@
+//! Dedicated probe.sqlite3 storage engine, schema migration, rollups, retention, backup & restore.
+//! Completely isolated from personal-hub.sqlite3 and business device sync cursors.
+
+use probe_core::{AgentConfig, unix_now_secs};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
+};
+use tokio::{
+    sync::{Semaphore, oneshot},
+    task::spawn_blocking,
+    time::timeout,
+};
+
+const PROBE_APP_ID: i32 = 0x5048_5052; // "PHPR"
+const PROBE_SCHEMA_VERSION: i32 = 1;
+
+const SCHEMA_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS probe_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS probe_settings (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    config_version INTEGER NOT NULL DEFAULT 1,
+    config_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS probe_api_keys (
+    provider TEXT PRIMARY KEY,
+    encrypted_value TEXT NOT NULL,
+    hint TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS servers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    region_code TEXT NOT NULL DEFAULT '',
+    region_label TEXT NOT NULL DEFAULT '',
+    group_name TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL DEFAULT '',
+    plan_name TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    is_local INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    -- Enrollment & device auth (SHA-256 digests only; plaintext never persisted)
+    enrollment_token_hash BLOB,
+    enrollment_expires_at INTEGER,
+    device_token_hash BLOB,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    agent_version TEXT,
+    last_seen_at INTEGER,
+    last_boot_id TEXT NOT NULL DEFAULT '',
+    -- Static hardware/OS snapshot
+    static_info_json TEXT,
+    -- Cached latest snapshot for instant overview card reads
+    latest_metrics_json TEXT,
+    latest_rates_json TEXT,
+    -- Public IPs
+    ipv4 TEXT,
+    ipv6 TEXT,
+    ipv4_error TEXT,
+    ipv6_error TEXT,
+    ipv4_changed_at INTEGER,
+    ipv6_changed_at INTEGER,
+    -- Traffic quota configuration
+    traffic_quota_bytes INTEGER,
+    traffic_reset_day INTEGER NOT NULL DEFAULT 1,
+    traffic_mode TEXT NOT NULL DEFAULT 'both' CHECK (traffic_mode IN ('outbound', 'inbound', 'both')),
+    -- Billing fields (exact integer scaled by 10,000; never float)
+    purchase_price_scaled INTEGER,
+    renewal_price_scaled INTEGER,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    billing_cycle TEXT,
+    purchased_at TEXT,
+    expires_at TEXT,
+    auto_renew INTEGER NOT NULL DEFAULT 0,
+    billing_notes TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_reports_dedup (
+    server_id TEXT NOT NULL,
+    report_id TEXT NOT NULL,
+    received_at INTEGER NOT NULL,
+    PRIMARY KEY (server_id, report_id),
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS metrics_raw (
+    server_id TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    cpu_pct REAL NOT NULL,
+    cpu_steal_pct REAL NOT NULL,
+    load1 REAL NOT NULL,
+    load5 REAL NOT NULL,
+    load15 REAL NOT NULL,
+    mem_total_bytes INTEGER NOT NULL,
+    mem_avail_bytes INTEGER NOT NULL,
+    mem_used_bytes INTEGER NOT NULL,
+    mem_used_pct REAL NOT NULL,
+    swap_total_bytes INTEGER NOT NULL,
+    swap_used_bytes INTEGER NOT NULL,
+    swap_used_pct REAL NOT NULL,
+    disk_total_bytes INTEGER,
+    disk_used_bytes INTEGER,
+    disk_avail_bytes INTEGER,
+    disk_used_pct REAL,
+    rx_bps REAL,
+    tx_bps REAL,
+    uptime_secs INTEGER NOT NULL,
+    PRIMARY KEY (server_id, ts),
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS metrics_15m (
+    server_id TEXT NOT NULL,
+    bucket_ts INTEGER NOT NULL,
+    samples INTEGER NOT NULL,
+    cpu_avg REAL NOT NULL,
+    cpu_max REAL NOT NULL,
+    steal_avg REAL NOT NULL,
+    mem_avg REAL NOT NULL,
+    mem_max REAL NOT NULL,
+    swap_avg REAL NOT NULL,
+    disk_avg REAL,
+    load1_avg REAL NOT NULL,
+    rx_bps_avg REAL,
+    tx_bps_avg REAL,
+    PRIMARY KEY (server_id, bucket_ts),
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS metrics_1h (
+    server_id TEXT NOT NULL,
+    bucket_ts INTEGER NOT NULL,
+    samples INTEGER NOT NULL,
+    cpu_avg REAL NOT NULL,
+    cpu_max REAL NOT NULL,
+    steal_avg REAL NOT NULL,
+    mem_avg REAL NOT NULL,
+    mem_max REAL NOT NULL,
+    swap_avg REAL NOT NULL,
+    disk_avg REAL,
+    load1_avg REAL NOT NULL,
+    rx_bps_avg REAL,
+    tx_bps_avg REAL,
+    PRIMARY KEY (server_id, bucket_ts),
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS traffic_state (
+    server_id TEXT NOT NULL,
+    nic_name TEXT NOT NULL,
+    last_ts INTEGER NOT NULL,
+    last_rx INTEGER NOT NULL,
+    last_tx INTEGER NOT NULL,
+    boot_id TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (server_id, nic_name),
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS traffic_daily (
+    server_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    rx_bytes INTEGER NOT NULL DEFAULT 0,
+    tx_bytes INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (server_id, day),
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS net_quality_samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    server_id TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    target_id TEXT NOT NULL,
+    carrier TEXT NOT NULL,
+    region TEXT NOT NULL,
+    ip_version INTEGER NOT NULL,
+    method TEXT NOT NULL,
+    status TEXT NOT NULL,
+    sent INTEGER NOT NULL,
+    received INTEGER NOT NULL,
+    loss_pct REAL NOT NULL,
+    min_ms REAL,
+    avg_ms REAL,
+    median_ms REAL,
+    p95_ms REAL,
+    max_ms REAL,
+    jitter_ms REAL,
+    error TEXT,
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_net_quality_server_ts ON net_quality_samples(server_id, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_net_quality_lookup ON net_quality_samples(server_id, carrier, ts DESC);
+
+CREATE TABLE IF NOT EXISTS net_quality_daily (
+    server_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    carrier TEXT NOT NULL,
+    region TEXT NOT NULL,
+    ip_version INTEGER NOT NULL,
+    samples INTEGER NOT NULL,
+    ok_samples INTEGER NOT NULL,
+    median_ms_avg REAL,
+    loss_pct_avg REAL,
+    jitter_ms_avg REAL,
+    peak_median_ms_avg REAL,
+    offpeak_median_ms_avg REAL,
+    PRIMARY KEY (server_id, day, carrier, region, ip_version),
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS service_checks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    server_id TEXT NOT NULL,
+    service_id TEXT NOT NULL,
+    category TEXT NOT NULL,
+    ip_version INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    region TEXT,
+    http_status INTEGER,
+    detail TEXT,
+    checked_at INTEGER NOT NULL,
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_service_checks_server_svc ON service_checks(server_id, service_id, ip_version, checked_at DESC);
+
+CREATE TABLE IF NOT EXISTS ip_quality_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    server_id TEXT NOT NULL,
+    ip_version INTEGER NOT NULL,
+    ip TEXT NOT NULL,
+    kind TEXT NOT NULL, -- meta | risk
+    source TEXT NOT NULL,
+    status TEXT NOT NULL, -- ok | not_configured | quota_exceeded | failed | unsupported
+    score INTEGER,
+    score_scale TEXT,
+    risk_level TEXT,
+    is_current INTEGER NOT NULL DEFAULT 1,
+    checked_at INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    error TEXT,
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_ip_quality_current ON ip_quality_snapshots(server_id, ip_version, is_current, source, checked_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ip_quality_history ON ip_quality_snapshots(server_id, ip_version, checked_at DESC);
+
+CREATE TABLE IF NOT EXISTS probe_tasks (
+    task_id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL,
+    task_json TEXT NOT NULL,
+    state TEXT NOT NULL, -- pending | dispatched | running | completed | failed | cancelled
+    message TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_probe_tasks_server_state ON probe_tasks(server_id, state, created_at);
+
+CREATE TABLE IF NOT EXISTS speedtest_runs (
+    task_id TEXT PRIMARY KEY,
+    server_id TEXT NOT NULL,
+    preset TEXT NOT NULL,
+    status TEXT NOT NULL,
+    download_mbps REAL,
+    upload_mbps REAL,
+    bytes_downloaded INTEGER NOT NULL,
+    bytes_uploaded INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    provider TEXT NOT NULL,
+    error TEXT,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_speedtest_runs_server ON speedtest_runs(server_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_dedup_received_at ON agent_reports_dedup(received_at);
+"#;
+
+pub(crate) struct ProbeDb {
+    connection: Arc<Mutex<Connection>>,
+    admission: Arc<Semaphore>,
+    path: PathBuf,
+    release: OnceLock<oneshot::Sender<()>>,
+}
+
+impl ProbeDb {
+    pub(crate) async fn open(path: PathBuf) -> Result<Self, String> {
+        let worker_path = path.clone();
+        let connection = spawn_blocking(move || open_probe_file(&worker_path))
+            .await
+            .map_err(|_| format!("probe db {}: open worker failed", path.display()))??;
+        Ok(Self {
+            connection: Arc::new(Mutex::new(connection)),
+            admission: Arc::new(Semaphore::new(1)),
+            path,
+            release: OnceLock::new(),
+        })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) async fn call<T, F>(&self, op: &'static str, action: F) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
+    {
+        let permit = Arc::clone(&self.admission)
+            .acquire_owned()
+            .await
+            .expect("probe db admission never closed");
+        let connection = Arc::clone(&self.connection);
+        let result = spawn_blocking(move || {
+            let _permit = permit;
+            let mut conn = connection
+                .lock()
+                .map_err(|_| "probe db lock poisoned".to_owned())?;
+            action(&mut conn).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|_| format!("probe db {}: {op} worker failed", self.path.display()))?;
+        result.map_err(|e| format!("probe db {}: cannot {op}: {e}", self.path.display()))
+    }
+
+    pub(crate) async fn close(self: Arc<Self>) -> Result<(), String> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.release.set(tx);
+        let connection = Arc::clone(&self.connection);
+        let admission = Arc::clone(&self.admission);
+        let path = self.path.clone();
+        drop(self);
+
+        let _ = timeout(Duration::from_secs(5), rx)
+            .await
+            .map_err(|_| "probe db still in use after shutdown deadline".to_owned())?;
+        let permit = admission
+            .acquire_owned()
+            .await
+            .expect("probe db admission never closed");
+        spawn_blocking(move || {
+            let _permit = permit;
+            let conn = Arc::try_unwrap(connection)
+                .map_err(|_| "probe db connection still in use".to_owned())?
+                .into_inner()
+                .map_err(|_| "probe db lock poisoned".to_owned())?;
+            conn.close().map_err(|(_, e)| e.to_string())
+        })
+        .await
+        .map_err(|_| format!("probe db {}: close worker failed", path.display()))?
+        .map_err(|e| format!("probe db {}: cannot close: {e}", path.display()))
+    }
+}
+
+fn open_probe_file(path: &Path) -> Result<Connection, String> {
+    if !path.is_absolute() {
+        return Err(format!(
+            "probe db path must be absolute: {}",
+            path.display()
+        ));
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("cannot create probe db directory: {e}"))?;
+    }
+    let mut conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("cannot open probe db: {e}"))?;
+    conn.busy_timeout(Duration::from_secs(5))
+        .map_err(|e| format!("cannot set busy_timeout: {e}"))?;
+    conn.pragma_update(None, "journal_mode", "WAL")
+        .map_err(|e| format!("cannot enable WAL mode: {e}"))?;
+    conn.pragma_update(None, "synchronous", "NORMAL")
+        .map_err(|e| format!("cannot set synchronous=NORMAL: {e}"))?;
+    conn.pragma_update(None, "foreign_keys", true)
+        .map_err(|e| format!("cannot enable foreign_keys: {e}"))?;
+
+    let app_id: i32 = conn
+        .pragma_query_value(None, "application_id", |r| r.get(0))
+        .unwrap_or(0);
+    let user_ver: i32 = conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap_or(0);
+    if app_id != 0 && app_id != PROBE_APP_ID {
+        return Err("probe db path belongs to a different SQLite application".to_owned());
+    }
+    if user_ver > PROBE_SCHEMA_VERSION {
+        return Err(format!(
+            "probe db schema version {user_ver} is newer than supported {PROBE_SCHEMA_VERSION}"
+        ));
+    }
+
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| format!("cannot start probe schema tx: {e}"))?;
+    tx.execute_batch(SCHEMA_SQL)
+        .map_err(|e| format!("cannot initialize probe schema: {e}"))?;
+    let now = unix_now_secs();
+    let default_cfg = serde_json::to_string(&AgentConfig::default())
+        .map_err(|e| format!("cannot encode default probe config: {e}"))?;
+    tx.execute(
+        "INSERT OR IGNORE INTO probe_settings(singleton, config_version, config_json, updated_at)
+         VALUES(1, 1, ?1, ?2)",
+        params![default_cfg, now],
+    )
+    .map_err(|e| format!("cannot seed probe settings: {e}"))?;
+    tx.execute(
+        "INSERT OR IGNORE INTO probe_meta(key, value) VALUES('created_at', ?1)",
+        [now.to_string()],
+    )
+    .map_err(|e| format!("cannot seed probe meta: {e}"))?;
+    tx.pragma_update(None, "application_id", PROBE_APP_ID)
+        .map_err(|e| format!("cannot set probe application_id: {e}"))?;
+    tx.pragma_update(None, "user_version", PROBE_SCHEMA_VERSION)
+        .map_err(|e| format!("cannot set probe user_version: {e}"))?;
+    tx.commit()
+        .map_err(|e| format!("cannot commit probe schema: {e}"))?;
+    Ok(conn)
+}
+
+pub(crate) fn load_agent_config(conn: &Connection) -> rusqlite::Result<AgentConfig> {
+    let row: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT config_version, config_json FROM probe_settings WHERE singleton=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((ver, json_str)) = row else {
+        return Ok(AgentConfig::default());
+    };
+    let mut cfg: AgentConfig = serde_json::from_str(&json_str).unwrap_or_default();
+    cfg.config_version = ver;
+    Ok(cfg)
+}
+
+pub(crate) fn ensure_local_server(conn: &Connection) -> rusqlite::Result<()> {
+    let now = unix_now_secs();
+    conn.execute(
+        "INSERT OR IGNORE INTO servers(
+            id, name, region_code, region_label, group_name, provider, plan_name, notes,
+            is_local, enabled, sort_order, revoked, currency, auto_renew, created_at, updated_at
+        ) VALUES(
+            'local-hub', '主服务器 (本机)', '', '本机', '主控', '', '', 'Personal Hub 主节点自身采集',
+            1, 1, -100, 0, 'USD', 0, ?1, ?1
+        )",
+        [now],
+    )?;
+    Ok(())
+}
+
+/// Roll up raw metrics -> 15m -> 1h and net quality -> daily, then prune expired history.
+pub(crate) fn rollup_and_prune(
+    conn: &mut Connection,
+    now_secs: i64,
+) -> rusqlite::Result<(usize, usize)> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+    // 15-minute rollups from raw samples
+    tx.execute(
+        "INSERT OR REPLACE INTO metrics_15m(
+            server_id, bucket_ts, samples, cpu_avg, cpu_max, steal_avg, mem_avg, mem_max,
+            swap_avg, disk_avg, load1_avg, rx_bps_avg, tx_bps_avg
+        )
+        SELECT
+            server_id,
+            (ts / 900) * 900 AS bts,
+            COUNT(*),
+            ROUND(AVG(cpu_pct), 2),
+            ROUND(MAX(cpu_pct), 2),
+            ROUND(AVG(cpu_steal_pct), 2),
+            ROUND(AVG(mem_used_pct), 2),
+            ROUND(MAX(mem_used_pct), 2),
+            ROUND(AVG(swap_used_pct), 2),
+            ROUND(AVG(disk_used_pct), 2),
+            ROUND(AVG(load1), 2),
+            ROUND(AVG(rx_bps), 2),
+            ROUND(AVG(tx_bps), 2)
+        FROM metrics_raw
+        GROUP BY server_id, bts",
+        [],
+    )?;
+
+    // 1-hour rollups from 15-minute buckets
+    tx.execute(
+        "INSERT OR REPLACE INTO metrics_1h(
+            server_id, bucket_ts, samples, cpu_avg, cpu_max, steal_avg, mem_avg, mem_max,
+            swap_avg, disk_avg, load1_avg, rx_bps_avg, tx_bps_avg
+        )
+        SELECT
+            server_id,
+            (bucket_ts / 3600) * 3600 AS bts,
+            SUM(samples),
+            ROUND(AVG(cpu_avg), 2),
+            ROUND(MAX(cpu_max), 2),
+            ROUND(AVG(steal_avg), 2),
+            ROUND(AVG(mem_avg), 2),
+            ROUND(MAX(mem_max), 2),
+            ROUND(AVG(swap_avg), 2),
+            ROUND(AVG(disk_avg), 2),
+            ROUND(AVG(load1_avg), 2),
+            ROUND(AVG(rx_bps_avg), 2),
+            ROUND(AVG(tx_bps_avg), 2)
+        FROM metrics_15m
+        GROUP BY server_id, bts",
+        [],
+    )?;
+
+    // Daily net quality rollups (using UTC day for rollup bucket stability; peak hours 12:00-16:00 UTC = 20:00-24:00 CST)
+    tx.execute(
+        "INSERT OR REPLACE INTO net_quality_daily(
+            server_id, day, carrier, region, ip_version, samples, ok_samples,
+            median_ms_avg, loss_pct_avg, jitter_ms_avg, peak_median_ms_avg, offpeak_median_ms_avg
+        )
+        SELECT
+            server_id,
+            strftime('%Y-%m-%d', ts, 'unixepoch') AS day,
+            carrier, region, ip_version,
+            COUNT(*),
+            SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END),
+            ROUND(AVG(CASE WHEN status = 'ok' THEN median_ms END), 2),
+            ROUND(AVG(loss_pct), 2),
+            ROUND(AVG(CASE WHEN status = 'ok' THEN jitter_ms END), 2),
+            ROUND(AVG(CASE WHEN status = 'ok' AND CAST(strftime('%H', ts, 'unixepoch') AS INTEGER) BETWEEN 12 AND 15 THEN median_ms END), 2),
+            ROUND(AVG(CASE WHEN status = 'ok' AND CAST(strftime('%H', ts, 'unixepoch') AS INTEGER) NOT BETWEEN 12 AND 15 THEN median_ms END), 2)
+        FROM net_quality_samples
+        GROUP BY server_id, day, carrier, region, ip_version",
+        [],
+    )?;
+
+    // Retention windows per specification
+    let raw_cutoff = now_secs - 7 * 86_400;
+    let m15_cutoff = now_secs - 30 * 86_400;
+    let m1h_cutoff = now_secs - 365 * 86_400;
+    let net_cutoff = now_secs - 90 * 86_400;
+    let svc_cutoff = now_secs - 90 * 86_400;
+    let dedup_cutoff = now_secs - 14 * 86_400;
+    let task_cutoff = now_secs - 30 * 86_400;
+
+    let mut pruned = 0usize;
+    pruned += tx.execute("DELETE FROM metrics_raw WHERE ts < ?1", [raw_cutoff])?;
+    pruned += tx.execute("DELETE FROM metrics_15m WHERE bucket_ts < ?1", [m15_cutoff])?;
+    pruned += tx.execute("DELETE FROM metrics_1h WHERE bucket_ts < ?1", [m1h_cutoff])?;
+    pruned += tx.execute(
+        "DELETE FROM net_quality_samples WHERE ts < ?1",
+        [net_cutoff],
+    )?;
+    pruned += tx.execute(
+        "DELETE FROM service_checks WHERE checked_at < ?1",
+        [svc_cutoff],
+    )?;
+    pruned += tx.execute(
+        "DELETE FROM agent_reports_dedup WHERE received_at < ?1",
+        [dedup_cutoff],
+    )?;
+    pruned += tx.execute(
+        "DELETE FROM probe_tasks WHERE state IN ('completed','failed','cancelled') AND updated_at < ?1",
+        [task_cutoff],
+    )?;
+
+    tx.commit()?;
+    Ok((1, pruned))
+}
+
+/// Explicitly prune monitoring history older than `days` (keeps servers, billing, settings, API keys, IP history).
+pub(crate) fn prune_history_older_than(
+    conn: &mut Connection,
+    days: u32,
+) -> rusqlite::Result<usize> {
+    let cutoff = unix_now_secs() - (days as i64) * 86_400;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut deleted = 0usize;
+    deleted += tx.execute("DELETE FROM metrics_raw WHERE ts < ?1", [cutoff])?;
+    deleted += tx.execute("DELETE FROM metrics_15m WHERE bucket_ts < ?1", [cutoff])?;
+    deleted += tx.execute("DELETE FROM metrics_1h WHERE bucket_ts < ?1", [cutoff])?;
+    deleted += tx.execute("DELETE FROM net_quality_samples WHERE ts < ?1", [cutoff])?;
+    deleted += tx.execute("DELETE FROM service_checks WHERE checked_at < ?1", [cutoff])?;
+    deleted += tx.execute(
+        "DELETE FROM agent_reports_dedup WHERE received_at < ?1",
+        [cutoff],
+    )?;
+    deleted += tx.execute("DELETE FROM speedtest_runs WHERE created_at < ?1", [cutoff])?;
+    tx.commit()?;
+    Ok(deleted)
+}
+
+/// WAL-safe online backup using SQLite Backup API.
+pub(crate) fn backup_probe_db(source: &Path, dest: &Path) -> Result<(), String> {
+    if dest.exists() {
+        return Err(format!(
+            "backup destination already exists: {}",
+            dest.display()
+        ));
+    }
+    let parent = dest.parent().ok_or("backup destination missing parent")?;
+    fs::create_dir_all(parent).map_err(|e| format!("cannot create backup dir: {e}"))?;
+    let src = Connection::open_with_flags(
+        source,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("cannot open probe db for backup: {e}"))?;
+    let mut dst = Connection::open_with_flags(
+        dest,
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("cannot create backup db file: {e}"))?;
+    {
+        let backup = rusqlite::backup::Backup::new(&src, &mut dst)
+            .map_err(|e| format!("cannot initialize sqlite backup: {e}"))?;
+        backup
+            .run_to_completion(64, Duration::from_millis(10), None)
+            .map_err(|e| format!("probe backup failed: {e}"))?;
+    }
+    let check: String = dst
+        .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
+        .map_err(|e| format!("cannot verify probe backup: {e}"))?;
+    if check != "ok" {
+        let _ = fs::remove_file(dest);
+        return Err("probe backup failed integrity check".to_owned());
+    }
+    Ok(())
+}
+
+/// Restore probe backup cleanly to a new destination path after integrity verification.
+pub(crate) fn restore_probe_db(backup_file: &Path, target: &Path) -> Result<(), String> {
+    if !backup_file.is_file() {
+        return Err(format!("backup file not found: {}", backup_file.display()));
+    }
+    if target.exists() {
+        return Err(format!(
+            "restore target already exists: {}",
+            target.display()
+        ));
+    }
+    backup_probe_db(backup_file, target)
+}

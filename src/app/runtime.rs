@@ -64,6 +64,11 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
             .await
             .map_err(Into::into);
         }
+        super::Command::Probe(command) => {
+            return crate::modules::probe::run_cli(command)
+                .await
+                .map_err(Into::into);
+        }
         super::Command::Owner(command) => Some(command),
         super::Command::Serve => None,
     };
@@ -97,8 +102,34 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
     let result = if let Some(command) = command {
         identity::run(&database, command).await.map_err(Into::into)
     } else {
+        let probe_db = Arc::new(
+            crate::modules::probe::storage::ProbeDb::open(config.probe_db_path.clone()).await?,
+        );
+        let key_path = config.probe_key_file.clone().unwrap_or_else(|| {
+            crate::modules::probe::secrets::default_key_path(&config.probe_db_path)
+        });
+        let probe_secrets =
+            Arc::new(crate::modules::probe::secrets::ProbeSecrets::load_or_create(&key_path)?);
+        let probe_state = Arc::new(crate::modules::probe::ProbeState::new(
+            Arc::clone(&probe_db),
+            Arc::clone(&database),
+            probe_secrets,
+        ));
+        let probe_runtime =
+            crate::modules::probe::ProbeRuntime::start(Arc::clone(&probe_state)).await?;
+        info!(path = %config.probe_db_path.display(), "probe database ready");
+
         crate::modules::mail::recover_inflight(Arc::clone(&database)).await?;
-        let result = serve(config.bind, interrupt, terminate, Arc::clone(&database)).await;
+        let result = serve(
+            config.bind,
+            interrupt,
+            terminate,
+            Arc::clone(&database),
+            probe_state,
+        )
+        .await;
+        probe_runtime.shutdown().await;
+        probe_db.close().await?;
         crate::modules::mail::shutdown(Arc::clone(&database)).await?;
         result
     };
@@ -111,6 +142,7 @@ async fn serve(
     mut interrupt: tokio::signal::unix::Signal,
     mut terminate: tokio::signal::unix::Signal,
     database: Arc<storage::Database>,
+    probe: Arc<crate::modules::probe::ProbeState>,
 ) -> Result<(), Box<dyn Error>> {
     let listener = TcpListener::bind(bind).await.map_err(|error| {
         io::Error::new(
@@ -123,7 +155,7 @@ async fn serve(
 
     let (force_close, stopped) = watch::channel(false);
     let listener = DrainListener { listener, stopped };
-    axum::serve(listener, super::router(database))
+    axum::serve(listener, super::router(database, probe))
         .with_graceful_shutdown(async move {
             tokio::select! {
                 _ = interrupt.recv() => info!("Ctrl+C received; shutting down"),

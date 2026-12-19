@@ -134,7 +134,7 @@ Service Worker 只缓存公开的 HTML、JavaScript 和 CSS 白名单。完整�
 
 有等待中的版本时，顶栏显示「有更新」，当前焦点和连接状态保持原位。点击「有更新」可展开「状态与本机草稿」，并聚焦「已保存，更新并重新载入」。旧版页面从顶栏连接状态进入同一个确认入口。请先保存各标签页的编辑，再确认激活并重载当前页面。只清理本产品专用前缀的旧静态缓存。需要 HTTPS 或浏览器允许的 localhost 安全上下文。
 
-白名单包含首页 `/`、`/calendar`、`/finance`、`/materials`、`/mail`、`/vault` 及有限本地资源。静态外壳可离线打开不等于离线认证，也不保证任意未访问数据已缓存。Service Worker 生命周期依据 [MDN 使用说明](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API/Using_Service_Workers)，显式更新使用 [skipWaiting](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerGlobalScope/skipWaiting)。
+白名单包含首页 `/`、`/calendar`、`/finance`、`/materials`、`/mail`、`/vault`、`/probe` 及有限本地资源。静态外壳可离线打开不等于离线认证，也不保证任意未访问数据已缓存。Service Worker 生命周期依据 [MDN 使用说明](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API/Using_Service_Workers)，显式更新使用 [skipWaiting](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerGlobalScope/skipWaiting)。
 
 ### 2026-12-10 网页界面验收
 

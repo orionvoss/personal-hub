@@ -25,6 +25,7 @@ pub(super) enum Command {
     Serve,
     Owner(identity::Command),
     Backup(backup::Command),
+    Probe(crate::modules::probe::Command),
 }
 
 pub(super) fn parse_cli(arguments: Vec<OsString>) -> Result<Command, String> {
@@ -35,13 +36,22 @@ pub(super) fn parse_cli(arguments: Vec<OsString>) -> Result<Command, String> {
     {
         return backup::Command::parse(arguments).map(Command::Backup);
     }
+    if arguments
+        .first()
+        .is_some_and(|argument| argument == "probe")
+    {
+        return crate::modules::probe::Command::parse(arguments).map(Command::Probe);
+    }
     Ok(match identity::Command::parse(arguments)? {
         Some(command) => Command::Owner(command),
         None => Command::Serve,
     })
 }
 
-pub(super) fn router(database: Arc<Database>) -> Router {
+pub(super) fn router(
+    database: Arc<Database>,
+    probe: Arc<crate::modules::probe::ProbeState>,
+) -> Router {
     Router::new()
         .merge(crate::modules::finance::http::routes())
         .merge(crate::modules::time::todos::http::routes())
@@ -58,6 +68,7 @@ pub(super) fn router(database: Arc<Database>) -> Router {
         .merge(crate::modules::mail::http::routes())
         .merge(crate::modules::material::http::routes())
         .merge(crate::modules::vault::http::routes())
+        .merge(crate::modules::probe::http::routes(probe))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&database),
             upload_admission,
