@@ -166,8 +166,8 @@ export function bindDialogControls({ onSubmitServer, onConfirmSpeedtest }) {
       await navigator.clipboard.writeText(document.getElementById("enroll-token").value);
       document.getElementById("enroll-status").textContent = "已复制一次性令牌。";
     } catch {
-      document.getElementById("enroll-command").select();
-      document.getElementById("enroll-status").textContent = "请手动复制已选中的命令。";
+      document.getElementById("enroll-token").select();
+      document.getElementById("enroll-status").textContent = "请手动复制已选中的备用令牌。";
     }
   };
 

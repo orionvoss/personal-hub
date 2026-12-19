@@ -116,6 +116,12 @@ function nextDetailSignal() {
   return { seq: ++detailReqSeq, signal: detailAbort.signal };
 }
 
+function invalidateDetailRequest() {
+  detailReqSeq++;
+  detailAbort?.abort();
+  detailAbort = null;
+}
+
 async function probeApi(path, method = "GET", body, externalSignal) {
   const own = io.session;
   if (!own) throw failure("unauthorized", 401);
@@ -280,11 +286,9 @@ function resetState() {
 
 function clearSessionUi() {
   viewReqSeq++;
-  detailReqSeq++;
   viewAbort?.abort();
   viewAbort = null;
-  detailAbort?.abort();
-  detailAbort = null;
+  invalidateDetailRequest();
   clearAllDialogs();
   resetState();
   $("probe-cards").replaceChildren();
@@ -317,9 +321,7 @@ function switchView(nextView) {
   stopTracking();
   if (statusSource === "detail") status("已连接探针面板。");
   if (nextView !== "detail") {
-    detailReqSeq++;
-    detailAbort?.abort();
-    detailAbort = null;
+    invalidateDetailRequest();
     closeServerScopedDialogs();
     state.detailTarget = null;
     state.detailData = null;
@@ -372,9 +374,7 @@ async function openDetail(serverId, keepTab = true) {
   closeServerScopedDialogs();
   viewReqSeq++;
   viewAbort?.abort();
-  detailReqSeq++;
-  detailAbort?.abort();
-  detailAbort = null;
+  invalidateDetailRequest();
   state.detailTarget = { id: serverId };
   state.detailData = null;
   state.detailStatus = "loading";
@@ -569,6 +569,7 @@ async function submitMeasurement(task, extra = {}) {
         const rows = data.current.filter(r => versions.includes(r.ip_version)
           && r.ip === accepted.addresses[r.ip_version] && r.snapshot_id > accepted.after);
         if (!versions.every(v => rows.some(r => r.ip_version === v))) return schedule();
+        invalidateDetailRequest();
         const q = current.detail.ip_quality;
         q.current = q.current.filter(r => !versions.includes(r.ip_version)).concat(rows);
         drawDetail();
@@ -579,6 +580,8 @@ async function submitMeasurement(task, extra = {}) {
           removeActiveTask(job.id);
           throw new Error(data.state === "cancelled" ? "任务已取消。" : data.message || "任务失败，已保留原值。");
         }
+        // Discard older snapshots before applying the result, including while fetching its series.
+        invalidateDetailRequest();
         await applyResult(task, data.result, signal, extra);
         if (tracking !== job) return;
         removeActiveTask(job.id);
