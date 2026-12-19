@@ -1,5 +1,5 @@
 import { node } from "/assets/shared/dom.js";
-import { formatBytes, formatShortTime } from "./format.js";
+import { formatBytes, formatMs, formatShortTime } from "./format.js";
 
 const SVG_NS = document.querySelector("svg")?.namespaceURI || (() => {
   const d = document.createElement("div");
@@ -108,31 +108,37 @@ export function buildLineChart({ series, labels, range, unit = "", maxY = null, 
   const tooltip = node("div", "", "probe-chart-tooltip");
   tooltip.hidden = true;
 
-  function showAtClientX(clientX) {
-    const rect = svg.getBoundingClientRect();
-    const relX = ((clientX - rect.left) / rect.width) * width;
-    const ratio = Math.max(0, Math.min(1, (relX - padL) / innerW));
+  function hideCursor() {
+    cursorLine.setAttribute("opacity", "0");
+    tooltip.hidden = true;
+  }
+
+  function showCursor({ clientX, clientY }) {
+    const matrix = svg.getScreenCTM();
+    if (!matrix) return hideCursor();
+    const { x, y } = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
+    if (x < padL || x > width - padR || y < padT || y > height - padB) return hideCursor();
+
+    const ratio = (x - padL) / innerW;
     const idx = Math.round(ratio * (labels.length - 1));
-    const cx = xAt(idx);
-    cursorLine.setAttribute("x1", cx.toFixed(1));
-    cursorLine.setAttribute("x2", cx.toFixed(1));
+    cursorLine.setAttribute("x1", x);
+    cursorLine.setAttribute("x2", x);
     cursorLine.setAttribute("opacity", "0.7");
 
     const lines = [formatShortTime(labels[idx], range)];
     for (const s of series) {
       const v = s.values[idx];
-      lines.push(s.name + ": " + (Number.isFinite(v) ? (Math.round(v * 10) / 10) + unit : "—"));
+      const value = unit === "ms" ? formatMs(v) : Number.isFinite(v) ? (Math.round(v * 10) / 10) + unit : "—";
+      lines.push(s.name + ": " + value);
     }
     tooltip.textContent = lines.join(" · ");
     tooltip.hidden = false;
   }
 
-  svg.addEventListener("pointermove", (e) => showAtClientX(e.clientX));
-  svg.addEventListener("pointerdown", (e) => showAtClientX(e.clientX));
-  svg.addEventListener("pointerleave", () => {
-    cursorLine.setAttribute("opacity", "0");
-    tooltip.hidden = true;
-  });
+  svg.addEventListener("pointermove", showCursor);
+  svg.addEventListener("pointerdown", showCursor);
+  svg.addEventListener("pointerleave", hideCursor);
+  svg.addEventListener("pointercancel", hideCursor);
 
   wrap.append(svg, tooltip);
   const legend = node("div", undefined, "probe-legend");

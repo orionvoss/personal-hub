@@ -32,7 +32,9 @@ export function formatPct(val) {
 
 export function formatMs(val) {
   if (val === null || val === undefined || !Number.isFinite(val)) return "—";
-  return (val >= 100 ? Math.round(val) : val.toFixed(1)) + "ms";
+  const rounded = Math.round(val * 10) / 10;
+  // Keep the actual reading if rounding would cross a history color boundary.
+  return (latencyToneClass(rounded) === latencyToneClass(val) ? rounded : val) + "ms";
 }
 
 export function formatUptime(secs) {
@@ -78,8 +80,8 @@ export function barToneClass(pct) {
 
 export function latencyToneClass(ms) {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return "is-missing";
-  if (ms < 80) return "is-good";
-  if (ms < 180) return "is-mid";
+  if (ms < 200) return "is-good";
+  if (ms < 300) return "is-mid";
   return "is-bad";
 }
 

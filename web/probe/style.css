@@ -372,9 +372,9 @@
   background: var(--success);
 }
 .probe-history-key span:nth-child(2)::before,
-.probe-strip .is-mid { background: var(--warning); }
+.probe-strip .is-mid { background: #f4d85e; }
 .probe-history-key span:nth-child(3)::before,
-.probe-strip .is-bad { background: #f6a36a; }
+.probe-strip .is-bad { background: #fb923c; }
 .probe-history-key span:nth-child(4)::before,
 .probe-strip .is-timeout { background: var(--destructive); }
 .probe-history-key span:nth-child(5)::before,
