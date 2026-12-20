@@ -561,13 +561,29 @@
 }
 
 .probe-ip-addrs {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-  gap: 6px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  padding: 2px 4px;
   font-size: 13px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.probe-ip-addrs .probe-kv-item { min-width: 0; }
+.probe-ip-addrs > .probe-kv-item {
+  flex: 1 1 max-content;
+  min-width: 28%;
+  max-width: 100%;
+  justify-content: flex-start;
+  align-items: baseline;
+}
+.probe-ip-addrs .probe-kv-item span:last-child {
+  text-align: left;
+}
+.probe-ip-addrs > details {
+  flex-basis: 100%;
+  min-width: 0;
+  padding-top: 6px;
+}
 .probe-family[aria-pressed="true"] { background: var(--accent); color: var(--foreground); }
 
 .probe-service.is-checking {

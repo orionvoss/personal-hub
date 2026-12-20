@@ -212,6 +212,25 @@ fn ipv6_unconfigured(local: Option<&[Ipv6Addr]>, route: &std::io::Result<IpAddr>
         || (e.kind()==std::io::ErrorKind::NetworkUnreachable && local.is_some()))
 }
 
+fn ipv6_capability() -> (Option<Vec<Ipv6Addr>>, Option<Ipv6Addr>, bool) {
+    let local_ipv6 = std::fs::read_to_string("/proc/net/if_inet6")
+        .ok()
+        .map(|raw| global_addresses(&raw));
+    // Kernel route lookup accounts for policy routing and multiple source addresses.
+    let route = route_source("[2606:4700:4700::1111]:443".parse().unwrap());
+    let no_v6 = ipv6_unconfigured(local_ipv6.as_deref(), &route);
+    let source = match route {
+        Ok(IpAddr::V6(ip)) => Some(ip),
+        _ => None,
+    };
+    (local_ipv6, source, no_v6)
+}
+
+// Consult kernel state each round without sending packets.
+pub(crate) fn skip_ipv6() -> bool {
+    !loopback_test_enabled() && ipv6_capability().2
+}
+
 pub async fn detect_public_ips() -> PublicIpObservation {
     let (v4_urls, v6_urls) = if loopback_test_enabled() {
         let v4 = std::env::var("PERSONAL_HUB_PROBE_PUBLIC_IPV4_URL")
@@ -237,15 +256,7 @@ pub async fn detect_public_ips() -> PublicIpObservation {
     let mut no_v4 = false;
     let mut no_v6 = false;
     if !loopback_test_enabled() {
-        local_ipv6 = std::fs::read_to_string("/proc/net/if_inet6")
-            .ok()
-            .map(|raw| global_addresses(&raw));
-        // Kernel route lookup accounts for policy routing and multiple source addresses.
-        let route = route_source("[2606:4700:4700::1111]:443".parse().unwrap());
-        no_v6 = ipv6_unconfigured(local_ipv6.as_deref(), &route);
-        if let Ok(IpAddr::V6(ip)) = route {
-            ipv6_source = Some(ip);
-        }
+        (local_ipv6, ipv6_source, no_v6) = ipv6_capability();
         no_v4 = route_source("1.1.1.1:443".parse().unwrap()).is_err_and(|e| {
             e.kind() == std::io::ErrorKind::NetworkUnreachable || e.raw_os_error() == Some(97)
         }) && std::fs::read_to_string("/proc/net/fib_trie").is_ok_and(|s| {

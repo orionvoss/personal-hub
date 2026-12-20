@@ -184,7 +184,18 @@ export function updateIpSection(detail, flash = false) {
   if (fields.org) lines.push(["运营组织", fields.org]);
   if (fields.ptr && fields.ptr !== s["ipv" + v]) lines.push(["PTR", fields.ptr]);
   if (fields.is_bogon === true) lines.push(["地址类型", "保留或未分配"]);
-  for (const [key, value] of lines) host.append(kvItem(key, value));
+  for (const [key, value] of lines) {
+    const item = kvItem(key, value);
+    if (key === "PTR" || (v === 6 && value.includes(":"))) {
+      const text = item.lastElementChild;
+      text.replaceChildren();
+      for (const part of value.split(/(?<=[.:])(?!:)/)) {
+        if (text.hasChildNodes()) text.append(document.createElement("wbr"));
+        text.append(part);
+      }
+    }
+    host.append(item);
+  }
   if (rows.length && !rows.some((r) => r.status === "ok"))
     host.append(node("span", rows.some((r) => r.status === "quota_exceeded") ? "属性查询受限" : "属性查询失败", "meta"));
   const history = detail.ip_quality.history?.filter((entry) => entry.ip_version === v && entry.ip !== s["ipv" + v]);

@@ -177,18 +177,35 @@ struct CarrierRound {
     statuses: std::collections::BTreeSet<String>,
 }
 
+impl ServerSummaryRow {
+    fn primary_family(&self) -> u8 {
+        // Match the network and service tabs: prefer a known IPv4 exit, then IPv6.
+        let v4 = self.ipv4.is_some() && self.ipv4_error.as_deref() != Some("not_configured");
+        let v6 = self.ipv6_error.as_deref() != Some("not_configured")
+            && (self.ipv6.is_some()
+                || self.ipv6_source.is_some()
+                || self
+                    .local_ipv6
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty()));
+        if !v4 && v6 { 6 } else { 4 }
+    }
+}
+
 pub(super) fn carrier_history(
     conn: &Connection,
     id: &str,
     limit: i64,
+    family: u8,
 ) -> rusqlite::Result<Vec<Value>> {
     let mut stmt = conn.prepare_cached(
         "SELECT ts,carrier,status,sent,received,median_ms FROM net_quality_samples
-         WHERE server_id=?1 AND ts IN (
+         WHERE server_id=?1 AND ip_version=?3 AND target_id NOT IN ('ct-sh','cm-sh') AND ts IN (
             SELECT DISTINCT ts FROM net_quality_samples WHERE server_id=?1 ORDER BY ts DESC LIMIT ?2
          )",
     )?;
-    let mut rows = stmt.query(params![id, limit])?;
+    let mut rows = stmt.query(params![id, limit, family])?;
     let mut rounds: BTreeMap<i64, BTreeMap<String, CarrierRound>> = BTreeMap::new();
     while let Some(row) = rows.next()? {
         let round = rounds.entry(row.get(0)?).or_default();
@@ -305,7 +322,7 @@ pub(crate) async fn get_overview(
             } else {
                 offline_count += 1;
             }
-            let history = carrier_history(conn, &r.id, 30)?;
+            let history = carrier_history(conn, &r.id, 30, r.primary_family())?;
             let traffic = if r.traffic_quota_bytes.is_some() {
                 Some(cycle_traffic_stats(
                     conn,
@@ -574,7 +591,7 @@ pub(crate) async fn get_server_detail(
             tasks = read_tasks(conn, &r.id)?.0;
         }
 
-        let medians = latest_medians(&carrier_history(conn, &r.id, 1)?);
+        let medians = latest_medians(&carrier_history(conn, &r.id, 1, r.primary_family())?);
 
         Ok(Some(json!({
             "server_time": now,

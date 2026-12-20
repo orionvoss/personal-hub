@@ -27,6 +27,16 @@ pub struct NetTargetDef {
     pub default_enabled: bool,
 }
 
+impl NetTargetDef {
+    pub fn sample_id(&self) -> &'static str {
+        match self.id {
+            "ct-sh" => "ct-sh-v2",
+            "cm-sh" => "cm-sh-v2",
+            id => id,
+        }
+    }
+}
+
 /// Static allowlist of Beijing/Shanghai/Guangdong targets for Telecom, Unicom, and Mobile.
 /// Probes are always initiated FROM the VPS to these ports using non-root TCP connect.
 pub const NET_TARGETS: &[NetTargetDef] = &[
@@ -227,6 +237,14 @@ fn resolve_targets(enabled_ids: &[String]) -> Vec<ResolvedTarget> {
     if let Some(overrides) = load_loopback_overrides() {
         return overrides;
     }
+    let mut out = configured_targets(enabled_ids);
+    if out.iter().any(|t| t.ip_version == 6) && crate::public_ip::skip_ipv6() {
+        out.retain(|t| t.ip_version != 6);
+    }
+    out
+}
+
+fn configured_targets(enabled_ids: &[String]) -> Vec<ResolvedTarget> {
     let allowed: BTreeSet<&str> = enabled_ids.iter().map(String::as_str).collect();
     let mut out = Vec::new();
     for def in NET_TARGETS {
@@ -235,11 +253,7 @@ fn resolve_targets(enabled_ids: &[String]) -> Vec<ResolvedTarget> {
         }
         if let Ok(addr) = def.addr.parse::<SocketAddr>() {
             out.push(ResolvedTarget {
-                // Keep config IDs stable while distinguishing historical samples.
-                id: match def.id {
-                    "ct-sh" | "cm-sh" => format!("{}-v2", def.id),
-                    _ => def.id.to_owned(),
-                },
+                id: def.sample_id().to_owned(),
                 carrier: def.carrier.to_owned(),
                 region: def.region.to_owned(),
                 ip_version: def.ip_version,
@@ -323,19 +337,8 @@ fn classify_io_error(err: &std::io::Error) -> NetSampleStatus {
     match err.kind() {
         ErrorKind::TimedOut => NetSampleStatus::Timeout,
         ErrorKind::ConnectionRefused => NetSampleStatus::Refused,
-        ErrorKind::NetworkUnreachable
-        | ErrorKind::HostUnreachable
-        | ErrorKind::AddrNotAvailable => NetSampleStatus::Unsupported,
-        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted => NetSampleStatus::NetworkError,
-        _ => {
-            if let Some(code) = err.raw_os_error() {
-                // ENETUNREACH=101, EHOSTUNREACH=113, EAFNOSUPPORT=97, EADDRNOTAVAIL=99
-                if matches!(code, 97 | 99 | 101 | 113) {
-                    return NetSampleStatus::Unsupported;
-                }
-            }
-            NetSampleStatus::NetworkError
-        }
+        _ if err.raw_os_error() == Some(97) => NetSampleStatus::Unsupported,
+        _ => NetSampleStatus::NetworkError,
     }
 }
 
@@ -390,7 +393,15 @@ async fn probe_single_target(
                 }
                 last_error = Some(err.kind().to_string());
                 // Fail fast on unsupported address family or target port refusing connections.
-                if (cls == NetSampleStatus::Unsupported && sent >= 2 && rtts.is_empty())
+                if ((cls == NetSampleStatus::Unsupported
+                    || matches!(
+                        err.kind(),
+                        std::io::ErrorKind::NetworkUnreachable
+                            | std::io::ErrorKind::HostUnreachable
+                            | std::io::ErrorKind::AddrNotAvailable
+                    ))
+                    && sent >= 2
+                    && rtts.is_empty())
                     || (cls == NetSampleStatus::Refused && refused_count >= 3 && rtts.is_empty())
                 {
                     break;
@@ -516,6 +527,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shanghai_config_resolves_to_versioned_samples() {
+        let targets = configured_targets(&["ct-sh".into(), "cm-sh".into()]);
+        assert_eq!(targets[0].id, "ct-sh-v2");
+        assert_eq!(targets[0].addr.to_string(), "101.226.101.195:443");
+        assert_eq!(targets[1].id, "cm-sh-v2");
+        assert_eq!(targets[1].addr.to_string(), "117.185.117.109:80");
+    }
+
+    #[test]
     fn rtt_stats_exact_median_p95_jitter_and_loss() {
         let stats = compute_rtt_stats(&[10.0, 20.0, 30.0, 40.0, 100.0], 10);
         assert_eq!(stats.received, 5);
@@ -553,10 +573,14 @@ mod tests {
         );
         assert_eq!(
             classify_io_error(&std::io::Error::from_raw_os_error(101)),
-            NetSampleStatus::Unsupported
+            NetSampleStatus::NetworkError
         );
         assert_eq!(
             classify_io_error(&std::io::Error::from_raw_os_error(113)),
+            NetSampleStatus::NetworkError
+        );
+        assert_eq!(
+            classify_io_error(&std::io::Error::from_raw_os_error(97)),
             NetSampleStatus::Unsupported
         );
     }

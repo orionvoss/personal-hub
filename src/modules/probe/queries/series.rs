@@ -174,6 +174,7 @@ fn tcp_fail_rate(sent: u64, recv: u64) -> Option<f64> {
 }
 
 fn query_net_quality_sync(
+    family: u8,
     conn: &Connection,
     server_id: &str,
     range: &str,
@@ -202,11 +203,11 @@ fn query_net_quality_sync(
             "SELECT ts, target_id, carrier, region, ip_version, method, status,
                     sent, received, loss_pct, min_ms, avg_ms, median_ms, p95_ms, max_ms, jitter_ms, error
              FROM net_quality_samples
-             WHERE server_id=?1 AND ts=?2
+             WHERE server_id=?1 AND ts=?2 AND ip_version=?3 AND target_id NOT IN ('ct-sh','cm-sh')
              ORDER BY carrier, region, ip_version",
         )?;
         latest = stmt_lat
-            .query_map(params![server_id, lts], |r| {
+            .query_map(params![server_id, lts, family], |r| {
                 let status: String = r.get(6)?;
                 let measurable = is_measurable_net_status(&status);
                 let loss_pct: Option<f64> = if measurable { Some(r.get(9)?) } else { None };
@@ -239,7 +240,7 @@ fn query_net_quality_sync(
     let mut stmt = conn.prepare(
         "SELECT ts, carrier, status, sent, received, median_ms, jitter_ms
          FROM net_quality_samples
-         WHERE server_id=?1 AND ts>?2 AND ts<=?3
+         WHERE server_id=?1 AND ts>?2 AND ts<=?3 AND ip_version=?4 AND target_id NOT IN ('ct-sh','cm-sh')
          ORDER BY ts ASC",
     )?;
     let mut buckets: BTreeMap<(String, i64), NetBucketAcc> = BTreeMap::new();
@@ -247,7 +248,7 @@ fn query_net_quality_sync(
     let mut offpeak_map: HashMap<String, PeakAcc> = HashMap::new();
     let mut total_samples = 0usize;
 
-    let mut rows = stmt.query(params![server_id, since, now])?;
+    let mut rows = stmt.query(params![server_id, since, now, family])?;
     while let Some(r) = rows.next()? {
         total_samples += 1;
         let ts: i64 = r.get(0)?;
@@ -341,13 +342,33 @@ fn query_net_quality_sync(
         "total_samples": total_samples,
         "time_zone": tz.name(),
         "methodology": "由目标 VPS 主动向国内电信/联通/移动观测点发起 TCPing 探测；每轮仅统计有成功握手的测点，按实际请求数计算失败率。",
-        "targets_catalog": NET_TARGETS.iter().map(|t| json!({
-            "id": t.id, "label": t.label, "carrier": t.carrier, "region": t.region, "ip_version": t.ip_version
-        })).collect::<Vec<_>>(),
         "latest": latest,
         "peak_comparison": peak_comparison,
         "series": series_by_carrier,
     }))
+}
+
+fn current_targets(data: &mut Value, family: u8, enabled: &[String]) {
+    let samples = data["latest"].take();
+    let mut latest = Vec::new();
+    let mut catalog = Vec::new();
+    for t in NET_TARGETS
+        .iter()
+        .filter(|t| t.ip_version == family && enabled.iter().any(|id| id == t.id))
+    {
+        let id = t.sample_id();
+        catalog.push(json!({"id":id, "label":t.label, "carrier":t.carrier, "region":t.region, "ip_version":family}));
+        let sample = samples
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["target_id"] == id);
+        latest.push(sample.cloned().unwrap_or_else(|| json!({
+            "target_id":id, "carrier":t.carrier, "region":t.region, "ip_version":family, "status":"pending"
+        })));
+    }
+    data["latest"] = Value::Array(latest);
+    data["targets_catalog"] = Value::Array(catalog);
 }
 
 pub(crate) async fn get_net_quality(
@@ -360,7 +381,15 @@ pub(crate) async fn get_net_quality(
     let range_owned = range.to_owned();
     let now = unix_now_secs();
     db.call("query net quality series", move |conn| {
-        query_net_quality_sync(conn, &sid, &range_owned, tz, now)
+        let cfg = super::load_agent_config(conn)?;
+        let query = |family| -> rusqlite::Result<Value> {
+            let mut data = query_net_quality_sync(family, conn, &sid, &range_owned, tz, now)?;
+            current_targets(&mut data, family, &cfg.enabled_net_targets);
+            Ok(data)
+        };
+        let mut data = query(4)?;
+        data["ipv6"] = query(6)?;
+        Ok(data)
     })
     .await
 }
@@ -416,9 +445,36 @@ mod tests {
     }
 
     #[test]
+    fn same_round_keeps_families_and_replaced_endpoints_separate() {
+        let conn = mem_db();
+        let now = 1_766_102_400i64 / 86400 * 86400 + 13 * 3600;
+        for (id, family, received, ms) in [
+            ("ct-sh", 4, 20, 999),
+            ("ct-sh-v2", 4, 18, 40),
+            ("ct-sh-v6", 6, 15, 80),
+        ] {
+            conn.execute("INSERT INTO net_quality_samples(server_id,ts,target_id,carrier,region,ip_version,method,status,sent,received,loss_pct,median_ms)
+                VALUES('s',?1,?2,'telecom','sh',?3,'tcping','ok',20,?4,100-5*?4,?5)",
+                params![now,id,family,received,ms]).unwrap();
+        }
+        for (family, id, ms, fail) in [(4, "ct-sh-v2", 40.0, 10.0), (6, "ct-sh-v6", 80.0, 25.0)] {
+            let mut q =
+                query_net_quality_sync(family, &conn, "s", "24h", chrono_tz::Asia::Shanghai, now)
+                    .unwrap();
+            current_targets(&mut q, family, &["ct-sh".into(), "ct-sh-v6".into()]);
+            assert_eq!(q["latest"][0]["target_id"], id);
+            assert_eq!(q["latest"][0]["median_ms"], ms);
+            assert_eq!(q["series"]["telecom"][0]["median_ms"], ms);
+            assert_eq!(q["peak_comparison"][0]["peak_fail_rate_pct"], fail);
+            let history = carrier_history(&conn, "s", 30, family).unwrap();
+            assert_eq!(history[0]["telecom"]["fail_pct"], fail);
+        }
+    }
+
+    #[test]
     fn recent_rounds_are_bounded_and_aligned() {
         let conn = mem_db();
-        assert!(carrier_history(&conn, "s", 30).unwrap().is_empty());
+        assert!(carrier_history(&conn, "s", 30, 4).unwrap().is_empty());
         for ts in 1..=32 {
             for (id, carrier, status, rx, ms) in [
                 ("a", "telecom", "ok", 2, Some(10.0)),
@@ -433,7 +489,7 @@ mod tests {
                 VALUES('s',?1,?2,?3,'bj',4,'tcping',?4,10,?5,0,?6)",params![ts,id,carrier,status,rx,ms]).unwrap();
             }
         }
-        let h = carrier_history(&conn, "s", 30).unwrap();
+        let h = carrier_history(&conn, "s", 30, 4).unwrap();
         assert_eq!(h.len(), 30);
         assert_eq!(h[0]["ts"], 3);
         assert_eq!(h[29]["ts"], 32);
@@ -455,13 +511,13 @@ mod tests {
             let ts = now - (30 * 96 - 1 - round) * 900;
             for (tid, carrier) in [
                 ("ct-bj", "telecom"),
-                ("ct-sh", "telecom"),
+                ("ct-sh-v2", "telecom"),
                 ("ct-gd", "telecom"),
                 ("cu-bj", "unicom"),
                 ("cu-sh", "unicom"),
                 ("cu-gd", "unicom"),
                 ("cm-bj", "mobile"),
-                ("cm-sh", "mobile"),
+                ("cm-sh-v2", "mobile"),
                 ("cm-gd", "mobile"),
             ] {
                 tx.execute(
@@ -475,7 +531,7 @@ mod tests {
         tx.commit().unwrap();
 
         let q1 =
-            query_net_quality_sync(&conn, "s1", "24h", chrono_tz::Asia::Hong_Kong, now).unwrap();
+            query_net_quality_sync(4, &conn, "s1", "24h", chrono_tz::Asia::Hong_Kong, now).unwrap();
         assert_eq!(q1["total_samples"], 96 * 9);
         assert_eq!(q1["latest"].as_array().unwrap().len(), 9);
         assert_eq!(q1["latest"][0]["ts"], now);
@@ -485,7 +541,7 @@ mod tests {
         );
 
         let q7 =
-            query_net_quality_sync(&conn, "s1", "7d", chrono_tz::Asia::Hong_Kong, now).unwrap();
+            query_net_quality_sync(4, &conn, "s1", "7d", chrono_tz::Asia::Hong_Kong, now).unwrap();
         assert_eq!(q7["total_samples"], 7 * 96 * 9);
         assert!(q7["series"]["telecom"].as_array().unwrap().len() <= 170);
         assert_eq!(
@@ -494,7 +550,7 @@ mod tests {
         );
 
         let q30 =
-            query_net_quality_sync(&conn, "s1", "30d", chrono_tz::Asia::Hong_Kong, now).unwrap();
+            query_net_quality_sync(4, &conn, "s1", "30d", chrono_tz::Asia::Hong_Kong, now).unwrap();
         assert_eq!(q30["total_samples"], 30 * 96 * 9);
         assert!(q30["series"]["telecom"].as_array().unwrap().len() <= 185);
         assert_eq!(
@@ -575,7 +631,7 @@ mod tests {
 
         conn.execute("INSERT INTO net_quality_samples(server_id, ts, target_id, carrier, region, ip_version, method, status, sent, received, loss_pct)
             VALUES ('s1', ?1, 'ct-sh','telecom','sh',4,'tcping','timeout',20,0,100)",[now]).unwrap();
-        let history = carrier_history(&conn, "s1", 30).unwrap();
+        let history = carrier_history(&conn, "s1", 30, 4).unwrap();
         assert_eq!(history.last().unwrap()["telecom"]["fail_pct"], 10.0);
         let latest = latest_medians(&history);
         assert_eq!(latest["checked_at"], now);
@@ -585,11 +641,11 @@ mod tests {
         assert_eq!(weighted_median(&mut pairs), Some(100.0));
 
         let q =
-            query_net_quality_sync(&conn, "s1", "24h", chrono_tz::Asia::Hong_Kong, now).unwrap();
+            query_net_quality_sync(4, &conn, "s1", "24h", chrono_tz::Asia::Hong_Kong, now).unwrap();
         let series_ct = q["series"]["telecom"].as_array().unwrap();
         let latest_bucket = series_ct.last().unwrap();
         assert_eq!(latest_bucket["fail_rate_pct"], 10.0);
-        assert_eq!(latest_bucket["unmeasurable_samples"], 3);
+        assert_eq!(latest_bucket["unmeasurable_samples"], 1);
         let refused_row = q["latest"]
             .as_array()
             .unwrap()
@@ -597,6 +653,22 @@ mod tests {
             .find(|r| r["target_id"] == "ct-gd")
             .unwrap();
         assert!(refused_row["loss_pct"].is_null());
+        assert_eq!(q["total_samples"], 2);
+        let mut q = q;
+        current_targets(&mut q, 4, &["ct-sh".into(), "cm-sh".into()]);
+        assert_eq!(q["latest"][0]["target_id"], "ct-sh-v2");
+        assert_eq!(q["latest"][1]["target_id"], "cm-sh-v2");
+        assert!(
+            q["latest"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["status"] == "pending" && r["ts"].is_null())
+        );
+        let v6 =
+            query_net_quality_sync(6, &conn, "s1", "24h", chrono_tz::Asia::Hong_Kong, now).unwrap();
+        assert_eq!(v6["total_samples"], 1);
+        assert!(v6["series"]["telecom"][0]["median_ms"].is_null());
     }
 
     fn rollup_db() -> Connection {
@@ -636,14 +708,15 @@ mod tests {
             [(120, "timeout", 20, 0), (60, "ok", 5, 4), (0, "ok", 15, 15)]
         {
             conn.execute("INSERT INTO net_quality_samples(server_id,ts,target_id,carrier,region,ip_version,method,status,sent,received,loss_pct)
-                VALUES ('s',?1,'ct-sh','telecom','sh',4,'tcping',?2,?3,?4,?5)",
+                VALUES ('s',?1,'ct-sh-v2','telecom','sh',4,'tcping',?2,?3,?4,?5)",
                 params![now-offset,status,sent,received,100.0*(sent-received) as f64/sent as f64]).unwrap();
         }
-        let history = carrier_history(&conn, "s", 30).unwrap();
+        let history = carrier_history(&conn, "s", 30, 4).unwrap();
         assert_eq!(history[0]["telecom"]["valid_targets"], 0);
         assert_eq!(history[1]["telecom"]["fail_pct"], 20.0);
         assert_eq!(history[2]["telecom"]["fail_pct"], 0.0);
-        let q = query_net_quality_sync(&conn, "s", "24h", chrono_tz::Asia::Shanghai, now).unwrap();
+        let q =
+            query_net_quality_sync(4, &conn, "s", "24h", chrono_tz::Asia::Shanghai, now).unwrap();
         let peak = &q["peak_comparison"][0];
         assert_eq!(peak["peak_fail_rate_pct"], 5.0);
         assert!(peak["offpeak_fail_rate_pct"].is_null());

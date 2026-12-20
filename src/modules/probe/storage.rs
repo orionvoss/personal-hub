@@ -639,6 +639,7 @@ pub(crate) fn rollup_and_prune(
                 2
             )
         FROM net_quality_samples
+        WHERE target_id NOT IN ('ct-sh','cm-sh')
         GROUP BY server_id, day, carrier, region, ip_version",
         [],
     )?;

@@ -273,6 +273,18 @@ export function updateNetQualitySection(netQuality, netRange, loading, onRange, 
   const rangeHost = document.getElementById("probe-net-range");
   if (!peakHost || !chartHost || !latestHost) return;
 
+  const allFamilies = netQuality;
+  for (const button of document.querySelectorAll("#probe-net-family button")) {
+    const family = button.dataset.family;
+    button.setAttribute("aria-pressed", String(family === peakHost.dataset.family));
+    button.onclick = () => {
+      if (family === peakHost.dataset.family) return;
+      peakHost.dataset.family = family;
+      updateNetQualitySection(allFamilies, netRange, loading, onRange);
+    };
+  }
+  if (peakHost.dataset.family === "6") netQuality = allFamilies?.ipv6;
+
   if (rangeHost) {
     rangeHost.replaceChildren(rangeButtons(netRange, onRange));
   }
@@ -345,19 +357,19 @@ export function updateNetQualitySection(netQuality, netRange, loading, onRange, 
 
   const latest = netQuality?.latest || [];
   const latestHead = node("div", undefined, "probe-panel-head");
-  const latestTs = latest[0]?.ts;
+  const latestTs = latest.find((s) => s.ts)?.ts;
   latestHead.append(
     node("h3", "最新观测点"),
     node("span", latestTs ? formatDateTime(latestTs) : "", "meta"),
   );
   const wrap = node("div", undefined, "probe-table-wrap");
   const table = node("table");
-  table.innerHTML = "<thead><tr><th>运营商</th><th>地区</th><th>协议</th><th>状态</th><th>中位</th><th>平均</th><th>P95</th><th>最低 / 最高</th><th>抖动</th><th>失败率</th><th>包数</th></tr></thead>";
+  table.innerHTML = "<thead><tr><th>运营商</th><th>地区</th><th>状态</th><th>中位</th><th>平均</th><th>P95</th><th>最低 / 最高</th><th>抖动</th><th>失败率</th><th>包数</th></tr></thead>";
   const tb = node("tbody");
   if (!latest.length) {
     const tr = node("tr");
-    const td = node("td", "暂无三网数据");
-    td.colSpan = 11;
+    const td = node("td", "暂无启用的观测点");
+    td.colSpan = 10;
     tr.append(td);
     tb.append(tr);
   }
@@ -365,9 +377,15 @@ export function updateNetQualitySection(netQuality, netRange, loading, onRange, 
     const tr = node("tr");
     tr.append(
       node("td", carrierLabel(s.carrier)),
-      node("td", regionLabel(s.region) + (["ct-sh", "cm-sh"].includes(s.target_id) ? " · 旧测点" : "")),
-      node("td", "IPv" + s.ip_version),
+      node("td", regionLabel(s.region)),
     );
+    if (s.status === "pending") {
+      const pending = node("td", "等待采集", "meta");
+      pending.colSpan = 8;
+      tr.append(pending);
+      tb.append(tr);
+      continue;
+    }
     const stTd = node("td");
     const badgeCls = s.status === "ok" ? "is-ok" : (s.status === "unsupported" || s.status === "refused" || s.status === "no_samples") ? "" : "is-bad";
     const badge = node("span", netStatusLabel(s.status), "probe-badge " + badgeCls);
@@ -488,6 +506,19 @@ function renderNetworkTab(body, detail, netQuality, netRange, loading, actions) 
 
   const peakHost = node("div");
   peakHost.id = "probe-net-peak";
+  const known = families(detail.server);
+  peakHost.dataset.family = known[0] ?? 4;
+  if (known.length > 1) {
+    const tabs = node("div", undefined, "probe-inline-actions");
+    tabs.id = "probe-net-family";
+    for (const v of known) {
+      const tab = node("button", "IPv" + v, "probe-family");
+      tab.type = "button";
+      tab.dataset.family = v;
+      tabs.append(tab);
+    }
+    titleBox.append(tabs);
+  }
   top.append(head, peakHost);
   body.append(top);
 

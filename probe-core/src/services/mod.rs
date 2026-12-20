@@ -431,7 +431,7 @@ pub async fn run_service_checks(
     cancel: watch::Receiver<bool>,
 ) -> Vec<ServiceCheckResult> {
     let allowed: BTreeSet<&str> = enabled_ids.iter().map(String::as_str).collect();
-    let targets: Vec<(&'static ServiceDef, u8)> = SERVICES
+    let mut targets: Vec<(&'static ServiceDef, u8)> = SERVICES
         .iter()
         .filter(|def| match only_service {
             Some(id) => def.id == id,
@@ -449,6 +449,9 @@ pub async fn run_service_checks(
         })
         .collect();
 
+    if targets.iter().any(|(_, v)| *v == 6) && crate::public_ip::skip_ipv6() {
+        targets.retain(|(_, v)| *v != 6);
+    }
     let need_v4 = targets.iter().any(|(_, v)| *v == 4);
     let need_v6 = targets.iter().any(|(_, v)| *v == 6);
     let client_v4 = if need_v4 { shared_client(4).ok() } else { None };
