@@ -11,7 +11,6 @@ const DEFAULT_BIND: &str = "127.0.0.1:3000";
 const DB_ENV: &str = "PERSONAL_HUB_DB_PATH";
 const DEFAULT_DB: &str = "data/personal-hub.sqlite3";
 const PROBE_DB_ENV: &str = "PERSONAL_HUB_PROBE_DB_PATH";
-const PROBE_KEY_ENV: &str = "PERSONAL_HUB_PROBE_KEY_FILE";
 pub(crate) const PUBLIC_ORIGIN_ENV: &str = "PERSONAL_HUB_PUBLIC_ORIGIN";
 pub(crate) const AGENT_ORIGIN_ENV: &str = "PERSONAL_HUB_AGENT_ORIGIN";
 
@@ -163,7 +162,6 @@ pub(crate) struct Config {
     pub(crate) bind: SocketAddr,
     pub(crate) db_path: PathBuf,
     pub(crate) probe_db_path: PathBuf,
-    pub(crate) probe_key_file: Option<PathBuf>,
 }
 
 impl Config {
@@ -186,19 +184,10 @@ impl Config {
                 .unwrap_or_else(|| Path::new("."))
                 .join("probe.sqlite3"),
         };
-        let probe_key_file = match env::var_os(PROBE_KEY_ENV) {
-            Some(val) => Some(Self::parse_named_db_path(
-                PROBE_KEY_ENV,
-                &val,
-                &working_dir,
-            )?),
-            None => None,
-        };
         Ok(Self {
             bind,
             db_path,
             probe_db_path,
-            probe_key_file,
         })
     }
 

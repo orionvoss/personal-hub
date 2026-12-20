@@ -54,7 +54,6 @@ impl ProbeRuntime {
             .await?;
 
         state.set_cached_config(cfg);
-        state.refresh_key_health().await;
 
         for (task_id, server_id, task_json, created_at) in pending_rows {
             if server_id != "local-hub"

@@ -1,7 +1,7 @@
 import { unlockVault, decryptItem } from "./crypto.js";
 import { vaultState } from "./snapshot.js";
 // This object is never passed to access.save/updateState or a network request.
-export function createSecrets(io, { cleared, changed, hiddenGrace, idleMinutes = () => 5, show }) {
+export function createSecrets(io, { cleared, changed, hiddenGrace, idleMinutes = () => 0, expire, activity, show }) {
   let epoch = 0,
     key = null,
     header = null,
@@ -13,7 +13,7 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, idleMinutes =
   let entries = new Map();
   function idleMs() {
     const minutes = Number(idleMinutes());
-    return (Number.isFinite(minutes) && minutes > 0 ? minutes : 5) * 60000;
+    return minutes > 0 ? minutes * 60000 : Infinity;
   }
   function hidesLock() {
     return hiddenGrace() !== null;
@@ -36,7 +36,7 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, idleMinutes =
     if (key) snapshotsChanged(io.session);
     if (key && document.hidden && !hiddenUntil && hidesLock()) beginHidden();
     if (key && (Date.now() >= deadline || (hiddenUntil && Date.now() >= hiddenUntil)))
-      lock("密码库已自动锁定；请重新输入 Hub 访问密钥。");
+      expire("密码库已自动锁定；请重新输入 Hub 访问密钥。");
     return !!key;
   }
   function ticket(requireUnlocked = true) {
@@ -109,21 +109,25 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, idleMinutes =
   }
   function snapshotsChanged(own) {
     if (key && (own !== owner || own?.state.get("vault:vault-header")?.version !== header?.version))
-      lock("加密头已变化，密码库立即锁定。请用 Hub 访问密钥重新解锁。");
+      expire("加密头已变化，密码库立即锁定。请用 Hub 访问密钥重新解锁。");
   }
   function beginHidden() {
     if (hiddenUntil) return;
     const seconds = hiddenGrace();
     if (seconds === null) return;
-    if (!key || !seconds) { lock("页面已隐藏，密码库已锁定。"); return; }
+    if (!key || !seconds) { expire("页面已隐藏，密码库已锁定。"); return; }
     // A brief grace retains the key. Work begun before hiding is cancelled.
     epoch++;
     loadSerial++;
     hiddenUntil = Date.now() + seconds * 1000;
+    activity(hiddenUntil, deadline);
     hiddenTimer = setTimeout(check, seconds * 1000);
   }
   const touch = () => {
-    if (check()) deadline = Date.now() + idleMs();
+    if (check()) {
+      deadline = Date.now() + idleMs();
+      activity(hiddenUntil, deadline);
+    }
   };
   window.addEventListener("pointerdown", touch, { passive: true });
   window.addEventListener("keydown", touch);
@@ -131,6 +135,7 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, idleMinutes =
     if (document.hidden) beginHidden();
     else if (check()) {
       hiddenUntil = 0;
+      activity(0, deadline);
       clearTimeout(hiddenTimer);
       hiddenTimer = null;
       void reload().catch(show);

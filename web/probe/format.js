@@ -130,27 +130,6 @@ export function netStatusLabel(st) {
   }[st] || st;
 }
 
-export function ipStatusMeta(st) {
-  return {
-    ok: { label: "正常", cls: "is-ok" },
-    not_configured: { label: "未配 Key", cls: "" },
-    quota_exceeded: { label: "已限额", cls: "is-warn" },
-    failed: { label: "失败", cls: "is-bad" },
-    unsupported: { label: "不支持", cls: "" },
-  }[st] || { label: st || "未知", cls: "" };
-}
-
-export function riskLevelMeta(level) {
-  const key = String(level || "").trim().toLowerCase();
-  return {
-    low: { label: "低风险", cls: "is-ok" },
-    medium: { label: "中风险", cls: "is-warn" },
-    high: { label: "高风险", cls: "is-bad" },
-    "very high": { label: "极高风险", cls: "is-bad" },
-    very_high: { label: "极高风险", cls: "is-bad" },
-  }[key] || { label: level || "—", cls: "" };
-}
-
 export function speedtestPresetLabel(p) {
   return ({ small: "轻量", medium: "标准" })[p] || p || "—";
 }
@@ -182,7 +161,7 @@ export function formatTaskLabel(task, extra = {}) {
     collect_metrics: "资源采集",
     net_quality: "三网延迟检测",
     public_ip: "公网 IP 检测",
-    ip_quality: "IP 质量查询",
+    ip_quality: "网络属性查询",
     speedtest: "带宽测速",
   }[type] || "检测任务";
 }

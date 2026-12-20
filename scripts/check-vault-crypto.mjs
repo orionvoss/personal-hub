@@ -37,27 +37,6 @@ async function checkLateCipherPersistence(vault,header,material){
   assert.equal(saved.drafts.length,0);assert.equal($("entry-title").value,"");assert.equal($("entry-password").value,"");
   assert.equal($("entry-dialog").open,false);
 }
-async function checkHandoff(key){
-  const self={}, port={};
-  let now=0;
-  const source=await readFile(new URL("../web/shared/vault-handoff.js",import.meta.url),"utf8");
-  new Script(source).runInNewContext({self,Date:{now:()=>now},setTimeout:()=>1,clearTimeout(){}});
-  self.onconnect({ports:[port]});
-  const offer=()=>port.onmessage({data:{type:"offer",session:"a",key,expires:10}});
-  function take(session){
-    let received;
-    port.onmessage({data:{type:"take",session},ports:[{postMessage(value){received=value;}}]});
-    return received;
-  }
-  offer();
-  assert.equal(take("b"),null);
-  assert.equal(take("a"),key);
-  assert.equal(take("a"),null);
-  offer();port.onmessage({data:{type:"clear"}});
-  assert.equal(take("a"),null);
-  offer();now=10; // Browser timers may be suspended.
-  assert.equal(take("a"),null);
-}
 export async function checkVaultCrypto(){
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const base=new URL("../web/vault/crypto.js",import.meta.url);
@@ -69,7 +48,7 @@ const expected=(purpose)=>Buffer.from(hkdfSync("sha256",root,"","personal-hub/"+
 assert.equal(authKey,"phuba1_"+expected("auth").toString("hex"));
 assert.equal(material.extractable,false);
 assert.deepEqual(material.usages,["deriveKey"]);
-await checkHandoff(material);
+assert.equal(structuredClone(material).extractable,false);
 await assert.rejects(()=>deriveVaultKey(authKey));
 await assert.rejects(()=>deriveLoginKeys("phubk1_"+root.slice(7)));
 const header=await vault.initializeVault(material);
@@ -110,7 +89,7 @@ try{
   const snapshot={id:"vault-header",kind:"header",version:1,deleted:false,data:header};
   const io={session:{state:new Map([["vault:vault-header",snapshot]])}};
   let cleared=0,grace=0;
-  const secrets=createSecrets(io,{cleared(){cleared++;},changed(){},hiddenGrace:()=>grace,show(error){throw error;}});
+  const secrets=createSecrets(io,{cleared(){cleared++;},changed(){},hiddenGrace:()=>grace,expire:()=>secrets.lock(),activity(){},show(error){throw error;}});
   const pendingUnlock=secrets.unlock(material);secrets.lock();
   await assert.rejects(()=>pendingUnlock);assert.equal(secrets.unlocked,false);assert.equal(secrets.key,null);
   const changedHeadUnlock=secrets.unlock(material);
@@ -139,7 +118,7 @@ try{
   document.hidden=false;visibility();assert.equal(secrets.unlocked,false);
 
   let noHideGrace=null,idleMinutes=15;
-  const relaxed=createSecrets(io,{cleared(){},changed(){},hiddenGrace:()=>noHideGrace,idleMinutes:()=>idleMinutes,show(error){throw error;}});
+  const relaxed=createSecrets(io,{cleared(){},changed(){},hiddenGrace:()=>noHideGrace,idleMinutes:()=>idleMinutes,expire:()=>relaxed.lock(),activity(){},show(error){throw error;}});
   const relaxedVisibility=documentEvents.get("visibilitychange");
   await relaxed.unlock(material);
   const relaxedToken=relaxed.ticket();

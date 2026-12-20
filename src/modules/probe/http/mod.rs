@@ -18,7 +18,7 @@ use axum::{
     Router,
     extract::DefaultBodyLimit,
     http::HeaderMap,
-    routing::{delete, get, post, put},
+    routing::{get, post},
 };
 use chrono_tz::Tz;
 use probe_core::{MAX_REGISTER_BODY_BYTES, MAX_REPORT_BODY_BYTES};
@@ -65,7 +65,6 @@ pub(crate) fn routes(probe: Arc<ProbeState>) -> Router<Arc<crate::core::storage:
             "/probe/api/servers/{id}/ip-quality/refresh",
             post(tasks::refresh_ip_quality_handler),
         )
-        .route("/probe/api/compare", get(servers::compare_handler))
         .route(
             "/probe/api/servers/{id}/tasks/{task_id}",
             get(tasks::task_status_handler),
@@ -77,11 +76,6 @@ pub(crate) fn routes(probe: Arc<ProbeState>) -> Router<Arc<crate::core::storage:
         .route(
             "/probe/api/settings",
             get(settings::get_settings_handler).put(settings::put_settings_handler),
-        )
-        .route("/probe/api/api-keys", put(settings::put_api_key_handler))
-        .route(
-            "/probe/api/api-keys/{provider}",
-            delete(settings::delete_api_key_handler),
         )
         .route(
             "/probe/api/maintenance/prune",

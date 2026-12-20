@@ -29,54 +29,35 @@ function authFailure(code, status = 0) {
   return Object.assign(new Error(text), { status, code });
 }
 
-// A worker may not survive navigation in every browser. In that case the vault
-// asks for the same Hub key locally. Never fall back to storing it on disk.
-function vaultHandoff() {
-  if (typeof SharedWorker !== "function") return null;
-  try {
-    return new SharedWorker("/assets/shared/vault-handoff.js", { extendedLifetime: true }).port;
-  } catch (error) {
-    if (error.name !== "SecurityError") throw error;
-    return null;
-  }
-}
+const grantKey = "shared:vault-grant";
+const leaseKey = "personal-hub-vault-lease";
 
 export function vaultIdleMinutes() {
-  const value = Number(readPreference("vault-idle-minutes", 15));
-  return [5, 15, 30, 60].includes(value) ? value : 15;
+  const value = Number(readPreference("vault-idle-minutes", 0));
+  return [5, 15, 30, 60].includes(value) ? value : 0;
+}
+
+function vaultBinding(own) {
+  const header = own.state.get("vault:vault-header");
+  return {
+    device: JSON.stringify([own.clientId, own.generation]),
+    header: header && JSON.stringify([header.version, header.data.vault_id, header.data.key_id]),
+  };
 }
 
 export function createAccess(area) {
-  const handoff = vaultHandoff();
-  function offerVaultKey(key) {
-    if (!csrf || blocked || !handoff) return;
-    handoff.postMessage({ type: "offer", session: csrf, key, expires: Date.now() + vaultIdleMinutes() * 60000 });
-  }
-  async function takeVaultKey() {
-    if (!handoff || area !== "vault" || blocked || !csrf || closing) return null;
-    const session = csrf;
-    return new Promise((resolve) => {
-      const { port1, port2 } = new MessageChannel();
-      const timer = setTimeout(() => finish(null), 1500);
-      function finish(key) {
-        clearTimeout(timer);
-        port1.close();
-        resolve(!closing && !blocked && session === csrf ? key : null);
-      }
-      port1.onmessage = ({ data }) => finish(data);
-      handoff.postMessage({ type: "take", session }, [port2]);
-    });
-  }
   let csrf = null, state = null, release = null, held = false, loading = null, closing = false, writing = 0;
   let blocked = false, blockedHandler = null;
   let updates = Promise.resolve();
   let splitMailBodies = null;
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("personal-hub-access") : null;
   function notifyBlocked() {
-    handoff?.postMessage({ type: "clear" });
+    leaseId = null;
+    try { localStorage.removeItem(leaseKey); } catch { /* The gate also deletes the IndexedDB grant. */ }
     blocked = true; csrf = null; blockedHandler?.();
   }
   if (channel) channel.onmessage = (event) => {
+    if (event.data?.type === "vault-lock") { onVaultLock?.(); return; }
     if (event.data?.type !== "blocked") return;
     readGate().then((gate) => {
       if (!gate.blocked) return;
@@ -88,7 +69,7 @@ export function createAccess(area) {
 
   const ready = new Promise((resolve, reject) => {
     if (!navigator.locks) return reject(new Error("浏览器需要支持 Web Locks，才能安全保存待确认操作。"));
-    navigator.locks.request("personal-hub-" + area, { ifAvailable: true, mode: area === "entry" ? "shared" : "exclusive" }, async (lock) => {
+    navigator.locks.request("personal-hub-" + area, { ifAvailable: true, mode: area === "entry" || area === "vault" ? "shared" : "exclusive" }, async (lock) => {
       if (!lock) return reject(new Error("此页面已在其他标签使用。请回到该标签，或先关闭它。"));
       held = true;
       resolve();
@@ -146,6 +127,7 @@ export function createAccess(area) {
           if (gate.format !== 1 || typeof gate.blocked !== "boolean" || typeof gate.logoutPending !== "boolean"
               || !Number.isSafeInteger(gate.revision) || gate.revision < 0) throw new Error("本机访问状态损坏，已停止接入。");
           result = change ? change(gate) : gate;
+          if (change && (result.blocked || gate.blocked)) store.delete(grantKey);
           if (change) store.put(result, gateKey);
         } catch (cause) { error = cause; }
       }
@@ -230,7 +212,21 @@ export function createAccess(area) {
         next = { ...next };
         delete next.mailDetails;
       }
-      await transaction("readwrite", (store) => { store.put(next, area); });
+      await transaction("readwrite", (store) => {
+        if (area !== "vault") { store.put(next, area); return; }
+        // Multiple vault tabs may read together. Never overwrite a newer draft or pending write.
+        const request = store.get(area);
+        let stale = false;
+        request.onsuccess = () => {
+          if (request.result?.revision !== saved.revision || request.result?.client?.id !== saved.client?.id) {
+            stale = true;
+            return;
+          }
+          next = { ...next, revision: (saved.revision || 0) + 1 };
+          store.put(next, area);
+        };
+        return () => { if (stale) throw new Error("另一标签页已更新密码库，请刷新后再操作。"); };
+      });
       state = next;
       if (retireLegacyBodies) splitMailBodies = null;
       return state;
@@ -282,7 +278,7 @@ export function createAccess(area) {
   }
 
   function useSessionProof(session) {
-    if (typeof session.csrf !== "string") throw authFailure("invalid_session_response");
+    if (session.authenticated !== true || !session.csrf || typeof session.csrf !== "string") throw authFailure("invalid_session_response");
     csrf = session.csrf;
     saveDisplayZone(session.time_zone);
   }
@@ -307,9 +303,12 @@ export function createAccess(area) {
         // An absent client after server recovery can still use the registration path below.
         let proof;
         try { proof = await raw("/auth/session", "GET", undefined, saved.client); }
-        catch (error) { if (error.status !== 401) throw error; }
+        catch (error) {
+          if (error.status !== 401) throw error;
+          // A replacement client must not inherit a rejected device's unlock grant.
+          if (area === "vault") await lockVault();
+        }
         if (proof) {
-          if (proof.authenticated !== true) throw authFailure("invalid_session_response");
           useSessionProof(proof);
           if ((await readGate()).blocked) throw authFailure("unauthorized", 401);
           return { ...await load(), checkedDevice: { ...proof.device, sync_protocol: proof.sync_protocol,
@@ -335,6 +334,80 @@ export function createAccess(area) {
   }
   const restore = (options) => ownerAccess(() => restoreUnlocked(options));
 
+  // A fresh server proof is required on every activation. The lease contains
+  // only a random revocation marker and deadlines, never key material.
+  let leaseId, onVaultLock;
+  function readLease() {
+    try { return JSON.parse(localStorage.getItem(leaseKey)); }
+    catch { return null; }
+  }
+  function updateLease(hiddenUntil = 0, deadline) {
+    const lease = readLease();
+    if (!leaseId || lease?.id !== leaseId) return;
+    const minutes = vaultIdleMinutes();
+    lease.until = minutes ? (deadline ?? Date.now() + minutes * 60000) : 0;
+    lease.hiddenUntil = hiddenUntil;
+    try { localStorage.setItem(leaseKey, JSON.stringify(lease)); }
+    catch { void lockVault().catch(() => onVaultLock?.()); }
+  }
+  function lockVault() {
+    leaseId = null;
+    try { localStorage.removeItem(leaseKey); } catch { /* deletion below remains authoritative */ }
+    channel?.postMessage({ type: "vault-lock" });
+    return enqueueWrite(() => transaction("readwrite", (store) => { store.delete(grantKey); }));
+  }
+  window.addEventListener("storage", (event) => {
+    if (event.key === leaseKey && leaseId && readLease()?.id !== leaseId) onVaultLock?.();
+  });
+  async function sessionTag() {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(csrf));
+    return Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join("");
+  }
+  async function rememberVaultKey(key, own, stillValid = () => true) {
+    if (!csrf || blocked || closing || own?.offline) return;
+    const session = csrf, tag = await sessionTag(), id = crypto.randomUUID();
+    if (session !== csrf || blocked || closing || own?.controller.signal.aborted || !stillValid()) return;
+    try {
+      localStorage.setItem(leaseKey, JSON.stringify({ id }));
+      leaseId = id;
+      updateLease();
+      await enqueueWrite(() => transaction("readwrite", (store) => {
+        if (stillValid() && !blocked && csrf === session && readLease()?.id === id)
+          store.put({ id, tag, key, binding: own && vaultBinding(own) }, grantKey);
+      }));
+    } catch {
+      // CryptoKey cloning/storage is optional. The current page can still unlock manually.
+      leaseId = null;
+      return false;
+    }
+    return true;
+  }
+  async function takeVaultKey(own) {
+    if (area !== "vault" || own.offline || own.syncIncomplete || !csrf || blocked || closing) return;
+    const session = csrf, tag = await sessionTag(), binding = vaultBinding(own);
+    const grant = await transaction("readwrite", (store) => {
+      const request = store.get(grantKey);
+      let result;
+      request.onsuccess = () => {
+        const saved = request.result, lease = readLease();
+        if (!saved || saved.tag !== tag || saved.id !== lease?.id || saved.key?.extractable !== false ||
+            (saved.binding && saved.binding.device !== binding.device) ||
+            (saved.binding?.header && saved.binding.header !== binding.header)) return;
+        if ((lease.until && Date.now() >= lease.until) || (lease.hiddenUntil && Date.now() >= lease.hiddenUntil)) {
+          store.delete(grantKey);
+          return;
+        }
+        if (!saved.binding || (!saved.binding.header && binding.header)) store.put({ ...saved, binding }, grantKey);
+        result = saved;
+      };
+      return () => result;
+    });
+    if (!grant || closing || blocked || session !== csrf || readLease()?.id !== grant.id) return;
+    leaseId = grant.id;
+    updateLease();
+    return grant.key;
+  }
+
   async function login(key) {
     return ownerAccess(async () => {
       if (area !== "entry") await load();
@@ -353,12 +426,12 @@ export function createAccess(area) {
         return { ...current, blocked: false, logoutPending: false, revision: current.revision + 1 };
       });
       blocked = false;
-      if (area === "entry") { offerVaultKey(vaultKey); return; }
+      await rememberVaultKey(vaultKey);
+      if (area === "entry") return;
       const saved = await restoreUnlocked({ sessionVerified: true, loginClient: session.client });
       if (closing || saved.offline || csrf !== session.csrf) return { saved };
       // Pass direct login material separately. It must never become part of a saved context.
       if (area === "vault") return { saved, vaultKey };
-      offerVaultKey(vaultKey);
       return { saved };
     });
   }
@@ -395,7 +468,6 @@ export function createAccess(area) {
   }
 
   async function invalidateLocal(reason) {
-    handoff?.postMessage({ type: "clear" });
     csrf = null;
     if (["sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(reason))
       await updateState((saved) => ({ ...saved, localAccess: false, invalidReason: reason }));
@@ -436,7 +508,7 @@ export function createAccess(area) {
 
   window.addEventListener("focus", () => { readGate().then((gate) => { if (gate.blocked) notifyBlocked(); }).catch(() => {}); });
   return { restore, login, save, updateState, load, loadCache, updateCache, headers, logout, invalidateLocal, reconnect, exportRetained,
-    assertAccess, takeVaultKey, offerVaultKey, onBlocked: (handler) => { blockedHandler = handler; } };
+    assertAccess, takeVaultKey, rememberVaultKey, lockVault, updateLease, onVaultLock: (handler) => { onVaultLock = handler; }, onBlocked: (handler) => { blockedHandler = handler; } };
 }
 
 export function bindAccessControls(io, access, activate, on, show) {

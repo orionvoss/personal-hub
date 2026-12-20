@@ -4,7 +4,6 @@ use super::{MAX_LONG_POLL_SECS, verify_owner, verify_owner_with_tz};
 use crate::core::http::{ApiError, Reply};
 use crate::modules::probe::{
     ingest::ingest_report_items_in_tx,
-    ip_quality::IpRefreshScope,
     queries,
     runtime::{ProbeState, empty_report_item, expire_stale_tasks},
 };
@@ -528,19 +527,19 @@ pub(super) async fn refresh_ip_quality_handler(
     let mut started = Vec::new();
     if req_v.is_none_or(|v| v == 4)
         && let Some(ip) = v4
-        && probe.spawn_ip_refresh(id.clone(), 4, ip, IpRefreshScope::All)
+        && probe.spawn_ip_refresh(id.clone(), 4, ip)
     {
         started.push(4);
     }
     if req_v.is_none_or(|v| v == 6)
         && let Some(ip) = v6
-        && probe.spawn_ip_refresh(id.clone(), 6, ip, IpRefreshScope::All)
+        && probe.spawn_ip_refresh(id.clone(), 6, ip)
     {
         started.push(6);
     }
     Ok(Reply::ok(json!({
         "started_families": started,
-        "inflight_families": probe.inflight_ip_families(&id),
+        "inflight_families": probe.inflight_ip_families(&id).into_iter().filter(|v| req_v.is_none_or(|wanted| wanted == *v)).collect::<Vec<_>>(),
         "addresses": addresses,
         "after": after,
     })))

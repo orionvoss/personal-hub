@@ -10,7 +10,6 @@ pub(crate) mod ip_quality;
 pub(crate) mod page;
 pub(crate) mod queries;
 pub(crate) mod runtime;
-pub(crate) mod secrets;
 pub(crate) mod storage;
 pub(crate) mod traffic;
 

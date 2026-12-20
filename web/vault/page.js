@@ -23,7 +23,7 @@ function normalizeHiddenGrace(value) {
 let hiddenGrace = normalizeHiddenGrace(readPreference("vault-hidden-grace", "never"));
 $("vault-hidden-grace").value = String(hiddenGrace);
 
-const idleTimeoutChoices = [5, 15, 30, 60];
+const idleTimeoutChoices = [0, 5, 15, 30, 60];
 let idleTimeout = vaultIdleMinutes();
 $("vault-idle-timeout").value = String(idleTimeout);
 
@@ -35,20 +35,12 @@ function showUnlocked() {
         ? "隐藏 " + hiddenGrace + " 秒后锁定"
         : "隐藏时立即锁定";
   $("lock-status").textContent =
-    idleTimeout + " 分钟无操作会锁定 · " + hiddenText;
+    (idleTimeout ? idleTimeout + " 分钟无操作会锁定 · " : "") + hiddenText;
 }
-// Register before the session and secrets pagehide handlers clear the key.
-// Only an explicit in-Hub link with "keep unlocked" can pass a one-shot grant.
-let movingWithinHub = false;
-document.addEventListener("click", (event) => {
-  const link = event.target.closest("a[data-workspace-link], a.hub-brand");
-  movingWithinHub = !!link && link.origin === location.origin && link.pathname !== location.pathname && !event.defaultPrevented &&
-    !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
-});
-window.addEventListener("pagehide", () => {
-  if (movingWithinHub && hiddenGrace === "never" && material && io.session && !io.session.offline &&
-      (secrets.unlocked || Date.now() < setupExpires)) io.access.offerVaultKey(material);
-});
+function lockVault(reason) {
+  secrets.lock(reason);
+  io.access.lockVault().catch(show);
+}
 
 const io = createVaultSession({
   controls,
@@ -62,13 +54,18 @@ const io = createVaultSession({
   },
   async afterLogin(own, loginKey) {
     const token = document.hidden && hiddenGrace !== "never" ? null : secrets.ticket(false);
-    const key = loginKey ?? await io.access.takeVaultKey();
-    if (!key || !token || !secrets.valid(token)) return;
+    if (!token) return;
+    // Reading or binding a stored CryptoKey may fail on a browser without clone support.
+    const key = await io.access.takeVaultKey(own).catch(() => {
+      if (secrets.valid(token)) feedback("无法读取自动解锁密钥，请使用原 Hub 访问密钥。", true);
+      return null;
+    }) ?? loginKey;
+    if (!key || !secrets.valid(token)) return;
     material = key;
     if (!own.state.has("vault:vault-header") || io.pending) {
       // A key awaiting creation or a frozen request still has an idle deadline.
-      setupExpires = Date.now() + idleTimeout * 60000;
-      setupTimer = setTimeout(() => secrets.lock("验证已过期，请重新输入访问密钥。"), idleTimeout * 60000);
+      setupExpires = idleTimeout ? Date.now() + idleTimeout * 60000 : Infinity;
+      if (idleTimeout) setupTimer = setTimeout(() => lockVault("验证已过期，请重新输入访问密钥。"), idleTimeout * 60000);
       $("lock-status").textContent = io.pending ? "请先核对未确认请求。" : "已验证本次登录。";
     }
   },
@@ -85,7 +82,7 @@ const io = createVaultSession({
         await unlock(material, token);
       } catch (error) {
         if (secrets.valid(token)) {
-          secrets.lock("密码库保持锁定。");
+          lockVault("密码库保持锁定。");
           feedback(error.message, true);
         }
       }
@@ -115,6 +112,8 @@ const io = createVaultSession({
 secrets = createSecrets(io, {
   hiddenGrace: () => (hiddenGrace === "never" ? null : hiddenGrace),
   idleMinutes: () => idleTimeout,
+  expire: lockVault,
+  activity: io.access.updateLease,
   show,
   cleared(reason) {
     const active = document.activeElement;
@@ -140,6 +139,7 @@ secrets = createSecrets(io, {
     controls();
   },
 });
+io.access.onVaultLock(() => secrets.lock("密码库已在其他标签页锁定。"));
 const drafts = createCipherDrafts(io);
 entries = createEntries({ io, secrets, drafts });
 conflicts = createVaultConflicts({ io, secrets });
@@ -183,7 +183,7 @@ async function unlock(key, token) {
   if (!secrets.valid(token) || !secrets.unlocked) return;
   clearTimeout(setupTimer);
   setupExpires = 0;
-  material = key;
+  material = null;
   feedback("");
 }
 
@@ -207,7 +207,7 @@ async function submitGate() {
   try {
     if (creating) {
       if (!material || Date.now() >= setupExpires) {
-        secrets.lock("创建会话已过期，请重新验证访问密钥。");
+        lockVault("创建会话已过期，请重新验证访问密钥。");
         return;
       }
       const response = await io.api("/vault/header");
@@ -223,6 +223,11 @@ async function submitGate() {
       input = "";
       secrets.assert(token);
       await unlock(key, token);
+      if (secrets.valid(token) && secrets.unlocked && !own.offline) {
+        const stored = await io.access.rememberVaultKey(key, own, () => secrets.valid(token));
+        if (!secrets.valid(token)) return;
+        if (!stored) { notice("已在本页解锁。浏览器无法保存自动解锁密钥。"); return; }
+      }
       if (secrets.valid(token) && secrets.unlocked)
         notice(own.offline ? "已在本机解锁离线副本，登录尚未验证。" : "密码库已在本机解锁。");
     }
@@ -257,7 +262,7 @@ on("unlock-form", "submit", async (event) => {
   }
 });
 
-on("lock-now", "click", () => secrets.lock(secrets.unlocked ? undefined : "已清除本次验证，请重新输入访问密钥。"));
+on("lock-now", "click", () => lockVault(secrets.unlocked ? undefined : "已清除本次验证，请重新输入访问密钥。"));
 on("vault-hidden-grace", "change", () => {
   const raw = $("vault-hidden-grace").value;
   if (!["never", "0", "15", "30"].includes(raw)) return;

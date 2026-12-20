@@ -27,13 +27,6 @@ CREATE TABLE IF NOT EXISTS probe_settings (
     updated_at INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS probe_api_keys (
-    provider TEXT PRIMARY KEY,
-    encrypted_value TEXT NOT NULL,
-    hint TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS servers (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -236,12 +229,9 @@ CREATE TABLE IF NOT EXISTS ip_quality_snapshots (
     server_id TEXT NOT NULL,
     ip_version INTEGER NOT NULL,
     ip TEXT NOT NULL,
-    kind TEXT NOT NULL, -- meta | risk
+    kind TEXT NOT NULL,
     source TEXT NOT NULL,
     status TEXT NOT NULL, -- ok | not_configured | quota_exceeded | failed | unsupported
-    score INTEGER,
-    score_scale TEXT,
-    risk_level TEXT,
     is_current INTEGER NOT NULL DEFAULT 1,
     checked_at INTEGER NOT NULL,
     payload_json TEXT NOT NULL,
@@ -319,7 +309,6 @@ impl ProbeDb {
 const REQUIRED_TABLES_PROBE_SQL: &[&str] = &[
     "SELECT key, value FROM probe_meta LIMIT 0",
     "SELECT singleton, config_version, config_json, updated_at FROM probe_settings LIMIT 0",
-    "SELECT provider, encrypted_value, hint, updated_at FROM probe_api_keys LIMIT 0",
     "SELECT id, name, region_code, region_label, group_name, provider, plan_name, notes, is_local, enabled, sort_order, enrollment_token_hash, enrollment_expires_at, device_token_hash, revoked, agent_version, last_seen_at, last_boot_id, static_info_json, latest_metrics_json, latest_rates_json, latest_disk_json, install_hash, install_expires_at, ipv4, ipv6, ipv4_error, ipv6_error, ipv4_changed_at, ipv6_changed_at, ipv6_local_json, ipv6_source, traffic_quota_bytes, traffic_reset_day, traffic_mode, purchase_price_scaled, renewal_price_scaled, currency, billing_cycle, purchased_at, expires_at, auto_renew, billing_notes, created_at, updated_at FROM servers LIMIT 0",
     "SELECT server_id, report_id, received_at FROM agent_reports_dedup LIMIT 0",
     "SELECT server_id, ts, cpu_pct, cpu_steal_pct, load1, load5, load15, mem_total_bytes, mem_avail_bytes, mem_used_bytes, mem_used_pct, swap_total_bytes, swap_used_bytes, swap_used_pct, disk_total_bytes, disk_used_bytes, disk_avail_bytes, disk_used_pct, rx_bps, tx_bps, uptime_secs FROM metrics_raw LIMIT 0",
@@ -330,7 +319,7 @@ const REQUIRED_TABLES_PROBE_SQL: &[&str] = &[
     "SELECT id, server_id, ts, target_id, carrier, region, ip_version, method, status, sent, received, loss_pct, min_ms, avg_ms, median_ms, p95_ms, max_ms, jitter_ms, error FROM net_quality_samples LIMIT 0",
     "SELECT server_id, day, carrier, region, ip_version, samples, ok_samples, median_ms_avg, loss_pct_avg, jitter_ms_avg, peak_median_ms_avg, offpeak_median_ms_avg FROM net_quality_daily LIMIT 0",
     "SELECT id, server_id, service_id, category, ip_version, status, region, http_status, detail, checked_at FROM service_checks LIMIT 0",
-    "SELECT id, server_id, ip_version, ip, kind, source, status, score, score_scale, risk_level, is_current, checked_at, payload_json, error FROM ip_quality_snapshots LIMIT 0",
+    "SELECT id, server_id, ip_version, ip, kind, source, status, is_current, checked_at, payload_json, error FROM ip_quality_snapshots LIMIT 0",
     "SELECT task_id, server_id, task_json, state, message, result_json, created_at, updated_at FROM probe_tasks LIMIT 0",
     "SELECT task_id, server_id, preset, status, download_mbps, upload_mbps, bytes_downloaded, bytes_uploaded, duration_ms, provider, error, created_at FROM speedtest_runs LIMIT 0",
 ];
@@ -608,8 +597,7 @@ pub(crate) fn rollup_and_prune(
     }
 
     // Daily net quality rollups (using UTC day for rollup bucket stability; peak hours 12:00-16:00 UTC = 20:00-24:00 CST).
-    // TCP failure rate is sample-weighted across measurable outcomes ('ok'/'timeout') only;
-    // unmeasurable targets ('refused'/'unsupported'/'network_error'/'no_samples') are excluded.
+    // Weight attempts only within target rounds with successful handshakes.
     tx.execute(
         "INSERT OR REPLACE INTO net_quality_daily(
             server_id, day, carrier, region, ip_version, samples, ok_samples,
@@ -627,10 +615,10 @@ pub(crate) fn rollup_and_prune(
                 2
             ),
             CASE
-                WHEN SUM(CASE WHEN status IN ('ok', 'timeout') AND sent > 0 THEN sent ELSE 0 END) > 0 THEN
+                WHEN SUM(CASE WHEN status = 'ok' AND received > 0 AND sent > 0 THEN sent ELSE 0 END) > 0 THEN
                     ROUND(
-                        SUM(CASE WHEN status IN ('ok', 'timeout') AND sent > 0 THEN MAX(sent - received, 0) ELSE 0 END) * 100.0
-                        / SUM(CASE WHEN status IN ('ok', 'timeout') AND sent > 0 THEN sent ELSE 0 END),
+                        SUM(CASE WHEN status = 'ok' AND received > 0 AND sent > 0 THEN MAX(sent - received, 0) ELSE 0 END) * 100.0
+                        / SUM(CASE WHEN status = 'ok' AND received > 0 AND sent > 0 THEN sent ELSE 0 END),
                         2
                     )
                 ELSE NULL
@@ -689,7 +677,7 @@ pub(crate) fn rollup_and_prune(
     Ok((1, pruned))
 }
 
-/// Explicitly prune monitoring history older than `days` (keeps servers, billing, settings, API keys, IP history).
+/// Explicitly prune monitoring history older than `days` (keeps servers, billing, settings, IP history).
 pub(crate) fn prune_history_older_than(
     conn: &mut Connection,
     days: u32,

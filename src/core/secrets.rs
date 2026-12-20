@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 
 #[derive(Debug)]
 pub(crate) enum SecretError {
-    Unavailable(String),
+    Unavailable,
     InvalidKeyFile,
     PrivateKeyRequired,
     #[cfg_attr(unix, allow(dead_code))]
@@ -122,16 +122,12 @@ pub(crate) fn read_private_key_file(path: &Path) -> Result<Zeroizing<[u8; 32]>, 
             (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC).bits() as i32,
         );
     }
-    let file = options
-        .open(path)
-        .map_err(|error| SecretError::Unavailable(error.to_string()))?;
+    let file = options.open(path).map_err(|_| SecretError::Unavailable)?;
     read_verified_key_file(file)
 }
 
 fn read_verified_key_file(mut file: std::fs::File) -> Result<Zeroizing<[u8; 32]>, SecretError> {
-    let metadata = file
-        .metadata()
-        .map_err(|error| SecretError::Unavailable(error.to_string()))?;
+    let metadata = file.metadata().map_err(|_| SecretError::Unavailable)?;
     if !metadata.is_file() || metadata.len() != 32 {
         return Err(SecretError::InvalidKeyFile);
     }
@@ -148,82 +144,8 @@ fn read_verified_key_file(mut file: std::fs::File) -> Result<Zeroizing<[u8; 32]>
     }
     let mut key = Zeroizing::new([0u8; 32]);
     file.read_exact(key.as_mut())
-        .map_err(|error| SecretError::Unavailable(error.to_string()))?;
+        .map_err(|_| SecretError::Unavailable)?;
     Ok(key)
-}
-
-#[cfg(unix)]
-pub(crate) fn load_or_create_private_key_file(
-    path: &Path,
-    tmp_prefix: &str,
-) -> Result<Zeroizing<[u8; 32]>, SecretError> {
-    use std::os::unix::fs::OpenOptionsExt;
-    match OpenOptions::new()
-        .read(true)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC).bits() as i32)
-        .open(path)
-    {
-        Ok(file) => read_verified_key_file(file),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            create_private_key_file(path, tmp_prefix)
-        }
-        Err(error) => Err(SecretError::Unavailable(error.to_string())),
-    }
-}
-
-#[cfg(unix)]
-pub(crate) fn create_private_key_file(
-    path: &Path,
-    tmp_prefix: &str,
-) -> Result<Zeroizing<[u8; 32]>, SecretError> {
-    use std::{
-        fs,
-        io::Write,
-        os::unix::fs::{OpenOptionsExt, PermissionsExt},
-    };
-    let parent = path
-        .parent()
-        .ok_or_else(|| SecretError::Unavailable("key path missing parent".to_owned()))?;
-    fs::create_dir_all(parent)
-        .map_err(|error| SecretError::Unavailable(format!("cannot create key dir: {error}")))?;
-    let mut key = Zeroizing::new([0u8; 32]);
-    getrandom::fill(key.as_mut()).map_err(|_| SecretError::RandomUnavailable)?;
-    let suffix = probe_core::random_hex(6).map_err(|_| SecretError::RandomUnavailable)?;
-    let tmp = parent.join(format!("{tmp_prefix}{suffix}"));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC).bits() as i32)
-        .open(&tmp)
-        .map_err(|error| SecretError::Unavailable(format!("cannot create key temp: {error}")))?;
-    file.write_all(key.as_ref())
-        .and_then(|()| file.sync_all())
-        .map_err(|error| {
-            let _ = fs::remove_file(&tmp);
-            SecretError::Unavailable(format!("cannot write key temp: {error}"))
-        })?;
-    drop(file);
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).map_err(|error| {
-        let _ = fs::remove_file(&tmp);
-        SecretError::Unavailable(format!("cannot set key temp permissions: {error}"))
-    })?;
-    match fs::hard_link(&tmp, path) {
-        Ok(()) => {
-            let _ = fs::remove_file(&tmp);
-            Ok(key)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let _ = fs::remove_file(&tmp);
-            read_private_key_file(path)
-        }
-        Err(error) => {
-            let _ = fs::remove_file(&tmp);
-            Err(SecretError::Unavailable(format!(
-                "cannot publish key atomically: {error}"
-            )))
-        }
-    }
 }
 
 #[cfg(test)]

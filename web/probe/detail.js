@@ -25,7 +25,6 @@ import {
   families,
   flashUpdated,
   kvItem,
-  renderIpTab,
   renderServicesTab,
   setServiceBusy,
   updateIpSection,
@@ -126,8 +125,6 @@ export function renderDetailView({
     renderTrafficTab(body, detail);
   } else if (activeTab === "services") {
     renderServicesTab(body, detail, actions);
-  } else if (activeTab === "ip") {
-    renderIpTab(body, detail, actions);
   } else if (activeTab === "info") {
     renderInfoTab(body, detail);
   }
@@ -368,7 +365,7 @@ export function updateNetQualitySection(netQuality, netRange, loading, onRange, 
     const tr = node("tr");
     tr.append(
       node("td", carrierLabel(s.carrier)),
-      node("td", regionLabel(s.region)),
+      node("td", regionLabel(s.region) + (["ct-sh", "cm-sh"].includes(s.target_id) ? " · 旧测点" : "")),
       node("td", "IPv" + s.ip_version),
     );
     const stTd = node("td");
@@ -471,7 +468,7 @@ function renderNetworkTab(body, detail, netQuality, netRange, loading, actions) 
   const infoDetails = node("details", undefined, "probe-hint-details");
   infoDetails.append(
     node("summary", "口径"),
-    node("p", netQuality?.methodology || "由目标 VPS 主动向国内电信/联通/移动观测点发起 TCPing 探测；失败率为有效包 TCP 握手失败占比（不等同于 ICMP 丢包），拒绝连接与不支持样本不计入均值。", "meta"),
+    node("p", netQuality?.methodology || "由目标 VPS 主动向国内电信/联通/移动观测点发起 TCPing 探测；每轮仅统计有成功握手的测点，按实际请求数计算失败率。", "meta"),
   );
   titleBox.append(infoDetails);
 

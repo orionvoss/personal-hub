@@ -134,17 +134,13 @@ fn probe_end_to_end_isolation_dedup_ip_billing_and_backup() {
 
     let (mock_url, stop_mock, mock_thread) = spawn_mock_http(|path| {
         if path.starts_with("/ip/ipapi_is/") {
-            (200, "application/json", r#"{"location":{"country":"Hong Kong","country_code":"HK","city":"Hong Kong"},"asn":{"asn":13335,"org":"TestNet"},"company":{"name":"TestHost","type":"hosting"},"is_datacenter":true,"is_proxy":false,"is_vpn":false,"is_tor":false,"is_abuser":false}"#.to_owned())
-        } else if path.starts_with("/ip/abuseipdb/") {
+            (200, "application/json", json!({"ip":path.rsplit('/').next(),"country":"Hong Kong","asn":"AS13335 TestNet","company":"TestHost","is_bogon":false}).to_string())
+        } else if path.starts_with("/ip/ipwho_is/") {
             (
                 429,
                 "application/json",
                 r#"{"errors":[{"detail":"quota"}]}"#.to_owned(),
             )
-        } else if path.starts_with("/ip/ipregistry/") {
-            (500, "application/json", r#"{"error":"down"}"#.to_owned())
-        } else if path.starts_with("/ip/") {
-            (200, "application/json", r#"{"success":true,"country":"Japan","country_code":"JP","region":"Tokyo","city":"Tokyo","connection":{"asn":2497,"org":"MockISP","isp":"MockISP"}}"#.to_owned())
         } else if path == "/ipv4" {
             (200, "text/plain", "203.0.113.10\n".to_owned())
         } else {
@@ -384,31 +380,7 @@ fn probe_end_to_end_isolation_dedup_ip_billing_and_backup() {
     assert_eq!(det.body["traffic"]["cycle"]["tx_bytes"], 850);
     assert_eq!(det.body["traffic"]["cycle"]["billed_bytes"], 2900);
 
-    // 7. API key sealing/masking & IP quality multi-source statuses.
-    let key_put = request(
-        &f,
-        &s.address,
-        Some(&owner_hdr),
-        "PUT",
-        "/probe/api/api-keys",
-        Some(&json!({"provider":"abuseipdb","api_key":"secret-abuse-token-9876"})),
-    );
-    assert_eq!(key_put.status, 200);
-    assert_eq!(key_put.body["hint"], "••••9876");
-    let settings = request(
-        &f,
-        &s.address,
-        Some(&owner_hdr),
-        "GET",
-        "/probe/api/settings",
-        None,
-    );
-    assert_eq!(settings.status, 200);
-    assert!(
-        !serde_json::to_string(&settings.body)
-            .unwrap()
-            .contains("secret-abuse-token")
-    );
+    // Anonymous metadata and rate limiting.
 
     // Wait briefly for IP quality lookup triggered by hk-01 IPv4 observation.
     let mut ip_ok = false;
@@ -427,20 +399,14 @@ fn probe_end_to_end_isolation_dedup_ip_billing_and_backup() {
             .any(|r| r["source"] == "ipapi_is" && r["status"] == "ok")
             && rows
                 .iter()
-                .any(|r| r["source"] == "abuseipdb" && r["status"] == "quota_exceeded")
-            && rows
-                .iter()
-                .any(|r| r["source"] == "ipregistry" && r["status"] == "failed")
+                .any(|r| r["source"] == "ipwho_is" && r["status"] == "quota_exceeded")
         {
             ip_ok = true;
             break;
         }
         thread::sleep(Duration::from_millis(150));
     }
-    assert!(
-        ip_ok,
-        "expected ok / quota_exceeded / failed IP quality statuses"
-    );
+    assert!(ip_ok, "expected ok / quota_exceeded IP quality statuses");
 
     // Change hk-01 IPv4 -> old IP rows must no longer be marked current.
     let batch_ip = json!({
@@ -1899,42 +1865,6 @@ fn probe_fault_isolation_preserves_five_business_modules() {
     assert_eq!(ag_st, 503);
     assert_eq!(ag_body["error"], "probe_db_unavailable");
     s.stop();
-
-    // Case B: Corrupt/insecure .probe.key with valid probe.sqlite3 keeps probe readable & degrades keys cleanly.
-    let _ = fs::remove_file(&probe_db);
-    let probe_key = f.db.parent().unwrap().join(".probe.key");
-    fs::write(&probe_key, b"short-bad-key").unwrap();
-    fs::set_permissions(&probe_key, fs::Permissions::from_mode(0o644)).unwrap();
-
-    let mut cmd2 = f.command();
-    cmd2.env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1");
-    let mut s2 = Server::start_command(&f, cmd2);
-    assert_eq!(
-        request(&f, &s2.address, None, "GET", "/health", None).status,
-        200
-    );
-    let ov = request(
-        &f,
-        &s2.address,
-        Some(&owner_hdr),
-        "GET",
-        "/probe/api/overview",
-        None,
-    );
-    assert_eq!(ov.status, 200);
-    assert_eq!(ov.body["health"]["key_ok"], false);
-    assert_eq!(ov.body["health"]["key_error"], "probe_key_unavailable");
-    let put_k = request(
-        &f,
-        &s2.address,
-        Some(&owner_hdr),
-        "PUT",
-        "/probe/api/api-keys",
-        Some(&json!({"provider":"abuseipdb","api_key":"test-key-123456"})),
-    );
-    assert_eq!(put_k.status, 503);
-    assert_eq!(put_k.body["error"], "probe_key_unavailable");
-    s2.stop();
 }
 
 #[test]
@@ -2516,37 +2446,12 @@ fn probe_fast_local_collect_agent_long_poll_and_local_cancel() {
 }
 
 #[test]
-fn probe_validation_utf8_keys_body_limits_and_unknown_schema_degrades() {
+fn probe_validation_body_limits_and_unknown_schema_degrades() {
     let f = Fixture::new();
     let owner_hdr = f.add("probe-val-owner");
     let mut cmd = f.command();
     cmd.env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1");
     let mut s = Server::start_command(&f, cmd);
-
-    // 1. UTF-8 API keys: rejected for ASCII header provider (abuseipdb), accepted & masked safely for query provider.
-    let bad_utf8 = request(
-        &f,
-        &s.address,
-        Some(&owner_hdr),
-        "PUT",
-        "/probe/api/api-keys",
-        Some(&json!({"provider":"abuseipdb","api_key":"密钥测试一二三四五六"})),
-    );
-    assert_eq!(bad_utf8.status, 400);
-    assert_eq!(bad_utf8.body["error"], "invalid_api_key");
-
-    let ok_utf8 = request(
-        &f,
-        &s.address,
-        Some(&owner_hdr),
-        "PUT",
-        "/probe/api/api-keys",
-        Some(&json!({"provider":"ipinfo","api_key":"令牌一二三四五六七八"})),
-    );
-    assert_eq!(ok_utf8.status, 200);
-    assert_eq!(ok_utf8.body["configured"], true);
-    let hint = ok_utf8.body["hint"].as_str().unwrap();
-    assert!(!hint.contains("令牌一二三四五六七八"));
 
     // 2. Strict parameter validation replaces silent clamping.
     for payload in [

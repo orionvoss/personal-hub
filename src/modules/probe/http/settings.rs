@@ -1,17 +1,11 @@
-//! Owner HTTP endpoints for probe settings, encrypted API keys, and history pruning.
+//! Owner HTTP endpoints for probe settings, and history pruning.
 
 use super::verify_owner;
 use crate::core::http::{ApiError, Reply};
-use crate::modules::probe::{
-    ip_quality::{is_valid_key_provider, validate_provider_api_key},
-    queries,
-    runtime::ProbeState,
-    secrets::mask_key_hint,
-    storage::prune_history_older_than,
-};
+use crate::modules::probe::{queries, runtime::ProbeState, storage::prune_history_older_than};
 use axum::{
     Json,
-    extract::{Path, State, rejection::JsonRejection},
+    extract::{State, rejection::JsonRejection},
     http::HeaderMap,
 };
 use probe_core::{
@@ -83,83 +77,6 @@ pub(super) async fn put_settings_handler(
     let new_ver = saved_cfg.config_version;
     probe.set_cached_config(saved_cfg);
     Ok(Reply::ok(json!({ "config_version": new_ver })))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct PutApiKeyRequest {
-    provider: String,
-    api_key: String,
-}
-
-pub(super) async fn put_api_key_handler(
-    State(probe): State<Arc<ProbeState>>,
-    headers: HeaderMap,
-    body: Result<Json<PutApiKeyRequest>, JsonRejection>,
-) -> Result<Reply, ApiError> {
-    verify_owner(&probe, &headers).await?;
-    let Json(input) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
-    if !is_valid_key_provider(&input.provider) {
-        return Err(ApiError::bad_request("unknown_ip_provider"));
-    }
-    let trimmed = validate_provider_api_key(&input.provider, &input.api_key)
-        .map_err(ApiError::bad_request)?;
-    let secrets = probe
-        .secrets
-        .as_ref()
-        .map_err(|code| ApiError::service_unavailable(code))?;
-    let probe_db = probe.require_db()?;
-    let sealed = secrets
-        .seal(&input.provider, trimmed)
-        .map_err(|_| ApiError::internal())?;
-    let hint = if input.provider == "scamalytics" {
-        let (_, key_part) = trimmed.split_once(':').unwrap_or(("", trimmed));
-        mask_key_hint(key_part)
-    } else {
-        mask_key_hint(trimmed)
-    };
-    let prov = input.provider.clone();
-    let h = hint.clone();
-    let now = unix_now_secs();
-    probe_db
-        .call("save encrypted ip api key", move |conn| {
-            conn.execute(
-                "INSERT INTO probe_api_keys(provider, encrypted_value, hint, updated_at)
-                 VALUES(?1, ?2, ?3, ?4)
-                 ON CONFLICT(provider) DO UPDATE SET
-                   encrypted_value=excluded.encrypted_value,
-                   hint=excluded.hint,
-                   updated_at=excluded.updated_at",
-                params![&prov, &sealed, &h, now],
-            )
-        })
-        .await
-        .map_err(|_| ApiError::internal())?;
-    probe.refresh_key_health().await;
-    Ok(Reply::ok(
-        json!({ "provider": input.provider, "configured": true, "hint": hint }),
-    ))
-}
-
-pub(super) async fn delete_api_key_handler(
-    State(probe): State<Arc<ProbeState>>,
-    headers: HeaderMap,
-    Path(provider): Path<String>,
-) -> Result<Reply, ApiError> {
-    verify_owner(&probe, &headers).await?;
-    if !is_valid_key_provider(&provider) {
-        return Err(ApiError::bad_request("unknown_ip_provider"));
-    }
-    let p = provider.clone();
-    let probe_db = probe.require_db()?;
-    probe_db
-        .call("delete ip api key", move |conn| {
-            conn.execute("DELETE FROM probe_api_keys WHERE provider=?1", [&p])
-        })
-        .await
-        .map_err(|_| ApiError::internal())?;
-    probe.refresh_key_health().await;
-    Ok(Reply::ok(json!({ "provider": provider, "deleted": true })))
 }
 
 #[derive(Deserialize)]

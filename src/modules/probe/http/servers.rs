@@ -1,4 +1,4 @@
-//! Owner HTTP endpoints for probe server inventory, enrollment, overview, metrics, and compare.
+//! Owner HTTP endpoints for probe server inventory, enrollment, overview, and metrics.
 
 use super::{clean_text, sha256_bytes, verify_owner, verify_owner_with_tz};
 use crate::core::{
@@ -504,41 +504,6 @@ pub(super) async fn server_net_quality_handler(
     }
     let probe_db = probe.require_db()?;
     let body = queries::get_net_quality(&probe_db, &id, range, tz)
-        .await
-        .map_err(|_| ApiError::internal())?;
-    Ok(Reply::ok(body))
-}
-
-#[derive(Deserialize)]
-pub(super) struct CompareQuery {
-    #[serde(default)]
-    ids: Option<String>,
-}
-
-pub(super) async fn compare_handler(
-    State(probe): State<Arc<ProbeState>>,
-    headers: HeaderMap,
-    q: Result<Query<CompareQuery>, QueryRejection>,
-) -> Result<Reply, ApiError> {
-    let tz = verify_owner_with_tz(&probe, &headers).await?;
-    let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
-    let ids: Vec<String> = q
-        .ids
-        .as_deref()
-        .unwrap_or("")
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
-    for id in &ids {
-        if !valid_probe_id(id) {
-            return Err(ApiError::bad_request("invalid_server_id"));
-        }
-    }
-    let probe_db = probe.require_db()?;
-    let offline_timeout = probe.cached_config().offline_timeout_secs;
-    let body = queries::get_compare(&probe_db, &ids, tz, offline_timeout)
         .await
         .map_err(|_| ApiError::internal())?;
     Ok(Reply::ok(body))

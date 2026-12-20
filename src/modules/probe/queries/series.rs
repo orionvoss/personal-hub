@@ -272,22 +272,20 @@ fn query_net_quality_sync(
             offpeak_map.entry(carrier).or_default()
         };
 
-        if is_measurable_net_status(&status) && sent > 0 {
+        if status == "ok" && sent > 0 && recv > 0 {
             b.measurable_samples += 1;
             b.measurable_sent = b.measurable_sent.saturating_add(sent);
             b.measurable_recv = b.measurable_recv.saturating_add(recv);
             p.measurable_samples += 1;
             p.measurable_sent = p.measurable_sent.saturating_add(sent);
             p.measurable_recv = p.measurable_recv.saturating_add(recv);
-            if status == "ok" && recv > 0 {
-                b.ok_samples += 1;
-                if let Some(m) = med_ms {
-                    b.latencies.push((m, recv));
-                    p.latencies.push((m, recv));
-                }
-                if let Some(j) = jitter_ms {
-                    b.jitters.push((j, recv));
-                }
+            b.ok_samples += 1;
+            if let Some(m) = med_ms {
+                b.latencies.push((m, recv));
+                p.latencies.push((m, recv));
+            }
+            if let Some(j) = jitter_ms {
+                b.jitters.push((j, recv));
             }
         } else {
             b.unmeasurable_samples += 1;
@@ -342,7 +340,7 @@ fn query_net_quality_sync(
         "bucket_secs": bucket_secs,
         "total_samples": total_samples,
         "time_zone": tz.name(),
-        "methodology": "由目标 VPS 主动向国内电信/联通/移动观测点发起 TCPing 探测；失败率为有效包 TCP 握手失败占比（不等同于 ICMP 丢包），拒绝连接与不支持样本不计入均值。",
+        "methodology": "由目标 VPS 主动向国内电信/联通/移动观测点发起 TCPing 探测；每轮仅统计有成功握手的测点，按实际请求数计算失败率。",
         "targets_catalog": NET_TARGETS.iter().map(|t| json!({
             "id": t.id, "label": t.label, "carrier": t.carrier, "region": t.region, "ip_version": t.ip_version
         })).collect::<Vec<_>>(),
@@ -442,7 +440,8 @@ mod tests {
         assert_eq!(h[29]["telecom"]["ms"], 90.0);
         assert_eq!(h[29]["telecom"]["fail_pct"], 50.0);
         assert!(h[29]["mobile"]["fail_pct"].is_null());
-        assert_eq!(h[28]["unicom"]["fail_pct"], 100.0);
+        assert!(h[28]["unicom"]["fail_pct"].is_null());
+        assert_eq!(h[28]["unicom"]["statuses"], json!(["timeout"]));
         assert!(h[29]["unicom"].is_null());
         assert!(latest_medians(&h)["unicom"].is_null());
     }
@@ -574,7 +573,10 @@ mod tests {
         )
         .unwrap();
 
+        conn.execute("INSERT INTO net_quality_samples(server_id, ts, target_id, carrier, region, ip_version, method, status, sent, received, loss_pct)
+            VALUES ('s1', ?1, 'ct-sh','telecom','sh',4,'tcping','timeout',20,0,100)",[now]).unwrap();
         let history = carrier_history(&conn, "s1", 30).unwrap();
+        assert_eq!(history.last().unwrap()["telecom"]["fail_pct"], 10.0);
         let latest = latest_medians(&history);
         assert_eq!(latest["checked_at"], now);
         assert_eq!(latest["telecom"], 40.0);
@@ -587,7 +589,7 @@ mod tests {
         let series_ct = q["series"]["telecom"].as_array().unwrap();
         let latest_bucket = series_ct.last().unwrap();
         assert_eq!(latest_bucket["fail_rate_pct"], 10.0);
-        assert_eq!(latest_bucket["unmeasurable_samples"], 2);
+        assert_eq!(latest_bucket["unmeasurable_samples"], 3);
         let refused_row = q["latest"]
             .as_array()
             .unwrap()
@@ -624,6 +626,34 @@ mod tests {
         )
         .unwrap();
         conn
+    }
+
+    #[test]
+    fn timeout_is_excluded_per_round_until_recovery() {
+        let mut conn = rollup_db();
+        let now = 1_766_102_400i64 / 86400 * 86400 + 13 * 3600;
+        for (offset, status, sent, received) in
+            [(120, "timeout", 20, 0), (60, "ok", 5, 4), (0, "ok", 15, 15)]
+        {
+            conn.execute("INSERT INTO net_quality_samples(server_id,ts,target_id,carrier,region,ip_version,method,status,sent,received,loss_pct)
+                VALUES ('s',?1,'ct-sh','telecom','sh',4,'tcping',?2,?3,?4,?5)",
+                params![now-offset,status,sent,received,100.0*(sent-received) as f64/sent as f64]).unwrap();
+        }
+        let history = carrier_history(&conn, "s", 30).unwrap();
+        assert_eq!(history[0]["telecom"]["valid_targets"], 0);
+        assert_eq!(history[1]["telecom"]["fail_pct"], 20.0);
+        assert_eq!(history[2]["telecom"]["fail_pct"], 0.0);
+        let q = query_net_quality_sync(&conn, "s", "24h", chrono_tz::Asia::Shanghai, now).unwrap();
+        let peak = &q["peak_comparison"][0];
+        assert_eq!(peak["peak_fail_rate_pct"], 5.0);
+        assert!(peak["offpeak_fail_rate_pct"].is_null());
+        crate::modules::probe::storage::rollup_and_prune(&mut conn, now).unwrap();
+        let daily: f64 = conn
+            .query_row("SELECT loss_pct_avg FROM net_quality_daily", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(daily, 5.0);
     }
 
     #[test]

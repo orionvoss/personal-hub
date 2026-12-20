@@ -1,11 +1,7 @@
-//! Shared probe runtime state, cached config/tasks, key health, and event channels.
+//! Shared probe runtime state, cached config/tasks, and event channels.
 
 use crate::core::{dates, http::ApiError, storage::Database};
-use crate::modules::probe::{
-    ip_quality::{IpRefreshScope, refresh_server_ip_quality},
-    secrets::ProbeSecrets,
-    storage::ProbeDb,
-};
+use crate::modules::probe::{ip_quality::refresh_server_ip_quality, storage::ProbeDb};
 use chrono_tz::Tz;
 use probe_core::{
     AgentConfig, PendingTask, ReportItem, StaticInfo, TaskState, TaskType, TaskUpdate,
@@ -32,21 +28,6 @@ use tracing::warn;
 
 const CANCEL_CACHE_TTL_SECS: i64 = 120;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KeyHealth {
-    KeyUnavailable,
-    DbUnavailable,
-    CheckFailed,
-    NoKeys,
-    Ok {
-        configured: usize,
-    },
-    Undecryptable {
-        configured: usize,
-        undecryptable: usize,
-    },
-}
-
 #[derive(Default)]
 struct TaskCache {
     config: AgentConfig,
@@ -59,8 +40,6 @@ struct TaskCache {
 pub(crate) struct ProbeState {
     probe_db: Mutex<Result<Arc<ProbeDb>, &'static str>>,
     pub(crate) main_db: Arc<Database>,
-    pub(crate) secrets: Result<Arc<ProbeSecrets>, &'static str>,
-    key_health: Mutex<KeyHealth>,
     pub(crate) auto_disabled: bool,
     task_cache: Mutex<TaskCache>,
     config_watch: watch::Sender<i64>,
@@ -76,11 +55,7 @@ pub(crate) struct ProbeState {
 }
 
 impl ProbeState {
-    pub(crate) fn new(
-        probe_db: Arc<ProbeDb>,
-        main_db: Arc<Database>,
-        secrets: Result<Arc<ProbeSecrets>, &'static str>,
-    ) -> Self {
+    pub(crate) fn new(probe_db: Arc<ProbeDb>, main_db: Arc<Database>) -> Self {
         let (config_watch, _) = watch::channel(1i64);
         let (shutdown_tx, _) = watch::channel(false);
         let (task_events, _) = broadcast::channel(64);
@@ -92,16 +67,9 @@ impl ProbeState {
         } else {
             (read_boot_id(), collect_static_info())
         };
-        let initial_health = if secrets.is_ok() {
-            KeyHealth::NoKeys
-        } else {
-            KeyHealth::KeyUnavailable
-        };
         Self {
             probe_db: Mutex::new(Ok(probe_db)),
             main_db,
-            secrets,
-            key_health: Mutex::new(initial_health),
             auto_disabled,
             task_cache: Mutex::new(TaskCache::default()),
             config_watch,
@@ -125,8 +93,6 @@ impl ProbeState {
         Self {
             probe_db: Mutex::new(Err(db_error)),
             main_db,
-            secrets: Err("probe_db_unavailable"),
-            key_health: Mutex::new(KeyHealth::DbUnavailable),
             auto_disabled: true,
             task_cache: Mutex::new(TaskCache::default()),
             config_watch,
@@ -146,7 +112,6 @@ impl ProbeState {
         if let Ok(mut g) = self.probe_db.lock() {
             *g = Err(db_error);
         }
-        self.set_key_health(KeyHealth::DbUnavailable);
     }
 
     pub(crate) fn release_db(&self) {
@@ -172,96 +137,8 @@ impl ProbeState {
             .and_then(|g| g.as_ref().ok().cloned())
     }
 
-    pub(crate) fn secrets_opt(&self) -> Option<&ProbeSecrets> {
-        self.secrets.as_deref().ok()
-    }
-
-    pub(crate) fn key_error(&self) -> Option<&'static str> {
-        self.secrets.as_ref().err().copied()
-    }
-
-    fn set_key_health(&self, status: KeyHealth) {
-        if let Ok(mut g) = self.key_health.lock() {
-            *g = status;
-        }
-    }
-
     pub(crate) fn health_json(&self) -> Value {
-        let status = self
-            .key_health
-            .lock()
-            .map(|g| *g)
-            .unwrap_or(KeyHealth::CheckFailed);
-        let (key_ok, key_status, key_error, undecryptable) = match status {
-            KeyHealth::KeyUnavailable => (false, "key_unavailable", self.key_error(), 0),
-            KeyHealth::DbUnavailable => (false, "db_unavailable", Some("probe_db_unavailable"), 0),
-            KeyHealth::CheckFailed => (
-                false,
-                "check_failed",
-                Some("probe_key_health_check_failed"),
-                0,
-            ),
-            KeyHealth::NoKeys => (true, "no_keys", None, 0),
-            KeyHealth::Ok { .. } => (true, "ok", None, 0),
-            KeyHealth::Undecryptable { undecryptable, .. } => {
-                (false, "undecryptable", None, undecryptable)
-            }
-        };
-        json!({
-            "db_ok": self.db_opt().is_some(),
-            "key_ok": key_ok,
-            "key_status": key_status,
-            "key_error": key_error,
-            "undecryptable_keys": undecryptable,
-        })
-    }
-
-    pub(crate) async fn refresh_key_health(&self) {
-        let Some(secrets) = self.secrets_opt() else {
-            self.set_key_health(KeyHealth::KeyUnavailable);
-            return;
-        };
-        let Some(probe_db) = self.db_opt() else {
-            self.set_key_health(KeyHealth::DbUnavailable);
-            return;
-        };
-        let rows = match probe_db
-            .call("load probe api key envelopes for health", |conn| {
-                let mut stmt =
-                    conn.prepare("SELECT provider, encrypted_value FROM probe_api_keys")?;
-                let out = stmt
-                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(out)
-            })
-            .await
-        {
-            Ok(rows) => rows,
-            Err(err) => {
-                warn!(error = %err, "failed to refresh probe api key health");
-                self.set_key_health(KeyHealth::CheckFailed);
-                return;
-            }
-        };
-        let configured = rows.len();
-        if configured == 0 {
-            self.set_key_health(KeyHealth::NoKeys);
-            return;
-        }
-        let mut undecryptable = 0usize;
-        for (prov, enc) in rows {
-            if secrets.open(&prov, &enc).is_err() {
-                undecryptable += 1;
-            }
-        }
-        if undecryptable > 0 {
-            self.set_key_health(KeyHealth::Undecryptable {
-                configured,
-                undecryptable,
-            });
-        } else {
-            self.set_key_health(KeyHealth::Ok { configured });
-        }
+        json!({"db_ok": self.db_opt().is_some()})
     }
 
     pub(crate) fn begin_shutdown(&self) {
@@ -787,13 +664,12 @@ impl ProbeState {
         out
     }
 
-    /// Spawn an async IP quality refresh for `(server_id, ip_version, ip, scope)` with single-flight protection.
+    /// Spawn an async IP quality refresh for `(server_id, ip_version, ip)` with single-flight protection.
     pub(crate) fn spawn_ip_refresh(
         self: &Arc<Self>,
         server_id: String,
         ip_version: u8,
         ip: String,
-        scope: IpRefreshScope,
     ) -> bool {
         let Some(probe_db) = self.db_opt() else {
             return false;
@@ -809,15 +685,7 @@ impl ProbeState {
         }
         let state = Arc::clone(self);
         tokio::spawn(async move {
-            let res = refresh_server_ip_quality(
-                &probe_db,
-                state.secrets_opt(),
-                &server_id,
-                ip_version,
-                &ip,
-                scope,
-            )
-            .await;
+            let res = refresh_server_ip_quality(&probe_db, &server_id, ip_version, &ip).await;
             if let Err(err) = res {
                 warn!(server_id = %server_id, ip_version, error = %err, "ip quality lookup failed");
             }
@@ -912,43 +780,4 @@ pub(crate) fn expire_stale_tasks(conn: &rusqlite::Connection, now: i64) -> rusql
             now - other_run_ttl
         ],
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::modules::probe::secrets::ProbeSecrets;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    #[tokio::test]
-    async fn refresh_key_health_reports_check_failed_on_db_error() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("phub-probe-health-{nanos}"));
-        std::fs::create_dir_all(&dir).unwrap();
-        let main_db = Arc::new(Database::open(dir.join("main.sqlite3")).await.unwrap());
-        let probe_db = Arc::new(ProbeDb::open(dir.join("probe.sqlite3")).await.unwrap());
-        let secrets = ProbeSecrets::load_or_create(&dir.join(".probe.key")).unwrap();
-        let state = ProbeState::new(Arc::clone(&probe_db), main_db, Ok(Arc::new(secrets)));
-
-        state.refresh_key_health().await;
-        assert_eq!(state.health_json()["key_ok"], true);
-        assert_eq!(state.health_json()["key_status"], "no_keys");
-
-        probe_db
-            .call("drop table for health check failure test", |conn| {
-                conn.execute("DROP TABLE probe_api_keys", [])
-            })
-            .await
-            .unwrap();
-        state.refresh_key_health().await;
-        let h = state.health_json();
-        assert_eq!(h["key_ok"], false);
-        assert_eq!(h["key_status"], "check_failed");
-        assert_eq!(h["key_error"], "probe_key_health_check_failed");
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

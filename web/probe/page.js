@@ -10,7 +10,6 @@ import {
   updateSummaryChart,
 } from "./detail.js";
 import { createTaskController } from "./tasks.js";
-import { renderCompareView } from "./compare.js";
 import { renderSettingsView } from "./settings.js";
 import {
   bindDialogControls,
@@ -100,12 +99,9 @@ const failure = (code, statusCode = 0) => {
     invalid_traffic_reset_day: "流量重置日必须在 1 到 31 之间。",
     invalid_offline_timeout: "离线超时必须在 120 到 3600 秒之间。",
     invalid_retention_days: "保留天数必须在 1 到 3650 之间。",
-    invalid_api_key: "API Key 格式无效，请检查是否包含空白、控制字符或缺少 Scamalytics 用户名。",
     speedtest_confirmation_required: "请先确认带宽测速。",
     speedtest_already_running: "已有测速正在进行。",
     probe_db_unavailable: "探针库不可用（其余模块正常运行），请检查日志或恢复备份。",
-    probe_key_unavailable: ".probe.key 不可用，暂无法保存或解密 API Key。",
-    probe_key_health_check_failed: "无法检查已存 API Key 健康状态，请检查探针库日志。",
   };
   return Object.assign(
     new Error(messages[code] || (statusCode >= 500 ? `服务暂不可用（HTTP ${statusCode}）` : "操作失败：" + code)),
@@ -117,7 +113,7 @@ const access = createAccess("probe");
 const io = { access, session: null, pending: null, busy: false, accessing: false, preparing: false };
 
 const state = {
-  view: "overview", // overview | detail | compare | settings
+  view: "overview", // overview | detail | settings
   statusFilter: "all",
   sort: "order",
   savedScrollY: 0,
@@ -127,8 +123,6 @@ const state = {
   detailTab: "summary",
   metricsRange: "24h",
   netRange: "24h",
-  compareIds: new Set(),
-  compareTouched: false,
   overviewData: null,
   detailData: null,
 };
@@ -345,8 +339,6 @@ function resetState() {
   state.detailTab = "summary";
   state.metricsRange = "24h";
   state.netRange = "24h";
-  state.compareIds = new Set();
-  state.compareTouched = false;
   state.overviewData = null;
   state.detailData = null;
 }
@@ -360,7 +352,6 @@ function clearSessionUi() {
   clearAllDialogs();
   resetState();
   $("probe-cards").replaceChildren();
-  $("view-compare").replaceChildren();
   $("view-settings").replaceChildren();
   resetDetailHeader(null, "idle");
   $("probe-sort").value = "order";
@@ -398,7 +389,7 @@ function switchView(nextView) {
     resetDetailHeader(null, "idle");
   }
   state.view = nextView;
-  for (const name of ["overview", "detail", "compare", "settings"]) {
+  for (const name of ["overview", "detail", "settings"]) {
     $("view-" + name).hidden = name !== nextView;
   }
   $("probe-filter-row").hidden = nextView !== "overview";
@@ -416,12 +407,6 @@ async function loadOverview() {
   if (seq !== viewReqSeq || io.session !== own || state.view !== "overview") return;
   state.overviewData = data;
   renderOverview(data, state, handleOpenServer);
-  if (data.health && !data.health.key_ok && $("probe-notice").hidden) {
-    const msg = data.health.key_status === "check_failed"
-      ? "探针 API Key 健康检查失败，请在「设置」检查。"
-      : ".probe.key 异常，请在「设置」检查。";
-    notice(msg, { tone: "error" });
-  }
 }
 
 async function returnToOverview() {
@@ -487,9 +472,6 @@ function makeDetailActions(page, isCurrentVisit, isCurrentReady, isRendered) {
       } catch (err) {
         if (isCurrentReady()) show(err);
       }
-    },
-    refreshIpQuality: () => {
-      if (isRendered()) void submitMeasurement("ip_quality").catch(show);
     },
     openSpeedtest: () => {
       if (isRendered()) openSpeedtestDialog(page.server);
@@ -718,32 +700,6 @@ const tasks = createTaskController({
 });
 const { stopTracking, submitMeasurement } = tasks;
 
-async function loadCompare() {
-  const own = io.session;
-  const { seq, signal } = nextViewSignal();
-  if (!state.overviewData) {
-    const ov = await probeApi("/probe/api/overview", "GET", undefined, signal);
-    if (seq !== viewReqSeq || io.session !== own || state.view !== "compare") return;
-    state.overviewData = ov;
-  }
-  const allServers = state.overviewData.servers || [];
-  let data = { servers: [] };
-  if (!state.compareTouched || state.compareIds.size > 0) {
-    const query = state.compareIds.size ? `?ids=${encodeURIComponent([...state.compareIds].join(","))}` : "";
-    data = await probeApi("/probe/api/compare" + query, "GET", undefined, signal);
-    if (seq !== viewReqSeq || io.session !== own || state.view !== "compare") return;
-  }
-  renderCompareView($("view-compare"), data, allServers, state.compareIds, state.compareTouched, async (id, checked) => {
-    if (!state.compareTouched) {
-      state.compareTouched = true;
-      state.compareIds = new Set(allServers.map((s) => s.id));
-    }
-    if (checked) state.compareIds.add(id);
-    else state.compareIds.delete(id);
-    try { await loadCompare(); } catch (err) { show(err); }
-  });
-}
-
 async function loadSettings() {
   const own = io.session;
   const { seq, signal } = nextViewSignal();
@@ -753,16 +709,6 @@ async function loadSettings() {
     onSaveConfig: async (cfg) => {
       const res = await probeApi("/probe/api/settings", "PUT", cfg);
       notice(`已保存设置（v${res.config_version}）。`, { tone: "ok" });
-      await loadSettings();
-    },
-    onSaveApiKey: async (provider, apiKey) => {
-      const res = await probeApi("/probe/api/api-keys", "PUT", { provider, api_key: apiKey });
-      notice(`已保存 ${provider} Key (${res.hint})。`, { tone: "ok" });
-      await loadSettings();
-    },
-    onDeleteApiKey: async (provider) => {
-      await probeApi(`/probe/api/api-keys/${encodeURIComponent(provider)}`, "DELETE");
-      notice(`已清除 ${provider} Key。`, { tone: "ok" });
       await loadSettings();
     },
     onPrune: async (days) => {
@@ -781,7 +727,6 @@ async function refreshCurrent() {
   try {
     if (state.view === "overview") await loadOverview();
     else if (state.view === "detail") return await loadDetail();
-    else if (state.view === "compare") await loadCompare();
     else if (state.view === "settings") await loadSettings();
     if (seq === refreshSeq) status("数据已更新。");
   } catch (err) {

@@ -1,10 +1,7 @@
 import { node } from "/assets/shared/dom.js";
 import {
   formatDateTime,
-  formatRelativeTime,
   formatShortTime,
-  ipStatusMeta,
-  riskLevelMeta,
   serviceStatusMeta,
 } from "./format.js";
 
@@ -45,10 +42,10 @@ export function addressNote(s) {
   return known.length ? "" : "等待公网地址上报";
 }
 
-function serviceLine(row, entry, v, dual) {
+function serviceLine(row, entry) {
   const meta = entry ? serviceStatusMeta(entry.status) : { label: "待测", cls: "" };
   row.className = "probe-service-line " + meta.cls;
-  const label = (dual ? "v" + v + " " : "") + meta.label + (entry?.region ? " · " + entry.region : "");
+  const label = meta.label + (entry?.region ? " · " + entry.region : "");
   const time = node("time", formatShortTime(entry?.checked_at, "24h"));
   time.title = formatDateTime(entry?.checked_at);
   row.replaceChildren(node("span", label), time);
@@ -64,7 +61,7 @@ export function updateServiceRows(entries) {
       const entry = entries.find((c) => c.service_id === card.dataset.service && c.ip_version === v);
       if (!entry) continue;
       hit = true;
-      serviceLine(row, entry, v, rows.length > 1);
+      serviceLine(row, entry);
       card.querySelector("[data-note='" + v + "']").textContent =
         "IPv" + v + " · " + formatDateTime(entry.checked_at) + (entry.detail ? " · " + entry.detail : "");
     }
@@ -82,34 +79,59 @@ export function setServiceBusy(serviceId, busy) {
 }
 
 export function renderServicesTab(body, detail, actions) {
-  const available = families(detail.server);
+  const known = families(detail.server);
+  const version = known.includes(detail.family) ? detail.family : known[0];
+  detail.family = version;
+  const top = node("section", undefined, "probe-panel");
+  const tools = node("div", undefined, "probe-panel-head");
+  const tabs = node("div", undefined, "probe-inline-actions");
+  if (known.length > 1) {
+    for (const v of known) {
+      const tab = node("button", "IPv" + v, "probe-family");
+      tab.type = "button";
+      tab.dataset.probeAction = "family";
+      tab.setAttribute("aria-pressed", String(v === version));
+      tab.onclick = () => {
+        if (version === v) return;
+        detail.family = v;
+        body.replaceChildren();
+        renderServicesTab(body, detail, actions);
+        body.querySelector('[aria-pressed="true"]').focus();
+      };
+      tabs.append(tab);
+    }
+  } else tabs.append(node("h3", "网络属性"));
+  const buttons = node("div", undefined, "probe-inline-actions");
+  const check = node("button", "查询公网 IP");
+  check.type = "button";
+  check.dataset.probeAction = "public_ip";
+  check.onclick = () => actions.triggerTask("public_ip");
+  buttons.append(check);
+  if (version && detail.server["ipv" + version] && !detail.server["ipv" + version + "_error"]) {
+    const refresh = node("button", "刷新属性");
+    refresh.type = "button";
+    refresh.dataset.probeAction = "ip_quality";
+    refresh.onclick = () => actions.triggerTask("ip_quality", { ip_version: version });
+    buttons.append(refresh);
+  }
+  tools.append(tabs, buttons);
+  const host = node("div", undefined, "probe-ip-addrs");
+  host.id = "probe-ip-content";
+  top.append(tools, host);
+  body.append(top);
+  updateIpSection(detail);
+  if (!version) return;
   const head = node("div", undefined, "probe-panel-head");
   head.append(node("h3", "服务检测"));
   body.append(head);
-  const note = addressNote(detail.server);
-  if (note) body.append(node("p", note, "meta"));
-  for (const v of available) {
-    if (detail.server["ipv" + v + "_error"]) {
-      body.append(node("p", `IPv${v} 异常 · ${detail.server["ipv" + v + "_error"]}`, "meta"));
-    }
-  }
-  if (!available.length) return;
-  function run(versions, id, label) {
-    const options = {};
-    if (id) options.service_id = id;
-    if (versions.length === 1) options.ip_version = versions[0];
-    if (label) options.service_label = label;
-    actions.triggerTask("service_check", options);
-  }
   const all = node("button", "全部重测");
   all.type = "button";
   all.dataset.probeAction = "service_all";
-  all.onclick = () => run(available, null, "");
+  all.onclick = () => actions.triggerTask("service_check", { ip_version: version });
   head.append(all);
   const grid = node("div", undefined, "probe-services");
   for (const def of detail.service_catalog) {
-    const versions = available.filter((v) => def["supports_ipv" + v]);
-    if (!versions.length) continue;
+    if (!def["supports_ipv" + version]) continue;
     const card = node("article", undefined, "probe-service");
     card.dataset.service = def.id;
     const info = node("details");
@@ -120,24 +142,16 @@ export function renderServicesTab(body, detail, actions) {
     retry.type = "button";
     retry.dataset.probeAction = "service_item";
     retry.setAttribute("aria-label", "重测 " + def.label);
-    retry.onclick = () => run(versions, def.id, def.label);
-    for (const v of versions) {
-      const row = node("span");
-      row.dataset.family = v;
-      serviceLine(row, null, v, versions.length > 1);
-      summary.append(row);
-      const desc = node("p");
-      desc.dataset.note = v;
-      info.append(desc);
-      if (versions.length > 1) {
-        const single = node("button", "仅测 v" + v);
-        single.type = "button";
-        single.dataset.probeAction = "service_item";
-        single.setAttribute("aria-label", "重测 " + def.label + " IPv" + v);
-        single.onclick = () => run([v], def.id, def.label);
-        info.append(single);
-      }
-    }
+    retry.onclick = () => actions.triggerTask("service_check", {
+      ip_version: version, service_id: def.id, service_label: def.label,
+    });
+    const row = node("span");
+    row.dataset.family = version;
+    serviceLine(row, null);
+    summary.append(row);
+    const desc = node("p");
+    desc.dataset.note = version;
+    info.append(desc);
     info.append(node("p", def.note, "meta"));
     card.append(info, retry);
     grid.append(card);
@@ -149,133 +163,36 @@ export function renderServicesTab(body, detail, actions) {
 export function updateIpSection(detail, flash = false) {
   const host = document.getElementById("probe-ip-content");
   if (!host) return;
-  const s = detail.server;
-  const available = families(s);
-  const refreshBtn = document.querySelector("[data-probe-action='ip_quality']");
-  if (refreshBtn) {
-    refreshBtn.hidden = !available.some((v) => s["ipv" + v] && !s["ipv" + v + "_error"]);
-  }
-
+  const s = detail.server, v = detail.family;
   host.replaceChildren();
-  const note = addressNote(s);
-  if (note) host.append(node("p", note, "meta"));
-
-  const cur = detail.ip_quality?.current || [];
-  const providers = new Map((detail.ip_quality?.providers || []).map((p) => [p.id, p]));
-
-  for (const fam of available) {
-    const ipStr = s["ipv" + fam];
-    const famPanel = node("div", undefined, "probe-ip-family");
-    const addrBox = node("div", undefined, "probe-ip-addrs");
-    for (const line of addressLines(s, fam)) addrBox.append(kvItem(...line));
-    famPanel.append(addrBox);
-
-    if (ipStr && !s["ipv" + fam + "_error"]) {
-      const rows = cur.filter((r) => r.ip_version === fam && r.ip === ipStr);
-      const riskLevels = new Set(rows.filter((r) => r.kind === "risk" && r.status === "ok" && r.risk_level).map((r) => riskLevelMeta(r.risk_level).label));
-      if (riskLevels.size > 1) {
-        famPanel.append(node("p", `各库风险评估存在差异：${[...riskLevels].join(" / ")}`, "probe-disclaimer probe-diff-warn"));
-      }
-
-      const wrap = node("div", undefined, "probe-table-wrap");
-      const table = node("table");
-      table.innerHTML = "<thead><tr><th>数据源</th><th>状态</th><th>原始分</th><th>风险</th><th>归属 / ASN</th><th>标记</th><th>时间</th></tr></thead>";
-      const tb = node("tbody");
-      if (!rows.length) {
-        const tr = node("tr");
-        const td = node("td", "暂无查询结果");
-        td.colSpan = 7;
-        tr.append(td);
-        tb.append(tr);
-      }
-      for (const r of rows) {
-        const pDef = providers.get(r.source);
-        const stMeta = ipStatusMeta(r.status);
-        const riskMeta = riskLevelMeta(r.risk_level);
-        const pay = r.payload || {};
-        const locParts = [pay.country_code || pay.country, pay.region, pay.city].filter(Boolean).join(" / ");
-        const asnPart = [pay.asn ? "AS" + String(pay.asn).replace(/^AS/i, "") : "", pay.as_name || pay.org || pay.isp || pay.ptr].filter(Boolean).join(" ");
-        const flags = [];
-        if (pay.is_datacenter === true) flags.push("机房");
-        if (pay.is_residential === true) flags.push("住宅");
-        if (pay.is_proxy === true) flags.push("代理");
-        if (pay.is_vpn === true) flags.push("VPN");
-        if (pay.is_tor === true) flags.push("Tor");
-        if (pay.is_abuser === true) flags.push("滥用");
-        if (pay.is_mobile === true) flags.push("移动");
-
-        const tr = node("tr");
-        tr.append(node("td", pDef ? pDef.label : r.source === "ptr_dns" ? "PTR" : r.source));
-        const stTd = node("td");
-        const stBadge = node("span", stMeta.label, "probe-badge " + stMeta.cls);
-        if (r.error) stBadge.title = r.error;
-        stTd.append(stBadge);
-        const scoreTd = node("td", r.score != null ? String(r.score) : "—");
-        if (r.score != null && r.score_scale) scoreTd.title = r.score_scale;
-        const riskTd = node("td");
-        if (r.risk_level) riskTd.append(node("span", riskMeta.label, "probe-badge " + riskMeta.cls));
-        else riskTd.textContent = "—";
-        const timeTd = node("td", r.error ? r.error : formatRelativeTime(r.checked_at, detail.server_time));
-        if (!r.error && r.checked_at) timeTd.title = formatDateTime(r.checked_at);
-
-        tr.append(
-          stTd,
-          scoreTd,
-          riskTd,
-          node("td", [locParts, asnPart].filter(Boolean).join(" · ") || "—"),
-          node("td", flags.length ? flags.join(" / ") : "—"),
-          timeTd,
-        );
-        tb.append(tr);
-      }
-      table.append(tb);
-      wrap.append(table);
-      famPanel.append(wrap);
-    }
-    host.append(famPanel);
+  if (!v) {
+    host.append(node("span", addressNote(s), "meta"));
+    return;
   }
-
-  const hist = (detail.ip_quality?.history || []).filter((h) => available.includes(h.ip_version));
-  if (hist.length) {
-    const hp = node("div", undefined, "probe-ip-history");
-    hp.append(node("h4", "变更记录"));
-    const wrap = node("div", undefined, "probe-table-wrap");
-    const table = node("table");
-    table.innerHTML = "<thead><tr><th>协议</th><th>IP</th><th>首次</th><th>最近</th></tr></thead>";
-    const tb = node("tbody");
-    for (const h of hist) {
-      const tr = node("tr");
-      ["IPv" + h.ip_version, h.ip, formatDateTime(h.first_seen), formatDateTime(h.last_seen)]
-        .forEach((v) => tr.append(node("td", v)));
-      tb.append(tr);
+  const lines = addressLines(s, v);
+  const rows = detail.ip_quality.current.filter((r) => r.ip_version === v && r.ip === s["ipv" + v]);
+  const fields = {};
+  for (const row of rows) {
+    if (row.status !== "ok") continue;
+    for (const [key, value] of Object.entries(row.payload)) {
+      if (value != null && value !== "") fields[key] ??= value;
     }
-    table.append(tb);
-    wrap.append(table);
-    hp.append(wrap);
-    host.append(hp);
+  }
+  const place = [...new Set([fields.country, fields.region, fields.city].filter(Boolean))];
+  if (place.length) lines.push(["位置", place.join(" · ")]);
+  if (fields.asn) lines.push(["ASN", "AS" + fields.asn]);
+  if (fields.org) lines.push(["运营组织", fields.org]);
+  if (fields.ptr && fields.ptr !== s["ipv" + v]) lines.push(["PTR", fields.ptr]);
+  if (fields.is_bogon === true) lines.push(["地址类型", "保留或未分配"]);
+  for (const [key, value] of lines) host.append(kvItem(key, value));
+  if (rows.length && !rows.some((r) => r.status === "ok"))
+    host.append(node("span", rows.some((r) => r.status === "quota_exceeded") ? "属性查询受限" : "属性查询失败", "meta"));
+  const history = detail.ip_quality.history?.filter((entry) => entry.ip_version === v && entry.ip !== s["ipv" + v]);
+  if (history?.length) {
+    const list = node("details");
+    list.append(node("summary", "历史地址"));
+    for (const entry of history) list.append(kvItem(formatDateTime(entry.last_seen), entry.ip));
+    host.append(list);
   }
   if (flash) flashUpdated(host);
-}
-
-export function renderIpTab(body, detail, actions) {
-  const top = node("div", undefined, "probe-panel");
-  const head = node("div", undefined, "probe-panel-head");
-  head.append(node("h3", "IP 质量"));
-  const btns = node("div", undefined, "probe-inline-actions");
-  const checkIpBtn = node("button", "检测公网 IP");
-  checkIpBtn.type = "button";
-  checkIpBtn.dataset.probeAction = "public_ip";
-  checkIpBtn.onclick = () => actions.triggerTask("public_ip");
-  const refreshBtn = node("button", "刷新 IP 质量");
-  refreshBtn.type = "button";
-  refreshBtn.dataset.probeAction = "ip_quality";
-  refreshBtn.onclick = () => actions.refreshIpQuality();
-  btns.append(checkIpBtn, refreshBtn);
-  head.append(btns);
-
-  const host = node("div");
-  host.id = "probe-ip-content";
-  top.append(head, host);
-  body.append(top);
-  updateIpSection(detail, false);
 }

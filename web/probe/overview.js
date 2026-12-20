@@ -58,7 +58,8 @@ function makeCarrierCell(name, key, history, tip) {
     const s = round[key];
     const statusText = s ? s.statuses.map(netStatusLabel).join("/") : "无数据";
     const failText = s?.fail_pct != null ? `失败率 ${s.fail_pct}%` : statusText;
-    const label = `${formatShortTime(round.ts, "7d")} · ${name} ${value(s)} · ${failText}`;
+    const coverage = s?.targets ? ` · ${s.valid_targets}/${s.targets} 测点` : "";
+    const label = `${formatShortTime(round.ts, "7d")} · ${name} ${value(s)} · ${failText}${coverage}`;
     strip.setAttribute("aria-valuenow", String(index + 1));
     strip.setAttribute("aria-valuetext", label);
     if (!show) return;

@@ -1,4 +1,4 @@
-//! Fast read queries for overview cards, detail tabs, comparison, and settings.
+//! Fast read queries for overview cards, detail tabs, and settings.
 
 mod series;
 
@@ -6,7 +6,6 @@ pub(crate) use series::{get_metrics_series, get_net_quality};
 
 use super::{
     billing::format_price_scaled,
-    ip_quality::IP_PROVIDERS,
     runtime::expire_stale_tasks,
     storage::{ProbeDb, load_agent_config},
     traffic::{IntervalRates, compute_billed_bytes, current_billing_cycle, date_in_tz},
@@ -19,7 +18,7 @@ use probe_core::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 pub(super) fn is_measurable_net_status(status: &str) -> bool {
     matches!(status, "ok" | "timeout")
@@ -173,6 +172,8 @@ struct CarrierRound {
     delays: Vec<(f64, u64)>,
     sent: u64,
     failed: u64,
+    targets: usize,
+    valid_targets: usize,
     statuses: std::collections::BTreeSet<String>,
 }
 
@@ -193,14 +194,14 @@ pub(super) fn carrier_history(
         let round = rounds.entry(row.get(0)?).or_default();
         let sample = round.entry(row.get(1)?).or_default();
         let status: String = row.get(2)?;
-        if is_measurable_net_status(&status) {
-            let sent = row.get::<_, i64>(3)?.max(0) as u64;
-            let received = row.get::<_, i64>(4)?.max(0) as u64;
+        let sent = row.get::<_, i64>(3)?.max(0) as u64;
+        let received = row.get::<_, i64>(4)?.max(0) as u64;
+        sample.targets += 1;
+        if status == "ok" && sent > 0 && received > 0 {
+            sample.valid_targets += 1;
             sample.sent += sent;
             sample.failed += sent.saturating_sub(received);
-            if status == "ok"
-                && let Some(ms) = row.get(5)?
-            {
+            if let Some(ms) = row.get(5)? {
                 sample.delays.push((ms, received));
             }
         }
@@ -213,7 +214,7 @@ pub(super) fn carrier_history(
             for (carrier, mut s) in carriers {
                 let median = weighted_median(&mut s.delays);
                 let failure = (s.sent > 0).then(|| round2(100.0 * s.failed as f64 / s.sent as f64));
-                round[carrier] = json!({"ms":median, "fail_pct":failure, "statuses":s.statuses});
+                round[carrier] = json!({"ms":median, "fail_pct":failure, "statuses":s.statuses, "valid_targets":s.valid_targets, "targets":s.targets});
             }
             round
         })
@@ -383,26 +384,23 @@ pub(crate) async fn get_overview(
 pub(crate) fn ip_rows(conn: &Connection, id: &str) -> rusqlite::Result<Vec<Value>> {
     // Current IP quality snapshots (IPv4 & IPv6 separate)
     let mut stmt_ip = conn.prepare(
-        "SELECT id,ip_version, ip, kind, source, status, score, score_scale, risk_level, checked_at, payload_json, error
+        "SELECT id,ip_version, ip, kind, source, status, checked_at, payload_json, error
          FROM ip_quality_snapshots
-         WHERE server_id=?1 AND is_current=1
-         ORDER BY ip_version, source",
+         WHERE server_id=?1 AND is_current=1 AND kind='meta'
+         ORDER BY ip_version, id",
     )?;
     stmt_ip
         .query_map([id], |row| {
-            let p_str: String = row.get(10)?;
+            let p_str: String = row.get(7)?;
             Ok(json!({
                 "snapshot_id":row.get::<_,i64>(0)?, "ip_version": row.get::<_, i64>(1)?,
                 "ip": row.get::<_, String>(2)?,
                 "kind": row.get::<_, String>(3)?,
                 "source": row.get::<_, String>(4)?,
                 "status": row.get::<_, String>(5)?,
-                "score": row.get::<_, Option<i64>>(6)?,
-                "score_scale": row.get::<_, Option<String>>(7)?,
-                "risk_level": row.get::<_, Option<String>>(8)?,
-                "checked_at": row.get::<_, i64>(9)?,
+                "checked_at": row.get::<_, i64>(6)?,
                 "payload": serde_json::from_str::<Value>(&p_str).unwrap_or_else(|_| json!({})),
-                "error": row.get::<_, Option<String>>(11)?,
+                "error": row.get::<_, Option<String>>(8)?,
             }))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()
@@ -635,7 +633,6 @@ pub(crate) async fn get_server_detail(
             "ip_quality": {
                 "current": ip_rows,
                 "history": ip_history,
-                "providers": IP_PROVIDERS,
             },
             "speedtests": speedtests,
             "tasks": tasks,
@@ -644,162 +641,10 @@ pub(crate) async fn get_server_detail(
     .await
 }
 
-pub(crate) async fn get_compare(
-    db: &ProbeDb,
-    ids: &[String],
-    tz: Tz,
-    offline_timeout_secs: u64,
-) -> Result<Value, String> {
-    let id_set: std::collections::BTreeSet<String> = ids.iter().cloned().collect();
-    let now = unix_now_secs();
-    db.call("query compare", move |conn| {
-        let rows = load_server_rows(conn)?;
-        let mut items = Vec::new();
-        for r in rows {
-            if !id_set.is_empty() && !id_set.contains(&r.id) {
-                continue;
-            }
-            let online = !r.revoked && is_online(r.last_seen_at, now, offline_timeout_secs);
-            let medians = latest_medians(&carrier_history(conn, &r.id, 1)?);
-            let traffic = cycle_traffic_stats(
-                conn,
-                &r.id,
-                r.traffic_reset_day,
-                &r.traffic_mode,
-                r.traffic_quota_bytes,
-                now,
-                tz,
-            )?;
-
-            let mut stmt_loss = conn.prepare(
-                "SELECT carrier, SUM(MAX(sent - received, 0)), SUM(sent) FROM net_quality_samples
-                 WHERE server_id=?1 AND ts>=?2 AND status IN ('ok', 'timeout') AND sent > 0
-                 GROUP BY carrier",
-            )?;
-            let mut losses: HashMap<String, f64> = HashMap::new();
-            for row in stmt_loss.query_map(params![&r.id, now - 86_400], |row| {
-                let c: String = row.get(0)?;
-                let failed = row.get::<_, i64>(1)?.max(0) as u64;
-                let sent = row.get::<_, i64>(2)?.max(0) as u64;
-                Ok((c, failed, sent))
-            })? {
-                let (c, failed, sent) = row?;
-                if sent > 0 {
-                    losses.insert(c, round2((failed as f64 / sent as f64) * 100.0));
-                }
-            }
-
-            let mut stmt_ip = conn.prepare(
-                "SELECT ip_version, source, status, score, risk_level, payload_json
-                 FROM ip_quality_snapshots WHERE server_id=?1 AND is_current=1 AND kind='risk'
-                 AND ip=(SELECT CASE ip_version WHEN 4 THEN CASE WHEN ipv4_error IS NULL THEN ipv4 END
-                      ELSE CASE WHEN ipv6_error IS NULL THEN ipv6 END END FROM servers WHERE id=?1)",
-            )?;
-            let ip_risks: Vec<Value> = stmt_ip
-                .query_map([&r.id], |row| {
-                    let pj: String = row.get(5)?;
-                    let parsed = serde_json::from_str::<Value>(&pj).ok();
-                    Ok(json!({
-                        "ip_version": row.get::<_, i64>(0)?,
-                        "source": row.get::<_, String>(1)?,
-                        "status": row.get::<_, String>(2)?,
-                        "score": row.get::<_, Option<i64>>(3)?,
-                        "risk_level": row.get::<_, Option<String>>(4)?,
-                        "is_datacenter": parsed.as_ref().and_then(|v| v["is_datacenter"].as_bool()),
-                        "is_residential": parsed.as_ref().and_then(|v| v["is_residential"].as_bool()),
-                    }))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-
-            let mut stmt_svc = conn.prepare(
-                "SELECT service_id, ip_version, status, region FROM service_checks
-                 WHERE server_id=?1 AND service_id!='copilot'
-                 AND checked_at >= COALESCE((SELECT CASE service_checks.ip_version WHEN 4 THEN ipv4_changed_at ELSE ipv6_changed_at END FROM servers WHERE id=?1),0)
-                 ORDER BY checked_at DESC LIMIT 200",
-            )?;
-            let mut svc_map: BTreeMap<String, Value> = BTreeMap::new();
-            for row in stmt_svc.query_map([&r.id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                ))
-            })? {
-                let (sid, ipv, st, reg) = row?;
-                let key = format!("{sid}:v{ipv}");
-                svc_map.entry(key).or_insert_with(|| json!({
-                    "service_id": sid, "ip_version": ipv, "status": st, "region": reg
-                }));
-            }
-
-            items.push(json!({
-                "id": r.id,
-                "name": r.name,
-                "region_code": r.region_code,
-                "region_label": r.region_label,
-                "online": online,
-                "specs": {
-                    "cpu_cores": r.static_info.as_ref().map(|s| s.cpu_cores),
-                    "mem_total_bytes": r.latest_metrics.as_ref().map(|m| m.mem_total_bytes),
-                    "disk_total_bytes": r.latest_disk.as_ref().map(|d| d.disk_total_bytes).or_else(|| r.latest_metrics.as_ref().and_then(|m| m.disk_total_bytes)),
-                },
-                "metrics": r.latest_metrics.as_ref().map(|m| json!({
-                    "cpu_pct": m.cpu_pct,
-                    "mem_used_pct": m.mem_used_pct,
-                    "disk_used_pct": m.disk_used_pct.or_else(|| r.latest_disk.as_ref().map(|d| d.disk_used_pct)),
-                })),
-                "net": {
-                    "telecom_ms": medians["telecom"],
-                    "telecom_loss": losses.get("telecom").copied(),
-                    "unicom_ms": medians["unicom"],
-                    "unicom_loss": losses.get("unicom").copied(),
-                    "mobile_ms": medians["mobile"],
-                    "mobile_loss": losses.get("mobile").copied(),
-                },
-                "traffic": traffic,
-                "ip_risks": ip_risks,
-                "services": svc_map.into_values().collect::<Vec<_>>(),
-            }));
-        }
-        Ok(json!({ "servers": items }))
-    })
-    .await
-}
-
 pub(crate) async fn get_settings(db: &ProbeDb, health: Value) -> Result<Value, String> {
     let db_bytes = std::fs::metadata(db.path()).map(|m| m.len()).unwrap_or(0);
     db.call("query probe settings", move |conn| {
         let cfg = load_agent_config(conn)?;
-        let mut stmt = conn.prepare("SELECT provider, hint, updated_at FROM probe_api_keys")?;
-        let keys: HashMap<String, (String, i64)> = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    (r.get::<_, String>(1)?, r.get::<_, i64>(2)?),
-                ))
-            })?
-            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
-
-        let providers: Vec<Value> = IP_PROVIDERS
-            .iter()
-            .map(|p| {
-                let k = keys.get(p.id);
-                json!({
-                    "id": p.id,
-                    "label": p.label,
-                    "kind": p.kind,
-                    "requires_key": p.requires_key,
-                    "supports_optional_key": p.supports_optional_key,
-                    "score_scale": p.score_scale,
-                    "free_tier_note": p.free_tier_note,
-                    "configured": k.is_some(),
-                    "hint": k.map(|(h, _)| h.clone()),
-                    "updated_at": k.map(|(_, ts)| *ts),
-                })
-            })
-            .collect();
-
         let raw_count: i64 = conn.query_row("SELECT COUNT(*) FROM metrics_raw", [], |r| r.get(0))?;
         let net_count: i64 =
             conn.query_row("SELECT COUNT(*) FROM net_quality_samples", [], |r| r.get(0))?;
@@ -814,7 +659,6 @@ pub(crate) async fn get_settings(db: &ProbeDb, health: Value) -> Result<Value, S
             "services": SERVICES.iter().map(|s| json!({
                 "id": s.id, "label": s.label, "category": s.category, "supports_ipv4": s.supports_ipv4, "supports_ipv6": s.supports_ipv6, "note": s.note
             })).collect::<Vec<_>>(),
-            "ip_providers": providers,
             "health": health,
             "db_stats": {
                 "file_bytes": db_bytes,

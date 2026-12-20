@@ -435,7 +435,6 @@ pub(crate) async fn gate(
             | "/assets/shared/dom.js"
             | "/assets/shared/requests.js"
             | "/assets/shared/offline.js"
-            | "/assets/shared/vault-handoff.js"
     ) {
         if lookup_hash(&db, entry_hash).await?.is_none() {
             return Ok(missing());

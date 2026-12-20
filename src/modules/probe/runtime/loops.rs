@@ -4,9 +4,7 @@ use super::{
     ProbeState,
     state::{empty_report_item, expire_stale_tasks},
 };
-use crate::modules::probe::{
-    ingest::ingest_report_items, ip_quality::IpRefreshScope, storage::rollup_and_prune,
-};
+use crate::modules::probe::{ingest::ingest_report_items, storage::rollup_and_prune};
 use probe_core::{
     AGENT_VERSION, ReportItem,
     net_quality::run_net_quality_round,
@@ -243,7 +241,7 @@ pub(super) async fn ingest_local_item(state: &Arc<ProbeState>, item: ReportItem)
     match res {
         Ok(outcome) => {
             for (ipv, ip) in outcome.changed_ips {
-                state.spawn_ip_refresh("local-hub".to_owned(), ipv, ip, IpRefreshScope::All);
+                state.spawn_ip_refresh("local-hub".to_owned(), ipv, ip);
             }
             for tid in outcome.updated_task_ids {
                 state.notify_task(&tid);
@@ -308,7 +306,6 @@ pub(super) async fn ip_scheduler_loop(
         };
         let cfg = state.cached_config();
         let now = unix_now_secs();
-        let risk_cutoff = now - cfg.intervals.ip_risk_interval_secs as i64;
         let meta_cutoff = now - cfg.intervals.ip_meta_interval_secs as i64;
         let candidates = match probe_db
             .call("find stale ip quality entries", move |conn| {
@@ -326,14 +323,6 @@ pub(super) async fn ip_scheduler_loop(
                 for (sid, v4, v6) in rows {
                     for (ipv, ip_opt) in [(4u8, v4), (6u8, v6)] {
                         let Some(ip) = ip_opt else { continue };
-                        let last_risk: Option<i64> = conn
-                            .query_row(
-                                "SELECT MAX(checked_at) FROM ip_quality_snapshots WHERE server_id=?1 AND ip_version=?2 AND ip=?3 AND kind='risk' AND is_current=1",
-                                params![&sid, ipv as i64, &ip],
-                                |r| r.get(0),
-                            )
-                            .optional()?
-                            .flatten();
                         let last_meta: Option<i64> = conn
                             .query_row(
                                 "SELECT MAX(checked_at) FROM ip_quality_snapshots WHERE server_id=?1 AND ip_version=?2 AND ip=?3 AND kind='meta' AND is_current=1",
@@ -342,16 +331,9 @@ pub(super) async fn ip_scheduler_loop(
                             )
                             .optional()?
                             .flatten();
-                        let need_risk = last_risk.is_none_or(|ts| ts < risk_cutoff);
                         let need_meta = last_meta.is_none_or(|ts| ts < meta_cutoff);
-                        let scope = match (need_risk, need_meta) {
-                            (true, true) => Some(IpRefreshScope::All),
-                            (true, false) => Some(IpRefreshScope::RiskOnly),
-                            (false, true) => Some(IpRefreshScope::MetaOnly),
-                            (false, false) => None,
-                        };
-                        if let Some(sc) = scope {
-                            due.push((sid.clone(), ipv, ip, sc));
+                        if need_meta {
+                            due.push((sid.clone(), ipv, ip));
                         }
                     }
                 }
@@ -367,8 +349,8 @@ pub(super) async fn ip_scheduler_loop(
         };
 
         // Stagger: refresh at most 1 IP per tick so free API tiers aren't burst-hit.
-        if let Some((sid, ipv, ip, scope)) = candidates.into_iter().next() {
-            state.spawn_ip_refresh(sid, ipv, ip, scope);
+        if let Some((sid, ipv, ip)) = candidates.into_iter().next() {
+            state.spawn_ip_refresh(sid, ipv, ip);
         }
     }
 }

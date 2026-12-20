@@ -18,7 +18,6 @@ pub const DEFAULT_DISK_INTERVAL_SECS: u64 = 900; // 15 min
 pub const DEFAULT_NET_QUALITY_INTERVAL_SECS: u64 = 900; // 15 min
 pub const DEFAULT_PUBLIC_IP_INTERVAL_SECS: u64 = 3600; // 1 hour
 pub const DEFAULT_SERVICES_INTERVAL_SECS: u64 = 43_200; // 12 hours
-pub const DEFAULT_IP_RISK_INTERVAL_SECS: u64 = 86_400; // 24 hours
 pub const DEFAULT_IP_META_INTERVAL_SECS: u64 = 604_800; // 7 days
 pub const DEFAULT_NET_QUALITY_PACKETS: u32 = 20;
 
@@ -33,8 +32,6 @@ pub const MIN_PUBLIC_IP_INTERVAL_SECS: u64 = 300;
 pub const MAX_PUBLIC_IP_INTERVAL_SECS: u64 = 86_400;
 pub const MIN_SERVICES_INTERVAL_SECS: u64 = 1800;
 pub const MAX_SERVICES_INTERVAL_SECS: u64 = 604_800;
-pub const MIN_IP_RISK_INTERVAL_SECS: u64 = 3600;
-pub const MAX_IP_RISK_INTERVAL_SECS: u64 = 604_800;
 pub const MIN_IP_META_INTERVAL_SECS: u64 = 86_400;
 pub const MAX_IP_META_INTERVAL_SECS: u64 = 2_592_000;
 
@@ -47,7 +44,6 @@ pub struct CollectionIntervals {
     pub net_quality_interval_secs: u64,
     pub public_ip_interval_secs: u64,
     pub services_interval_secs: u64,
-    pub ip_risk_interval_secs: u64,
     pub ip_meta_interval_secs: u64,
     #[serde(default = "default_net_packets")]
     pub net_quality_packets: u32,
@@ -67,7 +63,6 @@ impl Default for CollectionIntervals {
             net_quality_interval_secs: DEFAULT_NET_QUALITY_INTERVAL_SECS,
             public_ip_interval_secs: DEFAULT_PUBLIC_IP_INTERVAL_SECS,
             services_interval_secs: DEFAULT_SERVICES_INTERVAL_SECS,
-            ip_risk_interval_secs: DEFAULT_IP_RISK_INTERVAL_SECS,
             ip_meta_interval_secs: DEFAULT_IP_META_INTERVAL_SECS,
             net_quality_packets: DEFAULT_NET_QUALITY_PACKETS,
         }
@@ -89,8 +84,6 @@ impl CollectionIntervals {
                 .contains(&self.public_ip_interval_secs)
             || !(MIN_SERVICES_INTERVAL_SECS..=MAX_SERVICES_INTERVAL_SECS)
                 .contains(&self.services_interval_secs)
-            || !(MIN_IP_RISK_INTERVAL_SECS..=MAX_IP_RISK_INTERVAL_SECS)
-                .contains(&self.ip_risk_interval_secs)
             || !(MIN_IP_META_INTERVAL_SECS..=MAX_IP_META_INTERVAL_SECS)
                 .contains(&self.ip_meta_interval_secs)
             || !(5..=30).contains(&self.net_quality_packets)

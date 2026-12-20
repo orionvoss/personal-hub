@@ -32,10 +32,6 @@ pub(crate) const ASSETS: &[StaticAsset] = &[
         include_str!("../../../web/probe/charts.js"),
     ),
     (
-        "/assets/probe/compare.js",
-        include_str!("../../../web/probe/compare.js"),
-    ),
-    (
         "/assets/probe/settings.js",
         include_str!("../../../web/probe/settings.js"),
     ),

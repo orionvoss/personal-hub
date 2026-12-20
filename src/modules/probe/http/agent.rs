@@ -4,7 +4,6 @@ use super::{MAX_LONG_POLL_SECS, clean_text, sha256_bytes};
 use crate::core::http::{ApiError, Reply};
 use crate::modules::probe::{
     ingest::ingest_report_items_in_tx,
-    ip_quality::IpRefreshScope,
     runtime::{ProbeState, expire_stale_tasks},
 };
 use axum::{
@@ -320,7 +319,7 @@ pub(super) async fn agent_report_handler(
     };
 
     for (ipv, ip) in outcome.changed_ips {
-        probe.spawn_ip_refresh(authed_server_id.clone(), ipv, ip, IpRefreshScope::All);
+        probe.spawn_ip_refresh(authed_server_id.clone(), ipv, ip);
     }
     for tid in &outcome.updated_task_ids {
         probe.notify_task(tid);

@@ -64,9 +64,9 @@
       <select id="vault-hidden-grace"><option value="never">切屏不锁（默认）</option><option value="30">30 秒后</option><option value="15">15 秒后</option><option value="0">立即锁定</option></select>
     </div>
     <div class="vault-settings-row"><label for="vault-idle-timeout">无操作自动锁定</label>
-      <select id="vault-idle-timeout"><option value="5">5 分钟</option><option value="15">15 分钟（默认）</option><option value="30">30 分钟</option><option value="60">60 分钟</option></select>
+      <select id="vault-idle-timeout"><option value="0">不自动锁定（默认）</option><option value="5">5 分钟</option><option value="15">15 分钟</option><option value="30">30 分钟</option><option value="60">60 分钟</option></select>
     </div>
-    <p>登录和密码库共用一把 Hub 访问密钥。浏览器在本机分别派生认证凭证和密码库密钥。保持登录不代表密码库一直解锁。</p>
+    <p>登录和密码库共用一把 Hub 访问密钥。浏览器在本机分别派生认证凭证和密码库密钥。登录有效时本机默认自动解锁。共用浏览器时请主动锁定或退出。</p>
     <p>请妥善保管访问密钥。密钥泄露会同时影响登录和密码库。备份只包含加密头与密文，遗失原密钥后服务器无法找回密码。</p>
     <p>HTTPS 无法防御被控制的服务器发送恶意页面、同源脚本漏洞、扩展或系统级恶意软件。锁定清除可控页面内容和密钥引用，不承诺可证明的内存擦除。复制无法撤回系统剪贴板历史。</p>
     <p>本网页不提供系统或跨网站自动填充，也不会通过 MCP 暴露访问密钥、密码明文、解锁或秘密搜索。清理站点数据会删除本机加密草稿。</p>

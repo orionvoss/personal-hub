@@ -45,7 +45,7 @@ pub const NET_TARGETS: &[NetTargetDef] = &[
         carrier: "telecom",
         region: "sh",
         ip_version: 4,
-        addr: "101.226.94.124:80",
+        addr: "101.226.101.195:443",
         default_enabled: true,
     },
     NetTargetDef {
@@ -99,7 +99,7 @@ pub const NET_TARGETS: &[NetTargetDef] = &[
         carrier: "mobile",
         region: "sh",
         ip_version: 4,
-        addr: "117.185.253.224:80",
+        addr: "117.185.117.109:80",
         default_enabled: true,
     },
     NetTargetDef {
@@ -235,7 +235,11 @@ fn resolve_targets(enabled_ids: &[String]) -> Vec<ResolvedTarget> {
         }
         if let Ok(addr) = def.addr.parse::<SocketAddr>() {
             out.push(ResolvedTarget {
-                id: def.id.to_owned(),
+                // Keep config IDs stable while distinguishing historical samples.
+                id: match def.id {
+                    "ct-sh" | "cm-sh" => format!("{}-v2", def.id),
+                    _ => def.id.to_owned(),
+                },
                 carrier: def.carrier.to_owned(),
                 region: def.region.to_owned(),
                 ip_version: def.ip_version,

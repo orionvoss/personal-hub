@@ -312,7 +312,9 @@ pub(crate) fn ingest_report_items_in_tx(
                         params![server_id, new_v4, item.ts],
                     )?;
                     cur_ipv4 = Some(new_v4.clone());
-                    changed_ips.push((4, new_v4.clone()));
+                    if item.task_update.is_none() {
+                        changed_ips.push((4, new_v4.clone()));
+                    }
                     item_ip_changed = true;
                 } else {
                     tx.execute(
@@ -338,7 +340,9 @@ pub(crate) fn ingest_report_items_in_tx(
                         params![server_id, new_v6, item.ts],
                     )?;
                     cur_ipv6 = Some(new_v6.clone());
-                    changed_ips.push((6, new_v6.clone()));
+                    if item.task_update.is_none() {
+                        changed_ips.push((6, new_v6.clone()));
+                    }
                     item_ip_changed = true;
                 } else {
                     tx.execute(

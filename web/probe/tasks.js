@@ -85,8 +85,7 @@ export function createTaskController({
         syncOverviewServer(server.id, { last_seen_at: result.last_seen_at, online: true });
         updateDetailSubtitle(detail);
       }
-      if (state.detailTab === "ip") updateIpSection(detail, true);
-      else drawDetail();
+      drawDetail();
       return;
     }
     if (task === "speedtest") {
@@ -152,10 +151,11 @@ export function createTaskController({
         const q = current.detail.ip_quality;
         const updatedVersions = new Set(freshRows.map((r) => r.ip_version));
         q.current = q.current.filter((r) => !updatedVersions.has(r.ip_version)).concat(freshRows);
-        if (state.detailTab === "ip") updateIpSection(current.detail, true);
+        if (state.detailTab === "services") updateIpSection(current.detail, true);
       }
       stopTracking({ clearNotice: false });
-      notice(freshRows.length ? "IP 质量已更新。" : "IP 质量查询结束，暂未获取新快照。", { tone: freshRows.length ? "ok" : "info" });
+      const ok = freshRows.some((row) => row.status === "ok");
+      notice(ok ? "网络属性已更新。" : "未获取到网络属性。", { tone: ok ? "ok" : "info" });
       return;
     }
   }
@@ -223,7 +223,7 @@ export function createTaskController({
 
     let accepted;
     try {
-      accepted = await probeApi(path + (quality ? "/refresh" : ""), "POST", quality ? {} : { task, ...postExtra }, signal);
+      accepted = await probeApi(path + (quality ? "/refresh" : ""), "POST", quality ? postExtra : { task, ...postExtra }, signal);
       if (tracking !== job) return;
 
       if (quality) {
@@ -236,7 +236,7 @@ export function createTaskController({
           notice("暂无可查询的公网 IP。", { tone: "info" });
           return;
         }
-        notice("正在查询 IP 质量…", { tone: "working", persist: true });
+        notice("正在查询网络属性…", { tone: "working", persist: true });
         await trackIpQuality(job, page, accepted, targetFamilies, signal);
         return;
       }

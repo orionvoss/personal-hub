@@ -39,9 +39,7 @@ case $command in
         [[ ! -f $PERSONAL_HUB_DB_PATH ]] && printf 'database=not_initialized\n' || printf 'database=present\n'
         [[ ! -f ${PERSONAL_HUB_MAIL_KEY_FILE:-/nonexistent} ]] && printf 'mail_key=not_configured\n' || printf 'mail_key=present\n'
         probe_db=${PERSONAL_HUB_PROBE_DB_PATH:-$(dirname -- "$PERSONAL_HUB_DB_PATH")/probe.sqlite3}
-        probe_key=${PERSONAL_HUB_PROBE_KEY_FILE:-$(dirname -- "$probe_db")/.probe.key}
         [[ ! -f $probe_db ]] && printf 'probe_database=not_initialized\n' || printf 'probe_database=present\n'
-        [[ ! -f $probe_key ]] && printf 'probe_key=not_configured\n' || printf 'probe_key=present\n'
         printf 'configuration=private\nbinary=present\n'
         # Never call owner status, SQLite, env, or cat a private log here.
         ;;
@@ -111,17 +109,14 @@ case $command in
     probe-backup)
         (($# <= 1)) || phub_die 'probe-backup takes at most one new file path';
         probe_db=${PERSONAL_HUB_PROBE_DB_PATH:-$(dirname -- "$PERSONAL_HUB_DB_PATH")/probe.sqlite3}
-        probe_key=${PERSONAL_HUB_PROBE_KEY_FILE:-$(dirname -- "$probe_db")/.probe.key}
         [[ -f $probe_db ]] || phub_die 'probe database is not initialized';
         destination=${1:-$prefix/backups/probe-$(date -u +%Y%m%dT%H%M%SZ)-$$.sqlite3}
         phub_absolute "$destination"
-        "$binary" probe backup "$probe_db" "$destination"
-        printf 'Note: Back up %s separately (mode 0600, never display its bytes) to keep encrypted third-party IP API keys decryptable after restore or migration.\n' "$probe_key" ;;
+        "$binary" probe backup "$probe_db" "$destination" ;;
     probe-restore)
         (($# == 2)) || phub_die 'probe-restore requires a backup file and a new file path';
         phub_absolute "$1"; phub_absolute "$2"
-        "$binary" probe restore "$1" "$2"
-        printf 'Note: Pair the restored probe.sqlite3 with the original .probe.key (mode 0600, owned by service user). If the key was lost, server configs/history still recover and third-party IP API keys can be re-saved in Probe Settings.\n' ;;
+        "$binary" probe restore "$1" "$2" ;;
     probe-prune)
         (($# == 1)) || phub_die 'probe-prune requires retention days';
         probe_db=${PERSONAL_HUB_PROBE_DB_PATH:-$(dirname -- "$PERSONAL_HUB_DB_PATH")/probe.sqlite3}

@@ -112,28 +112,15 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
     let result = if let Some(command) = command {
         identity::run(&database, command).await.map_err(Into::into)
     } else {
-        // Isolate probe database/key faults so the five business modules always remain available.
-        let key_path = config.probe_key_file.clone().unwrap_or_else(|| {
-            crate::modules::probe::secrets::default_key_path(&config.probe_db_path)
-        });
+        // Isolate probe database faults so the five business modules always remain available.
         let (probe_db, probe_state, probe_runtime) =
             match crate::modules::probe::storage::ProbeDb::open(config.probe_db_path.clone()).await
             {
                 Ok(db) => {
                     let db = Arc::new(db);
-                    let secrets = match crate::modules::probe::secrets::ProbeSecrets::load_or_create(
-                        &key_path,
-                    ) {
-                        Ok(s) => Ok(Arc::new(s)),
-                        Err(err) => {
-                            error!(path = %key_path.display(), %err, "probe key unavailable; IP API keys disabled while probe & 5 business modules continue");
-                            Err("probe_key_unavailable")
-                        }
-                    };
                     let state = Arc::new(crate::modules::probe::ProbeState::new(
                         Arc::clone(&db),
                         Arc::clone(&database),
-                        secrets,
                     ));
                     let rt = match crate::modules::probe::ProbeRuntime::start(Arc::clone(&state))
                         .await
