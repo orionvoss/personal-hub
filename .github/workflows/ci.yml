@@ -133,4 +133,8 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked --lib
           cargo build -p personal-hub-agent --locked
-          cargo test --locked --test device_sync -- owner_access assets probe mcp
+          permissions_test=probe::probe_non_root_agent_systemd_permissions_and_preflight
+          cargo test --locked --test device_sync -- owner_access assets probe mcp --skip "$permissions_test"
+          # Only this test needs to chown its fixture and switch to nobody.
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="sudo -n" \
+            cargo test --locked --test device_sync -- --exact "$permissions_test"
