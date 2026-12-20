@@ -27,6 +27,7 @@ use tracing::{info, warn};
 
 const REPORT_TIMEOUT: Duration = Duration::from_secs(15);
 const POLL_IDLE_MAX_SECS: u64 = 60;
+const POLL_LONG_SECS: u64 = 25;
 const POLL_TASK_SECS: u64 = 10;
 const POLL_SPEEDTEST_SECS: u64 = 3;
 const MAX_BACKOFF_SECS: u64 = 120;
@@ -126,7 +127,7 @@ impl Schedule {
 
 fn build_http_client() -> Result<reqwest::Client, String> {
     let mut cb = reqwest::Client::builder()
-        .timeout(REPORT_TIMEOUT)
+        .connect_timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(format!("personal-hub-agent/{AGENT_VERSION}"));
     if crate::config::allow_insecure_loopback() {
@@ -306,6 +307,7 @@ pub async fn run_agent(
     let mut cpu_sampler = CpuSampler::new();
     let mut sched = Schedule::new(Instant::now(), &cfg.server_id, fast_test);
     let mut next_poll = Instant::now() + Duration::from_secs(2);
+    let mut short_poll_fallback = false;
     let mut backoff_secs = 0u64;
     let mut auth_rejected = false;
     let mut sent_static_info = false;
@@ -496,9 +498,14 @@ pub async fn run_agent(
                     sched.last_heartbeat = Some(after);
                     sched.next_heartbeat = after
                         + Duration::from_secs(runtime_cfg.intervals.heartbeat_interval_secs.max(1));
-                    next_poll = after + Duration::from_secs(poll_interval);
+                    next_poll = if short_poll_fallback {
+                        after + Duration::from_secs(poll_interval)
+                    } else {
+                        after + Duration::from_millis(100)
+                    };
                     let _ = spool.persist_if_dirty();
                     tracker.apply_cancellations(piggy_cancelled);
+                    let had_pending = !piggy_pending.is_empty();
                     dispatch_pending_batch(
                         piggy_pending,
                         server_time,
@@ -512,6 +519,9 @@ pub async fn run_agent(
                         &mut pending_flush,
                     )
                     .await;
+                    if had_pending && pending_flush && !spool.is_empty() {
+                        continue;
+                    }
                 }
                 FlushOutcome::Unauthorized => {
                     auth_rejected = true;
@@ -536,14 +546,61 @@ pub async fn run_agent(
             }
         }
 
-        // 5. Lightweight task polling / independent heartbeat when no report was just sent.
-        let heartbeat_due = Instant::now() >= sched.next_heartbeat;
-        if !flushed_ok && (Instant::now() >= next_poll || (heartbeat_due && backoff_secs == 0)) {
-            match poll_tasks(&client, &cfg, runtime_cfg.config_version, heartbeat_due).await {
+        // 5. Long-poll for manual tasks / config updates or send scheduled heartbeat.
+        let now_after_flush = Instant::now();
+        let heartbeat_due = now_after_flush >= sched.next_heartbeat;
+        let can_long_poll = !flushed_ok
+            && backoff_secs == 0
+            && !auth_rejected
+            && (!pending_flush || spool.is_empty());
+        let mut wake_for_work = sched
+            .next_metrics
+            .min(sched.next_traffic)
+            .min(sched.next_disk)
+            .min(sched.next_heartbeat);
+        if !auto_probes_disabled {
+            if !tracker.running_net {
+                wake_for_work = wake_for_work.min(sched.next_net);
+            }
+            if !tracker.running_ip {
+                wake_for_work = wake_for_work.min(sched.next_ip);
+            }
+            if !tracker.running_svc {
+                wake_for_work = wake_for_work.min(sched.next_svc);
+            }
+        }
+        let until_work = wake_for_work.saturating_duration_since(now_after_flush);
+        let skip_for_imminent_work = !heartbeat_due && until_work <= Duration::from_secs(2);
+
+        if can_long_poll && (heartbeat_due || (now_after_flush >= next_poll && !skip_for_imminent_work)) {
+            let max_wait = test_poll_override.unwrap_or(POLL_LONG_SECS);
+            let wait_secs = if heartbeat_due {
+                0
+            } else {
+                until_work.as_secs().min(max_wait)
+            };
+            let poll_started = Instant::now();
+            let outcome = tokio::select! {
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                    continue;
+                }
+                Some(ev) = ev_rx.recv() => {
+                    tracker.handle_event(ev, &mut spool, &boot_id);
+                    pending_flush = true;
+                    continue;
+                }
+                r = poll_tasks(&client, &cfg, runtime_cfg.config_version, heartbeat_due, wait_secs) => r,
+            };
+            match outcome {
                 PollOutcome::Ok(resp) => {
                     backoff_secs = 0;
                     auth_rejected = false;
                     let after = Instant::now();
+                    let elapsed = after.saturating_duration_since(poll_started);
+                    let had_config = resp.config.is_some();
                     if let Some(new_cfg) = resp.config {
                         let changed = new_cfg.config_version != runtime_cfg.config_version;
                         runtime_cfg = new_cfg;
@@ -558,6 +615,8 @@ pub async fn run_agent(
                                 runtime_cfg.intervals.heartbeat_interval_secs.max(1),
                             );
                     }
+                    let had_directives =
+                        !resp.pending_tasks.is_empty() || !resp.cancelled_task_ids.is_empty() || had_config;
                     tracker.apply_cancellations(resp.cancelled_task_ids);
                     dispatch_pending_batch(
                         resp.pending_tasks,
@@ -572,7 +631,12 @@ pub async fn run_agent(
                         &mut pending_flush,
                     )
                     .await;
-                    let next_iv = if tracker.active_speedtest.is_some() {
+                    if pending_flush && !spool.is_empty() {
+                        // Immediately upload synchronous task results (e.g. CollectMetrics) or speedtest running state.
+                        next_poll = after;
+                        continue;
+                    }
+                    let fallback_iv = if tracker.active_speedtest.is_some() {
                         POLL_SPEEDTEST_SECS
                     } else if tracker.any_running() {
                         test_poll_override.unwrap_or(POLL_TASK_SECS)
@@ -584,7 +648,18 @@ pub async fn run_agent(
                                 .min(POLL_IDLE_MAX_SECS)
                         })
                     };
-                    next_poll = after + Duration::from_secs(next_iv);
+                    // Guard against tight loops when talking to an older Hub or mock that ignores ?wait=.
+                    let server_short_polled = wait_secs >= 2
+                        && !had_directives
+                        && elapsed < Duration::from_secs(wait_secs.saturating_sub(2).max(1));
+                    if wait_secs >= 2 && !had_directives {
+                        short_poll_fallback = server_short_polled;
+                    }
+                    next_poll = if server_short_polled {
+                        after + Duration::from_secs(fallback_iv)
+                    } else {
+                        after + Duration::from_millis(100)
+                    };
                 }
                 PollOutcome::Unauthorized => {
                     auth_rejected = true;
@@ -928,6 +1003,7 @@ async fn flush_spool(
         };
         let resp = match client
             .post(&url)
+            .timeout(REPORT_TIMEOUT)
             .bearer_auth(&cfg.device_token)
             .json(&batch)
             .send()
@@ -995,19 +1071,26 @@ async fn poll_tasks(
     cfg: &AgentFileConfig,
     config_version: i64,
     heartbeat: bool,
+    wait_secs: u64,
 ) -> PollOutcome {
-    let url = if heartbeat {
-        format!(
-            "{}?config_version={config_version}&heartbeat=1",
-            make_url(&cfg.server_url, "/probe/agent/tasks")
-        )
-    } else {
-        format!(
-            "{}?config_version={config_version}",
-            make_url(&cfg.server_url, "/probe/agent/tasks")
-        )
-    };
-    let resp = match client.get(&url).bearer_auth(&cfg.device_token).send().await {
+    let mut url = format!(
+        "{}?config_version={config_version}",
+        make_url(&cfg.server_url, "/probe/agent/tasks")
+    );
+    if heartbeat {
+        url.push_str("&heartbeat=1");
+    }
+    if wait_secs > 0 {
+        url.push_str(&format!("&wait={wait_secs}"));
+    }
+    let req_timeout = Duration::from_secs(wait_secs.saturating_add(15));
+    let resp = match client
+        .get(&url)
+        .timeout(req_timeout)
+        .bearer_auth(&cfg.device_token)
+        .send()
+        .await
+    {
         Ok(r) => r,
         Err(e) => return PollOutcome::Transient(e.to_string()),
     };

@@ -197,8 +197,6 @@ async fn run_manual_speedtest_with_urls(
     let mut upload_mbps = None;
     if !cancelled && error_msg.is_none() {
         let mut remaining = preset.up_bytes();
-        let buf_len = (remaining as usize).min(MAX_UPLOAD_PART_BYTES);
-        let template = vec![0x5au8; buf_len]; // max 4 MiB RAM peak
         let up_start = Instant::now();
         while remaining > 0 {
             if *cancel.borrow() {
@@ -209,12 +207,8 @@ async fn run_manual_speedtest_with_urls(
                 error_msg = Some("upload timeout".to_owned());
                 break;
             };
-            let part_len = remaining.min(template.len() as u64) as usize;
-            let body = if part_len == template.len() {
-                template.clone()
-            } else {
-                template[..part_len].to_vec()
-            };
+            let part_len = remaining.min(MAX_UPLOAD_PART_BYTES as u64) as usize;
+            let body = vec![0x5au8; part_len]; // single 4 MiB chunk peak, released immediately
             let res = tokio::select! {
                 _ = cancel.changed() => {
                     cancelled = true;

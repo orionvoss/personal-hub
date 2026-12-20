@@ -5,14 +5,15 @@
 
 use super::{
     billing::{BillingCycle, parse_price_scaled, validate_currency},
-    ingest::ingest_report_items,
+    ingest::ingest_report_items_in_tx,
     ip_quality::{IpRefreshScope, is_valid_key_provider},
     queries,
-    runtime::{ProbeState, expire_stale_tasks},
+    runtime::{ProbeState, empty_report_item, expire_stale_tasks},
     secrets::mask_key_hint,
-    storage::{load_agent_config, prune_history_older_than},
+    storage::prune_history_older_than,
 };
 use crate::core::{
+    dates,
     http::{ApiError, Reply},
     identity::{self, Credential},
 };
@@ -25,20 +26,25 @@ use axum::{
     http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     routing::{delete, get, post, put},
 };
+use chrono_tz::Tz;
 use probe_core::{
-    AgentConfig, MAX_REPORT_BATCH_ITEMS, MAX_REPORT_BODY_BYTES, PendingTask, RegisterRequest,
-    RegisterResponse, ReportBatch, SpeedtestPreset, TaskType, TasksPollResponse,
-    net_quality::is_valid_target_id, random_hex, services::find_service, unix_now_secs,
-    valid_probe_id,
+    AGENT_VERSION, AgentConfig, MAX_REPORT_BATCH_ITEMS, MAX_REPORT_BODY_BYTES, PendingTask,
+    RegisterRequest, RegisterResponse, ReportBatch, SpeedtestPreset, TaskState, TaskType,
+    TaskUpdate, TasksPollResponse, net_quality::is_valid_target_id, random_hex,
+    services::find_service, unix_now_secs, valid_probe_id,
 };
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use subtle::ConstantTimeEq;
 
 const ENROLL_TTL_SECS: i64 = 86_400; // 24h one-time enrollment token
+const MAX_LONG_POLL_SECS: u64 = 25;
 
 pub(crate) fn routes(probe: Arc<ProbeState>) -> Router<Arc<crate::core::storage::Database>> {
     let owner_api = Router::new()
@@ -107,6 +113,18 @@ async fn verify_owner(probe: &ProbeState, headers: &HeaderMap) -> Result<(), Api
             return Err(ApiError::conflict("sync_scope_mismatch"));
         }
         Ok(())
+    })
+    .await
+}
+
+/// Authenticate owner and load hub time zone in a single deferred SQLite snapshot.
+async fn verify_owner_with_tz(probe: &ProbeState, headers: &HeaderMap) -> Result<Tz, ApiError> {
+    let credential = Credential::from_headers(headers)?;
+    identity::authorized_read(Arc::clone(&probe.main_db), credential, |tx, device| {
+        if !device.sync_scope.is_all() {
+            return Err(ApiError::conflict("sync_scope_mismatch"));
+        }
+        Ok(dates::hub_zone(tx).unwrap_or(chrono_tz::Asia::Hong_Kong))
     })
     .await
 }
@@ -235,8 +253,13 @@ fn only_configured_public_https_origins_are_accepted() {
 }
 
 pub(crate) fn agent_origin() -> Option<String> {
-    trusted_origin(&std::env::var("PERSONAL_HUB_AGENT_ORIGIN").ok()?)
-        .filter(|o| Some(o) != std::env::var("PERSONAL_HUB_PUBLIC_ORIGIN").ok().as_ref())
+    static CACHED: OnceLock<Option<String>> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            trusted_origin(&std::env::var("PERSONAL_HUB_AGENT_ORIGIN").ok()?)
+                .filter(|o| Some(o) != std::env::var("PERSONAL_HUB_PUBLIC_ORIGIN").ok().as_ref())
+        })
+        .clone()
 }
 
 const INSTALL_TTL: i64 = 600;
@@ -271,10 +294,10 @@ async fn overview_handler(
     State(probe): State<Arc<ProbeState>>,
     headers: HeaderMap,
 ) -> Result<Reply, ApiError> {
-    verify_owner(&probe, &headers).await?;
+    let tz = verify_owner_with_tz(&probe, &headers).await?;
     let probe_db = probe.require_db()?;
-    let tz = probe.hub_time_zone().await;
-    let body = queries::get_overview(&probe_db, tz, probe.secrets_opt(), probe.key_error())
+    let offline_timeout = probe.cached_config().offline_timeout_secs;
+    let body = queries::get_overview(&probe_db, tz, offline_timeout, probe.health_json())
         .await
         .map_err(|_| ApiError::internal())?;
     Ok(Reply::ok(body))
@@ -480,13 +503,13 @@ async fn server_detail_handler(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Reply, ApiError> {
-    verify_owner(&probe, &headers).await?;
+    let tz = verify_owner_with_tz(&probe, &headers).await?;
     if !valid_probe_id(&id) {
         return Err(ApiError::bad_request("invalid_server_id"));
     }
     let probe_db = probe.require_db()?;
-    let tz = probe.hub_time_zone().await;
-    let body = queries::get_server_detail(&probe_db, &id, tz)
+    let offline_timeout = probe.cached_config().offline_timeout_secs;
+    let body = queries::get_server_detail(&probe_db, &id, tz, offline_timeout)
         .await
         .map_err(|_| ApiError::internal())?
         .ok_or_else(|| ApiError::not_found("server_not_found"))?;
@@ -693,7 +716,7 @@ async fn server_net_quality_handler(
     Path(id): Path<String>,
     q: Result<Query<RangeQuery>, QueryRejection>,
 ) -> Result<Reply, ApiError> {
-    verify_owner(&probe, &headers).await?;
+    let tz = verify_owner_with_tz(&probe, &headers).await?;
     if !valid_probe_id(&id) {
         return Err(ApiError::bad_request("invalid_server_id"));
     }
@@ -703,7 +726,6 @@ async fn server_net_quality_handler(
         return Err(ApiError::bad_request("invalid_range"));
     }
     let probe_db = probe.require_db()?;
-    let tz = probe.hub_time_zone().await;
     let body = queries::get_net_quality(&probe_db, &id, range, tz)
         .await
         .map_err(|_| ApiError::internal())?;
@@ -730,7 +752,7 @@ async fn trigger_task_handler(
     Path(id): Path<String>,
     body: Result<Json<TriggerTaskRequest>, JsonRejection>,
 ) -> Result<Reply, ApiError> {
-    verify_owner(&probe, &headers).await?;
+    let tz = verify_owner_with_tz(&probe, &headers).await?;
     if !valid_probe_id(&id) {
         return Err(ApiError::bad_request("invalid_server_id"));
     }
@@ -770,11 +792,69 @@ async fn trigger_task_handler(
         _ => return Err(ApiError::bad_request("unknown_task_type")),
     };
 
-    let sid = id.clone();
     let probe_db = probe.require_db()?;
     let task_id = format!("t-{}", random_hex(8).map_err(|_| ApiError::internal())?);
     let now = unix_now_secs();
     let task_json = serde_json::to_string(&task_type).map_err(|_| ApiError::internal())?;
+
+    // Local resource collection completes synchronously inside the POST so the UI updates immediately.
+    if id == "local-hub" && matches!(task_type, TaskType::CollectMetrics) {
+        let cfg = probe.cached_config();
+        let metrics = probe
+            .sample_local_metrics(cfg.nic_filter.as_deref(), true, true)
+            .await;
+        let mut item = empty_report_item(&probe.local_boot_id(), unix_now_secs());
+        item.static_info = probe.take_local_static_info();
+        item.metrics = Some(metrics);
+        item.task_update = Some(TaskUpdate {
+            task_id: task_id.clone(),
+            state: TaskState::Completed,
+            message: None,
+        });
+        let tid = task_id.clone();
+        let tj = task_json;
+        let outcome = probe_db
+            .call("collect local metrics synchronously", move |conn| {
+                let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let exists: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM servers WHERE id='local-hub')",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if !exists {
+                    return Ok(None);
+                }
+                tx.execute(
+                    "INSERT INTO probe_tasks(task_id, server_id, task_json, state, created_at, updated_at)
+                     VALUES(?1, 'local-hub', ?2, 'running', ?3, ?3)",
+                    params![&tid, &tj, now],
+                )?;
+                let items = [item];
+                let out = ingest_report_items_in_tx(
+                    &tx,
+                    "local-hub",
+                    AGENT_VERSION,
+                    &items,
+                    tz,
+                    Some(&cfg),
+                    None,
+                )?;
+                tx.commit()?;
+                Ok(Some(out))
+            })
+            .await
+            .map_err(|_| ApiError::internal())?
+            .ok_or_else(|| ApiError::not_found("server_not_found"))?;
+        probe.notify_task(&task_id);
+        return Ok(Reply::ok(json!({
+            "task_id": task_id,
+            "server_id": id,
+            "state": "completed",
+            "result": outcome.last_task_result,
+        })));
+    }
+
+    let sid = id.clone();
     let is_speedtest = matches!(task_type, TaskType::Speedtest { .. });
     let tid = task_id.clone();
 
@@ -802,18 +882,19 @@ async fn trigger_task_handler(
                     return Ok(Err("speedtest_already_running"));
                 }
             }
+            let initial_state = if is_local { "running" } else { "pending" };
             tx.execute(
                 "INSERT INTO probe_tasks(task_id, server_id, task_json, state, created_at, updated_at)
-                 VALUES(?1, ?2, ?3, 'pending', ?4, ?4)",
-                params![&tid, &sid, &task_json, now],
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?5)",
+                params![&tid, &sid, &task_json, initial_state, now],
             )?;
             tx.commit()?;
-            Ok(Ok(is_local))
+            Ok(Ok((is_local, initial_state)))
         })
         .await
         .map_err(|_| ApiError::internal())?;
 
-    let is_local = match enqueue_res {
+    let (is_local, initial_state) = match enqueue_res {
         Ok(v) => v,
         Err("not_found") => return Err(ApiError::not_found("server_not_found")),
         Err("speedtest_already_running") => {
@@ -823,7 +904,7 @@ async fn trigger_task_handler(
     };
 
     if is_local {
-        let _ = probe.enqueue_local_task(task_id.clone(), task_type).await;
+        probe.spawn_local_task(task_id.clone(), task_type);
     } else {
         probe.enqueue_remote_task(
             &id,
@@ -838,57 +919,240 @@ async fn trigger_task_handler(
     Ok(Reply::ok(json!({
         "task_id": task_id,
         "server_id": id,
-        "state": "pending",
+        "state": initial_state,
     })))
+}
+
+#[derive(Deserialize)]
+struct TaskStatusQuery {
+    #[serde(default)]
+    wait: Option<u64>,
+    #[serde(default)]
+    since_state: Option<String>,
+}
+
+async fn read_task_status_row(
+    probe_db: &crate::modules::probe::storage::ProbeDb,
+    server_id: &str,
+    task_id: &str,
+    expire: bool,
+) -> Result<Option<(String, serde_json::Value)>, ApiError> {
+    let sid = server_id.to_owned();
+    let tid = task_id.to_owned();
+    let now = unix_now_secs();
+    probe_db
+        .call("read manual task", move |conn| {
+            if expire {
+                let _ = expire_stale_tasks(conn, now)?;
+            }
+            conn.query_row(
+                "SELECT state, message, result_json FROM probe_tasks WHERE server_id=?1 AND task_id=?2",
+                params![&sid, &tid],
+                |row| {
+                    let st: String = row.get(0)?;
+                    let result = row
+                        .get::<_, Option<String>>(2)?
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+                    Ok((
+                        st.clone(),
+                        json!({
+                            "server_id": sid,
+                            "task_id": tid,
+                            "state": st,
+                            "message": row.get::<_, Option<String>>(1)?,
+                            "result": result
+                        }),
+                    ))
+                },
+            )
+            .optional()
+        })
+        .await
+        .map_err(|_| ApiError::internal())
 }
 
 async fn task_status_handler(
     State(probe): State<Arc<ProbeState>>,
     headers: HeaderMap,
     Path((id, tid)): Path<(String, String)>,
+    q: Result<Query<TaskStatusQuery>, QueryRejection>,
 ) -> Result<Reply, ApiError> {
     verify_owner(&probe, &headers).await?;
     if !valid_probe_id(&id) || !valid_probe_id(&tid) {
         return Err(ApiError::bad_request("invalid_id"));
     }
-    let status = probe.require_db()?
-        .call("read manual task", move |conn| {
-            conn.query_row(
-                "SELECT state,message,result_json FROM probe_tasks WHERE server_id=?1 AND task_id=?2",
-                params![id,tid],
-                |row| {
-                    let result = row.get::<_, Option<String>>(2)?
-                        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
-                    Ok(json!({
-                        "server_id": id, "task_id": tid,
-                        "state": row.get::<_, String>(0)?,
-                        "message": row.get::<_, Option<String>>(1)?,
-                        "result": result
-                    }))
-                },
-            ).optional()
-        })
-        .await
-        .map_err(|_|ApiError::internal())?
-        .ok_or_else(||ApiError::not_found("task_not_found"))?;
-    Ok(Reply::ok(status))
+    let (wait_secs, since_state) = match q {
+        Ok(Query(q)) => (q.wait.unwrap_or(0).min(MAX_LONG_POLL_SECS), q.since_state),
+        Err(_) => (0, None),
+    };
+    let probe_db = probe.require_db()?;
+    // Subscribe before reading DB so no completion/cancel event can slip through the gap.
+    let mut rx = probe.subscribe_task_events();
+    let mut shutdown_rx = probe.subscribe_shutdown();
+
+    let (mut cur_state, mut body) = read_task_status_row(&probe_db, &id, &tid, false)
+        .await?
+        .ok_or_else(|| ApiError::not_found("task_not_found"))?;
+
+    let is_active = |st: &str| matches!(st, "pending" | "dispatched" | "running");
+    if wait_secs > 0
+        && is_active(&cur_state)
+        && since_state.as_deref().is_none_or(|s| s == cur_state)
+        && !probe.is_shutting_down()
+    {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(wait_secs);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            tokio::select! {
+                _ = shutdown_rx.changed() => break,
+                _ = tokio::time::sleep(remaining) => break,
+                ev = rx.recv() => {
+                    match ev {
+                        Ok(changed_id) if changed_id == tid => {
+                            if let Some((next_state, next_body)) = read_task_status_row(&probe_db, &id, &tid, false).await? {
+                                cur_state = next_state;
+                                body = next_body;
+                            }
+                            break;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            if let Some((next_state, next_body)) = read_task_status_row(&probe_db, &id, &tid, false).await?
+                                && (!is_active(&next_state) || since_state.as_deref().is_some_and(|s| s != next_state))
+                            {
+                                cur_state = next_state;
+                                body = next_body;
+                                break;
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if is_active(&cur_state)
+            && let Some((_, refreshed)) = read_task_status_row(&probe_db, &id, &tid, true).await?
+        {
+            body = refreshed;
+        }
+    }
+    Ok(Reply::ok(body))
+}
+
+#[derive(Deserialize)]
+struct IpStatusQuery {
+    #[serde(default)]
+    wait: Option<u64>,
+    #[serde(default)]
+    after: Option<i64>,
+    #[serde(default)]
+    families: Option<String>,
+}
+
+fn ip_families_settled(
+    rows: &[serde_json::Value],
+    inflight: &[u8],
+    target_families: &[u8],
+    after: i64,
+) -> bool {
+    target_families.iter().all(|fam| {
+        !inflight.contains(fam)
+            || rows.iter().any(|r| {
+                r["ip_version"].as_u64() == Some(*fam as u64)
+                    && r["snapshot_id"].as_i64().unwrap_or(0) > after
+            })
+    })
 }
 
 async fn ip_status_handler(
     State(probe): State<Arc<ProbeState>>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    q: Result<Query<IpStatusQuery>, QueryRejection>,
 ) -> Result<Reply, ApiError> {
     verify_owner(&probe, &headers).await?;
     if !valid_probe_id(&id) {
         return Err(ApiError::bad_request("invalid_id"));
     }
-    let quality = probe
-        .require_db()?
-        .call("read IP results", move |conn| queries::ip_rows(conn, &id))
-        .await
-        .map_err(|_| ApiError::internal())?;
-    Ok(Reply::ok(json!({"current":quality})))
+    let (wait_secs, after, target_families) = match q {
+        Ok(Query(q)) => {
+            let fams: Vec<u8> = q
+                .families
+                .as_deref()
+                .unwrap_or("")
+                .split(',')
+                .filter_map(|s| s.trim().parse::<u8>().ok())
+                .filter(|v| *v == 4 || *v == 6)
+                .collect();
+            (
+                q.wait.unwrap_or(0).min(MAX_LONG_POLL_SECS),
+                q.after.unwrap_or(0),
+                fams,
+            )
+        }
+        Err(_) => (0, 0, Vec::new()),
+    };
+    let probe_db = probe.require_db()?;
+    let mut rx = probe.subscribe_ip_events();
+    let mut shutdown_rx = probe.subscribe_shutdown();
+
+    let read_rows = |sid: &str| {
+        let probe_db = Arc::clone(&probe_db);
+        let s = sid.to_owned();
+        async move {
+            probe_db
+                .call("read IP results", move |conn| queries::ip_rows(conn, &s))
+                .await
+                .map_err(|_| ApiError::internal())
+        }
+    };
+
+    let mut quality = read_rows(&id).await?;
+    let mut inflight = probe.inflight_ip_families(&id);
+    if wait_secs > 0
+        && !target_families.is_empty()
+        && !ip_families_settled(&quality, &inflight, &target_families, after)
+        && !probe.is_shutting_down()
+    {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(wait_secs);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            tokio::select! {
+                _ = shutdown_rx.changed() => break,
+                _ = tokio::time::sleep(remaining) => break,
+                ev = rx.recv() => {
+                    match ev {
+                        Ok(changed_sid) if changed_sid == id => {
+                            quality = read_rows(&id).await?;
+                            inflight = probe.inflight_ip_families(&id);
+                            if ip_families_settled(&quality, &inflight, &target_families, after) {
+                                break;
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            quality = read_rows(&id).await?;
+                            inflight = probe.inflight_ip_families(&id);
+                            if ip_families_settled(&quality, &inflight, &target_families, after) {
+                                break;
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    Ok(Reply::ok(json!({
+        "current": quality,
+        "inflight_families": inflight,
+    })))
 }
 
 async fn cancel_task_handler(
@@ -976,9 +1240,12 @@ async fn refresh_ip_quality_handler(
     {
         started.push(6);
     }
-    Ok(Reply::ok(
-        json!({ "started_families": started,"addresses":addresses,"after":after }),
-    ))
+    Ok(Reply::ok(json!({
+        "started_families": started,
+        "inflight_families": probe.inflight_ip_families(&id),
+        "addresses": addresses,
+        "after": after,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -992,7 +1259,7 @@ async fn compare_handler(
     headers: HeaderMap,
     q: Result<Query<CompareQuery>, QueryRejection>,
 ) -> Result<Reply, ApiError> {
-    verify_owner(&probe, &headers).await?;
+    let tz = verify_owner_with_tz(&probe, &headers).await?;
     let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
     let ids: Vec<String> = q
         .ids
@@ -1009,8 +1276,8 @@ async fn compare_handler(
         }
     }
     let probe_db = probe.require_db()?;
-    let tz = probe.hub_time_zone().await;
-    let body = queries::get_compare(&probe_db, &ids, tz)
+    let offline_timeout = probe.cached_config().offline_timeout_secs;
+    let body = queries::get_compare(&probe_db, &ids, tz, offline_timeout)
         .await
         .map_err(|_| ApiError::internal())?;
     Ok(Reply::ok(body))
@@ -1022,7 +1289,7 @@ async fn get_settings_handler(
 ) -> Result<Reply, ApiError> {
     verify_owner(&probe, &headers).await?;
     let probe_db = probe.require_db()?;
-    let body = queries::get_settings(&probe_db, probe.secrets_opt(), probe.key_error())
+    let body = queries::get_settings(&probe_db, probe.health_json())
         .await
         .map_err(|_| ApiError::internal())?;
     Ok(Reply::ok(body))
@@ -1054,7 +1321,7 @@ async fn put_settings_handler(
 
     let now = unix_now_secs();
     let probe_db = probe.require_db()?;
-    let new_ver = probe_db
+    let saved_cfg = probe_db
         .call("update probe settings", move |conn| {
             let ver: i64 = conn
                 .query_row(
@@ -1070,11 +1337,12 @@ async fn put_settings_handler(
                 "UPDATE probe_settings SET config_version=?1, config_json=?2, updated_at=?3 WHERE singleton=1",
                 params![ver, encoded, now],
             )?;
-            Ok(ver)
+            Ok(cfg)
         })
         .await
         .map_err(|_| ApiError::internal())?;
-    probe.notify_config_version(new_ver);
+    let new_ver = saved_cfg.config_version;
+    probe.set_cached_config(saved_cfg);
     Ok(Reply::ok(json!({ "config_version": new_ver })))
 }
 
@@ -1125,6 +1393,7 @@ async fn put_api_key_handler(
         })
         .await
         .map_err(|_| ApiError::internal())?;
+    probe.refresh_key_health().await;
     Ok(Reply::ok(
         json!({ "provider": input.provider, "configured": true, "hint": hint }),
     ))
@@ -1147,6 +1416,7 @@ async fn delete_api_key_handler(
         })
         .await
         .map_err(|_| ApiError::internal())?;
+    probe.refresh_key_health().await;
     Ok(Reply::ok(json!({ "provider": provider, "deleted": true })))
 }
 
@@ -1245,7 +1515,7 @@ async fn agent_register_handler(
                     now
                 ],
             )?;
-            let cfg = load_agent_config(&tx)?;
+            let cfg = crate::modules::probe::storage::load_agent_config(&tx)?;
             tx.commit()?;
             Ok(Some(cfg))
         })
@@ -1268,17 +1538,21 @@ struct AgentReportQuery {
     config_version: Option<i64>,
 }
 
-async fn collect_agent_directives(
+async fn mark_tasks_dispatched_and_notify(
     probe: &ProbeState,
     probe_db: &crate::modules::probe::storage::ProbeDb,
     server_id: &str,
+    pending_tasks: &[PendingTask],
     now: i64,
-) -> (Vec<PendingTask>, Vec<String>) {
-    let (pending_tasks, mut mem_cancelled) = probe.take_pending_for_agent(server_id, now);
+) {
+    if pending_tasks.is_empty() {
+        return;
+    }
     let pending_ids: Vec<String> = pending_tasks.iter().map(|t| t.task_id.clone()).collect();
+    let notify_ids = pending_ids.clone();
     let sid = server_id.to_owned();
-    let db_cancelled = probe_db
-        .call("expire, dispatch, and read recent cancellations", move |conn| {
+    let _ = probe_db
+        .call("mark pending tasks dispatched", move |conn| {
             let _ = expire_stale_tasks(conn, now)?;
             for tid in &pending_ids {
                 conn.execute(
@@ -1286,19 +1560,12 @@ async fn collect_agent_directives(
                     params![tid, now, &sid],
                 )?;
             }
-            let mut stmt = conn.prepare(
-                "SELECT task_id FROM probe_tasks WHERE server_id=?1 AND state='cancelled' AND updated_at>=?2",
-            )?;
-            let ids = stmt
-                .query_map(params![&sid, now - 120], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(ids)
+            Ok(())
         })
-        .await
-        .unwrap_or_default();
-    let mut cancel_set: std::collections::BTreeSet<String> = mem_cancelled.drain(..).collect();
-    cancel_set.extend(db_cancelled);
-    (pending_tasks, cancel_set.into_iter().collect())
+        .await;
+    for tid in &notify_ids {
+        probe.notify_task(tid);
+    }
 }
 
 async fn agent_report_handler(
@@ -1334,14 +1601,48 @@ async fn agent_report_handler(
         return Err(ApiError::bad_request("invalid_ip_family"));
     }
     let client_cfg_ver = q.ok().and_then(|Query(q)| q.config_version);
-    let tz = probe.hub_time_zone().await;
+    let needs_tz = batch
+        .items
+        .iter()
+        .any(|i| i.metrics.is_some() || i.traffic_sample.is_some());
+    let tz = if needs_tz {
+        probe.hub_time_zone().await
+    } else {
+        chrono_tz::Asia::Hong_Kong
+    };
     let agent_ver = clean_text(Some(batch.agent_version), 32);
     let items = batch.items;
     let sid = authed_server_id.clone();
+    let cached_cfg = probe.cached_config();
+    let now = unix_now_secs();
+    let (pending_tasks, cancelled_task_ids) =
+        probe.take_pending_and_cancelled_for_agent(&authed_server_id, now);
+    let dispatch_ids: Vec<String> = pending_tasks.iter().map(|t| t.task_id.clone()).collect();
+    let dispatch_ids_for_tx = dispatch_ids.clone();
 
     let mut outcome = probe_db
         .call("ingest agent report batch", move |conn| {
-            ingest_report_items(conn, &sid, &agent_ver, &items, tz, client_cfg_ver)
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let out = ingest_report_items_in_tx(
+                &tx,
+                &sid,
+                &agent_ver,
+                &items,
+                tz,
+                Some(&cached_cfg),
+                client_cfg_ver,
+            )?;
+            if !dispatch_ids_for_tx.is_empty() {
+                let _ = expire_stale_tasks(&tx, now)?;
+                for tid in &dispatch_ids_for_tx {
+                    tx.execute(
+                        "UPDATE probe_tasks SET state='dispatched', updated_at=?2 WHERE task_id=?1 AND server_id=?3 AND state='pending'",
+                        params![tid, now, &sid],
+                    )?;
+                }
+            }
+            tx.commit()?;
+            Ok(out)
         })
         .await
         .map_err(|_| ApiError::internal())?;
@@ -1349,10 +1650,13 @@ async fn agent_report_handler(
     for (ipv, ip) in outcome.changed_ips {
         probe.spawn_ip_refresh(authed_server_id.clone(), ipv, ip, IpRefreshScope::All);
     }
+    for tid in &outcome.updated_task_ids {
+        probe.notify_task(tid);
+    }
+    for tid in &dispatch_ids {
+        probe.notify_task(tid);
+    }
 
-    let now = unix_now_secs();
-    let (pending_tasks, cancelled_task_ids) =
-        collect_agent_directives(&probe, &probe_db, &authed_server_id, now).await;
     outcome.ack.pending_tasks = pending_tasks;
     outcome.ack.cancelled_task_ids = cancelled_task_ids;
 
@@ -1365,6 +1669,8 @@ struct AgentTasksQuery {
     config_version: Option<i64>,
     #[serde(default)]
     heartbeat: Option<u8>,
+    #[serde(default)]
+    wait: Option<u64>,
 }
 
 async fn agent_tasks_handler(
@@ -1374,11 +1680,15 @@ async fn agent_tasks_handler(
 ) -> Result<Reply, ApiError> {
     let authed_server_id = authenticate_agent(&probe, &headers).await?;
     let probe_db = probe.require_db()?;
-    let (client_ver, is_heartbeat) = match q {
-        Ok(Query(q)) => (q.config_version.unwrap_or(0), q.heartbeat == Some(1)),
-        Err(_) => (0, false),
+    let (client_ver, is_heartbeat, wait_secs) = match q {
+        Ok(Query(q)) => (
+            q.config_version.unwrap_or(0),
+            q.heartbeat == Some(1),
+            q.wait.unwrap_or(0).min(MAX_LONG_POLL_SECS),
+        ),
+        Err(_) => (0, false, 0),
     };
-    let now = unix_now_secs();
+    let mut now = unix_now_secs();
     if is_heartbeat {
         let sid = authed_server_id.clone();
         let _ = probe_db
@@ -1390,21 +1700,49 @@ async fn agent_tasks_handler(
             })
             .await;
     }
-    let current_ver = probe.cached_config_version();
+
+    let (my_gen, notifier) = probe.register_agent_waiter(&authed_server_id);
+    let notified = notifier.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+
+    let mut current_ver = probe.cached_config_version();
+    if wait_secs > 0
+        && client_ver == current_ver
+        && !probe.has_pending_or_cancelled(&authed_server_id, now)
+        && !probe.is_shutting_down()
+    {
+        let mut shutdown_rx = probe.subscribe_shutdown();
+        tokio::select! {
+            _ = notified => {}
+            _ = shutdown_rx.changed() => {}
+            _ = tokio::time::sleep(Duration::from_secs(wait_secs)) => {}
+        }
+        now = unix_now_secs();
+        current_ver = probe.cached_config_version();
+    }
+
+    // If a newer poll replaced this connection while waiting, never steal its pending tasks.
+    if !probe.is_current_agent_waiter(&authed_server_id, my_gen) {
+        return Ok(Reply::ok(json!(TasksPollResponse {
+            config_version: current_ver,
+            config: None,
+            pending_tasks: Vec::new(),
+            cancelled_task_ids: Vec::new(),
+            server_time: now,
+        })));
+    }
 
     let config = if client_ver != current_ver {
-        probe_db
-            .call("load agent config on version change", |conn| {
-                load_agent_config(conn)
-            })
-            .await
-            .ok()
+        Some(probe.cached_config())
     } else {
         None
     };
 
     let (pending_tasks, cancelled_task_ids) =
-        collect_agent_directives(&probe, &probe_db, &authed_server_id, now).await;
+        probe.take_pending_and_cancelled_for_agent(&authed_server_id, now);
+    mark_tasks_dispatched_and_notify(&probe, &probe_db, &authed_server_id, &pending_tasks, now)
+        .await;
 
     let resp = TasksPollResponse {
         config_version: current_ver,

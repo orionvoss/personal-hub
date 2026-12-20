@@ -10,6 +10,8 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 pub(crate) struct IngestOutcome {
     pub(crate) ack: ReportAck,
     pub(crate) changed_ips: Vec<(u8, String)>,
+    pub(crate) updated_task_ids: Vec<String>,
+    pub(crate) last_task_result: Option<serde_json::Value>,
 }
 
 pub(crate) fn ingest_report_items(
@@ -20,11 +22,35 @@ pub(crate) fn ingest_report_items(
     tz: Tz,
     client_config_version: Option<i64>,
 ) -> rusqlite::Result<IngestOutcome> {
-    let now = unix_now_secs();
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let outcome = ingest_report_items_in_tx(
+        &tx,
+        server_id,
+        agent_version,
+        items,
+        tz,
+        None,
+        client_config_version,
+    )?;
+    tx.commit()?;
+    Ok(outcome)
+}
+
+pub(crate) fn ingest_report_items_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    server_id: &str,
+    agent_version: &str,
+    items: &[ReportItem],
+    tz: Tz,
+    cached_config: Option<&AgentConfig>,
+    client_config_version: Option<i64>,
+) -> rusqlite::Result<IngestOutcome> {
+    let now = unix_now_secs();
     let mut accepted = 0usize;
     let mut deduplicated = 0usize;
     let mut changed_ips: Vec<(u8, String)> = Vec::new();
+    let mut updated_task_ids: Vec<String> = Vec::new();
+    let mut last_task_result: Option<serde_json::Value> = None;
 
     // Sort by timestamp ascending so buffered offline batches apply in chronological order.
     let mut ordered: Vec<&ReportItem> = items.iter().collect();
@@ -41,6 +67,8 @@ pub(crate) fn ingest_report_items(
 
     for item in ordered {
         let mut task_rates = None;
+        let mut task_disk: Option<DiskSample> = item.disk_sample.clone();
+        let mut item_ip_changed = false;
         let inserted = tx.execute(
             "INSERT OR IGNORE INTO agent_reports_dedup(server_id, report_id, received_at)
              VALUES(?1, ?2, ?3)",
@@ -64,7 +92,7 @@ pub(crate) fn ingest_report_items(
             let rates = if m.nics.is_empty() {
                 None
             } else {
-                apply_network_sample(&tx, server_id, item.ts, &item.boot_id, &m.nics, tz)?
+                apply_network_sample(tx, server_id, item.ts, &item.boot_id, &m.nics, tz)?
             };
             task_rates = rates;
             let rx_bps = rates.map(|r| r.rx_bps);
@@ -119,16 +147,21 @@ pub(crate) fn ingest_report_items(
                 }),
                 _ => None,
             };
-            let prev_row: Option<(Option<String>, Option<String>)> = tx
-                .query_row(
-                    "SELECT latest_metrics_json, latest_disk_json FROM servers WHERE id=?1",
-                    [server_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            let (prev_latest, prev_disk_str) = prev_row.unwrap_or((None, None));
-            let mut merged = m.clone();
-            if fresh_disk.is_none() {
+            let (metrics_json, disk_json_opt) = if let Some(ref ds) = fresh_disk {
+                task_disk = Some(ds.clone());
+                let mj = serde_json::to_string(m).unwrap_or_else(|_| "{}".to_owned());
+                let dj = serde_json::to_string(ds).unwrap_or_else(|_| "{}".to_owned());
+                (mj, Some(dj))
+            } else {
+                let prev_row: Option<(Option<String>, Option<String>)> = tx
+                    .query_row(
+                        "SELECT latest_metrics_json, latest_disk_json FROM servers WHERE id=?1",
+                        [server_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                let (prev_latest, prev_disk_str) = prev_row.unwrap_or((None, None));
+                let mut merged = m.clone();
                 if let Some(ds) =
                     prev_disk_str.and_then(|s| serde_json::from_str::<DiskSample>(&s).ok())
                 {
@@ -147,27 +180,21 @@ pub(crate) fn ingest_report_items(
                     merged.disk_used_pct = prev_m.disk_used_pct;
                     merged.disks = prev_m.disks;
                 }
-            }
-            let metrics_json = serde_json::to_string(&merged).unwrap_or_else(|_| "{}".to_owned());
-            if let Some(ref ds) = fresh_disk {
-                let disk_json = serde_json::to_string(ds).unwrap_or_else(|_| "{}".to_owned());
-                tx.execute(
-                    "UPDATE servers SET latest_disk_json=?2 WHERE id=?1",
-                    params![server_id, disk_json],
-                )?;
-            }
-            if let Some(rates) = rates {
-                let rates_json = serde_json::to_string(&rates).unwrap_or_else(|_| "{}".to_owned());
-                tx.execute(
-                    "UPDATE servers SET latest_metrics_json=?2, latest_rates_json=?3 WHERE id=?1",
-                    params![server_id, metrics_json, rates_json],
-                )?;
-            } else {
-                tx.execute(
-                    "UPDATE servers SET latest_metrics_json=?2 WHERE id=?1",
-                    params![server_id, metrics_json],
-                )?;
-            }
+                (
+                    serde_json::to_string(&merged).unwrap_or_else(|_| "{}".to_owned()),
+                    None,
+                )
+            };
+            let rates_json_opt =
+                rates.map(|r| serde_json::to_string(&r).unwrap_or_else(|_| "{}".to_owned()));
+            tx.execute(
+                "UPDATE servers SET
+                    latest_metrics_json=?2,
+                    latest_disk_json=COALESCE(?3, latest_disk_json),
+                    latest_rates_json=COALESCE(?4, latest_rates_json)
+                 WHERE id=?1",
+                params![server_id, metrics_json, disk_json_opt, rates_json_opt],
+            )?;
         }
 
         if let Some(ds) = &item.disk_sample {
@@ -204,7 +231,7 @@ pub(crate) fn ingest_report_items(
 
         if let Some(tsamp) = &item.traffic_sample
             && let Some(rates) =
-                apply_network_sample(&tx, server_id, item.ts, &item.boot_id, &tsamp.nics, tz)?
+                apply_network_sample(tx, server_id, item.ts, &item.boot_id, &tsamp.nics, tz)?
         {
             let rates_json = serde_json::to_string(&rates).unwrap_or_else(|_| "{}".to_owned());
             tx.execute(
@@ -268,6 +295,7 @@ pub(crate) fn ingest_report_items(
                     )?;
                     cur_ipv4 = Some(new_v4.clone());
                     changed_ips.push((4, new_v4.clone()));
+                    item_ip_changed = true;
                 } else {
                     tx.execute(
                         "UPDATE servers SET ipv4_error=NULL WHERE id=?1",
@@ -293,6 +321,7 @@ pub(crate) fn ingest_report_items(
                     )?;
                     cur_ipv6 = Some(new_v6.clone());
                     changed_ips.push((6, new_v6.clone()));
+                    item_ip_changed = true;
                 } else {
                     tx.execute(
                         "UPDATE servers SET ipv6_error=NULL WHERE id=?1",
@@ -342,12 +371,7 @@ pub(crate) fn ingest_report_items(
                 .optional()?;
             let (effective_status, effective_err) =
                 if existing_state.as_deref() == Some("cancelled") {
-                    (
-                        "cancelled",
-                        st.error
-                            .as_deref()
-                            .or(Some("任务已取消，忽略迟到的完成状态")),
-                    )
+                    ("cancelled", st.error.as_deref().or(Some("已取消")))
                 } else {
                     (st.status.as_str(), st.error.as_deref())
                 };
@@ -373,11 +397,14 @@ pub(crate) fn ingest_report_items(
             )?;
         }
 
+        let seen_at = now.max(item.ts);
         if let Some(tu) = &item.task_update {
             // Protect terminal states (cancelled / completed / failed) from late agent overwrites.
             let active: Option<String> = tx.query_row(
                 "SELECT task_json FROM probe_tasks WHERE task_id=?1 AND server_id=?2 AND state IN ('pending','dispatched','running')",
-                params![tu.task_id,server_id],|r|r.get(0)).optional()?;
+                params![tu.task_id, server_id],
+                |r| r.get(0),
+            ).optional()?;
             if let Some(task) = active {
                 // Keep the exact manual result, even if a scheduled report arrives before the next GET.
                 use probe_core::TaskType;
@@ -400,11 +427,22 @@ pub(crate) fn ingest_report_items(
                         json!({"service_checks":checks})
                     }
                     Ok(TaskType::CollectMetrics) => {
-                        json!({"latest_metrics":item.metrics,"latest_disk":item.disk_sample,"latest_rates":task_rates})
+                        json!({
+                            "latest_metrics": item.metrics,
+                            "latest_disk": task_disk,
+                            "latest_rates": task_rates,
+                            "last_seen_at": seen_at
+                        })
                     }
-                    Ok(TaskType::PublicIp) => json!({"public_ips":item.public_ips}),
+                    Ok(TaskType::PublicIp) => {
+                        json!({
+                            "public_ips": item.public_ips,
+                            "ip_changed": item_ip_changed,
+                            "last_seen_at": seen_at
+                        })
+                    }
                     Ok(TaskType::Speedtest { .. }) => {
-                        json!({"speedtest":item.speedtest_result,"created_at":now})
+                        json!({"speedtest": item.speedtest_result, "created_at": now})
                     }
                     _ => json!({}),
                 };
@@ -419,28 +457,32 @@ pub(crate) fn ingest_report_items(
                         result.to_string()
                     ],
                 )?;
+                updated_task_ids.push(tu.task_id.clone());
+                last_task_result = Some(result);
             }
         }
 
         tx.execute(
             "UPDATE servers SET last_seen_at=?2, agent_version=?3, last_boot_id=?4, updated_at=?5 WHERE id=?1",
-            params![
-                server_id,
-                now.max(item.ts),
-                agent_version,
-                &item.boot_id,
-                now
-            ],
+            params![server_id, seen_at, agent_version, &item.boot_id, now],
         )?;
     }
 
-    let cfg: AgentConfig = load_agent_config(&tx)?;
-    let config_version = cfg.config_version;
-    let send_cfg = match client_config_version {
-        Some(v) if v == config_version => None,
-        _ => Some(cfg),
+    let (config_version, send_cfg) = if let Some(cfg) = cached_config {
+        let send = match client_config_version {
+            Some(v) if v == cfg.config_version => None,
+            _ => Some(cfg.clone()),
+        };
+        (cfg.config_version, send)
+    } else {
+        let cfg = load_agent_config(tx)?;
+        let ver = cfg.config_version;
+        let send = match client_config_version {
+            Some(v) if v == ver => None,
+            _ => Some(cfg),
+        };
+        (ver, send)
     };
-    tx.commit()?;
     Ok(IngestOutcome {
         ack: ReportAck {
             accepted,
@@ -452,5 +494,7 @@ pub(crate) fn ingest_report_items(
             cancelled_task_ids: Vec::new(),
         },
         changed_ips,
+        updated_task_ids,
+        last_task_result,
     })
 }

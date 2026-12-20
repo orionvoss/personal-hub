@@ -203,6 +203,7 @@ async fn serve(
     info!(address = %listener.local_addr()?, "HTTP server listening");
 
     let (force_close, stopped) = watch::channel(false);
+    let probe_shutdown = Arc::clone(&probe);
     let listener = DrainListener { listener, stopped };
     axum::serve(listener, super::router(database, probe))
         .with_graceful_shutdown(async move {
@@ -210,6 +211,8 @@ async fn serve(
                 _ = interrupt.recv() => info!("Ctrl+C received; shutting down"),
                 _ = terminate.recv() => info!("SIGTERM received; shutting down"),
             }
+            // Immediately release any active probe long-poll handlers.
+            probe_shutdown.begin_shutdown();
             // Stop accepting now; force only stalled HTTP transport after a
             // grace period. Normal operation has no total request timeout, and
             // a fully drained server does not wait for this task. A cancelled

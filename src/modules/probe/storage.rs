@@ -402,6 +402,9 @@ fn open_probe_file(path: &Path) -> Result<Connection, String> {
             "probe db schema version {user_ver} is newer than supported {PROBE_SCHEMA_VERSION}"
         ));
     }
+    if app_id == PROBE_APP_ID && user_ver == PROBE_SCHEMA_VERSION {
+        return Ok(conn);
+    }
 
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)

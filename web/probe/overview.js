@@ -4,10 +4,12 @@ import {
   formatMs,
   formatPct,
   formatDateTime,
+  formatRelativeTime,
   formatBytes,
   netStatusLabel,
   formatSpecBytes,
   formatSpeed,
+  formatShortTime,
   formatUptime,
   latencyToneClass,
 } from "./format.js";
@@ -35,10 +37,10 @@ function makeCarrierCell(name, key, history, tip) {
   const last = history.length - 1;
   let index = last;
   const value = (sample) => {
-    if (!sample) return "缺测";
+    if (!sample) return "—";
     if (Number.isFinite(sample.ms)) return formatMs(sample.ms);
     const status = sample.statuses.includes("timeout") ? "timeout" : sample.statuses[0];
-    return ({ timeout: "超时", refused: "拒绝", unsupported: "不支持", no_samples: "未测" })[status] || "异常";
+    return ({ timeout: "超时", refused: "拒绝", unsupported: "不支持", no_samples: "无" })[status] || "异常";
   };
   for (const round of history) {
     const s = round[key];
@@ -47,17 +49,16 @@ function makeCarrierCell(name, key, history, tip) {
   }
   strip.tabIndex = 0;
   strip.setAttribute("role", "slider");
-  strip.setAttribute("aria-label", name + " TCPing 历史，左右键逐轮查看");
+  strip.setAttribute("aria-label", name + " 延迟历史");
   strip.setAttribute("aria-valuemin", "1");
   strip.setAttribute("aria-valuemax", String(history.length));
   function select(i, show = true) {
     index = Math.max(0, Math.min(last, i));
     const round = history[index];
     const s = round[key];
-    const failure = s?.fail_pct == null ? "不可计" : s.fail_pct + "%";
-    const detail = s ? s.statuses.map(netStatusLabel).join("、") : "缺少本轮数据";
-    const label = formatDateTime(round.ts) + " · " + name + " " + value(s)
-      + " · " + detail + " · TCP 连接失败率 " + failure;
+    const statusText = s ? s.statuses.map(netStatusLabel).join("/") : "无数据";
+    const failText = s?.fail_pct != null ? `失败率 ${s.fail_pct}%` : statusText;
+    const label = `${formatShortTime(round.ts, "7d")} · ${name} ${value(s)} · ${failText}`;
     strip.setAttribute("aria-valuenow", String(index + 1));
     strip.setAttribute("aria-valuetext", label);
     if (!show) return;
@@ -100,7 +101,8 @@ export function renderOverview(data, state, onOpenServer) {
     pill.classList.toggle("is-active", pill.dataset.statusFilter === state.statusFilter);
   }
 
-  let list = [...(data.servers || [])];
+  const all = data.servers || [];
+  let list = [...all];
   if (state.statusFilter === "online") list = list.filter((s) => s.online);
   if (state.statusFilter === "offline") list = list.filter((s) => !s.online);
 
@@ -133,13 +135,15 @@ export function renderOverview(data, state, onOpenServer) {
   }
 
   const note = document.getElementById("probe-overview-note");
-  note.textContent = "显示 " + list.length + " / " + (data.servers || []).length + " 台 · 三网最近 30 轮 TCPing · 右侧为最新轮延迟";
+  note.textContent = list.length === all.length
+    ? `${all.length} 台服务器`
+    : `显示 ${list.length} / ${all.length} 台`;
 
   const grid = document.getElementById("probe-cards");
   const empty = document.getElementById("probe-empty");
   grid.replaceChildren();
   empty.hidden = list.length > 0;
-  document.getElementById("probe-history-key").hidden = !list.some(s => s.net_history?.length);
+  document.getElementById("probe-history-key").hidden = !list.some((s) => s.net_history?.length);
   if (!list.length) return;
 
   for (const s of list) {
@@ -154,11 +158,8 @@ export function renderOverview(data, state, onOpenServer) {
     const title = node("button", s.name, "probe-card-name");
     title.type = "button";
     title.title = s.name;
-    title.setAttribute("aria-label", "查看 " + s.name + " 详情");
-    ident.append(
-      node("span", badgeText, "probe-region-badge"),
-      title,
-    );
+    title.setAttribute("aria-label", "查看 " + s.name);
+    ident.append(node("span", badgeText, "probe-region-badge"), title);
     const chip = node(
       "span",
       undefined,
@@ -166,21 +167,21 @@ export function renderOverview(data, state, onOpenServer) {
     );
     chip.append(
       node("span", undefined, "probe-status-dot"),
-      document.createTextNode(s.revoked ? "已撤销" : s.online ? "在线" : s.registered || s.is_local ? "未连接" : "待接入"),
+      document.createTextNode(s.revoked ? "已撤销" : s.online ? "在线" : s.registered || s.is_local ? "离线" : "待接入"),
     );
     head.append(ident, chip);
 
     const specParts = [];
-    if (s.specs?.cpu_cores) specParts.push(s.specs.cpu_cores + "核");
-    if (s.specs?.mem_total_bytes) specParts.push(formatSpecBytes(s.specs.mem_total_bytes) + " 内存");
-    if (s.specs?.disk_total_bytes) specParts.push(formatSpecBytes(s.specs.disk_total_bytes) + " 硬盘");
-    const specLine = node("div", specParts.length ? specParts.join(" · ") : "等待上报硬件信息", "probe-spec-line");
+    if (s.specs?.cpu_cores) specParts.push(s.specs.cpu_cores + " 核");
+    if (s.specs?.mem_total_bytes) specParts.push(formatSpecBytes(s.specs.mem_total_bytes));
+    if (s.specs?.disk_total_bytes) specParts.push(formatSpecBytes(s.specs.disk_total_bytes) + " 盘");
+    const specLine = node("div", specParts.length ? specParts.join(" · ") : "等待上报", "probe-spec-line");
 
     const meters = node("div", undefined, "probe-meters");
     meters.append(
       makeMeter("CPU", s.metrics?.cpu_pct),
       makeMeter("内存", s.metrics?.mem_used_pct),
-      makeMeter("硬盘", s.latest_disk?.disk_used_pct ?? s.metrics?.disk_used_pct),
+      makeMeter("磁盘", s.latest_disk?.disk_used_pct ?? s.metrics?.disk_used_pct),
       s.metrics?.swap_total_bytes === 0 ? makeMeter("Swap", null, "未启用")
         : makeMeter("Swap", s.metrics?.swap_used_pct),
     );
@@ -190,32 +191,34 @@ export function renderOverview(data, state, onOpenServer) {
     if (history.length) {
       const tip = node("div", "", "probe-round-tip");
       tip.hidden = true;
-      carriers.append(makeCarrierCell("电信", "telecom", history, tip),
+      carriers.append(
+        makeCarrierCell("电信", "telecom", history, tip),
         makeCarrierCell("联通", "unicom", history, tip),
-        makeCarrierCell("移动", "mobile", history, tip), tip);
+        makeCarrierCell("移动", "mobile", history, tip),
+        tip,
+      );
     } else {
-      carriers.append(node("span", "暂无三网测量记录", "meta"));
+      carriers.append(node("span", "暂无三网数据", "meta"));
     }
     card.append(head, specLine, meters, carriers);
     if (s.traffic?.quota_bytes) {
-      card.append(makeMeter("本期流量", s.traffic.used_pct,
-        formatBytes(s.traffic.billed_bytes) + " / " + formatBytes(s.traffic.quota_bytes)));
+      card.append(makeMeter(
+        "流量",
+        s.traffic.used_pct,
+        formatBytes(s.traffic.billed_bytes) + " / " + formatBytes(s.traffic.quota_bytes),
+      ));
     }
 
     const speeds = node("div", undefined, "probe-card-speeds");
     const up = s.rates ? formatSpeed(s.rates.tx_bps) : "—";
     const down = s.rates ? formatSpeed(s.rates.rx_bps) : "—";
-    speeds.append(
-      node("span", "↑ " + up),
-      node("span", "↓ " + down),
-    );
-    speeds.title = "最近采样周期平均速率";
+    speeds.append(node("span", "↑ " + up), node("span", "↓ " + down));
+    speeds.title = "最近周期平均速率";
 
     const foot = node("div", undefined, "probe-card-foot");
-    foot.append(
-      node("span", s.metrics ? formatUptime(s.metrics.uptime_secs) : "—"),
-      node("span", s.last_seen_at ? "最近联系 " + formatDateTime(s.last_seen_at) : "从未联系"),
-    );
+    const seen = node("span", formatRelativeTime(s.last_seen_at, data.server_time));
+    if (s.last_seen_at) seen.title = "最近联系：" + formatDateTime(s.last_seen_at);
+    foot.append(node("span", s.metrics ? formatUptime(s.metrics.uptime_secs) : "—"), seen);
 
     card.append(speeds, foot);
     grid.append(card);

@@ -71,6 +71,20 @@ export function formatShortTime(tsSecs, range) {
   return new Date(tsSecs * 1000).toLocaleString("zh-CN", opts);
 }
 
+export function formatCycleRange(startStr, endStr) {
+  if (!startStr || !endStr) return "";
+  const p = (s) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    return m ? { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) } : null;
+  };
+  const s = p(startStr);
+  const e = p(endStr);
+  if (!s || !e) return `${startStr} 至 ${endStr}`;
+  if (s.y === e.y && s.m === e.m) return `${s.m} 月 ${s.d} 日至 ${e.d} 日`;
+  if (s.y === e.y) return `${s.m} 月 ${s.d} 日至 ${e.m} 月 ${e.d} 日`;
+  return `${s.y} 年 ${s.m} 月 ${s.d} 日至 ${e.y} 年 ${e.m} 月 ${e.d} 日`;
+}
+
 export function barToneClass(pct) {
   if (pct === null || pct === undefined || !Number.isFinite(pct)) return "";
   if (pct >= 85) return "is-high";
@@ -94,11 +108,12 @@ export const cycleLabel = (c) => ({
 export const trafficModeLabel = (m) => ({
   both: "双向累计", outbound: "仅出站", inbound: "仅入站",
 })[m] || m;
+
 export function serviceStatusMeta(st) {
   return {
-    available: { label: "平台支持", cls: "is-ok" },
-    partial: { label: "入口可达", cls: "is-warn" },
-    region_blocked: { label: "地区不支持", cls: "is-bad" },
+    available: { label: "可用", cls: "is-ok" },
+    partial: { label: "部分可用", cls: "is-warn" },
+    region_blocked: { label: "地区受限", cls: "is-bad" },
     connect_failed: { label: "连接失败", cls: "is-bad" },
     uncertain: { label: "无法确认", cls: "" },
   }[st] || { label: st || "未知", cls: "" };
@@ -106,21 +121,68 @@ export function serviceStatusMeta(st) {
 
 export function netStatusLabel(st) {
   return {
-    ok: "连接成功",
-    timeout: "连接超时",
-    refused: "目标拒绝连接",
-    network_error: "连接异常",
-    unsupported: "协议/地址族不支持",
-    no_samples: "无有效样本",
+    ok: "正常",
+    timeout: "超时",
+    refused: "拒绝",
+    network_error: "异常",
+    unsupported: "不支持",
+    no_samples: "无样本",
   }[st] || st;
 }
 
 export function ipStatusMeta(st) {
   return {
-    ok: { label: "已获取", cls: "is-ok" },
-    not_configured: { label: "未配置 Key", cls: "" },
-    quota_exceeded: { label: "额度耗尽", cls: "is-warn" },
-    failed: { label: "查询失败", cls: "is-bad" },
+    ok: { label: "正常", cls: "is-ok" },
+    not_configured: { label: "未配 Key", cls: "" },
+    quota_exceeded: { label: "已限额", cls: "is-warn" },
+    failed: { label: "失败", cls: "is-bad" },
     unsupported: { label: "不支持", cls: "" },
   }[st] || { label: st || "未知", cls: "" };
+}
+
+export function riskLevelMeta(level) {
+  const key = String(level || "").trim().toLowerCase();
+  return {
+    low: { label: "低风险", cls: "is-ok" },
+    medium: { label: "中风险", cls: "is-warn" },
+    high: { label: "高风险", cls: "is-bad" },
+    "very high": { label: "极高风险", cls: "is-bad" },
+    very_high: { label: "极高风险", cls: "is-bad" },
+  }[key] || { label: level || "—", cls: "" };
+}
+
+export function speedtestPresetLabel(p) {
+  return ({ small: "轻量", medium: "标准" })[p] || p || "—";
+}
+
+export function speedtestStatusMeta(st) {
+  return {
+    completed: { label: "完成", cls: "is-ok" },
+    cancelled: { label: "已取消", cls: "" },
+    failed: { label: "失败", cls: "is-bad" },
+  }[st] || { label: st || "—", cls: "" };
+}
+
+export function taskStateLabel(st) {
+  return {
+    pending: "等待节点",
+    dispatched: "已下发",
+    running: "执行中",
+    completed: "已完成",
+    failed: "失败",
+    cancelled: "已取消",
+  }[st] || st || "—";
+}
+
+export function formatTaskLabel(task, extra = {}) {
+  const type = typeof task === "string" ? task : task?.type;
+  const serviceName = extra.service_label || extra.service_id || task?.service_id;
+  if (type === "service_check") return serviceName ? `${serviceName}检测` : "服务检测";
+  return {
+    collect_metrics: "资源采集",
+    net_quality: "三网延迟检测",
+    public_ip: "公网 IP 检测",
+    ip_quality: "IP 质量查询",
+    speedtest: "带宽测速",
+  }[type] || "检测任务";
 }

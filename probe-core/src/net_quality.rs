@@ -6,7 +6,7 @@ use crate::sysinfo::round2;
 use serde::Deserialize;
 use std::{
     collections::BTreeSet,
-    net::{IpAddr, SocketAddr},
+    net::SocketAddr,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -14,7 +14,7 @@ use tokio::{net::TcpStream, sync::Semaphore, sync::watch};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(2500);
 const PROBE_INTERVAL: Duration = Duration::from_millis(250);
-const MAX_CONCURRENCY: usize = 3;
+const MAX_CONCURRENCY: usize = 9;
 
 #[derive(Debug, Clone, Copy)]
 pub struct NetTargetDef {
@@ -472,11 +472,19 @@ pub async fn run_net_quality_round(
     let ts = crate::unix_now_secs();
     let targets = resolve_targets(enabled_ids);
     let sem = Arc::new(Semaphore::new(MAX_CONCURRENCY));
+    let stagger_step_ms = if loopback_test_enabled() { 0u64 } else { 20 };
     let mut handles = Vec::with_capacity(targets.len());
-    for target in targets {
+    for (idx, target) in targets.into_iter().enumerate() {
         let sem = Arc::clone(&sem);
-        let cancel = cancel.clone();
+        let mut cancel = cancel.clone();
+        let stagger = Duration::from_millis(stagger_step_ms.saturating_mul(idx as u64));
         handles.push(tokio::spawn(async move {
+            if !stagger.is_zero() {
+                tokio::select! {
+                    _ = cancel.changed() => return None,
+                    _ = tokio::time::sleep(stagger) => {}
+                }
+            }
             let Ok(_permit) = sem.acquire_owned().await else {
                 return None;
             };
@@ -497,11 +505,6 @@ pub async fn run_net_quality_round(
             .then_with(|| a.ip_version.cmp(&b.ip_version))
     });
     NetQualityRound { ts, samples }
-}
-
-/// Check if an IP matches a specific target family (helper for tests/callers).
-pub fn is_ipv6_addr(raw: &str) -> bool {
-    raw.parse::<IpAddr>().is_ok_and(|ip| ip.is_ipv6())
 }
 
 #[cfg(test)]

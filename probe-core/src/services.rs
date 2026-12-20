@@ -16,7 +16,7 @@ use tokio::sync::{Semaphore, watch};
 
 const REQ_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_BODY_BYTES: usize = 256 * 1024;
-const MAX_CONCURRENCY: usize = 2;
+const MAX_CONCURRENCY: usize = 6;
 const UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 #[derive(Debug, Clone, Copy)]
@@ -198,8 +198,8 @@ struct HttpSnapshot {
     headers: Vec<(String, String)>,
 }
 
-fn build_client(ip_version: u8) -> Result<reqwest::Client, String> {
-    crate::public_ip::family_client(ip_version == 6, REQ_TIMEOUT, UA)
+fn shared_client(ip_version: u8) -> Result<&'static reqwest::Client, String> {
+    crate::public_ip::shared_family_client(ip_version == 6)
 }
 
 fn service_url(service_id: &str, default_url: &str) -> String {
@@ -226,6 +226,8 @@ fn service_url(service_id: &str, default_url: &str) -> String {
 async fn fetch_snapshot(client: &reqwest::Client, url: &str) -> Result<HttpSnapshot, String> {
     let resp = client
         .get(url)
+        .timeout(REQ_TIMEOUT)
+        .header(reqwest::header::USER_AGENT, UA)
         .send()
         .await
         .map_err(crate::public_ip::request_error)?;
@@ -806,10 +808,12 @@ async fn check_chatgpt(
     let api_url = service_url("chatgpt_api", "https://api.openai.com/v1/models");
     let trace_url = service_url("chatgpt_trace", "https://chatgpt.com/cdn-cgi/trace");
 
-    let web = fetch_snapshot(client, &web_url).await;
-    let api = fetch_snapshot(client, &api_url).await;
-    let edge_loc = fetch_snapshot(client, &trace_url)
-        .await
+    let (web, api, trace_res) = tokio::join!(
+        fetch_snapshot(client, &web_url),
+        fetch_snapshot(client, &api_url),
+        fetch_snapshot(client, &trace_url),
+    );
+    let edge_loc = trace_res
         .ok()
         .filter(|s| s.status == 200)
         .and_then(|s| extract_trace_loc(&s.body));
@@ -1126,8 +1130,18 @@ pub async fn run_service_checks(
         })
         .collect();
 
-    let client_v4 = build_client(4).ok().map(Arc::new);
-    let client_v6 = build_client(6).ok().map(Arc::new);
+    let need_v4 = targets.iter().any(|(_, v)| *v == 4);
+    let need_v6 = targets.iter().any(|(_, v)| *v == 6);
+    let client_v4 = if need_v4 {
+        shared_client(4).ok()
+    } else {
+        None
+    };
+    let client_v6 = if need_v6 {
+        shared_client(6).ok()
+    } else {
+        None
+    };
     let sem = Arc::new(Semaphore::new(MAX_CONCURRENCY));
     let mut handles = Vec::new();
 
@@ -1135,9 +1149,9 @@ pub async fn run_service_checks(
         let sem = Arc::clone(&sem);
         let cancel = cancel.clone();
         let client = if ip_version == 6 {
-            client_v6.clone()
+            client_v6
         } else {
-            client_v4.clone()
+            client_v4
         };
         handles.push(tokio::spawn(async move {
             let Ok(_permit) = sem.acquire_owned().await else {
@@ -1158,7 +1172,7 @@ pub async fn run_service_checks(
                     checked_at: crate::unix_now_secs(),
                 });
             };
-            Some(check_single(def, &client, ip_version).await)
+            Some(check_single(def, client, ip_version).await)
         }));
     }
 
@@ -1183,7 +1197,7 @@ async fn service_uses_real_ipv6_socket() {
         assert!(stream.read(&mut buf).unwrap() > 0);
         write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
     });
-    let result = fetch_snapshot(&build_client(6).unwrap(), &url)
+    let result = fetch_snapshot(&crate::public_ip::family_client(true, REQ_TIMEOUT, UA).unwrap(), &url)
         .await
         .unwrap();
     assert_eq!(result.status, 200);

@@ -1,10 +1,26 @@
-import { $, bindErrors } from "/assets/shared/dom.js";
+import { $, node, bindErrors } from "/assets/shared/dom.js";
 import { createAccess, bindAccessControls } from "/assets/shared/access.js";
 import { createSyncApi, requestJSON } from "/assets/shared/requests.js";
 import { renderOverview } from "./overview.js";
-import { renderDetailError, renderDetailLoading, renderDetailView, updateServiceRows, renderPending } from "./detail.js";
+import {
+  renderDetailError,
+  renderDetailLoading,
+  renderDetailView,
+  renderPending,
+  setServiceBusy,
+  updateActiveTasksSection,
+  updateDetailSubtitle,
+  updateDiskMounts,
+  updateIpSection,
+  updateNetQualitySection,
+  updateServiceRows,
+  updateSpeedtestSection,
+  updateSummaryChart,
+  updateSummaryStats,
+} from "./detail.js";
 import { renderCompareView } from "./compare.js";
 import { renderSettingsView } from "./settings.js";
+import { formatTaskLabel, taskStateLabel } from "./format.js";
 import {
   bindDialogControls,
   clearAllDialogs,
@@ -22,7 +38,10 @@ const status = (text, error = false, source = "") => {
 };
 
 let noticeTimer = null;
-const notice = (text, error = false) => {
+const notice = (text, options = {}) => {
+  const opts = typeof options === "boolean" ? { tone: options ? "error" : "info" } : options;
+  const tone = opts.tone || "info";
+  const persist = opts.persist || tone === "working" || tone === "error";
   if (noticeTimer) {
     clearTimeout(noticeTimer);
     noticeTimer = null;
@@ -30,50 +49,68 @@ const notice = (text, error = false) => {
   const el = $("probe-notice");
   if (!text) {
     el.hidden = true;
-    el.textContent = "";
-    el.classList.remove("error");
+    el.replaceChildren();
+    el.className = "probe-notice";
     return;
   }
-  el.textContent = text;
-  el.classList.toggle("error", error);
+  el.className = "probe-notice"
+    + (tone === "error" ? " error" : "")
+    + (tone === "working" ? " is-working" : "")
+    + (tone === "ok" ? " is-ok" : "");
+  const parts = [node("span", text, "probe-notice-text")];
+  if (opts.cancelAction) {
+    const cancelBtn = node("button", "取消", "probe-notice-btn danger");
+    cancelBtn.type = "button";
+    cancelBtn.onclick = opts.cancelAction;
+    parts.push(cancelBtn);
+  }
+  if (tone === "error" || opts.dismissible) {
+    const closeBtn = node("button", "关闭", "probe-notice-btn");
+    closeBtn.type = "button";
+    closeBtn.onclick = () => notice("");
+    parts.push(closeBtn);
+  }
+  el.replaceChildren(...parts);
   el.hidden = false;
-  if (!error) {
+  if (!persist) {
+    const delay = tone === "ok" ? 4000 : 5000;
     noticeTimer = setTimeout(() => {
       noticeTimer = null;
-      if ($("probe-notice").textContent === text) notice("");
-    }, 6000);
+      if (el.querySelector(".probe-notice-text")?.textContent === text) notice("");
+    }, delay);
   }
 };
+
 const show = (error) => {
   if (error?.aborted) return;
   status(error.message, true);
-  notice(error.message, true);
+  notice(error.message, { tone: "error" });
 };
 const on = bindErrors(show);
 
 const failure = (code, statusCode = 0) => {
   const messages = {
-    unauthorized: "请登录后查看探针面板。",
+    unauthorized: "请先登录。",
     invalid_response: statusCode >= 500
-      ? `服务器暂时不可用（HTTP ${statusCode}），请重试。`
-      : "服务器响应异常，请刷新重试。",
-    service_unavailable: "服务暂时不可用（HTTP 503），请稍后重试。",
-    network: "网络暂不可用，请检查连接后重试。",
+      ? `服务暂不可用（HTTP ${statusCode}）。`
+      : "响应异常，请重试。",
+    service_unavailable: "服务暂不可用（HTTP 503）。",
+    network: "网络连接失败。",
     notes_too_long: "备注最多 1502 个字符。",
-    already_registered: "设备已接入。重新绑定前请先确认并撤销原凭据。",
+    already_registered: "设备已接入，重绑前请先撤销旧凭据。",
     server_not_found: "未找到该服务器。",
     server_already_exists: "该服务器 ID 已存在。",
-    invalid_price: "价格格式无效（支持最多 4 位小数）。",
-    invalid_date: "日期格式无效（应为 YYYY-MM-DD）。",
-    invalid_currency: "币种应为 3 位字母代码（如 USD / CNY）。",
+    invalid_price: "价格格式无效（最多 4 位小数）。",
+    invalid_date: "日期格式应为 YYYY-MM-DD。",
+    invalid_currency: "币种应为 3 位字母代码。",
     invalid_collection_interval: "采集间隔超出允许范围。",
-    speedtest_confirmation_required: "必须确认流量消耗才能发起手动测速。",
-    speedtest_already_running: "该服务器已有测速任务正在进行，请等待完成或先取消。",
-    probe_db_unavailable: "探针数据库异常（日程、记账、资料、邮件、密码库仍正常运行），请查看服务端日志或使用 personal-hubctl probe-restore 恢复。",
-    probe_key_unavailable: "探针密钥 .probe.key 异常，无法保存或解密第三方 API Key，请检查文件权限 (0600) 及备份。",
+    speedtest_confirmation_required: "请先确认带宽测速。",
+    speedtest_already_running: "已有测速正在进行。",
+    probe_db_unavailable: "探针库不可用（其余模块正常运行），请检查日志或恢复备份。",
+    probe_key_unavailable: ".probe.key 不可用，暂无法保存或解密 API Key。",
   };
   return Object.assign(
-    new Error(messages[code] || (statusCode >= 500 ? `服务暂时不可用（HTTP ${statusCode}）：${code}` : "操作未完成：" + code)),
+    new Error(messages[code] || (statusCode >= 500 ? `服务暂不可用（HTTP ${statusCode}）` : "操作失败：" + code)),
     { code, status: statusCode },
   );
 };
@@ -102,7 +139,11 @@ let viewReqSeq = 0;
 let viewAbort = null;
 let detailReqSeq = 0;
 let detailAbort = null;
+let seriesReqSeq = 0;
+let seriesAbort = null;
 let refreshSeq = 0;
+let tracking = null;
+const savedBtnLabels = new WeakMap();
 
 function nextViewSignal() {
   viewAbort?.abort();
@@ -116,10 +157,39 @@ function nextDetailSignal() {
   return { seq: ++detailReqSeq, signal: detailAbort.signal };
 }
 
+function nextSeriesSignal() {
+  seriesAbort?.abort();
+  seriesAbort = new AbortController();
+  return { seq: ++seriesReqSeq, signal: seriesAbort.signal };
+}
+
 function invalidateDetailRequest() {
   detailReqSeq++;
   detailAbort?.abort();
   detailAbort = null;
+  seriesReqSeq++;
+  seriesAbort?.abort();
+  seriesAbort = null;
+}
+
+function setButtonsBusy(busy, activeLabel = "") {
+  const buttons = document.querySelectorAll("[data-probe-action]");
+  for (const btn of buttons) {
+    if (busy) {
+      if (!savedBtnLabels.has(btn)) savedBtnLabels.set(btn, btn.textContent);
+      btn.disabled = true;
+      if (activeLabel && btn.dataset.probeAction === activeLabel) {
+        btn.classList.add("is-busy");
+      }
+    } else {
+      btn.disabled = false;
+      btn.classList.remove("is-busy");
+      if (savedBtnLabels.has(btn)) {
+        btn.textContent = savedBtnLabels.get(btn);
+        savedBtnLabels.delete(btn);
+      }
+    }
+  }
 }
 
 async function probeApi(path, method = "GET", body, externalSignal) {
@@ -178,7 +248,7 @@ function syncDetailServerSwitch(targetId) {
   const allServers = state.overviewData?.servers || [];
   const sw = $("detail-server-switch");
   const opts = allServers.map((item) => {
-    const suffix = item.revoked ? "已撤销" : item.online ? "" : item.registered || item.is_local ? "未连接" : "待接入";
+    const suffix = item.revoked ? "已撤销" : item.online ? "" : item.registered || item.is_local ? "离线" : "待接入";
     return new Option(item.name + (suffix ? ` (${suffix})` : ""), item.id);
   });
   if (targetId && !allServers.some((item) => item.id === targetId)) {
@@ -218,7 +288,7 @@ function setDetailActionButtons(server) {
   editBtn.disabled = locked;
   enrollBtn.hidden = !!server.is_local;
   enrollBtn.disabled = locked || !!server.is_local || !!server.registered;
-  enrollBtn.title = server.registered ? "已接入，重新绑定需先撤销原凭据" : "";
+  enrollBtn.title = server.registered ? "已接入，重绑需先撤销旧凭据" : "";
   revokeBtn.hidden = !!server.is_local || !!server.revoked;
   revokeBtn.disabled = locked || !!server.is_local || !!server.revoked;
   deleteBtn.hidden = !!server.is_local;
@@ -229,7 +299,7 @@ function resetDetailHeader(targetId = null, mode = "idle") {
   if (mode === "loading") {
     const label = knownServerName(targetId);
     $("detail-name").textContent = label;
-    $("detail-subtitle").textContent = "正在加载服务器详情…";
+    $("detail-subtitle").textContent = "加载中…";
     syncDetailServerSwitch(targetId);
     setDetailActionButtons(null);
     renderDetailLoading($("detail-body"), label);
@@ -285,6 +355,7 @@ function resetState() {
 }
 
 function clearSessionUi() {
+  stopTracking({ clearNotice: true });
   viewReqSeq++;
   viewAbort?.abort();
   viewAbort = null;
@@ -318,8 +389,8 @@ function disconnect() {
 }
 
 function switchView(nextView) {
-  stopTracking();
-  if (statusSource === "detail") status("已连接探针面板。");
+  stopTracking({ clearNotice: true });
+  if (statusSource === "detail") status("已连接探针。");
   if (nextView !== "detail") {
     invalidateDetailRequest();
     closeServerScopedDialogs();
@@ -349,27 +420,30 @@ async function loadOverview() {
   state.overviewData = data;
   renderOverview(data, state, handleOpenServer);
   if (data.health && !data.health.key_ok && $("probe-notice").hidden) {
-    notice("提示：探针密钥 .probe.key 异常或与已保存密钥不匹配，请在「探针设置」检查。", true);
+    notice(".probe.key 异常，请在「设置」检查。", { tone: "error" });
   }
 }
 
 async function returnToOverview() {
   notice("");
   switchView("overview");
+  if (state.overviewData) {
+    renderOverview(state.overviewData, state, handleOpenServer);
+    requestAnimationFrame(() => window.scrollTo({ top: state.savedScrollY, behavior: "instant" }));
+  }
   try {
     await loadOverview();
   } catch (err) {
     show(err);
     return;
   }
+  if (!state.overviewData) return;
   requestAnimationFrame(() => window.scrollTo({ top: state.savedScrollY, behavior: "instant" }));
 }
 
 async function openDetail(serverId, keepTab = true) {
   if (!serverId || !io.session) return false;
-  if (state.view === "overview") {
-    state.savedScrollY = window.scrollY;
-  }
+  if (state.view === "overview") state.savedScrollY = window.scrollY;
   notice("");
   closeServerScopedDialogs();
   viewReqSeq++;
@@ -387,13 +461,112 @@ async function openDetail(serverId, keepTab = true) {
   return await loadDetail();
 }
 
+function makeDetailActions(page, isCurrentVisit, isCurrentReady, isRendered) {
+  return {
+    onMetricsRange: (r) => {
+      if (!isRendered() || state.metricsRange === r) return;
+      state.metricsRange = r;
+      void fetchMetricsSeries(page, r, isCurrentReady);
+    },
+    onNetRange: (r) => {
+      if (!isRendered() || state.netRange === r) return;
+      state.netRange = r;
+      void fetchNetQuality(page, r, isCurrentReady);
+    },
+    triggerTask: (task, extra = {}) => {
+      if (isRendered()) void submitMeasurement(task, extra).catch(show);
+    },
+    cancelTask: async (taskId) => {
+      if (!isCurrentReady()) return;
+      try {
+        await probeApi(page.base + "/tasks/" + encodeURIComponent(taskId) + "/cancel", "POST", {});
+        if (!isCurrentReady()) return;
+        if (tracking?.id === taskId) stopTracking({ clearNotice: false });
+        removeActiveTask(taskId);
+        notice("任务已取消。", { tone: "ok" });
+      } catch (err) {
+        if (isCurrentReady()) show(err);
+      }
+    },
+    refreshIpQuality: () => {
+      if (isRendered()) void submitMeasurement("ip_quality").catch(show);
+    },
+    openSpeedtest: () => {
+      if (isRendered()) openSpeedtestDialog(page.server);
+    },
+  };
+}
+
+async function fetchMetricsSeries(page, range, isCurrentReady, { flash = false } = {}) {
+  const { seq, signal } = nextSeriesSignal();
+  if (state.detailTab === "summary") {
+    updateSummaryChart(
+      page.metricsSeries?.range === range ? page.metricsSeries : null,
+      range,
+      true,
+      page.actions.onMetricsRange,
+    );
+  }
+  try {
+    const series = await probeApi(page.base + "/metrics?range=" + range, "GET", undefined, signal);
+    if (seq !== seriesReqSeq || !isCurrentReady() || state.detailData !== page) return;
+    if (series.server_id !== page.server.id) throw failure("invalid_response");
+    page.metricsSeries = series;
+    if (state.detailTab === "summary" && state.metricsRange === range) {
+      updateSummaryChart(series, range, false, page.actions.onMetricsRange);
+      if (flash) {
+        const panel = document.getElementById("probe-summary-chart-panel");
+        if (panel) {
+          panel.classList.remove("probe-updated");
+          void panel.offsetWidth;
+          panel.classList.add("probe-updated");
+        }
+      }
+    }
+  } catch (err) {
+    if (err?.aborted || seq !== seriesReqSeq) return;
+    if (state.detailTab === "summary" && state.detailData === page) {
+      updateSummaryChart(page.metricsSeries, range, false, page.actions.onMetricsRange);
+    }
+    notice("趋势图加载失败：" + err.message, { tone: "error" });
+  }
+}
+
+async function fetchNetQuality(page, range, isCurrentReady, { flash = false } = {}) {
+  const { seq, signal } = nextSeriesSignal();
+  if (state.detailTab === "network") {
+    updateNetQualitySection(
+      page.netQuality?.range === range ? page.netQuality : null,
+      range,
+      true,
+      page.actions.onNetRange,
+      false,
+    );
+  }
+  try {
+    const net = await probeApi(page.base + "/net-quality?range=" + range, "GET", undefined, signal);
+    if (seq !== seriesReqSeq || !isCurrentReady() || state.detailData !== page) return;
+    if (net.server_id !== page.server.id) throw failure("invalid_response");
+    page.netQuality = net;
+    if (state.detailTab === "network" && state.netRange === range) {
+      updateNetQualitySection(net, range, false, page.actions.onNetRange, flash);
+    }
+  } catch (err) {
+    if (err?.aborted || seq !== seriesReqSeq) return;
+    if (state.detailTab === "network" && state.detailData === page) {
+      updateNetQualitySection(page.netQuality, range, false, page.actions.onNetRange, false);
+    }
+    notice("三网数据加载失败：" + err.message, { tone: "error" });
+  }
+}
+
 async function loadDetail({ profileOnly = false, reuse = false } = {}) {
   const own = io.session;
   const target = state.detailTarget;
   if (!target || !own || state.view !== "detail") return false;
   const { id } = target;
-  const sameServerReady = !!getReadyDetailServer();
-  if (!sameServerReady) {
+  const cached = state.detailData?.server?.id === id ? state.detailData : null;
+  if (!cached) {
     state.detailStatus = "loading";
     state.detailData = null;
     resetDetailHeader(id, "loading");
@@ -405,77 +578,106 @@ async function loadDetail({ profileOnly = false, reuse = false } = {}) {
   const isCurrentRequest = () => isCurrentVisit() && seq === detailReqSeq;
   const reqMetricsRange = state.metricsRange;
   const reqNetRange = state.netRange;
-  const cached = state.detailData;
   const tab = state.detailTab;
   const base = "/probe/api/servers/" + encodeURIComponent(id);
-  const readSeries = (name, range, old) => (reuse || profileOnly) && old?.range === range
-    ? old : probeApi(base + "/" + name + "?range=" + range, "GET", undefined, signal);
+
+  // Fire overview lazily only if missing, never blocking detail load.
+  if (!state.overviewData) {
+    void probeApi("/probe/api/overview", "GET", undefined, own.controller.signal)
+      .then((ov) => {
+        if (io.session !== own) return;
+        state.overviewData = ov;
+        if (state.view === "detail" && state.detailTarget === target) syncDetailServerSwitch(id);
+      })
+      .catch(() => {});
+  }
+
+  // Decide whether series needs a fresh fetch; keep previously loaded caches across tab switches.
+  const reuseMetrics = (reuse || profileOnly) && cached?.metricsSeries?.range === reqMetricsRange;
+  const reuseNet = (reuse || profileOnly) && cached?.netQuality?.range === reqNetRange;
+  const needMetrics = tab === "summary" && !reuseMetrics;
+  const needNet = tab === "network" && !reuseNet;
 
   try {
-    if (!state.overviewData) {
-      const ov = await probeApi("/probe/api/overview", "GET", undefined, signal);
-      if (!isCurrentRequest()) return false;
-      state.overviewData = ov;
-      if (!sameServerReady) resetDetailHeader(id, "loading");
-    }
-    const [detail, metricsSeries, netQuality] = await Promise.all([
-      reuse && cached ? cached.detail : probeApi(base, "GET", undefined, signal),
-      tab === "summary" ? readSeries("metrics", reqMetricsRange, cached?.metricsSeries) : null,
-      tab === "network" ? readSeries("net-quality", reqNetRange, cached?.netQuality) : null,
-    ]);
-    if (!isCurrentRequest()) return false;
-    if (detail.server?.id !== id || (tab === "summary" && metricsSeries?.server_id !== id)
-      || (tab === "network" && netQuality?.server_id !== id)) throw failure("invalid_response");
+    // Launch detail + active tab series in parallel, but render detail immediately once ready!
+    const detailPromise = reuse && cached
+      ? Promise.resolve(cached.detail)
+      : probeApi(base, "GET", undefined, signal);
+    const metricsPromise = needMetrics
+      ? probeApi(base + "/metrics?range=" + reqMetricsRange, "GET", undefined, signal).catch((err) => ({ __err: err }))
+      : Promise.resolve(null);
+    const netPromise = needNet
+      ? probeApi(base + "/net-quality?range=" + reqNetRange, "GET", undefined, signal).catch((err) => ({ __err: err }))
+      : Promise.resolve(null);
 
-    const page = { server: detail.server, detail, metricsSeries, netQuality, base };
+    const detail = await detailPromise;
+    if (!isCurrentRequest()) return false;
+    if (detail.server?.id !== id) throw failure("invalid_response");
+
+    const page = {
+      server: detail.server,
+      detail,
+      metricsSeries: cached?.metricsSeries || null,
+      netQuality: cached?.netQuality || null,
+      base,
+    };
     state.detailData = page;
     state.detailStatus = "ready";
     syncOverviewServer(id, detail.server);
     syncDetailServerSwitch(id);
-    // Only the rendered controls can start an action. A same-server refresh may
-    // replace those controls while a POST is in flight without invalidating its result.
+
     const isCurrentReady = () => isCurrentVisit() && getReadyDetailServer()?.id === id;
     const isRendered = () => state.detailTab === tab && state.detailData === page && isCurrentReady();
+    page.actions = makeDetailActions(page, isCurrentVisit, isCurrentReady, isRendered);
 
-    page.actions = {
-      onMetricsRange: (r) => {
-        if (!isRendered() || state.metricsRange === r) return;
-        state.metricsRange = r;
-        void loadDetail({ reuse: true });
-      },
-      onNetRange: (r) => {
-        if (!isRendered() || state.netRange === r) return;
-        state.netRange = r;
-        void loadDetail({ reuse: true });
-      },
-      triggerTask: (task, extra = {}) => {
-        if (isRendered()) void submitMeasurement(task, extra).catch(show);
-      },
-      cancelTask: async (taskId) => {
-        if (!isRendered()) return;
-        try {
-          await probeApi(base + "/tasks/" + encodeURIComponent(taskId) + "/cancel", "POST", {});
-          if (!isCurrentReady() || tab !== state.detailTab) return;
-          if (tracking?.id === taskId) stopTracking();
-          removeActiveTask(taskId);
-          notice("已请求取消任务。");
-        } catch (err) { if (isCurrentReady()) show(err); }
-      },
-      refreshIpQuality: () => {
-        if (isRendered()) void submitMeasurement("ip_quality").catch(show);
-      },
-      openSpeedtest: () => {
-        if (isRendered()) openSpeedtestDialog(page.server);
-      },
-    };
-    drawDetail();
+    renderDetailView({
+      ...page,
+      metricsLoading: needMetrics && page.metricsSeries?.range !== reqMetricsRange,
+      netLoading: needNet && page.netQuality?.range !== reqNetRange,
+      activeTab: tab,
+      metricsRange: reqMetricsRange,
+      netRange: reqNetRange,
+    });
     setDetailActionButtons(detail.server);
-    if (statusSource === "detail") status("探针数据已更新。");
+    if (statusSource === "detail") status("数据已更新。");
+
+    if (needMetrics) {
+      void metricsPromise.then((res) => {
+        if (!res || !isCurrentReady() || state.detailData !== page) return;
+        if (res.__err) {
+          if (!res.__err.aborted && state.detailTab === "summary") {
+            updateSummaryChart(page.metricsSeries, reqMetricsRange, false, page.actions.onMetricsRange);
+          }
+          return;
+        }
+        if (res.server_id !== id) return;
+        page.metricsSeries = res;
+        if (state.detailTab === "summary" && state.metricsRange === reqMetricsRange) {
+          updateSummaryChart(res, reqMetricsRange, false, page.actions.onMetricsRange);
+        }
+      });
+    }
+    if (needNet) {
+      void netPromise.then((res) => {
+        if (!res || !isCurrentReady() || state.detailData !== page) return;
+        if (res.__err) {
+          if (!res.__err.aborted && state.detailTab === "network") {
+            updateNetQualitySection(page.netQuality, reqNetRange, false, page.actions.onNetRange, false);
+          }
+          return;
+        }
+        if (res.server_id !== id) return;
+        page.netQuality = res;
+        if (state.detailTab === "network" && state.netRange === reqNetRange) {
+          updateNetQualitySection(res, reqNetRange, false, page.actions.onNetRange, false);
+        }
+      });
+    }
     return true;
   } catch (err) {
     if (err?.aborted || !isCurrentRequest()) return false;
     controller?.abort();
-    stopTracking();
+    stopTracking({ clearNotice: true });
     state.detailStatus = "error";
     state.detailData = null;
     closeServerScopedDialogs();
@@ -493,120 +695,196 @@ async function loadDetail({ profileOnly = false, reuse = false } = {}) {
 }
 
 function drawDetail() {
-  renderDetailView({ ...state.detailData, activeTab: state.detailTab,
-    metricsRange: state.metricsRange, netRange: state.netRange });
+  if (!state.detailData) return;
+  renderDetailView({
+    ...state.detailData,
+    activeTab: state.detailTab,
+    metricsRange: state.metricsRange,
+    netRange: state.netRange,
+  });
 }
 
-let tracking = null;
-function stopTracking() {
+function stopTracking({ clearNotice = false } = {}) {
   if (!tracking) return;
-  clearTimeout(tracking.timer);
-  clearTimeout(tracking.deadline);
-  tracking.controller.abort();
+  const active = tracking;
   tracking = null;
-  notice("");
+  clearTimeout(active.deadline);
+  active.controller.abort();
+  setButtonsBusy(false);
+  if (active.serviceBusy !== undefined) setServiceBusy(active.serviceBusy, false);
+  if (clearNotice) notice("");
 }
 
 function removeActiveTask(id) {
   const page = state.detailData;
-  page.detail.tasks = (page.detail.tasks || []).filter(t => t.task_id !== id);
-  if (state.detailTab === "network") drawDetail();
+  if (!page) return;
+  page.detail.tasks = (page.detail.tasks || []).filter((t) => t.task_id !== id);
+  if (state.detailTab === "network") updateActiveTasksSection(page.detail, page.actions.cancelTask);
   else renderPending(page.detail);
 }
 
-// A job owns its POST, short-lived reads and deadline. Navigating only stops
-// browser tracking. The server task is cancelled exclusively by the cancel button.
+function syncActiveTaskState(taskId, newState) {
+  const page = state.detailData;
+  if (!page) return;
+  const row = (page.detail.tasks || []).find((t) => t.task_id === taskId);
+  if (row) row.state = newState;
+  if (state.detailTab === "network") updateActiveTasksSection(page.detail, page.actions.cancelTask);
+  else renderPending(page.detail);
+}
+
+// Each manual measurement owns its POST, event-driven long-poll reads and deadline.
+// Working notices NEVER auto-dismiss until the task completes, fails, or is cancelled.
 async function submitMeasurement(task, extra = {}) {
   if (tracking) {
-    notice("已有检测在跟踪中，请稍候。");
+    notice("已有检测正在进行，请稍候。", { tone: "info" });
     return;
   }
   const page = state.detailData;
+  if (!page) return;
   const quality = task === "ip_quality";
   const path = page.base + (quality ? "/ip-quality" : "/tasks");
-  const job = { controller: new AbortController() };
+  const label = formatTaskLabel(task, extra);
+  const { service_label: _serviceLabel, ...postExtra } = extra;
+  const job = { controller: new AbortController(), id: null, serviceBusy: task === "service_check" ? (extra.service_id || null) : undefined };
   tracking = job;
   const signal = job.controller.signal;
+  const actionKey = task === "service_check" ? (extra.service_id ? "service_item" : "service_all") : task;
+  setButtonsBusy(true, actionKey);
+  if (job.serviceBusy !== undefined) setServiceBusy(job.serviceBusy, true);
+
+  const cancelCurrent = () => {
+    if (tracking !== job || !job.id) return;
+    void page.actions.cancelTask(job.id);
+  };
+
   job.deadline = setTimeout(() => {
     if (tracking !== job) return;
-    stopTracking();
-    notice("跟踪超时，已保留原值。可手动刷新查看任务进度。", true);
+    stopTracking({ clearNotice: false });
+    notice(`${label}等待超时，已保留原值。`, { tone: "error" });
   }, 180_000);
+
+  notice(`正在提交${label}…`, { tone: "working", persist: true });
+
   let accepted;
   try {
-    accepted = await probeApi(path + (quality ? "/refresh" : ""), "POST", quality ? {} : { task, ...extra }, signal);
+    accepted = await probeApi(path + (quality ? "/refresh" : ""), "POST", quality ? {} : { task, ...postExtra }, signal);
     if (tracking !== job) return;
-    if (quality && !accepted.started_families.length) {
-      stopTracking();
-      notice("暂无已确认的公网 IP，或查询正在进行。");
+
+    if (quality) {
+      const targetFamilies = [...new Set([
+        ...(accepted.started_families || []),
+        ...(accepted.inflight_families || []),
+      ])];
+      if (!targetFamilies.length) {
+        stopTracking({ clearNotice: false });
+        notice("暂无可查询的公网 IP。", { tone: "info" });
+        return;
+      }
+      notice("正在查询 IP 质量…", { tone: "working", persist: true });
+      await trackIpQuality(job, page, accepted, targetFamilies, signal);
       return;
     }
-    if (!quality) {
-      if (accepted.server_id !== page.server.id || !accepted.task_id) throw failure("invalid_response");
-      job.id = accepted.task_id;
-      if (state.detailTab === "network") {
-        state.detailData.detail.tasks.unshift({ ...accepted, task: { type: task } });
-        drawDetail();
-      }
+
+    if (accepted.server_id !== page.server.id || !accepted.task_id) throw failure("invalid_response");
+    job.id = accepted.task_id;
+
+    // Fast path: local CollectMetrics completed synchronously inside POST!
+    if (accepted.state === "completed") {
+      invalidateDetailRequest();
+      await applyResult(task, accepted.result, job, page, signal, extra);
+      if (tracking !== job) return;
+      stopTracking({ clearNotice: false });
+      notice(`${label}已更新。`, { tone: "ok" });
+      return;
     }
-    notice("已提交，正在等待检测结果。");
+
+    page.detail.tasks = [{ task_id: job.id, state: accepted.state, task: { type: task, ...postExtra } }, ...(page.detail.tasks || [])];
+    if (state.detailTab === "network") updateActiveTasksSection(page.detail, page.actions.cancelTask);
+    else renderPending(page.detail);
+
+    const stateMsg = accepted.state === "running"
+      ? `${label}执行中…`
+      : `${label}已提交，等待节点接收…`;
+    notice(stateMsg, { tone: "working", persist: true, cancelAction: cancelCurrent });
+    await trackTask(job, page, task, accepted.state, label, extra, cancelCurrent, signal);
   } catch (err) {
     if (tracking !== job) return;
-    stopTracking();
-    throw err;
+    stopTracking({ clearNotice: false });
+    if (err?.aborted) return;
+    notice(err.message || `${label}失败。`, { tone: "error" });
   }
-
-  const check = async () => {
-    try {
-      const data = await probeApi(quality ? path : path + "/" + encodeURIComponent(job.id), "GET", undefined, signal);
-      if (tracking !== job) return;
-      const current = state.detailData;
-      if (quality) {
-        const versions = accepted.started_families;
-        if (versions.some(v => current.server["ipv" + v] !== accepted.addresses[v])) {
-          throw new Error("地址已变化，请刷新确认。");
-        }
-        const rows = data.current.filter(r => versions.includes(r.ip_version)
-          && r.ip === accepted.addresses[r.ip_version] && r.snapshot_id > accepted.after);
-        if (!versions.every(v => rows.some(r => r.ip_version === v))) return schedule();
-        invalidateDetailRequest();
-        const q = current.detail.ip_quality;
-        q.current = q.current.filter(r => !versions.includes(r.ip_version)).concat(rows);
-        drawDetail();
-      } else {
-        if (data.server_id !== page.server.id || data.task_id !== job.id) throw failure("invalid_response");
-        if (["pending", "dispatched", "running"].includes(data.state)) return schedule();
-        if (data.state !== "completed") {
-          removeActiveTask(job.id);
-          throw new Error(data.state === "cancelled" ? "任务已取消。" : data.message || "任务失败，已保留原值。");
-        }
-        // Discard older snapshots before applying the result, including while fetching its series.
-        invalidateDetailRequest();
-        await applyResult(task, data.result, signal, extra);
-        if (tracking !== job) return;
-        removeActiveTask(job.id);
-      }
-      stopTracking();
-      notice("已收到检测结果。");
-    } catch (err) {
-      if (tracking !== job) return;
-      stopTracking();
-      notice(err.message, true);
-    }
-  };
-  const schedule = () => { job.timer = setTimeout(check, 4000); };
-  schedule();
 }
 
-async function applyResult(task, result, signal, extra) {
-  const page = state.detailData;
-  const { detail, server, base } = page;
+async function trackIpQuality(job, page, accepted, targetFamilies, signal) {
+  const familyParam = targetFamilies.join(",");
+  while (tracking === job) {
+    const url = `${page.base}/ip-quality?wait=15&after=${encodeURIComponent(accepted.after || 0)}&families=${encodeURIComponent(familyParam)}`;
+    const data = await probeApi(url, "GET", undefined, signal);
+    if (tracking !== job) return;
+    const current = state.detailData;
+    if (current !== page) {
+      stopTracking({ clearNotice: true });
+      return;
+    }
+    if (targetFamilies.some((v) => current.server["ipv" + v] !== accepted.addresses?.[v])) {
+      throw new Error("公网 IP 已变化，请刷新。");
+    }
+    const freshRows = (data.current || []).filter((r) => targetFamilies.includes(r.ip_version)
+      && r.ip === accepted.addresses?.[r.ip_version] && r.snapshot_id > (accepted.after || 0));
+    const inflight = data.inflight_families || [];
+    const settled = targetFamilies.every((v) => !inflight.includes(v) || freshRows.some((r) => r.ip_version === v));
+    if (!settled) continue;
+
+    if (freshRows.length) {
+      const q = current.detail.ip_quality;
+      const updatedVersions = new Set(freshRows.map((r) => r.ip_version));
+      q.current = q.current.filter((r) => !updatedVersions.has(r.ip_version)).concat(freshRows);
+      if (state.detailTab === "ip") updateIpSection(current.detail, true);
+    }
+    stopTracking({ clearNotice: false });
+    notice(freshRows.length ? "IP 质量已更新。" : "IP 质量查询结束，暂未获取新快照。", { tone: freshRows.length ? "ok" : "info" });
+    return;
+  }
+}
+
+async function trackTask(job, page, task, initialState, label, extra, cancelCurrent, signal) {
+  let lastState = initialState;
+  while (tracking === job) {
+    const url = `${page.base}/tasks/${encodeURIComponent(job.id)}?wait=15&since_state=${encodeURIComponent(lastState)}`;
+    const data = await probeApi(url, "GET", undefined, signal);
+    if (tracking !== job) return;
+    if (data.server_id !== page.server.id || data.task_id !== job.id) throw failure("invalid_response");
+
+    if (["pending", "dispatched", "running"].includes(data.state)) {
+      if (data.state !== lastState) {
+        lastState = data.state;
+        syncActiveTaskState(job.id, data.state);
+        notice(`${label}${taskStateLabel(data.state)}…`, { tone: "working", persist: true, cancelAction: cancelCurrent });
+      }
+      continue;
+    }
+    if (data.state !== "completed") {
+      removeActiveTask(job.id);
+      throw new Error(data.state === "cancelled" ? "任务已取消。" : data.message || `${label}失败，已保留原值。`);
+    }
+    invalidateDetailRequest();
+    await applyResult(task, data.result, job, page, signal, extra);
+    if (tracking !== job) return;
+    removeActiveTask(job.id);
+    stopTracking({ clearNotice: false });
+    notice(`${label}已完成。`, { tone: "ok" });
+    return;
+  }
+}
+
+async function applyResult(task, result, job, page, signal, extra) {
+  const { detail, server } = page;
   if (task === "service_check") {
-    const checks = result?.service_checks?.filter(c => (!extra.service_id || extra.service_id === c.service_id)
+    const checks = result?.service_checks?.filter((c) => (!extra.service_id || extra.service_id === c.service_id)
       && (!extra.ip_version || extra.ip_version === c.ip_version));
     if (!checks?.length) throw new Error("未收到服务结果，已保留原值。");
-    detail.service_checks = detail.service_checks.filter(old =>
-      !checks.some(c => c.service_id === old.service_id && c.ip_version === old.ip_version)).concat(checks);
+    detail.service_checks = detail.service_checks.filter((old) =>
+      !checks.some((c) => c.service_id === old.service_id && c.ip_version === old.ip_version)).concat(checks);
     updateServiceRows(checks);
     return;
   }
@@ -615,37 +893,62 @@ async function applyResult(task, result, signal, extra) {
     for (const v of [4, 6]) {
       const key = "ipv" + v;
       if (obs[key] && obs[key] !== server[key]) {
-        detail.ip_quality.current = detail.ip_quality.current.filter(r => r.ip_version !== v);
-        detail.service_checks = detail.service_checks.filter(r => r.ip_version !== v);
+        detail.ip_quality.current = detail.ip_quality.current.filter((r) => r.ip_version !== v);
+        detail.service_checks = detail.service_checks.filter((r) => r.ip_version !== v);
         server[key] = obs[key];
       }
       server[key + "_error"] = obs[key + "_error"];
     }
     server.local_ipv6 = obs.local_ipv6;
     server.ipv6_source = obs.ipv6_source;
-  } else if (task === "speedtest") {
-    const run = result.speedtest;
-    if (run.task_id !== tracking.id) throw failure("invalid_response");
-    detail.speedtests = [{ ...run, created_at: result.created_at },
-      ...detail.speedtests.filter(s => s.task_id !== run.task_id)];
+    if (result.last_seen_at) {
+      server.last_seen_at = result.last_seen_at;
+      detail.server_time = Math.max(detail.server_time || 0, result.last_seen_at);
+      syncOverviewServer(server.id, { last_seen_at: result.last_seen_at, online: true });
+      updateDetailSubtitle(detail);
+    }
+    if (state.detailTab === "ip") updateIpSection(detail, true);
+    else drawDetail();
     return;
-  } else {
-    const net = task === "net_quality";
-    const range = net ? state.netRange : state.metricsRange;
-    const series = await probeApi(base + (net ? "/net-quality" : "/metrics") + "?range=" + range, "GET", undefined, signal);
+  }
+  if (task === "speedtest") {
+    const run = result.speedtest;
+    if (run.task_id !== job.id) throw failure("invalid_response");
+    detail.speedtests = [{ ...run, created_at: result.created_at },
+      ...detail.speedtests.filter((s) => s.task_id !== run.task_id)];
+    if (state.detailTab === "network") updateSpeedtestSection(detail, true);
+    return;
+  }
+  if (task === "collect_metrics") {
+    if (result?.latest_metrics) detail.latest_metrics = result.latest_metrics;
+    if (result?.latest_disk) detail.latest_disk = result.latest_disk;
+    if (result?.latest_rates) detail.latest_rates = result.latest_rates;
+    if (result?.last_seen_at) {
+      server.last_seen_at = result.last_seen_at;
+      detail.server_time = Math.max(detail.server_time || 0, result.last_seen_at);
+      syncOverviewServer(server.id, { last_seen_at: result.last_seen_at, online: true });
+    }
+    updateDetailSubtitle(detail);
+    if (state.detailTab === "summary") {
+      updateSummaryStats(detail, true);
+      updateDiskMounts(detail);
+      // Refresh chart asynchronously without blocking immediate stats display.
+      const isCurrentReady = () => io.session && state.view === "detail" && state.detailData === page;
+      void fetchMetricsSeries(page, state.metricsRange, isCurrentReady, { flash: true });
+    }
+    return;
+  }
+  if (task === "net_quality") {
+    const range = state.netRange;
+    const series = await probeApi(page.base + "/net-quality?range=" + range, "GET", undefined, signal);
     if (signal.aborted) return;
     if (series.server_id !== server.id) throw failure("invalid_response");
-    if (state.detailData !== page) throw new Error("当前视图已变化，请刷新查看结果。");
-    if (net) {
-      page.netQuality = series;
-      return;
+    if (state.detailData !== page) throw new Error("视图已变化，请刷新查看结果。");
+    page.netQuality = series;
+    if (state.detailTab === "network") {
+      updateNetQualitySection(series, range, false, page.actions.onNetRange, true);
     }
-    page.metricsSeries = series;
-    detail.latest_metrics = result.latest_metrics;
-    detail.latest_disk = result.latest_disk ?? result.latest_metrics;
-    detail.latest_rates = result.latest_rates ?? detail.latest_rates;
   }
-  drawDetail();
 }
 
 async function loadCompare() {
@@ -682,22 +985,22 @@ async function loadSettings() {
   renderSettingsView($("view-settings"), data, {
     onSaveConfig: async (cfg) => {
       const res = await probeApi("/probe/api/settings", "PUT", cfg);
-      notice(`采集设置已保存（配置版本 v${res.config_version}）`);
+      notice(`已保存设置（v${res.config_version}）。`, { tone: "ok" });
       await loadSettings();
     },
     onSaveApiKey: async (provider, apiKey) => {
       const res = await probeApi("/probe/api/api-keys", "PUT", { provider, api_key: apiKey });
-      notice(`已加密保存 ${provider} API Key (${res.hint})`);
+      notice(`已保存 ${provider} Key (${res.hint})。`, { tone: "ok" });
       await loadSettings();
     },
     onDeleteApiKey: async (provider) => {
       await probeApi(`/probe/api/api-keys/${encodeURIComponent(provider)}`, "DELETE");
-      notice(`已清除 ${provider} API Key`);
+      notice(`已清除 ${provider} Key。`, { tone: "ok" });
       await loadSettings();
     },
     onPrune: async (days) => {
       const res = await probeApi("/probe/api/maintenance/prune", "POST", { older_than_days: days });
-      notice(`已清理 ${res.deleted_rows} 条早于 ${days} 天的历史记录`);
+      notice(`已清理 ${res.deleted_rows} 条记录。`, { tone: "ok" });
       await loadSettings();
     },
   });
@@ -705,7 +1008,6 @@ async function loadSettings() {
 
 async function refreshCurrent() {
   if (!io.session) return;
-  // Navigation can supersede a manual refresh. Only its latest owner may unlock the toolbar.
   const seq = ++refreshSeq;
   io.busy = true;
   io.lock();
@@ -714,7 +1016,7 @@ async function refreshCurrent() {
     else if (state.view === "detail") return await loadDetail();
     else if (state.view === "compare") await loadCompare();
     else if (state.view === "settings") await loadSettings();
-    if (seq === refreshSeq) status("探针数据已更新。");
+    if (seq === refreshSeq) status("数据已更新。");
   } catch (err) {
     if (seq === refreshSeq) show(err);
   } finally {
@@ -729,7 +1031,7 @@ async function activate(saved) {
   // Probe uses its own probe.sqlite3 and does NOT run 5-module sync baseline pulls.
   const own = {
     clientId: saved.client.id,
-    generation: saved.generation,
+    generation: saved.generation || saved.checkedDevice?.sync_generation || null,
     controller: new AbortController(),
     offline: false,
     baseline: false,
@@ -737,19 +1039,19 @@ async function activate(saved) {
   };
   io.session = own;
   if (!own.generation) {
-    try {
-      const info = await io.api("/devices/me", "GET", undefined, own, true);
-      if (own === io.session && typeof info?.sync_generation === "string") {
-        own.generation = info.sync_generation;
-      }
-    } catch {
-      // Search remains optional if device discovery fails transiently.
-    }
+    // Non-blocking background discovery so first overview render is never delayed.
+    void io.api("/devices/me", "GET", undefined, own, true)
+      .then((info) => {
+        if (own === io.session && typeof info?.sync_generation === "string") {
+          own.generation = info.sync_generation;
+        }
+      })
+      .catch(() => {});
   }
   if (own !== io.session) return;
   $("login-form").hidden = true;
   $("logout").hidden = false;
-  status("已连接探针面板。");
+  status("已连接探针。");
   lock();
   await refreshCurrent();
 }
@@ -762,7 +1064,6 @@ Object.assign(io, {
 });
 bindAccessControls(io, access, activate, on, show);
 
-// Toolbar navigation
 for (const btn of document.querySelectorAll("[data-probe-view]")) {
   btn.addEventListener("click", async () => {
     const v = btn.dataset.probeView;
@@ -795,16 +1096,18 @@ on("detail-server-switch", "change", () => {
   if (nextId && nextId !== state.detailTarget?.id) void openDetail(nextId, true);
 });
 
+function switchDetailTab(nextTab) {
+  if (state.detailTab === nextTab) return;
+  stopTracking({ clearNotice: true });
+  closeServerScopedDialogs();
+  state.detailTab = nextTab;
+  syncDetailTabSelection();
+  if (state.detailStatus !== "error") void loadDetail({ reuse: true });
+}
+
 const detailTabButtons = [...document.querySelectorAll("[data-detail-tab]")];
 for (const btn of detailTabButtons) {
-  btn.addEventListener("click", () => {
-    if (state.detailTab === btn.dataset.detailTab) return;
-    stopTracking();
-    closeServerScopedDialogs();
-    state.detailTab = btn.dataset.detailTab;
-    syncDetailTabSelection();
-    if (state.detailStatus !== "error") void loadDetail({ reuse: true });
-  });
+  btn.addEventListener("click", () => switchDetailTab(btn.dataset.detailTab));
   btn.addEventListener("keydown", (event) => {
     const idx = detailTabButtons.indexOf(btn);
     const next = {
@@ -816,12 +1119,8 @@ for (const btn of detailTabButtons) {
     if (next === undefined) return;
     event.preventDefault();
     const target = detailTabButtons[next];
-    stopTracking();
-    closeServerScopedDialogs();
-    state.detailTab = target.dataset.detailTab;
     target.focus();
-    syncDetailTabSelection();
-    if (state.detailStatus !== "error") void loadDetail({ reuse: true });
+    switchDetailTab(target.dataset.detailTab);
   });
 }
 
@@ -865,11 +1164,11 @@ on("detail-enroll-btn", "click", () => {
 on("detail-revoke-btn", "click", () => {
   const srv = getReadyDetailServer();
   if (!srv || srv.is_local || srv.revoked || state.detailActionBusy) return;
-  if (!confirm(`确定撤销服务器「${srv.name}」（${srv.id}）的 Agent 凭据？撤销后将立即拒绝其上报。`)) return;
+  if (!confirm(`撤销「${srv.name}」的 Agent 凭据？`)) return;
   return runServerAction(srv,
     () => probeApi(`/probe/api/servers/${encodeURIComponent(srv.id)}/revoke`, "POST", {}),
     () => {
-      notice(`已撤销服务器「${srv.name}」的 Agent 凭据。`);
+      notice(`已撤销「${srv.name}」的凭据。`, { tone: "ok" });
       return loadDetail();
     },
   );
@@ -878,13 +1177,13 @@ on("detail-revoke-btn", "click", () => {
 on("detail-delete-btn", "click", () => {
   const srv = getReadyDetailServer();
   if (!srv || srv.is_local || state.detailActionBusy) return;
-  if (!confirm(`确定移除服务器「${srv.name}」（${srv.id}）及其所有探针历史数据？`)) return;
+  if (!confirm(`移除「${srv.name}」及其全部探针历史？`)) return;
   return runServerAction(srv,
     () => probeApi(`/probe/api/servers/${encodeURIComponent(srv.id)}`, "DELETE"),
     async () => {
       switchView("overview");
       await loadOverview();
-      if (state.view === "overview" && io.session) notice(`已移除服务器「${srv.name}」。`);
+      if (state.view === "overview" && io.session) notice(`已移除「${srv.name}」。`, { tone: "ok" });
     },
   );
 });
@@ -895,13 +1194,13 @@ bindDialogControls({
       const session = io.session;
       const res = await probeApi("/probe/api/servers", "POST", payload);
       if (session !== io.session) return null;
-      notice(`已添加服务器 ${res.id}，请完成 Agent 注册。`);
+      notice(`已添加 ${res.id}。`, { tone: "ok" });
       if (state.view === "overview") void loadOverview().catch(show);
       else {
         state.overviewData = null;
         if (state.view === "detail") {
           const target = state.detailTarget;
-          void probeApi("/probe/api/overview").then(data => {
+          void probeApi("/probe/api/overview").then((data) => {
             if (state.detailTarget !== target || session !== io.session) return;
             state.overviewData = data;
             syncDetailServerSwitch(target.id);
@@ -917,7 +1216,7 @@ bindDialogControls({
       if (io.session !== own) return null;
       syncOverviewServer(id, payload);
       if (state.detailTarget !== target) return null;
-      notice("已更新服务器信息。");
+      notice("已保存。", { tone: "ok" });
       if (target) {
         const srv = getReadyDetailServer();
         if (srv) srv.name = payload.name;
@@ -933,7 +1232,7 @@ bindDialogControls({
     if (!srv || state.detailTab !== "network" || !serverId || srv.id !== serverId) {
       throw failure("server_not_found");
     }
-    if (tracking) throw new Error("请等待当前检测结束后再确认测速。");
+    if (tracking) throw new Error("请等待当前检测结束。");
     await submitMeasurement("speedtest", { preset, confirm_traffic: true });
   },
 });

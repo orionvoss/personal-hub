@@ -15,11 +15,13 @@ use serde_json::{Value, json};
 use std::{
     fs,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
-use tokio::net::UdpSocket;
+use tokio::{net::UdpSocket, sync::Semaphore, task::JoinSet};
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(8);
+const MAX_IP_CONCURRENCY: usize = 6;
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub(crate) struct IpProviderDef {
@@ -40,7 +42,7 @@ pub(crate) const IP_PROVIDERS: &[IpProviderDef] = &[
         requires_key: false,
         supports_optional_key: true,
         score_scale: Some("flags_only"),
-        free_tier_note: "免 Key 约 30 次/日（精简字段）；免费 Key 1,000 次/日含完整代理/机房/滥用标记",
+        free_tier_note: "免 Key ~30/日；免费 Key 1,000/日",
     },
     IpProviderDef {
         id: "ipwho_is",
@@ -49,7 +51,7 @@ pub(crate) const IP_PROVIDERS: &[IpProviderDef] = &[
         requires_key: false,
         supports_optional_key: false,
         score_scale: None,
-        free_tier_note: "免 Key 公开基础归属与 ASN 查询（约 2,000 次/日）",
+        free_tier_note: "免 Key ~2,000/日",
     },
     IpProviderDef {
         id: "ip2location",
@@ -58,7 +60,7 @@ pub(crate) const IP_PROVIDERS: &[IpProviderDef] = &[
         requires_key: false,
         supports_optional_key: true,
         score_scale: Some("flags_only"),
-        free_tier_note: "免 Key 1,000 次/日；免费 Key 50,000 次/月，含 is_proxy",
+        free_tier_note: "免 Key 1,000/日；免费 Key 50,000/月",
     },
     IpProviderDef {
         id: "dbip",
@@ -67,7 +69,7 @@ pub(crate) const IP_PROVIDERS: &[IpProviderDef] = &[
         requires_key: false,
         supports_optional_key: false,
         score_scale: None,
-        free_tier_note: "使用公开 free 接口基础地理定位（非商业个人用途）",
+        free_tier_note: "免 Key 基础地理定位",
     },
     IpProviderDef {
         id: "ipinfo",
@@ -76,7 +78,7 @@ pub(crate) const IP_PROVIDERS: &[IpProviderDef] = &[
         requires_key: false,
         supports_optional_key: true,
         score_scale: None,
-        free_tier_note: "免 Key 共享限额约 1,000 次/日；免费 Token 支持 IPinfo Lite 国家/ASN 查询",
+        free_tier_note: "免 Key ~1,000/日；支持 Lite Token",
     },
     IpProviderDef {
         id: "abuseipdb",
@@ -85,7 +87,7 @@ pub(crate) const IP_PROVIDERS: &[IpProviderDef] = &[
         requires_key: true,
         supports_optional_key: false,
         score_scale: Some("0-100 abuse_confidence"),
-        free_tier_note: "需免费 API Key（约 1,000 次/日）",
+        free_tier_note: "免费 Key ~1,000/日",
     },
     IpProviderDef {
         id: "ipregistry",
@@ -94,7 +96,7 @@ pub(crate) const IP_PROVIDERS: &[IpProviderDef] = &[
         requires_key: true,
         supports_optional_key: false,
         score_scale: Some("flags_only"),
-        free_tier_note: "需免费 API Key（约 3,000 次/月），含安全/代理/VPN/Tor/云服务商标记",
+        free_tier_note: "免费 Key ~3,000/月",
     },
     IpProviderDef {
         id: "ipqualityscore",
@@ -103,7 +105,7 @@ pub(crate) const IP_PROVIDERS: &[IpProviderDef] = &[
         requires_key: true,
         supports_optional_key: false,
         score_scale: Some("0-100 fraud_score"),
-        free_tier_note: "需免费 API Key（注册赠送有限查询额度）",
+        free_tier_note: "需免费 Key（有限额度）",
     },
     IpProviderDef {
         id: "scamalytics",
@@ -112,7 +114,7 @@ pub(crate) const IP_PROVIDERS: &[IpProviderDef] = &[
         requires_key: true,
         supports_optional_key: false,
         score_scale: Some("0-100 fraud_score"),
-        free_tier_note: "需 API Key（格式：用户名:密钥）；免费额度有限",
+        free_tier_note: "格式：用户名:密钥",
     },
 ];
 
@@ -764,62 +766,88 @@ async fn refresh_server_ip_quality_inner(
         }
     }
 
-    let mut cb = reqwest::Client::builder()
-        .timeout(LOOKUP_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent("personal-hub-probe/0.1");
-    if loopback_test_enabled() || mock_base.is_some() {
-        cb = cb.no_proxy();
-    }
-    let client = cb
-        .build()
-        .map_err(|e| format!("ip lookup client error: {e}"))?;
+    let client = if loopback_test_enabled() || mock_base.is_some() {
+        reqwest::Client::builder()
+            .timeout(LOOKUP_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .user_agent("personal-hub-probe/0.1")
+            .build()
+            .map_err(|e| format!("ip lookup client error: {e}"))?
+    } else {
+        static SHARED_IP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+        if let Some(c) = SHARED_IP_CLIENT.get() {
+            c.clone()
+        } else {
+            let built = reqwest::Client::builder()
+                .timeout(LOOKUP_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::none())
+                .pool_idle_timeout(Duration::from_secs(30))
+                .pool_max_idle_per_host(2)
+                .user_agent("personal-hub-probe/0.1")
+                .build()
+                .map_err(|e| format!("ip lookup client error: {e}"))?;
+            SHARED_IP_CLIENT.get_or_init(|| built).clone()
+        }
+    };
 
     let want_meta = matches!(scope, IpRefreshScope::All | IpRefreshScope::MetaOnly);
     let want_risk = matches!(scope, IpRefreshScope::All | IpRefreshScope::RiskOnly);
 
-    let mut results = Vec::with_capacity(IP_PROVIDERS.len() + 1);
+    let sem = Arc::new(Semaphore::new(MAX_IP_CONCURRENCY));
+    let mut join_set: JoinSet<(usize, SourceResult)> = JoinSet::new();
+    let mut ordered_results: Vec<Option<SourceResult>> = Vec::with_capacity(IP_PROVIDERS.len() + 1);
+
     if want_meta {
-        let ptr = lookup_ptr(ip_addr).await;
-        if let Some(hostname) = ptr {
-            results.push(SourceResult {
-                source: "ptr_dns".to_owned(),
-                kind: "meta".to_owned(),
-                status: "ok".to_owned(),
-                score: None,
-                score_scale: None,
-                risk_level: None,
-                payload: json!({"ptr": hostname}),
-                error: None,
-            });
-        } else {
-            results.push(SourceResult {
-                source: "ptr_dns".to_owned(),
-                kind: "meta".to_owned(),
-                status: if loopback_test_enabled() {
-                    "unsupported"
-                } else {
-                    "failed"
+        let slot = ordered_results.len();
+        ordered_results.push(None);
+        let sem = Arc::clone(&sem);
+        join_set.spawn(async move {
+            let _permit = sem.acquire_owned().await.ok();
+            let ptr = lookup_ptr(ip_addr).await;
+            let res = if let Some(hostname) = ptr {
+                SourceResult {
+                    source: "ptr_dns".to_owned(),
+                    kind: "meta".to_owned(),
+                    status: "ok".to_owned(),
+                    score: None,
+                    score_scale: None,
+                    risk_level: None,
+                    payload: json!({"ptr": hostname}),
+                    error: None,
                 }
-                .to_owned(),
-                score: None,
-                score_scale: None,
-                risk_level: None,
-                payload: json!({}),
-                error: Some("无 PTR 记录或解析超时".to_owned()),
-            });
-        }
+            } else {
+                SourceResult {
+                    source: "ptr_dns".to_owned(),
+                    kind: "meta".to_owned(),
+                    status: if loopback_test_enabled() {
+                        "unsupported"
+                    } else {
+                        "failed"
+                    }
+                    .to_owned(),
+                    score: None,
+                    score_scale: None,
+                    risk_level: None,
+                    payload: json!({}),
+                    error: Some("无 PTR 记录或解析超时".to_owned()),
+                }
+            };
+            (slot, res)
+        });
     }
 
+    let mock_base_owned = mock_base.map(str::to_owned);
     for def in IP_PROVIDERS {
         let included = (def.kind == "meta" && want_meta) || (def.kind == "risk" && want_risk);
         if !included {
             continue;
         }
+        let slot = ordered_results.len();
         if let Some(err_msg) = key_errors.get(def.id)
             && def.requires_key
         {
-            results.push(SourceResult {
+            ordered_results.push(Some(SourceResult {
                 source: def.id.to_owned(),
                 kind: def.kind.to_owned(),
                 status: "failed".to_owned(),
@@ -828,12 +856,43 @@ async fn refresh_server_ip_quality_inner(
                 risk_level: None,
                 payload: json!({}),
                 error: Some(err_msg.clone()),
-            });
+            }));
             continue;
         }
         let key = decrypted.get(def.id).cloned();
-        results.push(query_provider(&client, def, ip_str, key, mock_base).await);
+        if def.requires_key && key.is_none() && mock_base_owned.is_none() {
+            ordered_results.push(Some(SourceResult {
+                source: def.id.to_owned(),
+                kind: def.kind.to_owned(),
+                status: "not_configured".to_owned(),
+                score: None,
+                score_scale: def.score_scale.map(str::to_owned),
+                risk_level: None,
+                payload: json!({}),
+                error: Some("未配置 API Key".to_owned()),
+            }));
+            continue;
+        }
+        ordered_results.push(None);
+        let sem = Arc::clone(&sem);
+        let client = client.clone();
+        let ip_owned = ip_str.to_owned();
+        let mock_owned = mock_base_owned.clone();
+        join_set.spawn(async move {
+            let _permit = sem.acquire_owned().await.ok();
+            let res = query_provider(&client, def, &ip_owned, key, mock_owned.as_deref()).await;
+            (slot, res)
+        });
     }
+
+    while let Some(joined) = join_set.join_next().await {
+        if let Ok((slot, res)) = joined
+            && slot < ordered_results.len()
+        {
+            ordered_results[slot] = Some(res);
+        }
+    }
+    let results: Vec<SourceResult> = ordered_results.into_iter().flatten().collect();
 
     // Persist atomically: clear is_current ONLY for the refreshed scope kind(s)
     // and insert fresh rows while preserving historical records and untouched kinds.

@@ -118,18 +118,48 @@
 }
 
 .probe-notice {
+  position: fixed;
+  z-index: 40;
+  bottom: 16px;
+  right: 18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(440px, calc(100vw - 32px));
   padding: 10px 14px;
-  margin-bottom: 14px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--hub-overlay-border);
   border-left: 3px solid var(--primary);
-  border-radius: 6px;
-  background: var(--card);
+  border-radius: 8px;
+  background: var(--popover);
+  color: var(--foreground);
   font-size: 13px;
+  box-shadow: 0 8px 24px #0609117a;
+}
+
+.probe-notice.is-working {
+  border-left-color: var(--warning);
+}
+
+.probe-notice.is-ok {
+  border-left-color: var(--success);
 }
 
 .probe-notice.error {
   border-left-color: var(--destructive);
   color: var(--destructive);
+}
+
+.probe-notice-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.probe-notice-btn {
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 12px;
 }
 
 /* Fluid responsive grid: 4 cols on wide desktop, 3 normal, 2 tablet, 1 mobile. */
@@ -180,6 +210,21 @@
   .probe-bar-fill {
     transition: width 260ms ease-out;
   }
+  .probe-notice {
+    animation: probe-toast-in 150ms ease-out;
+  }
+  .probe-updated {
+    animation: probe-flash 900ms ease-out;
+  }
+}
+
+@keyframes probe-toast-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+@keyframes probe-flash {
+  0% { box-shadow: 0 0 0 1px var(--primary), 0 0 14px #a7aeff33; }
+  100% { box-shadow: 0 0 0 1px transparent; }
 }
 
 .probe-card-head {
@@ -395,6 +440,7 @@
   display: flex;
   justify-content: space-between;
   gap: 8px;
+  margin-top: auto;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--foreground);
@@ -454,7 +500,97 @@
 }
 
 .probe-detail-title .meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   margin: 2px 0 0;
+}
+
+.probe-detail-title .probe-status-dot.is-online {
+  background: var(--success);
+}
+
+.probe-detail-title .probe-status-dot.is-offline {
+  background: var(--destructive);
+}
+
+.probe-title-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.probe-title-inline h3 {
+  margin: 0;
+}
+
+.probe-hint-details {
+  display: inline-block;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.probe-hint-details summary {
+  font-weight: 450;
+  color: var(--muted-foreground);
+}
+
+.probe-hint-details[open] {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.probe-hint-details p {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--sidebar);
+}
+
+.probe-section-body {
+  transition: opacity 120ms ease;
+}
+
+.is-loading {
+  opacity: 0.62;
+}
+
+.probe-pending-line {
+  margin: 6px 0 0;
+}
+
+.probe-ip-family {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.probe-ip-family:first-child {
+  margin-top: 0;
+}
+
+.probe-ip-addrs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 6px 16px;
+  font-size: 13px;
+}
+
+.probe-ip-history {
+  margin-top: 16px;
+}
+
+.probe-ip-history h4 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.probe-service.is-checking {
+  border-color: var(--warning);
+  opacity: 0.78;
 }
 
 .probe-detail-right {
@@ -537,7 +673,7 @@
 
 .probe-stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -670,20 +806,17 @@
 
 .probe-kv-item span:first-child {
   color: var(--muted-foreground);
+  flex-shrink: 0;
 }
 
 .probe-kv-item span:last-child {
   font-variant-numeric: tabular-nums;
   text-align: right;
   overflow-wrap: anywhere;
-}
-
-.probe-kv-item span:last-child {
   white-space: pre-wrap;
   user-select: text;
   min-width: 0;
 }
-.probe-kv-item span:first-child { flex-shrink: 0; }
 .probe-services {
   display: grid;
   margin-bottom: 12px;
@@ -799,21 +932,6 @@
   gap: 4px;
 }
 
-body:has(.probe-services) .probe-notice {
-  position: fixed;
-  z-index: 5;
-  bottom: 8px;
-  right: 16px;
-  max-width: calc(100% - 32px);
-  pointer-events: none;
-}
-
-.probe-footer {
-  margin-top: 20px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-
 .probe-check-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
@@ -903,6 +1021,12 @@ body:has(.probe-services) .probe-notice {
 }
 
 @media (max-width: 760px) {
+  .probe-notice {
+    left: 16px;
+    right: 16px;
+    bottom: 12px;
+    max-width: none;
+  }
   .probe-overview-note {
     margin-left: 0;
     width: 100%;

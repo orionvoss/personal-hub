@@ -134,11 +134,6 @@ impl AgentFileConfig {
         Ok(cfg)
     }
 
-    #[allow(dead_code)]
-    pub fn save_atomic(&self, path: &Path) -> Result<(), String> {
-        StagedConfigFile::prepare(path)?.commit(self)
-    }
-
     pub fn resolved_spool_path(&self, config_path: &Path, override_path: Option<&Path>) -> PathBuf {
         if let Some(p) = override_path {
             return p.to_owned();

@@ -78,7 +78,7 @@ export function openSpeedtestDialog({ id, name }) {
   document.getElementById("speedtest-preset").value = "small";
   document.getElementById("speedtest-server-id").value = id || "";
   document.getElementById("speedtest-target").textContent = id
-    ? `目标服务器：${name || id}（${id}）`
+    ? `目标：${name || id}`
     : "";
   document.getElementById("speedtest-error").textContent = "";
   document.getElementById("speedtest-dialog").showModal();
@@ -118,8 +118,8 @@ export function openEnrollDialog(data) {
   document.getElementById("enroll-command").value = data.install_command || "";
   document.getElementById("enroll-quick").hidden = !data.install_command;
   document.getElementById("enroll-hint").textContent = data.install_command
-    ? "安装凭证有效期 10 分钟，截止 " + formatDateTime(data.install_expires_at) + "。任一方式成功注册后两份凭证同时失效。"
-    : "请将 PERSONAL_HUB_AGENT_ORIGIN 设为独立的公网 HTTPS 源（不含路径），重启后重新生成接入凭据。";
+    ? "10 分钟内有效，截止 " + formatDateTime(data.install_expires_at) + "。"
+    : "请先配置独立公网 HTTPS 源 PERSONAL_HUB_AGENT_ORIGIN 并重启服务。";
   document.getElementById("enroll-status").textContent = "";
   document.getElementById("enroll-dialog").showModal();
 }
@@ -155,19 +155,19 @@ export function bindDialogControls({ onSubmitServer, onConfirmSpeedtest }) {
   document.getElementById("enroll-copy-cmd").onclick = async () => {
     try {
       await navigator.clipboard.writeText(document.getElementById("enroll-command").value);
-      document.getElementById("enroll-status").textContent = "已复制安装命令，请在目标服务器执行。";
+      document.getElementById("enroll-status").textContent = "已复制安装命令。";
     } catch {
       document.getElementById("enroll-command").select();
-      document.getElementById("enroll-status").textContent = "请手动复制已选中的命令。";
+      document.getElementById("enroll-status").textContent = "请手动复制。";
     }
   };
   document.getElementById("enroll-copy-token").onclick = async () => {
     try {
       await navigator.clipboard.writeText(document.getElementById("enroll-token").value);
-      document.getElementById("enroll-status").textContent = "已复制一次性令牌。";
+      document.getElementById("enroll-status").textContent = "已复制令牌。";
     } catch {
       document.getElementById("enroll-token").select();
-      document.getElementById("enroll-status").textContent = "请手动复制已选中的备用令牌。";
+      document.getElementById("enroll-status").textContent = "请手动复制。";
     }
   };
 

@@ -6,6 +6,7 @@ use crate::{
 };
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -64,9 +65,20 @@ impl reqwest::dns::Resolve for FamilyResolver {
 
 // Only for the fixed direct probes. A proxy would measure its own exit and
 // could reach the destination over another family. Preserve Host/SNI and TLS.
-pub(crate) fn family_client(
+pub(crate) fn shared_family_client(v6: bool) -> Result<&'static reqwest::Client, String> {
+    static V4_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    static V6_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    let slot = if v6 { &V6_CLIENT } else { &V4_CLIENT };
+    if let Some(client) = slot.get() {
+        return Ok(client);
+    }
+    let client = build_family_client(v6, None, "personal-hub-probe/0.1")?;
+    Ok(slot.get_or_init(|| client))
+}
+
+fn build_family_client(
     v6: bool,
-    timeout: Duration,
+    timeout: Option<Duration>,
     ua: &str,
 ) -> Result<reqwest::Client, String> {
     let local = if v6 {
@@ -74,15 +86,27 @@ pub(crate) fn family_client(
     } else {
         IpAddr::V4(Ipv4Addr::UNSPECIFIED)
     };
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .no_proxy()
         .dns_resolver(std::sync::Arc::new(FamilyResolver(v6)))
         .local_address(local)
-        .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent(ua)
-        .build()
-        .map_err(|_| "client_init".to_owned())
+        .pool_idle_timeout(Duration::from_secs(30))
+        .pool_max_idle_per_host(2)
+        .user_agent(ua);
+    if let Some(t) = timeout {
+        builder = builder.timeout(t);
+    }
+    builder.build().map_err(|_| "client_init".to_owned())
+}
+
+#[cfg(test)]
+pub(crate) fn family_client(
+    v6: bool,
+    timeout: Duration,
+    ua: &str,
+) -> Result<reqwest::Client, String> {
+    build_family_client(v6, Some(timeout), ua)
 }
 
 pub(crate) fn request_error(e: reqwest::Error) -> String {
@@ -145,7 +169,13 @@ fn route_source(target: std::net::SocketAddr) -> std::io::Result<IpAddr> {
 }
 
 async fn query_endpoint(client: &reqwest::Client, url: &str, v6: bool) -> Result<String, String> {
-    let resp = client.get(url).send().await.map_err(request_error)?;
+    let resp = client
+        .get(url)
+        .timeout(TIMEOUT)
+        .header(reqwest::header::USER_AGENT, "personal-hub-probe/0.1")
+        .send()
+        .await
+        .map_err(request_error)?;
     if !resp.remote_addr().is_some_and(|peer| peer.is_ipv6() == v6) {
         return Err("wrong_peer_family".into());
     }
@@ -160,13 +190,13 @@ async fn query_endpoint(client: &reqwest::Client, url: &str, v6: bool) -> Result
 }
 
 async fn query_family(endpoints: &[String], v6: bool) -> (Option<String>, Option<String>) {
-    let client = match family_client(v6, TIMEOUT, "personal-hub-probe/0.1") {
+    let client = match shared_family_client(v6) {
         Ok(c) => c,
         Err(e) => return (None, Some(e)),
     };
     let mut errors = Vec::new();
     for url in endpoints {
-        match query_endpoint(&client, url, v6).await {
+        match query_endpoint(client, url, v6).await {
             Ok(ip) => return (Some(ip), None),
             Err(reason) => errors.push(reason),
         }
@@ -231,16 +261,22 @@ pub async fn detect_public_ips() -> PublicIpObservation {
             })
         });
     }
-    let (ipv4, ipv4_error) = if no_v4 || v4_urls.is_empty() {
-        (None, Some("not_configured".to_owned()))
-    } else {
-        query_family(&v4_urls, false).await
-    };
-    let (ipv6, ipv6_error) = if no_v6 || v6_urls.is_empty() {
-        (None, Some("not_configured".to_owned()))
-    } else {
-        query_family(&v6_urls, true).await
-    };
+    let ((ipv4, ipv4_error), (ipv6, ipv6_error)) = tokio::join!(
+        async {
+            if no_v4 || v4_urls.is_empty() {
+                (None, Some("not_configured".to_owned()))
+            } else {
+                query_family(&v4_urls, false).await
+            }
+        },
+        async {
+            if no_v6 || v6_urls.is_empty() {
+                (None, Some("not_configured".to_owned()))
+            } else {
+                query_family(&v6_urls, true).await
+            }
+        }
+    );
 
     PublicIpObservation {
         ipv4,

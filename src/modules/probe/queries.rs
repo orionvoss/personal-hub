@@ -4,7 +4,6 @@ use super::{
     billing::format_price_scaled,
     ip_quality::IP_PROVIDERS,
     runtime::expire_stale_tasks,
-    secrets::ProbeSecrets,
     storage::{ProbeDb, load_agent_config},
     traffic::{IntervalRates, compute_billed_bytes, current_billing_cycle, date_in_tz},
 };
@@ -59,38 +58,6 @@ fn weighted_median(pairs: &mut [(f64, u64)]) -> Option<f64> {
     }
 }
 
-async fn probe_key_health(
-    db: &ProbeDb,
-    secrets: Option<&ProbeSecrets>,
-    key_error: Option<&'static str>,
-) -> Value {
-    let mut undecryptable = 0usize;
-    if let Some(s) = secrets {
-        let rows: Vec<(String, String)> = db
-            .call("load probe api key envelopes for health", |conn| {
-                let mut stmt =
-                    conn.prepare("SELECT provider, encrypted_value FROM probe_api_keys")?;
-                let out = stmt
-                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                Ok(out)
-            })
-            .await
-            .unwrap_or_default();
-        for (prov, enc) in rows {
-            if s.open(&prov, &enc).is_err() {
-                undecryptable += 1;
-            }
-        }
-    }
-    json!({
-        "db_ok": true,
-        "key_ok": secrets.is_some() && undecryptable == 0,
-        "key_error": key_error,
-        "undecryptable_keys": undecryptable,
-    })
-}
-
 fn is_online(last_seen: Option<i64>, now: i64, timeout_secs: u64) -> bool {
     match last_seen {
         Some(ts) => now.saturating_sub(ts) <= timeout_secs as i64,
@@ -130,59 +97,67 @@ struct ServerSummaryRow {
     expires_at: Option<String>,
 }
 
-fn load_server_rows(conn: &Connection) -> rusqlite::Result<Vec<ServerSummaryRow>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, name, region_code, region_label, notes, ipv6_local_json, ipv6_source,
+const SERVER_SELECT_COLS: &str = "id, name, region_code, region_label, notes, ipv6_local_json, ipv6_source,
                 is_local, enabled, sort_order, revoked, device_token_hash IS NOT NULL,
                 agent_version, last_seen_at, static_info_json, latest_metrics_json,
                 latest_rates_json, latest_disk_json, ipv4, ipv6, ipv4_error, ipv6_error,
                 traffic_quota_bytes, traffic_reset_day, traffic_mode,
-                renewal_price_scaled, currency, billing_cycle, expires_at
-         FROM servers
-         ORDER BY sort_order ASC, is_local DESC, name COLLATE NOCASE ASC",
-    )?;
+                renewal_price_scaled, currency, billing_cycle, expires_at";
+
+fn map_server_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ServerSummaryRow> {
+    let si_s: Option<String> = r.get(14)?;
+    let lm_s: Option<String> = r.get(15)?;
+    let lr_s: Option<String> = r.get(16)?;
+    let ld_s: Option<String> = r.get(17)?;
+    Ok(ServerSummaryRow {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        region_code: r.get(2)?,
+        region_label: r.get(3)?,
+        notes: r.get(4)?,
+        local_ipv6: r
+            .get::<_, Option<String>>(5)?
+            .and_then(|s| serde_json::from_str(&s).ok()),
+        ipv6_source: r.get(6)?,
+        is_local: r.get::<_, i64>(7)? != 0,
+        enabled: r.get::<_, i64>(8)? != 0,
+        sort_order: r.get(9)?,
+        revoked: r.get::<_, i64>(10)? != 0,
+        registered: r.get::<_, i64>(11)? != 0,
+        agent_version: r.get(12)?,
+        last_seen_at: r.get(13)?,
+        static_info: si_s.and_then(|s| serde_json::from_str(&s).ok()),
+        latest_metrics: lm_s.and_then(|s| serde_json::from_str(&s).ok()),
+        latest_rates: lr_s.and_then(|s| serde_json::from_str(&s).ok()),
+        latest_disk: ld_s.and_then(|s| serde_json::from_str(&s).ok()),
+        ipv4: r.get(18)?,
+        ipv6: r.get(19)?,
+        ipv4_error: r.get(20)?,
+        ipv6_error: r.get(21)?,
+        traffic_quota_bytes: r.get::<_, Option<i64>>(22)?.map(|v| v.max(0) as u64),
+        traffic_reset_day: r.get::<_, i64>(23)?.clamp(1, 31) as u32,
+        traffic_mode: r.get(24)?,
+        renewal_price_scaled: r.get(25)?,
+        currency: r.get(26)?,
+        billing_cycle: r.get(27)?,
+        expires_at: r.get(28)?,
+    })
+}
+
+fn load_server_rows(conn: &Connection) -> rusqlite::Result<Vec<ServerSummaryRow>> {
+    let sql = format!(
+        "SELECT {SERVER_SELECT_COLS} FROM servers ORDER BY sort_order ASC, is_local DESC, name COLLATE NOCASE ASC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt
-        .query_map([], |r| {
-            let si_s: Option<String> = r.get(14)?;
-            let lm_s: Option<String> = r.get(15)?;
-            let lr_s: Option<String> = r.get(16)?;
-            let ld_s: Option<String> = r.get(17)?;
-            Ok(ServerSummaryRow {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                region_code: r.get(2)?,
-                region_label: r.get(3)?,
-                notes: r.get(4)?,
-                local_ipv6: r
-                    .get::<_, Option<String>>(5)?
-                    .and_then(|s| serde_json::from_str(&s).ok()),
-                ipv6_source: r.get(6)?,
-                is_local: r.get::<_, i64>(7)? != 0,
-                enabled: r.get::<_, i64>(8)? != 0,
-                sort_order: r.get(9)?,
-                revoked: r.get::<_, i64>(10)? != 0,
-                registered: r.get::<_, i64>(11)? != 0,
-                agent_version: r.get(12)?,
-                last_seen_at: r.get(13)?,
-                static_info: si_s.and_then(|s| serde_json::from_str(&s).ok()),
-                latest_metrics: lm_s.and_then(|s| serde_json::from_str(&s).ok()),
-                latest_rates: lr_s.and_then(|s| serde_json::from_str(&s).ok()),
-                latest_disk: ld_s.and_then(|s| serde_json::from_str(&s).ok()),
-                ipv4: r.get(18)?,
-                ipv6: r.get(19)?,
-                ipv4_error: r.get(20)?,
-                ipv6_error: r.get(21)?,
-                traffic_quota_bytes: r.get::<_, Option<i64>>(22)?.map(|v| v.max(0) as u64),
-                traffic_reset_day: r.get::<_, i64>(23)?.clamp(1, 31) as u32,
-                traffic_mode: r.get(24)?,
-                renewal_price_scaled: r.get(25)?,
-                currency: r.get(26)?,
-                billing_cycle: r.get(27)?,
-                expires_at: r.get(28)?,
-            })
-        })?
+        .query_map([], map_server_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+fn load_server_row(conn: &Connection, server_id: &str) -> rusqlite::Result<Option<ServerSummaryRow>> {
+    let sql = format!("SELECT {SERVER_SELECT_COLS} FROM servers WHERE id=?1");
+    conn.query_row(&sql, [server_id], map_server_row).optional()
 }
 
 #[derive(Default)]
@@ -194,7 +169,7 @@ struct CarrierRound {
 }
 
 fn carrier_history(conn: &Connection, id: &str, limit: i64) -> rusqlite::Result<Vec<Value>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT ts,carrier,status,sent,received,median_ms FROM net_quality_samples
          WHERE server_id=?1 AND ts IN (
             SELECT DISTINCT ts FROM net_quality_samples WHERE server_id=?1 ORDER BY ts DESC LIMIT ?2
@@ -253,12 +228,14 @@ fn cycle_traffic_stats(
     let start_s = start.format("%Y-%m-%d").to_string();
     let end_s = end.format("%Y-%m-%d").to_string();
 
-    let (rx, tx): (i64, i64) = conn.query_row(
-        "SELECT COALESCE(SUM(rx_bytes),0), COALESCE(SUM(tx_bytes),0)
-         FROM traffic_daily WHERE server_id=?1 AND day>=?2 AND day<=?3",
-        params![server_id, &start_s, &end_s],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let (rx, tx): (i64, i64) = conn
+        .prepare_cached(
+            "SELECT COALESCE(SUM(rx_bytes),0), COALESCE(SUM(tx_bytes),0)
+             FROM traffic_daily WHERE server_id=?1 AND day>=?2 AND day<=?3",
+        )?
+        .query_row(params![server_id, &start_s, &end_s], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
     let rx_u = rx.max(0) as u64;
     let tx_u = tx.max(0) as u64;
     let billed = compute_billed_bytes(rx_u, tx_u, mode);
@@ -298,20 +275,18 @@ fn cycle_traffic_stats(
 pub(crate) async fn get_overview(
     db: &ProbeDb,
     tz: Tz,
-    secrets: Option<&ProbeSecrets>,
-    key_error: Option<&'static str>,
+    offline_timeout_secs: u64,
+    health: Value,
 ) -> Result<Value, String> {
     let now = unix_now_secs();
-    let health = probe_key_health(db, secrets, key_error).await;
     db.call("query probe overview", move |conn| {
-        let cfg = load_agent_config(conn)?;
         let rows = load_server_rows(conn)?;
         let mut online_count = 0usize;
         let mut offline_count = 0usize;
         let mut cards = Vec::with_capacity(rows.len());
 
         for r in rows {
-            let online = !r.revoked && is_online(r.last_seen_at, now, cfg.offline_timeout_secs);
+            let online = !r.revoked && is_online(r.last_seen_at, now, offline_timeout_secs);
             if online {
                 online_count += 1;
             } else {
@@ -380,7 +355,7 @@ pub(crate) async fn get_overview(
         Ok(json!({
             "server_time": now,
             "time_zone": tz.name(),
-            "offline_timeout_secs": cfg.offline_timeout_secs,
+            "offline_timeout_secs": offline_timeout_secs,
             "counts": {
                 "total": online_count + offline_count,
                 "online": online_count,
@@ -425,16 +400,15 @@ pub(crate) async fn get_server_detail(
     db: &ProbeDb,
     server_id: &str,
     tz: Tz,
+    offline_timeout_secs: u64,
 ) -> Result<Option<Value>, String> {
     let sid = server_id.to_owned();
     let now = unix_now_secs();
     db.call("query probe server detail", move |conn| {
-        let cfg = load_agent_config(conn)?;
-        let rows = load_server_rows(conn)?;
-        let Some(r) = rows.into_iter().find(|x| x.id == sid) else {
+        let Some(r) = load_server_row(conn, &sid)? else {
             return Ok(None);
         };
-        let online = !r.revoked && is_online(r.last_seen_at, now, cfg.offline_timeout_secs);
+        let online = !r.revoked && is_online(r.last_seen_at, now, offline_timeout_secs);
         let traffic = cycle_traffic_stats(
             conn,
             &r.id,
@@ -562,26 +536,36 @@ pub(crate) async fn get_server_detail(
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
-        // Expire stale pending/dispatched/running tasks before surfacing them in detail view.
-        let _ = expire_stale_tasks(conn, now)?;
-        // Active / pending tasks
-        let mut stmt_tasks = conn.prepare(
-            "SELECT task_id, task_json, state, message, created_at, updated_at
-             FROM probe_tasks WHERE server_id=?1 AND json_extract(task_json,'$.service_id') IS NOT 'copilot' ORDER BY created_at DESC LIMIT 15",
-        )?;
-        let tasks: Vec<Value> = stmt_tasks
-            .query_map([&r.id], |row| {
-                let tj: String = row.get(1)?;
-                Ok(json!({
-                    "task_id": row.get::<_, String>(0)?,
-                    "task": serde_json::from_str::<Value>(&tj).unwrap_or_else(|_| json!({})),
-                    "state": row.get::<_, String>(2)?,
-                    "message": row.get::<_, Option<String>>(3)?,
-                    "created_at": row.get::<_, i64>(4)?,
-                    "updated_at": row.get::<_, i64>(5)?,
-                }))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        // Read tasks first; only take a write lock to expire stale rows if an active task exists.
+        let read_tasks = |conn: &Connection, server_id: &str| -> rusqlite::Result<(Vec<Value>, bool)> {
+            let mut stmt_tasks = conn.prepare_cached(
+                "SELECT task_id, task_json, state, message, created_at, updated_at
+                 FROM probe_tasks WHERE server_id=?1 AND json_extract(task_json,'$.service_id') IS NOT 'copilot' ORDER BY created_at DESC LIMIT 15",
+            )?;
+            let mut has_active = false;
+            let list = stmt_tasks
+                .query_map([server_id], |row| {
+                    let tj: String = row.get(1)?;
+                    let st: String = row.get(2)?;
+                    if matches!(st.as_str(), "pending" | "dispatched" | "running") {
+                        has_active = true;
+                    }
+                    Ok(json!({
+                        "task_id": row.get::<_, String>(0)?,
+                        "task": serde_json::from_str::<Value>(&tj).unwrap_or_else(|_| json!({})),
+                        "state": st,
+                        "message": row.get::<_, Option<String>>(3)?,
+                        "created_at": row.get::<_, i64>(4)?,
+                        "updated_at": row.get::<_, i64>(5)?,
+                    }))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok((list, has_active))
+        };
+        let (mut tasks, has_active) = read_tasks(conn, &r.id)?;
+        if has_active && expire_stale_tasks(conn, now)? > 0 {
+            tasks = read_tasks(conn, &r.id)?.0;
+        }
 
         let medians = latest_medians(&carrier_history(conn, &r.id, 1)?);
 
@@ -984,7 +968,7 @@ fn query_net_quality_sync(
         "bucket_secs": bucket_secs,
         "total_samples": total_samples,
         "time_zone": tz.name(),
-        "methodology": "测量方向：由目标 VPS 主动向中国大陆电信/联通/移动观测点发起（非国内观察节点单向回测）。检测方法：非 root TCPing（TCP 握手连接探测）；表中比例为按有效探测包加权的 TCP 连接失败率（不等同于 ICMP 真实网络丢包率），目标拒绝连接、协议/地址族不支持或连接异常样本不计入运营商均值。",
+        "methodology": "由目标 VPS 主动向国内电信/联通/移动观测点发起 TCPing 探测；失败率为有效包 TCP 握手失败占比（不等同于 ICMP 丢包），拒绝连接与不支持样本不计入均值。",
         "targets_catalog": NET_TARGETS.iter().map(|t| json!({
             "id": t.id, "label": t.label, "carrier": t.carrier, "region": t.region, "ip_version": t.ip_version
         })).collect::<Vec<_>>(),
@@ -1009,18 +993,22 @@ pub(crate) async fn get_net_quality(
     .await
 }
 
-pub(crate) async fn get_compare(db: &ProbeDb, ids: &[String], tz: Tz) -> Result<Value, String> {
+pub(crate) async fn get_compare(
+    db: &ProbeDb,
+    ids: &[String],
+    tz: Tz,
+    offline_timeout_secs: u64,
+) -> Result<Value, String> {
     let id_set: std::collections::BTreeSet<String> = ids.iter().cloned().collect();
     let now = unix_now_secs();
     db.call("query compare", move |conn| {
-        let cfg = load_agent_config(conn)?;
         let rows = load_server_rows(conn)?;
         let mut items = Vec::new();
         for r in rows {
             if !id_set.is_empty() && !id_set.contains(&r.id) {
                 continue;
             }
-            let online = !r.revoked && is_online(r.last_seen_at, now, cfg.offline_timeout_secs);
+            let online = !r.revoked && is_online(r.last_seen_at, now, offline_timeout_secs);
             let medians = latest_medians(&carrier_history(conn, &r.id, 1)?);
             let traffic = cycle_traffic_stats(
                 conn,
@@ -1130,13 +1118,8 @@ pub(crate) async fn get_compare(db: &ProbeDb, ids: &[String], tz: Tz) -> Result<
     .await
 }
 
-pub(crate) async fn get_settings(
-    db: &ProbeDb,
-    secrets: Option<&ProbeSecrets>,
-    key_error: Option<&'static str>,
-) -> Result<Value, String> {
+pub(crate) async fn get_settings(db: &ProbeDb, health: Value) -> Result<Value, String> {
     let db_bytes = std::fs::metadata(db.path()).map(|m| m.len()).unwrap_or(0);
-    let health = probe_key_health(db, secrets, key_error).await;
     db.call("query probe settings", move |conn| {
         let cfg = load_agent_config(conn)?;
         let mut stmt = conn.prepare("SELECT provider, hint, updated_at FROM probe_api_keys")?;

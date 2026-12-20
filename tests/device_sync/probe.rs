@@ -2271,3 +2271,246 @@ fn probe_independent_https_origin_and_method_boundary() {
         s.stop();
     }
 }
+
+#[test]
+fn probe_fast_local_collect_agent_long_poll_and_local_cancel() {
+    let agent_bin = Path::new(BINARY).with_file_name("personal-hub-agent");
+    assert!(agent_bin.is_file(), "personal-hub-agent must be built");
+
+    let f = Fixture::new();
+    let owner_hdr = f.add("perf-owner");
+    let slow_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let slow_stop_h = std::sync::Arc::clone(&slow_stop);
+    let (mock_url, stop_mock, mock_thread) = spawn_mock_http(move |path| {
+        if path == "/chatgpt" || path == "/chatgpt/api" || path == "/chatgpt/trace" {
+            let deadline = std::time::Instant::now() + Duration::from_secs(6);
+            while std::time::Instant::now() < deadline
+                && !slow_stop_h.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            (200, "text/html", "<html>slow</html>".to_owned())
+        } else {
+            (404, "text/plain", "missing".to_owned())
+        }
+    });
+
+    let mut cmd = f.command();
+    cmd.env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1")
+        .env("PERSONAL_HUB_PROBE_ALLOW_LOOPBACK_TEST", "1")
+        .env("PERSONAL_HUB_PROBE_SERVICE_MOCK_BASE", &mock_url);
+    let mut s = Server::start_command(&f, cmd);
+
+    // 1. Local manual collect_metrics returns completed synchronously with fresh snapshot.
+    let t0 = std::time::Instant::now();
+    let local_cm = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "POST",
+        "/probe/api/servers/local-hub/tasks",
+        Some(&json!({"task":"collect_metrics"})),
+    );
+    let local_elapsed = t0.elapsed();
+    assert_eq!(local_cm.status, 200);
+    assert_eq!(local_cm.body["state"], "completed");
+    assert!(local_cm.body["result"]["latest_metrics"].is_object());
+    assert!(local_cm.body["result"]["latest_disk"].is_object());
+    assert!(local_cm.body["result"]["last_seen_at"].is_i64());
+    assert!(
+        local_elapsed < Duration::from_secs(2),
+        "local collect_metrics should return synchronously, took {local_elapsed:?}"
+    );
+
+    // 2. Real remote agent without PERSONAL_HUB_AGENT_POLL_SECS uses production long-poll.
+    let created = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "POST",
+        "/probe/api/servers",
+        Some(&json!({"id":"edge-lp","name":"长轮询测试"})),
+    );
+    assert_eq!(created.status, 201);
+    let enroll_tok = created.body["enrollment_token"].as_str().unwrap();
+    let (_, reg_body) = raw_http(
+        &s.address,
+        "POST",
+        "/probe/agent/register",
+        None,
+        Some(&json!({
+            "server_id": "edge-lp",
+            "enrollment_token": enroll_tok,
+            "agent_version": "0.1.0"
+        })),
+    );
+    let dev_tok = reg_body["device_token"].as_str().unwrap();
+    let cfg_path = f.directory.path().join("lp-agent.json");
+    let spool_path = f.directory.path().join("lp-spool.json");
+    fs::write(
+        &cfg_path,
+        serde_json::to_vec(&json!({
+            "server_url": format!("http://{}", s.address),
+            "server_id": "edge-lp",
+            "device_token": dev_tok,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::set_permissions(&cfg_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let mut agent = Command::new(&agent_bin)
+        .args([
+            "run",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--spool",
+            spool_path.to_str().unwrap(),
+        ])
+        .env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1")
+        .env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut online = false;
+    for _ in 0..50 {
+        let ov = request(
+            &f,
+            &s.address,
+            Some(&owner_hdr),
+            "GET",
+            "/probe/api/overview",
+            None,
+        );
+        if ov.body["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["id"] == "edge-lp" && x["metrics"].is_object())
+        {
+            online = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert!(online, "long-poll agent must report startup metrics");
+
+    // Let the agent settle into its idle long-poll request.
+    thread::sleep(Duration::from_millis(400));
+
+    let t1 = std::time::Instant::now();
+    let remote_cm = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "POST",
+        "/probe/api/servers/edge-lp/tasks",
+        Some(&json!({"task":"collect_metrics"})),
+    );
+    assert_eq!(remote_cm.status, 200);
+    assert_eq!(remote_cm.body["state"], "pending");
+    let remote_tid = remote_cm.body["task_id"].as_str().unwrap();
+    let waited = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "GET",
+        &format!("/probe/api/servers/edge-lp/tasks/{remote_tid}?wait=5&since_state=pending"),
+        None,
+    );
+    let waited = if waited.body["state"] == "dispatched" {
+        request(
+            &f,
+            &s.address,
+            Some(&owner_hdr),
+            "GET",
+            &format!("/probe/api/servers/edge-lp/tasks/{remote_tid}?wait=5&since_state=dispatched"),
+            None,
+        )
+    } else {
+        waited
+    };
+    let remote_elapsed = t1.elapsed();
+    assert_eq!(waited.status, 200);
+    assert_eq!(
+        waited.body["state"], "completed",
+        "long-poll task must complete promptly: {:?}",
+        waited.body
+    );
+    assert!(
+        remote_elapsed < Duration::from_secs(5),
+        "long-poll agent collect_metrics took too long: {remote_elapsed:?}"
+    );
+
+    let _ = Command::new("kill")
+        .args(["-INT", &agent.id().to_string()])
+        .status();
+    let _ = agent.wait();
+
+    // 3. Cancel a running local non-speedtest task and wake long-poll immediately.
+    let svc_start = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "POST",
+        "/probe/api/servers/local-hub/tasks",
+        Some(&json!({"task":"service_check","service_id":"chatgpt","ip_version":4})),
+    );
+    assert_eq!(svc_start.status, 200);
+    assert_eq!(svc_start.body["state"], "running");
+    let svc_tid = svc_start.body["task_id"].as_str().unwrap().to_owned();
+
+    let wait_addr = s.address.clone();
+    let wait_owner = owner_hdr.clone();
+    let wait_tid = svc_tid.clone();
+    let wait_handle = std::thread::spawn(move || {
+        let mut cmd = Command::new("curl");
+        cmd.args([
+            "--noproxy",
+            "*",
+            "--max-time",
+            "15",
+            "-sS",
+            "-i",
+            "-H",
+            &format!("@{}", wait_owner.display()),
+            &format!(
+                "http://{wait_addr}/probe/api/servers/local-hub/tasks/{wait_tid}?wait=10&since_state=running"
+            ),
+        ]);
+        let start = std::time::Instant::now();
+        let out = cmd.output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let body = text
+            .split_once("\r\n\r\n")
+            .map(|(_, b)| serde_json::from_str::<Value>(b).unwrap_or(Value::Null))
+            .unwrap_or(Value::Null);
+        (start.elapsed(), body)
+    });
+
+    thread::sleep(Duration::from_millis(200));
+    let cancel_resp = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "POST",
+        &format!("/probe/api/servers/local-hub/tasks/{svc_tid}/cancel"),
+        Some(&json!({})),
+    );
+    assert_eq!(cancel_resp.status, 200);
+    assert_eq!(cancel_resp.body["cancelled"], true);
+
+    let (cancel_wait_elapsed, cancel_wait_body) = wait_handle.join().unwrap();
+    assert_eq!(cancel_wait_body["state"], "cancelled");
+    assert!(
+        cancel_wait_elapsed < Duration::from_secs(3),
+        "cancelled local task should wake long-poll immediately, took {cancel_wait_elapsed:?}"
+    );
+
+    slow_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    stop_mock.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = mock_thread.join();
+    s.stop();
+}
