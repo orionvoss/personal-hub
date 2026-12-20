@@ -96,7 +96,7 @@ install -m 0755 /srv/personal-hub/current/scripts/update-personal-hub /usr/local
 personal-hub-invite
 ~~~
 
-短命令按安装名选择邀请管理，读取 systemd 单元并以服务账号执行。只在自己的终端显示链接，不录屏、不转存日志。10 分钟内直接在目标浏览器打开，再输入 Hub 密钥。以后访问主站即可。第二台设备、Cookie 清除、180 天到期或恢复备份后，都从终端重新执行一次。入口丢失不需要网页会话来恢复。未安装短命令时，以服务账号执行 `/srv/personal-hub/bin/personal-hubctl entry invite`。
+短命令按安装名选择邀请管理，读取 systemd 单元并以服务账号执行。只在自己的终端显示链接，不录屏、不转存日志。邀请凭证为 22 位无填充 Base64URL 字符（128 位随机性），10 分钟内有效且只能兑换一次；直接在目标浏览器打开，再输入 Hub 密钥。入口授权采用 180 天滑动有效期，仅在确认有效登录身份且剩余不足 90 天时自动续期至 180 天，主动退出登录会保留入口授权。第二台设备、Cookie 清除、长期未用自然过期、主动撤销或恢复备份后，都从终端重新执行一次。入口丢失不需要网页会话来恢复。未安装短命令时，以服务账号执行 `/srv/personal-hub/bin/personal-hubctl entry invite`。
 
 ~~~sh
 personal-hub-invite list
@@ -106,11 +106,31 @@ personal-hub-invite revoke-all
 
 列表时间为 UTC。将 7 换成丢失设备或待撤销邀请的 ID。全部撤销也会作废未用邀请，随后可立即重新签发。日常更新仍用 `update-personal-hub` 和 `update-personal-hub-agent`。
 
-未来仅把 Hub 的 DNS 切到 A，A 通过 WireGuard 四层转发至 B，TLS 仍在 B 终止。B 的 Hub 监听和来源限制必须绑定指定隧道，公网监听只提供 Agent，避免直接用 Hub SNI 访问 B 的公网地址。同步安排证书验证流量。两个应用源、Agent 配置及业务数据均无需调整。
+## 双机部署准备（A 中转 + B 主控）
+
+仓库 `deploy/dual-vps/` 提供后续双机切换所需的配置模板（本次仅在仓库内准备，不会修改真实 VPS、WireGuard、DNS、证书或线上 Caddy）。现有单机 `deploy/Caddyfile` 继续保留并可用。
+
+- **机器 A（优化线路 VPS）**：`hub.8444444.xyz` 指向 A；仅建立 WireGuard（`10.66.0.1/30`，`MTU=1380`）并用内核 nftables 做 TCP 80/443 四层转发，不安装 Personal Hub、不保存 Hub 密钥与 TLS 私钥、不做 HTTPS 解密。
+- **机器 B（当前主 VPS）**：`agent.8444444.xyz` 直接指向 B；运行 Personal Hub、Caddy 和数据库，负责 HTTPS 证书申请与自动续签，通过 WireGuard（`10.66.0.2/30`）接收 Hub 流量。根域名不指向任何服务。
+- **应用配置不变**：`PERSONAL_HUB_PUBLIC_ORIGIN` 与 `PERSONAL_HUB_AGENT_ORIGIN` 保持原用途，应用程序不硬编码 A 的公网 IP。
+
+| 模板文件 | 部署位置与用途 |
+|---|---|
+| `deploy/dual-vps/wg0-a.conf.example` | A 的 `/etc/wireguard/wg0.conf`（`10.66.0.1/30`、`MTU=1380`、连接 B 的 `51820` 端口） |
+| `deploy/dual-vps/wg0-b.conf.example` | B 的 `/etc/wireguard/wg0.conf`（`10.66.0.2/30`、`ListenPort=51820`、`MTU=1380`） |
+| `deploy/dual-vps/nftables-a.conf.example` | A 的 nftables 转发规则：公网网卡 TCP 80/443 DNAT 到 `10.66.0.2`，出 `wg0` SNAT 到 `10.66.0.1` 并做 TCP MSS clamping |
+| `deploy/dual-vps/Caddyfile.b.example` | B 的 Caddyfile：Hub 站点仅 `bind 10.66.0.2`，Agent 站点仅 `bind <B_PUBLIC_IPV4>`，两侧均配 `http://` 与 `https://` catch-all `abort` |
+| `deploy/dual-vps/caddy-wg.conf.example` | B 的 `/etc/systemd/system/caddy.service.d/wg.conf`，确保 Caddy 在 `wg-quick@wg0.service` 就绪后启动 |
+
+关键边界：
+
+1. **证书自动申请与续签**：A 转发的 TCP 80 与 443 直达 B 的 `10.66.0.2`，ACME HTTP-01 与 TLS-ALPN-01 验证流量均在 B 终止，自动续签正常。
+2. **公网与隧道隔离**：B 的公网入口只绑定 Agent 站点与 `abort` catch-all，无法通过指定 Hub 域名或 SNI 访问 B 公网地址绕过 A。同时需注意 Caddy 证书缓存为进程级全局共享，HTTP 路由与 Host 匹配通过 `bind` 与 `strict_sni_host on` 按监听套接字严格隔离。
+3. **Agent 接口限制**：Agent 站点保留原有路径与方法限制（仅 `POST /probe/agent/register` `16 KiB`、`POST /probe/agent/report` `512 KiB`、`GET /probe/agent/tasks` `1 KiB`）。
 
 `current/deploy/Caddyfile` 是模板，不会自动安装或重载 Caddy。由主机管理员准备真实域名、DNS 和可达的 80／443 端口，将模板域名与 `PERSONAL_HUB_PUBLIC_ORIGIN=https://实际域名` 保持完全一致，再按主机已有流程验证并加载配置。后端保持回环 HTTP，TLS 在 Caddy 终止。Caddy 可自动申请和续期合适域名的证书，实际证书申请需要可用 DNS／网络；本次开发不申请生产证书。[Caddy 自动 HTTPS](https://caddyserver.com/docs/automatic-https)
 
-代理保留原 Host 和 Origin。模板只对网页外壳、静态资源和 Service Worker 启用 zstd／gzip，认证响应保持无缓存。代理重试关闭。访问日志和外层代理应避开 OAuth 查询、HTML 预览票据及正文。请求体上限为 32 MiB，应用各入口仍应用自己的限额。[反向代理](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)、[响应压缩](https://caddyserver.com/docs/caddyfile/directives/encode)、[请求体限制](https://caddyserver.com/docs/caddyfile/directives/request_body)
+代理保留原 Host 和 Origin。模板只对网页外壳（含 `/login.js`、`/login.css`）、静态资源和 Service Worker 启用 zstd／gzip，HTML 页面保持 `no-store`，静态 JS/CSS/SW 使用 `private, no-cache` + `ETag` 协商缓存。代理重试关闭。访问日志和外层代理应避开 OAuth 查询、HTML 预览票据及正文。Hub 主站请求体上限为 32 MiB；Agent 站点按接口分别限制为 `16 KiB`（register）、`512 KiB`（report）、`1 KiB`（tasks）。[反向代理](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)、[响应压缩](https://caddyserver.com/docs/caddyfile/directives/encode)、[请求体限制](https://caddyserver.com/docs/caddyfile/directives/request_body)
 
 ## 升级
 

@@ -1,13 +1,16 @@
 //! Main low-resource agent scheduling loop with independent interval tracking,
 //! stagger, single-flight guards, offline spool, piggybacked task delivery, and backoff.
 
-use crate::{config::AgentFileConfig, spool::ReportSpool};
+use crate::{
+    config::AgentFileConfig,
+    spool::ReportSpool,
+    transport::{FlushOutcome, PollOutcome, build_http_client, flush_spool, poll_tasks},
+};
 use probe_core::{
-    AGENT_VERSION, AgentConfig, MAX_REPORT_BATCH_ITEMS, MAX_REPORT_BODY_BYTES, PendingTask,
-    ReportAck, ReportBatch, ReportItem, TaskState, TaskType, TaskUpdate, TasksPollResponse,
+    AGENT_VERSION, AgentConfig, PendingTask, ReportItem, TaskState, TaskType, TaskUpdate,
     net_quality::run_net_quality_round,
     public_ip::detect_public_ips,
-    random_hex, read_bounded_body,
+    random_hex,
     services::run_service_checks,
     speedtest::run_manual_speedtest,
     stagger_offset_secs,
@@ -25,7 +28,6 @@ use std::{
 use tokio::sync::{mpsc, watch};
 use tracing::{info, warn};
 
-const REPORT_TIMEOUT: Duration = Duration::from_secs(15);
 const POLL_IDLE_MAX_SECS: u64 = 60;
 const POLL_LONG_SECS: u64 = 25;
 const POLL_TASK_SECS: u64 = 10;
@@ -123,22 +125,6 @@ impl Schedule {
             self.next_svc = Self::pull(self.last_svc, iv.services_interval_secs, now);
         }
     }
-}
-
-fn build_http_client() -> Result<reqwest::Client, String> {
-    let mut cb = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(format!("personal-hub-agent/{AGENT_VERSION}"));
-    if crate::config::allow_insecure_loopback() {
-        cb = cb.no_proxy();
-    }
-    cb.build()
-        .map_err(|e| format!("cannot initialize HTTP client: {e}"))
-}
-
-fn make_url(base: &str, path: &str) -> String {
-    format!("{}{}", base.trim_end_matches('/'), path)
 }
 
 fn new_report_id() -> String {
@@ -302,6 +288,8 @@ pub async fn run_agent(
         10
     };
 
+    let auto_probes_disabled =
+        std::env::var_os("PERSONAL_HUB_PROBE_DISABLE_AUTO").is_some_and(|v| v == "1");
     let boot_id = read_boot_id();
     let static_info = collect_static_info();
     let mut cpu_sampler = CpuSampler::new();
@@ -397,8 +385,6 @@ pub async fn run_agent(
         }
 
         // 3. Scheduled background collectors (skip auto probes in test when disabled).
-        let auto_probes_disabled =
-            std::env::var_os("PERSONAL_HUB_PROBE_DISABLE_AUTO").is_some_and(|v| v == "1");
         if !auto_probes_disabled {
             if now >= sched.next_net && !tracker.running_net {
                 tracker.running_net = true;
@@ -477,12 +463,15 @@ pub async fn run_agent(
             let mut piggy_pending = Vec::new();
             let mut piggy_cancelled = Vec::new();
             let mut server_time = unix_now_secs();
+            let mut on_cfg = |new_cfg: &AgentConfig, at: Instant| {
+                sched.recompute_for_config(new_cfg, at);
+            };
             match flush_spool(
                 &client,
                 &cfg,
                 &mut spool,
                 &mut runtime_cfg,
-                &mut sched,
+                &mut on_cfg,
                 &mut piggy_pending,
                 &mut piggy_cancelled,
                 &mut server_time,
@@ -572,7 +561,9 @@ pub async fn run_agent(
         let until_work = wake_for_work.saturating_duration_since(now_after_flush);
         let skip_for_imminent_work = !heartbeat_due && until_work <= Duration::from_secs(2);
 
-        if can_long_poll && (heartbeat_due || (now_after_flush >= next_poll && !skip_for_imminent_work)) {
+        if can_long_poll
+            && (heartbeat_due || (now_after_flush >= next_poll && !skip_for_imminent_work))
+        {
             let max_wait = test_poll_override.unwrap_or(POLL_LONG_SECS);
             let wait_secs = if heartbeat_due {
                 0
@@ -615,8 +606,9 @@ pub async fn run_agent(
                                 runtime_cfg.intervals.heartbeat_interval_secs.max(1),
                             );
                     }
-                    let had_directives =
-                        !resp.pending_tasks.is_empty() || !resp.cancelled_task_ids.is_empty() || had_config;
+                    let had_directives = !resp.pending_tasks.is_empty()
+                        || !resp.cancelled_task_ids.is_empty()
+                        || had_config;
                     tracker.apply_cancellations(resp.cancelled_task_ids);
                     dispatch_pending_batch(
                         resp.pending_tasks,
@@ -724,12 +716,15 @@ pub async fn run_agent(
         let mut ignored_p = Vec::new();
         let mut ignored_c = Vec::new();
         let mut st = unix_now_secs();
+        let mut on_cfg = |new_cfg: &AgentConfig, at: Instant| {
+            sched.recompute_for_config(new_cfg, at);
+        };
         let _ = flush_spool(
             &client,
             &cfg,
             &mut spool,
             &mut runtime_cfg,
-            &mut sched,
+            &mut on_cfg,
             &mut ignored_p,
             &mut ignored_c,
             &mut st,
@@ -951,172 +946,6 @@ async fn dispatch_task(
     }
 }
 
-enum FlushOutcome {
-    Ok,
-    Unauthorized,
-    Transient(String),
-}
-
-fn validate_report_ack(ack: &ReportAck, expected_items: usize) -> Result<(), String> {
-    let total = ack
-        .accepted
-        .checked_add(ack.deduplicated)
-        .ok_or_else(|| "report ack counter overflow".to_owned())?;
-    if total != expected_items {
-        return Err(format!(
-            "report ack count mismatch: expected {expected_items}, got accepted={} deduplicated={}",
-            ack.accepted, ack.deduplicated
-        ));
-    }
-    if ack.config_version < 1 || ack.server_time <= 0 {
-        return Err(format!(
-            "report ack invalid metadata: config_version={} server_time={}",
-            ack.config_version, ack.server_time
-        ));
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn flush_spool(
-    client: &reqwest::Client,
-    cfg: &AgentFileConfig,
-    spool: &mut ReportSpool,
-    runtime_cfg: &mut AgentConfig,
-    sched: &mut Schedule,
-    out_pending: &mut Vec<PendingTask>,
-    out_cancelled: &mut Vec<String>,
-    out_server_time: &mut i64,
-) -> FlushOutcome {
-    while !spool.is_empty() {
-        let url = format!(
-            "{}?config_version={}",
-            make_url(&cfg.server_url, "/probe/agent/report"),
-            runtime_cfg.config_version
-        );
-        let items = spool.take_batch(MAX_REPORT_BATCH_ITEMS.min(16));
-        let expected_items = items.len();
-        let batch = ReportBatch {
-            server_id: cfg.server_id.clone(),
-            agent_version: AGENT_VERSION.to_owned(),
-            items: items.clone(),
-        };
-        let resp = match client
-            .post(&url)
-            .timeout(REPORT_TIMEOUT)
-            .bearer_auth(&cfg.device_token)
-            .json(&batch)
-            .send()
-            .await
-        {
-            Ok(r) => r,
-            Err(e) => {
-                spool.push_front_batch(items);
-                return FlushOutcome::Transient(e.to_string());
-            }
-        };
-        let status = resp.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            spool.push_front_batch(items);
-            return FlushOutcome::Unauthorized;
-        }
-        if !status.is_success() {
-            spool.push_front_batch(items);
-            return FlushOutcome::Transient(format!("HTTP {}", status.as_u16()));
-        }
-        let (body, truncated) = match read_bounded_body(resp, MAX_REPORT_BODY_BYTES).await {
-            Ok(v) => v,
-            Err(e) => {
-                spool.push_front_batch(items);
-                return FlushOutcome::Transient(format!("invalid report ack body: {e}"));
-            }
-        };
-        if truncated {
-            spool.push_front_batch(items);
-            return FlushOutcome::Transient("report ack body exceeded limit".to_owned());
-        }
-        let ack = match serde_json::from_slice::<ReportAck>(&body) {
-            Ok(a) => a,
-            Err(e) => {
-                spool.push_front_batch(items);
-                return FlushOutcome::Transient(format!("invalid report ack json: {e}"));
-            }
-        };
-        if let Err(err) = validate_report_ack(&ack, expected_items) {
-            spool.push_front_batch(items);
-            return FlushOutcome::Transient(err);
-        }
-        *out_server_time = ack.server_time;
-        if let Some(new_cfg) = ack.config {
-            let changed = new_cfg.config_version != runtime_cfg.config_version;
-            *runtime_cfg = new_cfg;
-            if changed {
-                sched.recompute_for_config(runtime_cfg, Instant::now());
-            }
-        }
-        out_pending.extend(ack.pending_tasks);
-        out_cancelled.extend(ack.cancelled_task_ids);
-    }
-    FlushOutcome::Ok
-}
-
-enum PollOutcome {
-    Ok(Box<TasksPollResponse>),
-    Unauthorized,
-    Transient(String),
-}
-
-async fn poll_tasks(
-    client: &reqwest::Client,
-    cfg: &AgentFileConfig,
-    config_version: i64,
-    heartbeat: bool,
-    wait_secs: u64,
-) -> PollOutcome {
-    let mut url = format!(
-        "{}?config_version={config_version}",
-        make_url(&cfg.server_url, "/probe/agent/tasks")
-    );
-    if heartbeat {
-        url.push_str("&heartbeat=1");
-    }
-    if wait_secs > 0 {
-        url.push_str(&format!("&wait={wait_secs}"));
-    }
-    let req_timeout = Duration::from_secs(wait_secs.saturating_add(15));
-    let resp = match client
-        .get(&url)
-        .timeout(req_timeout)
-        .bearer_auth(&cfg.device_token)
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => return PollOutcome::Transient(e.to_string()),
-    };
-    let status = resp.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED {
-        return PollOutcome::Unauthorized;
-    }
-    if !status.is_success() {
-        return PollOutcome::Transient(format!("HTTP {}", status.as_u16()));
-    }
-    let (body, truncated) = match read_bounded_body(resp, MAX_REPORT_BODY_BYTES).await {
-        Ok(v) => v,
-        Err(e) => return PollOutcome::Transient(format!("invalid poll body: {e}")),
-    };
-    if truncated {
-        return PollOutcome::Transient("poll payload exceeded limit".to_owned());
-    }
-    match serde_json::from_slice::<TasksPollResponse>(&body) {
-        Ok(data) if data.config_version >= 1 && data.server_time > 0 => {
-            PollOutcome::Ok(Box::new(data))
-        }
-        Ok(_) => PollOutcome::Transient("invalid poll metadata".to_owned()),
-        Err(e) => PollOutcome::Transient(format!("invalid poll payload: {e}")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1147,56 +976,5 @@ mod tests {
         assert_eq!(sched.next_heartbeat, t0 + Duration::from_secs(45));
         assert_eq!(sched.next_disk, t0 + Duration::from_secs(60));
         assert!(sched.next_disk < sched.next_metrics);
-    }
-
-    #[test]
-    fn validate_report_ack_rejects_empty_zero_mismatch_and_bad_metadata() {
-        assert!(serde_json::from_slice::<ReportAck>(b"{}").is_err());
-
-        let base = ReportAck {
-            accepted: 0,
-            deduplicated: 0,
-            config_version: 1,
-            server_time: 1_766_102_400,
-            config: None,
-            pending_tasks: Vec::new(),
-            cancelled_task_ids: Vec::new(),
-        };
-        assert!(validate_report_ack(&base, 2).is_err());
-
-        let partial = ReportAck {
-            accepted: 1,
-            deduplicated: 0,
-            ..base.clone()
-        };
-        assert!(validate_report_ack(&partial, 2).is_err());
-
-        let overflow = ReportAck {
-            accepted: 2,
-            deduplicated: 1,
-            ..base.clone()
-        };
-        assert!(validate_report_ack(&overflow, 2).is_err());
-
-        let bad_ver = ReportAck {
-            accepted: 2,
-            config_version: 0,
-            ..base.clone()
-        };
-        assert!(validate_report_ack(&bad_ver, 2).is_err());
-
-        let bad_ts = ReportAck {
-            accepted: 2,
-            server_time: 0,
-            ..base.clone()
-        };
-        assert!(validate_report_ack(&bad_ts, 2).is_err());
-
-        let valid_dedup = ReportAck {
-            accepted: 1,
-            deduplicated: 1,
-            ..base
-        };
-        assert!(validate_report_ack(&valid_dedup, 2).is_ok());
     }
 }

@@ -117,7 +117,9 @@ export function renderSettingsView(container, data, callbacks) {
   keyPanel.append(node("h2", "IP 数据源 Key"));
   const health = data.health;
   if (health && !health.key_ok) {
-    const warnMsg = health.undecryptable_keys > 0
+    const warnMsg = health.key_status === "check_failed" || health.key_error === "probe_key_health_check_failed"
+      ? "无法检查已存 API Key 健康状态，请检查探针库状态与服务日志。"
+      : health.undecryptable_keys > 0
       ? `${health.undecryptable_keys} 个已存 Key 无法解密，请恢复原 .probe.key 或重新保存。`
       : ".probe.key 不可用（需 0600 且属主为服务用户），暂无法保存或解密 Key。";
     keyPanel.append(node("p", warnMsg, "probe-disclaimer probe-diff-warn"));

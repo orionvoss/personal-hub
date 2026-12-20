@@ -4,8 +4,8 @@
 
 客户端形态：网页聚合五模块，五个原生 Android App 分别对应日程、记账、资料、邮件、密码库，本地数据独立。各端直接复用领域 HTTP 权威和公共认证／恢复合同，不依赖网页 DOM 或 MCP；模块同步合同与操作边界见[客户端合同](native-clients.md)。
 
-Personal Hub 是单个 Cargo package、一个主要服务的 Rust 模块化单体，沿用 Axum/Tokio、Serde/tracing、`rusqlite` bundled SQLite/Backup API 和 `spawn_blocking`。当前合同为 **schema 26、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1**。同一二进制提供 MCP stdio 命令模式，作为已运行服务的受限 HTTP 客户端（`rmcp 3.8.0`、`reqwest 0.13.5`、`jsonschema 0.60.2`）；所有者访问密钥使用 `getrandom` 和 SHA-256，MCP 隐藏输入使用 `rpassword 7.5.4`。邮件凭据使用 `aes-gcm 0.10.3` 加密，从 Graph、Gmail 和自建 Mox 只读收信，运行时用 `mail-parser` 处理 MIME。
-网页入口由 core/identity/entry.rs 控制，业务鉴权在原事务中复查设备绑定。Caddy 在同一回环服务前分隔工作台与 Agent，部署顺序见[HTTPS 入口](deployment.md#https-入口)。
+Personal Hub 是同一 Cargo workspace（`personal-hub`、`probe-core`、`agent`）、一个主要服务的 Rust 模块化单体，沿用 Axum/Tokio、Serde/tracing、`rusqlite` bundled SQLite/Backup API 和 `spawn_blocking`。当前合同为 **schema 26、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1**。同一二进制提供 MCP stdio 命令模式，作为已运行服务的受限 HTTP 客户端（`rmcp 3.8.0`、`reqwest 0.13.5`、`jsonschema 0.60.2`）；所有者访问密钥使用 `getrandom` 和 SHA-256，MCP 隐藏输入使用 `rpassword 7.5.4`。邮件凭据使用 `aes-gcm 0.10.3` 加密，从 Graph、Gmail 和自建 Mox 只读收信，运行时用 `mail-parser` 处理 MIME。
+网页入口由 `core/identity/entry.rs` 控制（22 位无填充 Base64URL 邀请凭证、180 天滑动授权），业务鉴权在原事务中复查设备绑定。Caddy 在同一回环服务前分隔工作台与 Agent，单机与双机模板见[HTTPS 入口](deployment.md#https-入口)。
 
 
 产品模块名称为 **日程、记账、资料、邮件、密码库**。源码目录、路由和持久标识沿用 `time`、`finance`、`material`、`mail`、`vault` 技术名称。日程模块包含独立计划／截止／完成时间的待办、单次及基础重复事件、项目／时期、层次结构、任务主要归属／多关联和子任务（见[日程合同](time.md)）。产品完成边界维护在[产品范围](01-product-scope.md)，历史演进报告归档在 Git 标签 `archive/milestone-reports-2026-11`。
@@ -25,11 +25,12 @@ src/
     private_fs.rs          # 私有状态目录与原子替换；private_fs/{unix,windows}.rs 平台实现
     schema/                # mod.rs 公共工具与分派；{time,finance,mail,material}.rs 领域工具合同
   core/
-    config.rs              # 服务配置与纯解析
+    config.rs              # 服务配置、PUBLIC/AGENT 源解析与进程级缓存
     dates.rs               # 严格日期/IANA/DST 与时间戳解析工具
-    identity/              # mod.rs 上下文/范围；auth.rs 会话密钥；http.rs 登录；owner.rs 本机命令
-    storage/               # mod.rs 连接准入与错误辅助、schema.rs 检查、migrations.rs 原子迁移
-    http/                  # mod.rs 固定错误/Reply/查询串校验/响应头；assets.rs 公共静态资源与安全头
+    secrets.rs             # 共享私有密钥文件读写与 SealedBox（AES-256-GCM）
+    identity/              # mod.rs 上下文/范围；entry.rs 邀请与滑动入口；auth.rs 会话密钥；http.rs 登录；owner.rs 本机命令
+    storage/               # mod.rs 连接准入与错误辅助、worker.rs 共享 SQLite worker、schema.rs 检查、migrations.rs 原子迁移
+    http/                  # mod.rs 固定错误/Reply/查询串校验/响应头；assets.rs 公共静态资源、ETag 与安全头
     sync/                  # mod.rs 门禁与 EntityAdapter 合同、changes.rs 同步流、http.rs、conflicts/ 手动决定
     search/                # mod.rs 跨模块只读搜索/引用与 SearchSource 合同
     backup/                # mod.rs BackupDomain 合同与命令/清单/校验恢复、storage.rs 快照与安全文件、tests.rs
@@ -52,7 +53,8 @@ src/
       driver/              # 同步、动作分派与来源驱动：mod、actions、sync、gmail、hosted
       providers/           # 来源协议与 MIME：mod、cloud、gmail、graph、hosted、hosted_imap、mime
       validation/          # mod、private、tests 邮件历史与 BLOB/搜索核对
-migrations/                # 0001–0024 原子迁移脚本（由 src/core/storage/migrations.rs 管理）
+    probe/                 # 独立监控模块：page、storage、ingest、secrets、ip_quality/、runtime/、http/、queries/
+migrations/                # 0001–0026 原子迁移脚本（由 src/core/storage/migrations.rs 管理）
 web/
   calendar.js, finance.js   # 旧脚本 URL 的两行模块启动入口
   domains.js               # 静态组装五领域同步/冲突/离线/引用适配
@@ -70,6 +72,7 @@ web/
   home/                    # 实际工作台、五模块入口与有限全局搜索
     dashboard.js           # 现有待办查询与记账同步快照的只读展示
   mail/                    # 连接、收信记录、阅读、本地整理和正文缓存
+  probe/                   # 探针面板：page.js、tasks.js、detail.js、detail-checks.js、settings.js 等
   shared/                  # DOM、全站访问门、持久上下文、冻结请求、基线与静态壳（无领域硬编码）
     basecoat-1.1.0.min.css # 锁定版本的预编译组件样式，本地内置；许可在 licenses/
     workspace.css          # 共享深色设计变量、控件、侧栏和顶栏
@@ -87,9 +90,12 @@ tests/device_sync/
   vault.rs                 # 密文外壳、AES-GCM 历史与备份恢复
 tests/support/             # mod、backup、http、mcp、process、replica、ui_browser_seed 及 mail_provider/{mod,providers}
 examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具、HTTP、样本与统计分离
+probe-core/                # 共享采集、协议、TCPing 与服务检测（services/{mod,rules}.rs）
+agent/                     # 轻量远程采集 Agent（spool.rs、transport.rs、runner.rs）
+deploy/dual-vps/           # 双机（A 中转 + B 主控）WireGuard、nftables、Caddy 与 systemd 模板
 ~~~
 
-`mod.rs` 主要声明模块、必要导出和简短组装，具体规则留在职责明确的子文件。没有多 package workspace、通用实体平台、trait 注册表、空业务模块或插件运行时。自建 Mox 负责 SMTP 入站、回环 IMAP 与原件保存，Hub 持有业务权威。
+`mod.rs` 主要声明模块、必要导出和简短组装，具体规则留在职责明确的子文件。没有通用实体平台、trait 注册表、空业务模块或插件运行时。自建 Mox 负责 SMTP 入站、回环 IMAP 与原件保存，Hub 持有业务权威。
 
 ## 文件组织与阅读顺序
 
@@ -135,14 +141,14 @@ examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具�
 
 ## 迁移、备份与恢复
 
-- **原子迁移与不可变历史**：`migrations/0001`–`0024` 与 `user_version` 在单一立即事务内全体提交或回滚，旧迁移、已提交全局历史、原始请求和成功/冲突收据字节保持不变。
+- **原子迁移与不可变历史**：`migrations/0001`–`0026` 与 `user_version` 在单一立即事务内全体提交或回滚，旧迁移、已提交全局历史、原始请求和成功/冲突收据字节保持不变。
 - **严格历史重放**。当前格式 1 支持 schema 24、25 和 26。SQLite Backup API 读取一致副本，校验后在私有 0700／0600 目录以 `NOREPLACE` 原子发布。校验覆盖结构、外键、历史序号、业务约束、BLOB 和收据。旧库及旧备份由对应旧版读取。[数据切换](mail.md#schema-24-数据切换)
 - **恢复与世代隔离**：恢复仅生成到新路径，生成新的 `sync_generation` 并撤销全部旧会话与客户端；全量身份从零确认十类型基线，模块身份仅确认本域基线；正常重启不换世代。
 - **模块流与密钥边界**。`devices` 绑定不可变 `sync_scope` 与固定 `baseline_target`，`sync_changes` 建有按模块与序号的索引。模块同步合同 3 允许全局序号缺号，每次冻结一页区间，落盘并确认本域基线后解锁写入。所有者密钥轮换推进 `epoch` 并撤销会话。Mox 保存邮件原件，Hub 保存已取得的副本、收信状态和本地整理。
 
 ## 页面模块、统一工作区与优雅停机
 
-`/assets/calendar.js`、`/assets/finance.js` 仅启动所属领域的 `page.js`；各页面通过工厂组装功能，不把状态放入全局对象。五领域各自在 `src/modules/*/page.rs` 维护一份 `ASSETS` 清单，与 `core/http/assets.rs`（`SHARED_ASSETS`）和 `src/app/assets.rs`（`HOME_ASSETS`）共同构成唯一资产源，同时生成 HTTP 路由（统一安全头与 `no-store`）和 `/service-worker.js` 的 SHA-256 `SHELL_MANIFEST`。资源变更自动更新离线壳版本。
+`/assets/calendar.js`、`/assets/finance.js` 仅启动所属领域的 `page.js`；各页面通过工厂组装功能，不把状态放入全局对象。五领域及探针各自在 `src/modules/*/page.rs` 维护一份 `ASSETS` 清单，与 `core/http/assets.rs`（`SHARED_ASSETS`）和 `src/app/assets.rs`（`HOME_ASSETS`）共同构成唯一资产源，同时生成 HTTP 路由（统一安全头）和 `/service-worker.js` 的 SHA-256 `SHELL_MANIFEST`。HTML 页面保持 `Cache-Control: no-store`；JS/CSS/Service Worker 返回 `Cache-Control: private, no-cache`、`Vary: Cookie` 与 `ETag` 支持 `304` 协商缓存，被撤销设备即使携带 `If-None-Match` 也立即返回 `404`。资源变更自动更新离线壳版本。
 
 状态所有权与共享设施：`time` 由 `calendar.js`（视图/筛选）、`events`/`todos`/`projects`/`series`（编辑状态）、`dates.js`（复用的 `Intl` 格式化器与单次 render 展示缓存）和 `time/session.js`（连接/队列/票据）分担；`finance` 由各自领域模块与 `editor.js`、`finance/session.js` 分担。`shared/access.js` 管理 Cookie、IndexedDB 上下文与 Web Locks；`shared/requests.js` 管理 HTTP 请求、500/网络失败冻结与回执校验；`shared/conflicts.js` 通过所属协调器决定并应用；`shared/sync.js` 先落盘快照与游标再确认（确认丢失时先核对已保存位置再续读）。
 

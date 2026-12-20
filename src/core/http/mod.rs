@@ -1,6 +1,8 @@
 //! Shared replies, wire size accounting, and sanitized errors; app owns route composition.
 mod assets;
-pub(crate) use assets::{ASSETS as SHARED_ASSETS, StaticAsset, asset, asset_routes, page_asset};
+pub(crate) use assets::{
+    ASSETS as SHARED_ASSETS, StaticAsset, asset_routes, cached_asset, etag_for, page_asset,
+};
 
 use axum::{
     Json,
@@ -54,6 +56,7 @@ impl IntoResponse for Reply {
 pub(crate) struct ApiError {
     status: StatusCode,
     code: &'static str,
+    plain_not_found: bool,
 }
 
 impl ApiError {
@@ -61,42 +64,63 @@ impl ApiError {
         Self {
             status: StatusCode::UNAUTHORIZED,
             code: "unauthorized",
+            plain_not_found: false,
+        }
+    }
+    pub(crate) fn entry_denied() -> Self {
+        Self {
+            status: StatusCode::NOT_FOUND,
+            code: "not_found",
+            plain_not_found: true,
         }
     }
     pub(crate) fn bad_request(code: &'static str) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,
             code,
+            plain_not_found: false,
+        }
+    }
+    pub(crate) fn payload_too_large() -> Self {
+        Self {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            code: "payload_too_large",
+            plain_not_found: false,
         }
     }
     pub(crate) fn conflict(code: &'static str) -> Self {
         Self {
             status: StatusCode::CONFLICT,
             code,
+            plain_not_found: false,
         }
     }
     pub(crate) fn not_found(code: &'static str) -> Self {
         Self {
             status: StatusCode::NOT_FOUND,
             code,
+            plain_not_found: false,
         }
     }
     pub(crate) fn internal() -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             code: "internal_error",
+            plain_not_found: false,
         }
     }
     pub(crate) fn service_unavailable(code: &'static str) -> Self {
         Self {
             status: StatusCode::SERVICE_UNAVAILABLE,
             code,
+            plain_not_found: false,
         }
     }
     pub(crate) fn limited() -> Self {
         Self {
             status: StatusCode::TOO_MANY_REQUESTS,
             code: "login_rate_limited",
+            plain_not_found: false,
         }
     }
 }
@@ -109,6 +133,14 @@ impl From<rusqlite::Error> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        if self.plain_not_found {
+            return (
+                StatusCode::NOT_FOUND,
+                [("cache-control", "no-store"), ("x-entry-state", "denied")],
+                "Not Found",
+            )
+                .into_response();
+        }
         let unauthorized = self.status == StatusCode::UNAUTHORIZED;
         let mut response = Reply {
             status: self.status,

@@ -1,10 +1,10 @@
 //! Assemble static home, shared, and domain asset catalogs once for HTTP routes and the offline shell.
 use crate::core::{
-    http::{SHARED_ASSETS, StaticAsset, asset, asset_routes, page_asset},
+    http::{SHARED_ASSETS, StaticAsset, asset_routes, cached_asset, etag_for, page_asset},
     storage::Database,
 };
 use crate::modules::{finance, mail, material, probe, time, vault};
-use axum::{Router, response::IntoResponse, routing::get};
+use axum::{Router, http::HeaderMap, routing::get};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, LazyLock};
@@ -112,19 +112,23 @@ fn offline_program() -> String {
     format!("const SHELL_MANIFEST = {manifest};\n{WORKER}")
 }
 
+static WORKER_PROGRAM: LazyLock<(String, String)> = LazyLock::new(|| {
+    let source = offline_program();
+    let etag = etag_for(&source);
+    (source, etag)
+});
+
 pub(super) fn routes() -> Router<Arc<Database>> {
-    let worker_source = offline_program();
     asset_routes(files()).route(
         "/service-worker.js",
-        get(move || {
-            let source = worker_source.clone();
-            async move {
-                let mut headers = asset("text/javascript; charset=utf-8", "")
-                    .headers()
-                    .clone();
-                headers.insert("service-worker-allowed", "/".parse().unwrap());
-                (headers, source).into_response()
-            }
+        get(|headers: HeaderMap| async move {
+            let (source, etag) = &*WORKER_PROGRAM;
+            let mut response =
+                cached_asset(&headers, "text/javascript; charset=utf-8", source, etag);
+            response
+                .headers_mut()
+                .insert("service-worker-allowed", "/".parse().unwrap());
+            response
         }),
     )
 }

@@ -5,24 +5,52 @@ const CACHE_NAME = CACHE_PREFIX + SHELL_MANIFEST.version;
 const FILES = new Map(SHELL_MANIFEST.files);
 const PAGES = new Set(SHELL_MANIFEST.pages);
 
+const CONCURRENCY = 6;
+
+async function sha256Hex(response) {
+  const bytes = await response.clone().arrayBuffer();
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+    .map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 async function verifiedResource(path, expected) {
   const response = await fetch(path, {
     cache: "no-store", credentials: "same-origin", mode: "same-origin", redirect: "error",
   });
   if (!response.ok || response.type === "opaque" || response.redirected)
     throw new Error("static_shell_download_failed");
-  const bytes = await response.clone().arrayBuffer();
-  const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
-    .map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  if (hash !== expected) throw new Error("static_shell_version_mismatch");
+  if ((await sha256Hex(response)) !== expected) throw new Error("static_shell_version_mismatch");
   return response;
+}
+
+async function reusableFromPrevious(previousCaches, path, expected) {
+  for (const prev of previousCaches) {
+    const cached = await prev.match(path);
+    if (!cached || !cached.ok || cached.type === "opaque" || cached.redirected) continue;
+    if ((await sha256Hex(cached)) === expected) return cached;
+  }
+  return null;
 }
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     // A rolling deployment or failed download must not produce a mixed shell.
-    const resources = await Promise.all(SHELL_MANIFEST.files.map(async ([path, hash]) =>
-      [path, await verifiedResource(path, hash)]));
+    const prevNames = (await caches.keys())
+      .filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME)
+      .reverse();
+    const previousCaches = await Promise.all(prevNames.map((name) => caches.open(name)));
+    const resources = new Array(SHELL_MANIFEST.files.length);
+    let next = 0;
+    async function worker() {
+      while (next < SHELL_MANIFEST.files.length) {
+        const index = next++;
+        const [path, hash] = SHELL_MANIFEST.files[index];
+        const reused = PAGES.has(path) ? null : await reusableFromPrevious(previousCaches, path, hash);
+        resources[index] = [path, reused ?? await verifiedResource(path, hash)];
+      }
+    }
+    const workers = Math.min(CONCURRENCY, SHELL_MANIFEST.files.length);
+    await Promise.all(Array.from({ length: workers }, worker));
     const cache = await caches.open(CACHE_NAME);
     try {
       for (const [path, response] of resources) await cache.put(path, response);

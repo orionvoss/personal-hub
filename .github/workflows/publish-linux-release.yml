@@ -20,8 +20,8 @@ jobs:
         id: package
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal
-          cargo +stable build --locked --release --workspace --bins
+          rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install stable --profile minimal
+          cargo build --locked --release --workspace --bins
           label="$(TZ=UTC git show -s --format=%cd --date=format-local:%Y.%m.%d "$GITHUB_SHA")-${GITHUB_SHA:0:7}"
           directory="$RUNNER_TEMP/personal-hub-release"
           mkdir -- "$directory"

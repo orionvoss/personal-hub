@@ -4,10 +4,7 @@
     }
 }
 
-(backend) {
-    request_body {
-        max_size 33554432
-    }
+(backend_proxy) {
     reverse_proxy 127.0.0.1:3000 {
         header_up -Forwarded
         lb_retries 0
@@ -20,26 +17,45 @@ hub.example.invalid {
         respond "Not Found" 404
     }
     handle {
-        @shell path / /login /calendar /finance /materials /mail /vault /probe /service-worker.js /assets/*
+        request_body {
+            max_size 33554432
+        }
+        @shell path / /login /login.js /login.css /calendar /finance /materials /mail /vault /probe /service-worker.js /assets/*
         encode @shell zstd gzip
-        import backend
+        import backend_proxy
     }
 }
 
 agent.example.invalid {
-    @write {
+    @register {
         method POST
-        path /probe/agent/register /probe/agent/report
+        path /probe/agent/register
     }
-    @read {
+    @report {
+        method POST
+        path /probe/agent/report
+    }
+    @tasks {
         method GET
         path /probe/agent/tasks
     }
-    handle @write {
-        import backend
+    handle @register {
+        request_body {
+            max_size 16384
+        }
+        import backend_proxy
     }
-    handle @read {
-        import backend
+    handle @report {
+        request_body {
+            max_size 524288
+        }
+        import backend_proxy
+    }
+    handle @tasks {
+        request_body {
+            max_size 1024
+        }
+        import backend_proxy
     }
     handle {
         respond "Not Found" 404

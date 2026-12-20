@@ -1,33 +1,27 @@
 //! SQLite workers, atomic embedded migrations and schema inspection.
 mod migrations;
 mod schema;
+mod worker;
 
 pub(crate) use migrations::upgrade;
 pub(crate) use schema::{
     APPLICATION_ID, SCHEMA_VERSION, expected_schema, schema_objects, validate_schema,
 };
+pub(crate) use worker::SqliteWorker;
 
 use rusqlite::{Connection, OpenFlags};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::Arc,
     time::Duration,
 };
-use tokio::{
-    sync::{Semaphore, oneshot},
-    task::spawn_blocking,
-    time::timeout,
-};
+use tokio::task::spawn_blocking;
 
 /// One local connection. Admission waits asynchronously; SQL runs on blocking workers.
 /// This is a connection boundary, not a domain repository or an HTTP CRUD API.
 pub(crate) struct Database {
-    connection: Arc<Mutex<Connection>>,
-    admission: Arc<Semaphore>,
-    path: PathBuf,
-    // Dropped after the other fields when the last database owner goes away.
-    release: OnceLock<oneshot::Sender<()>>,
+    worker: SqliteWorker,
 }
 
 impl Database {
@@ -37,10 +31,7 @@ impl Database {
             .await
             .map_err(|_| format!("database {}: open worker failed", path.display()))??;
         Ok(Self {
-            connection: Arc::new(Mutex::new(connection)),
-            admission: Arc::new(Semaphore::new(1)),
-            path,
-            release: OnceLock::new(),
+            worker: SqliteWorker::new(connection, path, "database"),
         })
     }
 
@@ -49,66 +40,13 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
     {
-        let permit = Arc::clone(&self.admission)
-            .acquire_owned()
-            .await
-            .expect("database admission is never closed");
-        let connection = Arc::clone(&self.connection);
-        let result = spawn_blocking(move || {
-            // Keep admission through cancellation and panic. Drop the connection
-            // reference before releasing it so close can safely unwrap the Arc.
-            let _permit = permit;
-            let owned_connection = connection;
-            let mut connection = owned_connection
-                .lock()
-                .map_err(|_| "connection lock is poisoned".to_owned())?;
-            action(&mut connection).map_err(|error| error.to_string())
-        })
-        .await
-        .map_err(|_| {
-            format!(
-                "database {}: {operation} worker failed",
-                self.path.display()
-            )
-        })?;
-        result.map_err(|error| {
-            format!(
-                "database {}: cannot {operation}: {error}",
-                self.path.display()
-            )
-        })
+        self.worker.call(operation, action).await
     }
 
     pub(crate) async fn close(self: Arc<Self>) -> Result<(), String> {
-        let (release, last_owner) = oneshot::channel();
-        self.release
-            .set(release)
-            .map_err(|_| "database shutdown already started".to_owned())?;
-        let connection = Arc::clone(&self.connection);
-        let admission = Arc::clone(&self.admission);
-        let path = self.path.clone();
+        let pending = self.worker.prepare_close()?;
         drop(self);
-
-        // Axum can still be dropping router state after HTTP drain. The
-        // channel closes when those owners are gone; workers hold admission separately.
-        let _ = timeout(Duration::from_secs(5), last_owner)
-            .await
-            .map_err(|_| "database still in use after shutdown deadline".to_owned())?;
-        let permit = admission
-            .acquire_owned()
-            .await
-            .expect("database admission is never closed");
-        let result = spawn_blocking(move || {
-            let _permit = permit;
-            let connection = Arc::try_unwrap(connection)
-                .map_err(|_| "connection is still in use".to_owned())?
-                .into_inner()
-                .map_err(|_| "connection lock is poisoned".to_owned())?;
-            connection.close().map_err(|(_, error)| error.to_string())
-        })
-        .await
-        .map_err(|_| format!("database {}: close worker failed", path.display()))?;
-        result.map_err(|error| format!("database {}: cannot close: {error}", path.display()))
+        pending.finish(Duration::from_secs(5)).await
     }
 }
 
@@ -296,7 +234,7 @@ mod concurrency {
         let (active, release) = hold_transaction(&database).await;
         active.abort();
         assert!(active.await.unwrap_err().is_cancelled());
-        assert_eq!(database.admission.available_permits(), 0);
+        assert_eq!(database.worker.available_permits(), 0);
         let router_owner = Arc::clone(&database);
         let mut closing = tokio::spawn(database.close());
         assert!(
@@ -334,7 +272,7 @@ mod concurrency {
     #[tokio::test]
     async fn panicking_worker_releases_admission_but_preserves_connection_poisoning() {
         let (_directory, database) = fixture().await;
-        let prefix = format!("database {}", database.path.display());
+        let prefix = format!("database {}", database.worker.path().display());
         let error = timeout(
             Duration::from_secs(2),
             database.call("panic probe", |_| -> rusqlite::Result<()> {

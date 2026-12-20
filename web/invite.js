@@ -1,7 +1,7 @@
 async function exchange() {
   const token = location.hash.slice(1);
   history.replaceState(null, "", "/invite");
-  if (!/^[a-f0-9]{64}$/.test(token)) return;
+  if (!/^[A-Za-z0-9_-]{22}$/.test(token)) return;
   try {
     const result = await fetch("/invite", {
       method: "POST", credentials: "same-origin", mode: "same-origin", redirect: "error",

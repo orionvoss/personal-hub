@@ -5,6 +5,7 @@ use super::{
     digest, now, random_hex, valid_id,
 };
 use crate::core::{
+    config::{self, Origins},
     dates,
     http::{ApiError, Reply},
     storage::Database,
@@ -108,13 +109,14 @@ struct LoginSession {
     token: String,
     csrf: String,
     sync_scope: Scope,
+    renewed_entry: bool,
 }
 
 // Exchange the derived login credential for a revocable session.
 async fn exchange_login(
     database: Arc<Database>,
     input: LoginRequest,
-    entry: Option<i64>,
+    entry_hash: Option<[u8; 32]>,
 ) -> Result<LoginSession, ApiError> {
     if !input.sync_scope.is_all() && !input.program {
         return Err(ApiError::bad_request(
@@ -127,8 +129,24 @@ async fn exchange_login(
     database
         .call("exchange owner access key", move |connection| {
             let _permit = permit;
-            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let now = now();
+            let has_entry = if let Some(hash) = entry_hash {
+                let exists: Option<i64> = connection
+                    .query_row(
+                        "SELECT id FROM browser_entries WHERE token_hash=?1 AND agent IS NOT NULL AND expires_at>?2",
+                        params![hash.as_slice(), now],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if exists.is_none() {
+                    return Ok(Err(ApiError::entry_denied()));
+                }
+                true
+            } else {
+                false
+            };
+            let _ = has_entry;
+            let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let attempts: i64 = tx.query_row(
                 "UPDATE owner_login_limit SET
                     attempts=CASE WHEN window_start<=?1-60 THEN 1 WHEN attempts<31 THEN attempts+1 ELSE attempts END,
@@ -165,6 +183,22 @@ async fn exchange_login(
             if let Err(error) = client.register(&tx, input.sync_scope) {
                 return Ok(Err(error));
             }
+            let (entry_id, renewed_entry) = if let Some(hash) = entry_hash {
+                let row: Option<(i64, i64)> = tx
+                    .query_row(
+                        "SELECT id, expires_at FROM browser_entries WHERE token_hash=?1 AND agent IS NOT NULL AND expires_at>?2",
+                        params![hash.as_slice(), now],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                let Some((id, expires_at)) = row else {
+                    return Ok(Err(ApiError::entry_denied()));
+                };
+                let renewed = super::entry::maybe_renew_in_tx(&tx, id, &hash, expires_at, now)?;
+                (Some(id), renewed)
+            } else {
+                (None, false)
+            };
             let (Ok(secret), Ok(csrf)) = (random_hex(), random_hex()) else {
                 return Ok(Err(ApiError::internal()));
             };
@@ -174,13 +208,14 @@ async fn exchange_login(
                 csrf,
                 client,
                 sync_scope: input.sync_scope,
+                renewed_entry,
             };
             let program = input.program;
             let expires = now + if program { PROGRAM_MAX_AGE } else { BROWSER_MAX_AGE };
             tx.execute(
                 "INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at,entry_id)
                  VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8)",
-                params![digest(&session.token).as_slice(), session.client.id, epoch, program, session.csrf, now, expires,entry],
+                params![digest(&session.token).as_slice(), session.client.id, epoch, program, session.csrf, now, expires, entry_id],
             )?;
             tx.commit()?;
             Ok(Ok(session))
@@ -219,15 +254,16 @@ async fn login(
     if !same_origin(&headers, program) {
         return Err(ApiError::unauthorized());
     }
-    let entry = if program {
-        None
+    let (entry_token, entry_hash) = if program {
+        (None, None)
     } else {
-        let Some(id) = super::entry::lookup(&db, &headers).await? else {
+        let Some(token) = super::entry::entry_cookie_value(&headers).map(str::to_owned) else {
             return Ok(super::entry::missing());
         };
-        Some(id)
+        let hash = digest(&token);
+        (Some(token), Some(hash))
     };
-    let session = exchange_login(db, body, entry).await?;
+    let session = exchange_login(db, body, entry_hash).await?;
     let mut data = json!({"authenticated":true,"client":session.client,"csrf":session.csrf,"time_zone":session.time_zone.name()});
     if !session.sync_scope.is_all() {
         data["sync_scope"] = json!(session.sync_scope);
@@ -237,7 +273,14 @@ async fn login(
         data["session_token"] = json!(session.token);
         Ok(response(data, None))
     } else {
-        Ok(response(data, Some(cookie(&session.token, false))))
+        let mut resp = response(data, Some(cookie(&session.token, false)));
+        if session.renewed_entry
+            && let Some(token) = entry_token
+            && let Ok(header) = super::entry::set_cookie_header(&token).parse()
+        {
+            resp.headers_mut().append(SET_COOKIE, header);
+        }
+        Ok(resp)
     }
 }
 
@@ -301,7 +344,7 @@ async fn set_time_zone(
 async fn logout(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<Response, ApiError> {
     let credential = Credential::from_headers(&headers)?;
     let digest = credential.digest;
-    auth::authorized(db, credential, move |tx, _| {
+    super::auth::authorized_without_entry_renewal(db, credential, move |tx, _| {
         tx.execute(
             "UPDATE owner_sessions SET revoked=1 WHERE token_hash=?1",
             [digest.as_slice()],
@@ -368,8 +411,8 @@ pub(super) fn same_origin(headers: &HeaderMap, program: bool) -> bool {
     {
         return false;
     }
-    if let Ok(public) = std::env::var("PERSONAL_HUB_PUBLIC_ORIGIN") {
-        return public.strip_prefix("https://") == Some(host)
+    if let Some(public) = config::origins().public.as_ref() {
+        return Origins::host_matches(public, host)
             && origin.is_some_and(|value| value == public.as_str());
     }
     let Ok(authority) = host.parse::<Authority>() else {

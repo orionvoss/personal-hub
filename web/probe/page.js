@@ -6,21 +6,12 @@ import {
   renderDetailError,
   renderDetailLoading,
   renderDetailView,
-  renderPending,
-  setServiceBusy,
-  updateActiveTasksSection,
-  updateDetailSubtitle,
-  updateDiskMounts,
-  updateIpSection,
   updateNetQualitySection,
-  updateServiceRows,
-  updateSpeedtestSection,
   updateSummaryChart,
-  updateSummaryStats,
 } from "./detail.js";
+import { createTaskController } from "./tasks.js";
 import { renderCompareView } from "./compare.js";
 import { renderSettingsView } from "./settings.js";
-import { formatTaskLabel, taskStateLabel } from "./format.js";
 import {
   bindDialogControls,
   clearAllDialogs,
@@ -104,10 +95,17 @@ const failure = (code, statusCode = 0) => {
     invalid_date: "日期格式应为 YYYY-MM-DD。",
     invalid_currency: "币种应为 3 位字母代码。",
     invalid_collection_interval: "采集间隔超出允许范围。",
+    invalid_sort_order: "排序值必须在 -9999 到 9999 之间。",
+    invalid_traffic_quota: "流量额度必须是大于等于 0 的有效数值（不超过 1,000,000 GB）。",
+    invalid_traffic_reset_day: "流量重置日必须在 1 到 31 之间。",
+    invalid_offline_timeout: "离线超时必须在 120 到 3600 秒之间。",
+    invalid_retention_days: "保留天数必须在 1 到 3650 之间。",
+    invalid_api_key: "API Key 格式无效，请检查是否包含空白、控制字符或缺少 Scamalytics 用户名。",
     speedtest_confirmation_required: "请先确认带宽测速。",
     speedtest_already_running: "已有测速正在进行。",
     probe_db_unavailable: "探针库不可用（其余模块正常运行），请检查日志或恢复备份。",
     probe_key_unavailable: ".probe.key 不可用，暂无法保存或解密 API Key。",
+    probe_key_health_check_failed: "无法检查已存 API Key 健康状态，请检查探针库日志。",
   };
   return Object.assign(
     new Error(messages[code] || (statusCode >= 500 ? `服务暂不可用（HTTP ${statusCode}）` : "操作失败：" + code)),
@@ -142,7 +140,6 @@ let detailAbort = null;
 let seriesReqSeq = 0;
 let seriesAbort = null;
 let refreshSeq = 0;
-let tracking = null;
 const savedBtnLabels = new WeakMap();
 
 function nextViewSignal() {
@@ -420,7 +417,10 @@ async function loadOverview() {
   state.overviewData = data;
   renderOverview(data, state, handleOpenServer);
   if (data.health && !data.health.key_ok && $("probe-notice").hidden) {
-    notice(".probe.key 异常，请在「设置」检查。", { tone: "error" });
+    const msg = data.health.key_status === "check_failed"
+      ? "探针 API Key 健康检查失败，请在「设置」检查。"
+      : ".probe.key 异常，请在「设置」检查。";
+    notice(msg, { tone: "error" });
   }
 }
 
@@ -481,8 +481,8 @@ function makeDetailActions(page, isCurrentVisit, isCurrentReady, isRendered) {
       try {
         await probeApi(page.base + "/tasks/" + encodeURIComponent(taskId) + "/cancel", "POST", {});
         if (!isCurrentReady()) return;
-        if (tracking?.id === taskId) stopTracking({ clearNotice: false });
-        removeActiveTask(taskId);
+        if (tasks.activeTaskId() === taskId) tasks.stopTracking({ clearNotice: false });
+        tasks.removeActiveTask(taskId);
         notice("任务已取消。", { tone: "ok" });
       } catch (err) {
         if (isCurrentReady()) show(err);
@@ -704,252 +704,19 @@ function drawDetail() {
   });
 }
 
-function stopTracking({ clearNotice = false } = {}) {
-  if (!tracking) return;
-  const active = tracking;
-  tracking = null;
-  clearTimeout(active.deadline);
-  active.controller.abort();
-  setButtonsBusy(false);
-  if (active.serviceBusy !== undefined) setServiceBusy(active.serviceBusy, false);
-  if (clearNotice) notice("");
-}
-
-function removeActiveTask(id) {
-  const page = state.detailData;
-  if (!page) return;
-  page.detail.tasks = (page.detail.tasks || []).filter((t) => t.task_id !== id);
-  if (state.detailTab === "network") updateActiveTasksSection(page.detail, page.actions.cancelTask);
-  else renderPending(page.detail);
-}
-
-function syncActiveTaskState(taskId, newState) {
-  const page = state.detailData;
-  if (!page) return;
-  const row = (page.detail.tasks || []).find((t) => t.task_id === taskId);
-  if (row) row.state = newState;
-  if (state.detailTab === "network") updateActiveTasksSection(page.detail, page.actions.cancelTask);
-  else renderPending(page.detail);
-}
-
-// Each manual measurement owns its POST, event-driven long-poll reads and deadline.
-// Working notices NEVER auto-dismiss until the task completes, fails, or is cancelled.
-async function submitMeasurement(task, extra = {}) {
-  if (tracking) {
-    notice("已有检测正在进行，请稍候。", { tone: "info" });
-    return;
-  }
-  const page = state.detailData;
-  if (!page) return;
-  const quality = task === "ip_quality";
-  const path = page.base + (quality ? "/ip-quality" : "/tasks");
-  const label = formatTaskLabel(task, extra);
-  const { service_label: _serviceLabel, ...postExtra } = extra;
-  const job = { controller: new AbortController(), id: null, serviceBusy: task === "service_check" ? (extra.service_id || null) : undefined };
-  tracking = job;
-  const signal = job.controller.signal;
-  const actionKey = task === "service_check" ? (extra.service_id ? "service_item" : "service_all") : task;
-  setButtonsBusy(true, actionKey);
-  if (job.serviceBusy !== undefined) setServiceBusy(job.serviceBusy, true);
-
-  const cancelCurrent = () => {
-    if (tracking !== job || !job.id) return;
-    void page.actions.cancelTask(job.id);
-  };
-
-  job.deadline = setTimeout(() => {
-    if (tracking !== job) return;
-    stopTracking({ clearNotice: false });
-    notice(`${label}等待超时，已保留原值。`, { tone: "error" });
-  }, 180_000);
-
-  notice(`正在提交${label}…`, { tone: "working", persist: true });
-
-  let accepted;
-  try {
-    accepted = await probeApi(path + (quality ? "/refresh" : ""), "POST", quality ? {} : { task, ...postExtra }, signal);
-    if (tracking !== job) return;
-
-    if (quality) {
-      const targetFamilies = [...new Set([
-        ...(accepted.started_families || []),
-        ...(accepted.inflight_families || []),
-      ])];
-      if (!targetFamilies.length) {
-        stopTracking({ clearNotice: false });
-        notice("暂无可查询的公网 IP。", { tone: "info" });
-        return;
-      }
-      notice("正在查询 IP 质量…", { tone: "working", persist: true });
-      await trackIpQuality(job, page, accepted, targetFamilies, signal);
-      return;
-    }
-
-    if (accepted.server_id !== page.server.id || !accepted.task_id) throw failure("invalid_response");
-    job.id = accepted.task_id;
-
-    // Fast path: local CollectMetrics completed synchronously inside POST!
-    if (accepted.state === "completed") {
-      invalidateDetailRequest();
-      await applyResult(task, accepted.result, job, page, signal, extra);
-      if (tracking !== job) return;
-      stopTracking({ clearNotice: false });
-      notice(`${label}已更新。`, { tone: "ok" });
-      return;
-    }
-
-    page.detail.tasks = [{ task_id: job.id, state: accepted.state, task: { type: task, ...postExtra } }, ...(page.detail.tasks || [])];
-    if (state.detailTab === "network") updateActiveTasksSection(page.detail, page.actions.cancelTask);
-    else renderPending(page.detail);
-
-    const stateMsg = accepted.state === "running"
-      ? `${label}执行中…`
-      : `${label}已提交，等待节点接收…`;
-    notice(stateMsg, { tone: "working", persist: true, cancelAction: cancelCurrent });
-    await trackTask(job, page, task, accepted.state, label, extra, cancelCurrent, signal);
-  } catch (err) {
-    if (tracking !== job) return;
-    stopTracking({ clearNotice: false });
-    if (err?.aborted) return;
-    notice(err.message || `${label}失败。`, { tone: "error" });
-  }
-}
-
-async function trackIpQuality(job, page, accepted, targetFamilies, signal) {
-  const familyParam = targetFamilies.join(",");
-  while (tracking === job) {
-    const url = `${page.base}/ip-quality?wait=15&after=${encodeURIComponent(accepted.after || 0)}&families=${encodeURIComponent(familyParam)}`;
-    const data = await probeApi(url, "GET", undefined, signal);
-    if (tracking !== job) return;
-    const current = state.detailData;
-    if (current !== page) {
-      stopTracking({ clearNotice: true });
-      return;
-    }
-    if (targetFamilies.some((v) => current.server["ipv" + v] !== accepted.addresses?.[v])) {
-      throw new Error("公网 IP 已变化，请刷新。");
-    }
-    const freshRows = (data.current || []).filter((r) => targetFamilies.includes(r.ip_version)
-      && r.ip === accepted.addresses?.[r.ip_version] && r.snapshot_id > (accepted.after || 0));
-    const inflight = data.inflight_families || [];
-    const settled = targetFamilies.every((v) => !inflight.includes(v) || freshRows.some((r) => r.ip_version === v));
-    if (!settled) continue;
-
-    if (freshRows.length) {
-      const q = current.detail.ip_quality;
-      const updatedVersions = new Set(freshRows.map((r) => r.ip_version));
-      q.current = q.current.filter((r) => !updatedVersions.has(r.ip_version)).concat(freshRows);
-      if (state.detailTab === "ip") updateIpSection(current.detail, true);
-    }
-    stopTracking({ clearNotice: false });
-    notice(freshRows.length ? "IP 质量已更新。" : "IP 质量查询结束，暂未获取新快照。", { tone: freshRows.length ? "ok" : "info" });
-    return;
-  }
-}
-
-async function trackTask(job, page, task, initialState, label, extra, cancelCurrent, signal) {
-  let lastState = initialState;
-  while (tracking === job) {
-    const url = `${page.base}/tasks/${encodeURIComponent(job.id)}?wait=15&since_state=${encodeURIComponent(lastState)}`;
-    const data = await probeApi(url, "GET", undefined, signal);
-    if (tracking !== job) return;
-    if (data.server_id !== page.server.id || data.task_id !== job.id) throw failure("invalid_response");
-
-    if (["pending", "dispatched", "running"].includes(data.state)) {
-      if (data.state !== lastState) {
-        lastState = data.state;
-        syncActiveTaskState(job.id, data.state);
-        notice(`${label}${taskStateLabel(data.state)}…`, { tone: "working", persist: true, cancelAction: cancelCurrent });
-      }
-      continue;
-    }
-    if (data.state !== "completed") {
-      removeActiveTask(job.id);
-      throw new Error(data.state === "cancelled" ? "任务已取消。" : data.message || `${label}失败，已保留原值。`);
-    }
-    invalidateDetailRequest();
-    await applyResult(task, data.result, job, page, signal, extra);
-    if (tracking !== job) return;
-    removeActiveTask(job.id);
-    stopTracking({ clearNotice: false });
-    notice(`${label}已完成。`, { tone: "ok" });
-    return;
-  }
-}
-
-async function applyResult(task, result, job, page, signal, extra) {
-  const { detail, server } = page;
-  if (task === "service_check") {
-    const checks = result?.service_checks?.filter((c) => (!extra.service_id || extra.service_id === c.service_id)
-      && (!extra.ip_version || extra.ip_version === c.ip_version));
-    if (!checks?.length) throw new Error("未收到服务结果，已保留原值。");
-    detail.service_checks = detail.service_checks.filter((old) =>
-      !checks.some((c) => c.service_id === old.service_id && c.ip_version === old.ip_version)).concat(checks);
-    updateServiceRows(checks);
-    return;
-  }
-  if (task === "public_ip") {
-    const obs = result.public_ips;
-    for (const v of [4, 6]) {
-      const key = "ipv" + v;
-      if (obs[key] && obs[key] !== server[key]) {
-        detail.ip_quality.current = detail.ip_quality.current.filter((r) => r.ip_version !== v);
-        detail.service_checks = detail.service_checks.filter((r) => r.ip_version !== v);
-        server[key] = obs[key];
-      }
-      server[key + "_error"] = obs[key + "_error"];
-    }
-    server.local_ipv6 = obs.local_ipv6;
-    server.ipv6_source = obs.ipv6_source;
-    if (result.last_seen_at) {
-      server.last_seen_at = result.last_seen_at;
-      detail.server_time = Math.max(detail.server_time || 0, result.last_seen_at);
-      syncOverviewServer(server.id, { last_seen_at: result.last_seen_at, online: true });
-      updateDetailSubtitle(detail);
-    }
-    if (state.detailTab === "ip") updateIpSection(detail, true);
-    else drawDetail();
-    return;
-  }
-  if (task === "speedtest") {
-    const run = result.speedtest;
-    if (run.task_id !== job.id) throw failure("invalid_response");
-    detail.speedtests = [{ ...run, created_at: result.created_at },
-      ...detail.speedtests.filter((s) => s.task_id !== run.task_id)];
-    if (state.detailTab === "network") updateSpeedtestSection(detail, true);
-    return;
-  }
-  if (task === "collect_metrics") {
-    if (result?.latest_metrics) detail.latest_metrics = result.latest_metrics;
-    if (result?.latest_disk) detail.latest_disk = result.latest_disk;
-    if (result?.latest_rates) detail.latest_rates = result.latest_rates;
-    if (result?.last_seen_at) {
-      server.last_seen_at = result.last_seen_at;
-      detail.server_time = Math.max(detail.server_time || 0, result.last_seen_at);
-      syncOverviewServer(server.id, { last_seen_at: result.last_seen_at, online: true });
-    }
-    updateDetailSubtitle(detail);
-    if (state.detailTab === "summary") {
-      updateSummaryStats(detail, true);
-      updateDiskMounts(detail);
-      // Refresh chart asynchronously without blocking immediate stats display.
-      const isCurrentReady = () => io.session && state.view === "detail" && state.detailData === page;
-      void fetchMetricsSeries(page, state.metricsRange, isCurrentReady, { flash: true });
-    }
-    return;
-  }
-  if (task === "net_quality") {
-    const range = state.netRange;
-    const series = await probeApi(page.base + "/net-quality?range=" + range, "GET", undefined, signal);
-    if (signal.aborted) return;
-    if (series.server_id !== server.id) throw failure("invalid_response");
-    if (state.detailData !== page) throw new Error("视图已变化，请刷新查看结果。");
-    page.netQuality = series;
-    if (state.detailTab === "network") {
-      updateNetQualitySection(series, range, false, page.actions.onNetRange, true);
-    }
-  }
-}
+const tasks = createTaskController({
+  state,
+  io,
+  probeApi,
+  failure,
+  notice,
+  setButtonsBusy,
+  invalidateDetailRequest,
+  syncOverviewServer,
+  drawDetail,
+  fetchMetricsSeries,
+});
+const { stopTracking, submitMeasurement } = tasks;
 
 async function loadCompare() {
   const own = io.session;
@@ -1232,7 +999,7 @@ bindDialogControls({
     if (!srv || state.detailTab !== "network" || !serverId || srv.id !== serverId) {
       throw failure("server_not_found");
     }
-    if (tracking) throw new Error("请等待当前检测结束。");
+    if (tasks.isTracking()) throw new Error("请等待当前检测结束。");
     await submitMeasurement("speedtest", { preset, confirm_traffic: true });
   },
 });

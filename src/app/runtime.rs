@@ -164,6 +164,7 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
                 }
             };
 
+        let probe_shutdown_state = Arc::clone(&probe_state);
         crate::modules::mail::recover_inflight(Arc::clone(&database)).await?;
         let result = serve(
             config.bind,
@@ -176,8 +177,11 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
         if let Some(rt) = probe_runtime {
             rt.shutdown().await;
         }
-        if let Some(db) = probe_db {
-            let _ = db.close().await;
+        probe_shutdown_state.release_db();
+        if let Some(db) = probe_db
+            && let Err(err) = db.close().await
+        {
+            error!(%err, "failed to close probe database cleanly");
         }
         crate::modules::mail::shutdown(Arc::clone(&database)).await?;
         result

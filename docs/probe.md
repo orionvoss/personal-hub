@@ -4,9 +4,11 @@
 
 ## 架构与数据隔离
 
-- **主服务器（Personal Hub）**：内置 `src/modules/probe/` 管理面板与本机采集器（复用 `probe-core`，无需重复安装 Agent）。所有探针数据保存在独立的 **`probe.sqlite3`** 中，不进入五业务模块的设备同步游标与业务备份流。
-- **远程 VPS（`personal-hub-agent`）**：单可执行文件、单线程 Tokio 运行时，无公网监听端口，仅主动通过 HTTPS 向主服务器上报数据与轮询预定义任务。
-- **凭据隔离**：首次接入使用 10 分钟安装凭证（`phubi_`）或备用的 24 小时手动注册令牌（`phubr_`），注册后换取独立设备凭据（`phubp.`），服务端仅存储 SHA-256 摘要。第三方 IP 数据源 API Key 仅存储在主服务器，使用独立 `.probe.key`（0600，AES-256-GCM）加密，绝不下发给远程 Agent，网页不回显完整密钥。
+- **主服务器（Personal Hub）**：内置 `src/modules/probe/`（按职责拆分为 `storage.rs`、`ingest.rs`、`secrets.rs`、`ip_quality/`、`runtime/`、`http/`、`queries/`）管理面板与本机采集器，复用 `probe-core/`（含 `services/{mod,rules}.rs`）与核心 `SqliteWorker`／`SealedBox`。所有探针数据保存在独立的 **`probe.sqlite3`** 中（打开时校验 `application_id`、迁移版本与必需表/列结构，不做日常全库完整性扫描），不进入五业务模块的设备同步游标与业务备份流。
+- **远程 VPS（`personal-hub-agent`）**：单可执行文件、单线程 Tokio 运行时，无公网监听端口，仅主动通过 HTTPS 向主服务器上报数据与轮询预定义任务。HTTP 传输与状态机分离于 `agent/src/transport.rs` 和 `runner.rs`；离线队列 `spool.rs` 采用单次序列化、按项计数淘汰及 `O_NOFOLLOW | O_CLOEXEC` 原子替换写入。
+- **请求体上限**：Agent 专用域名按接口独立限制请求体（注册 `16 KiB`、上报 `512 KiB`、拉取任务 `1 KiB`），不复用主站 `32 MiB` 限制。
+- **凭据隔离与健康状态**：首次接入使用 10 分钟安装凭证（`phubi_`）或备用的 24 小时手动注册令牌（`phubr_`），注册后换取独立设备凭据（`phubp.`），服务端仅存储 SHA-256 摘要。第三方 IP 数据源 API Key 仅存储在主服务器，使用独立 `.probe.key`（0600，AES-256-GCM）加密，绝不下发给远程 Agent，网页不回显完整密钥。密钥健康状态区分 `ok`、`no_keys`、`undecryptable`、`key_unavailable`、`db_unavailable`、`check_failed`，查询失败不会误报正常。
+- **参数校验与工作台时区**：`sort_order`、`traffic_reset_day`、`traffic_quota_gb`、`offline_timeout_secs`、`older_than_days` 及查询参数严格校验范围和格式，拒绝非法输入而非静默截断回退。探针与主站共享工作台时区，配置读取失败时显式报错，不擅自回退为 `Asia/Hong_Kong`。
 
 ## 默认低频采集频率
 
@@ -74,4 +76,4 @@ curl -q -6 --noproxy '*' --max-time 5 https://api64.ipify.org
 - **Agent 独立升级**时，在目标 VPS 的 root 终端执行 `update-personal-hub-agent`。安装器已将升级脚本放在 `/usr/local/libexec/personal-hub-agent/upgrade-agent.sh`。命令从 GitHub Latest Release 获取并校验 Agent，保留 systemd 服务、`/etc/personal-hub-agent/agent.json` 中的注册身份和主站地址，以及离线队列 `/var/lib/personal-hub-agent/spool.json`。新版启动失败时自动恢复旧二进制。
 - **Agent 卸载**：`./uninstall-agent.sh`（加 `--purge` 同时删除配置、队列与专用用户）。
 - **状态与日志**：`systemctl status personal-hub-agent`、`journalctl -u personal-hub-agent -n 50`。
-- **升级失败保护与回退**：主程序升级脚本仅在备份及校验通过后切换 `current` 并保留旧版本目录与 `pre-upgrade-probe-*.sqlite3` 备份；如需恢复探针库，停止主服务后使用 `probe-restore` 恢复到新路径。
+- **升级失败保护与回退**：主程序升级脚本仅在备份及校验通过后切换 `current` 并保留旧版本目录与 `pre-upgrade-probe-*.sqlite3` 备份；如需恢复探针库，停止主服务后使用 `probe-restore` 恢复到新路径。开发工具链由根目录 `rust-toolchain.toml` 固定为 `stable`（含 `rustfmt`、`clippy`），CI 按改动范围检查。

@@ -2,9 +2,14 @@
 use crate::core::storage::Database;
 use axum::{
     Router,
+    http::{
+        HeaderMap, HeaderValue, StatusCode,
+        header::{CACHE_CONTROL, ETAG, IF_NONE_MATCH, VARY},
+    },
     response::{IntoResponse, Response},
     routing::get,
 };
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 pub(crate) type StaticAsset = (&'static str, &'static str);
@@ -110,6 +115,50 @@ pub(crate) fn asset(kind: &'static str, body: &'static str) -> Response {
     ], body).into_response()
 }
 
+pub(crate) fn etag_for(body: &str) -> String {
+    let digest = Sha256::digest(body.as_bytes());
+    let mut out = String::with_capacity(34);
+    out.push('"');
+    for byte in &digest[..16] {
+        use std::fmt::Write;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out.push('"');
+    out
+}
+
+pub(crate) fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get_all(IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .any(|candidate| {
+            candidate == "*" || candidate == etag || candidate.strip_prefix("W/") == Some(etag)
+        })
+}
+
+pub(crate) fn cached_asset(
+    headers: &HeaderMap,
+    kind: &'static str,
+    body: &'static str,
+    etag: &str,
+) -> Response {
+    let mut response = if etag_matches(headers, etag) {
+        (StatusCode::NOT_MODIFIED, asset(kind, "")).into_response()
+    } else {
+        asset(kind, body)
+    };
+    let resp_headers = response.headers_mut();
+    resp_headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
+    resp_headers.insert(VARY, HeaderValue::from_static("cookie"));
+    if let Ok(value) = HeaderValue::from_str(etag) {
+        resp_headers.insert(ETAG, value);
+    }
+    response
+}
+
 pub(crate) fn page_asset(path: &str, body: &'static str) -> Response {
     let mut response = asset("text/html; charset=utf-8", body);
     if path == "/mail" {
@@ -138,7 +187,14 @@ pub(crate) fn asset_routes(files: impl IntoIterator<Item = StaticAsset>) -> Rout
             router = router.route(path, get(move || async move { page_asset(path, source) }));
             continue;
         };
-        router = router.route(path, get(move || async move { asset(kind, source) }));
+        let etag: Arc<str> = Arc::from(etag_for(source));
+        router = router.route(
+            path,
+            get(move |headers: HeaderMap| {
+                let etag = Arc::clone(&etag);
+                async move { cached_asset(&headers, kind, source, &etag) }
+            }),
+        );
     }
     router
 }

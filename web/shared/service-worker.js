@@ -61,7 +61,7 @@ export function registerOfflineShell() {
     watch(result.installing);
     result.addEventListener("updatefound", () => watch(result.installing));
     // A failed update leaves the active shell and every page's drafts intact.
-    result.update().catch(() => {});
+    if (!result.installing && !result.waiting) result.update().catch(() => {});
     return result;
   }).catch(() => {
     status.textContent = "网页外壳暂未保存成功。请联网后重新打开页面；当前编辑不会因此重载。";

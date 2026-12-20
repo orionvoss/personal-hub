@@ -10,7 +10,9 @@ const prefix = "personal-hub-static-shell-v1-";
 function runtime(source, store, version, options = {}) {
   const events = new Map(), downloads = [];
   let skips = 0;
-  const bodies = new Map([["/calendar", "static html"], ["/assets/example.js", "static module"]]);
+  const bodies = new Map(
+    options.bodies ?? [["/calendar", "static html"], ["/assets/example.js", "static module"]],
+  );
   const manifest = {
     version, pages: ["/calendar"],
     files: [...bodies].map(([path, body]) => [path, createHash("sha256").update(body).digest("hex")]),
@@ -116,13 +118,20 @@ export async function checkOfflineShell() {
 
   assert.equal((await offline.run("fetch", request("/calendar"))).status, 404);
   store.delete("personal-hub-signed-out");
-  for (const options of [{ mismatch: true }, { quota: true }]) {
-    await assert.rejects(runtime(source, store, "failed", options).run("install"));
-    assert(!store.has(prefix + "failed"));
-    assert(store.has(prefix + "first"));
-  }
+  await assert.rejects(
+    runtime(source, store, "failed", {
+      mismatch: true,
+      bodies: [["/calendar", "static html"], ["/assets/example.js", "new static module"]],
+    }).run("install"),
+  );
+  assert(!store.has(prefix + "failed"));
+  assert(store.has(prefix + "first"));
+  await assert.rejects(runtime(source, store, "failed", { quota: true }).run("install"));
+  assert(!store.has(prefix + "failed"));
+  assert(store.has(prefix + "first"));
   const second = runtime(source, store, "second");
   await second.run("install");
+  assert.deepEqual(second.downloads.map(([path]) => path), ["/calendar"]);
   assert.equal(second.skips, 0);
   assert(store.has(prefix + "first"));
   await second.run("message", { data: { type: "activate-saved-shell" } });

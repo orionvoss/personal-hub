@@ -121,7 +121,7 @@ phub_release_checksums() (
 )
 phub_payload() {
     local source=$1 dest=$2 executable=$3 doc
-    install -d -m 700 "$dest/bin" "$dest/scripts" "$dest/deploy" "$dest/deploy/mail" "$dest/deploy/agent" "$dest/docs" "$dest/docs/android" "$dest/licenses"
+    install -d -m 700 "$dest/bin" "$dest/scripts" "$dest/deploy" "$dest/deploy/mail" "$dest/deploy/agent" "$dest/deploy/dual-vps" "$dest/docs" "$dest/docs/android" "$dest/licenses"
     install -m 700 "$executable" "$dest/bin/personal-hub"
     for doc in install.sh personal-hubctl github-release.sh update-personal-hub package-release.sh check-install.sh mail-download-mox.sh package-agent-release.sh install-agent.sh upgrade-agent.sh uninstall-agent.sh; do
         [[ ! -f $source/scripts/$doc ]] || install -m 700 "$source/scripts/$doc" "$dest/scripts/$doc"
@@ -131,6 +131,9 @@ phub_payload() {
     done
     for doc in personal-hub-agent.service; do
         [[ ! -f $source/deploy/agent/$doc ]] || install -m 600 "$source/deploy/agent/$doc" "$dest/deploy/agent/$doc"
+    done
+    for doc in Caddyfile.b.example wg0-a.conf.example wg0-b.conf.example nftables-a.conf.example caddy-wg.conf.example; do
+        [[ ! -f $source/deploy/dual-vps/$doc ]] || install -m 600 "$source/deploy/dual-vps/$doc" "$dest/deploy/dual-vps/$doc"
     done
     for doc in dns.zone.example mox.conf.example personal-hub-mail.env.example personal-hub-mail.service personal-hub.slice personal-hub-slice.conf caddy-slice.conf; do
         install -m 600 "$source/deploy/mail/$doc" "$dest/deploy/mail/$doc"

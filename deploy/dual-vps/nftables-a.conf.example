@@ -1,0 +1,26 @@
+#!/usr/sbin/nft -f
+# Machine A kernel L4 TCP 80/443 forwarding over WireGuard to Machine B.
+# No HTTPS termination, no Personal Hub binary, no TLS keys on Machine A.
+#
+# Prerequisites on Machine A:
+#   sysctl -w net.ipv4.ip_forward=1   (persist in /etc/sysctl.d/99-phub-relay.conf)
+#   Ensure host firewall permits TCP 80/443 inbound and forwarded traffic on wg0.
+
+table ip phub_relay {
+    chain prerouting {
+        type nat hook prerouting priority dstnat; policy accept;
+        iifname "<A_PUBLIC_IFACE>" tcp dport { 80, 443 } dnat to 10.66.0.2
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy accept;
+        oifname "wg0" ip daddr 10.66.0.2 tcp dport { 80, 443 } tcp flags syn tcp option maxseg size set rt mtu accept
+        iifname "wg0" ip saddr 10.66.0.2 tcp sport { 80, 443 } ct state established,related tcp flags syn tcp option maxseg size set rt mtu accept
+    }
+
+    chain postrouting {
+        type nat hook postrouting priority srcnat; policy accept;
+        # SNAT to A's tunnel IP so B returns packets over wg0 without extra policy routing.
+        oifname "wg0" ip daddr 10.66.0.2 tcp dport { 80, 443 } snat to 10.66.0.1
+    }
+}

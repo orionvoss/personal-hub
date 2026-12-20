@@ -15,11 +15,12 @@ printf 'Acceptance UTC: %s\n' "$(date -u +%FT%TZ)"
 # Runtime and required acceptance do not depend on Python or Node. Rust's
 # resource regression checks the shipped native module graph; core UI behavior
 # is accepted in a real browser, including offline/crypto/conflict boundaries.
-for file in deploy/common.sh scripts/install.sh scripts/personal-hubctl scripts/update-personal-hub scripts/package-release.sh scripts/check-install.sh \
-    scripts/package-agent-release.sh scripts/install-agent.sh scripts/upgrade-agent.sh scripts/uninstall-agent.sh \
-    scripts/mail-download-mox.sh scripts/mail-hosted-fixture.sh \
-    scripts/mail-hosted-hub-fixture.sh scripts/mail-resource-check.sh; do
-    bash -n "$file"
+for file in deploy/common.sh scripts/*.sh scripts/personal-hubctl scripts/update-personal-hub tests/device_sync/probe-install.sh; do
+    if [[ $file == scripts/bootstrap-agent.sh ]]; then
+        sed '1d;$d' "$file" | bash -n
+    else
+        bash -n "$file"
+    fi
 done
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings

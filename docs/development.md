@@ -18,7 +18,9 @@ Windows PowerShell 中的完整开发验收入口：
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-该入口按顺序执行安装脚本 Shell 语法检查、`fmt --check`、全目标严格 `clippy --locked -D warnings`、`cargo test --locked` 和正常构建。真实进程的配置、启动、重启、退出、迁移、健康及静态资源回归已归入 `tests/device_sync/core/{startup,assets}.rs`；全新安装、备份恢复与升级在 `core/install.rs` 中由 `cargo test` 一次执行。当前完整验收不依赖 Python 或 Node；Rust 资源场景核对全部静态文件、同源安全响应头和原生模块引用图，新增网页行为另在真实浏览器验证。
+该入口按顺序执行仓库全部 Shell 脚本语法检查（覆盖 `deploy/common.sh`、`scripts/*.sh`（含 `bootstrap-agent.sh` 内层脚本）、`scripts/personal-hubctl`、`scripts/update-personal-hub` 与 `tests/device_sync/probe-install.sh`）、`fmt --check`、全目标严格 `clippy --workspace --all-targets --locked -D warnings`、构建与 `cargo test --workspace --locked`。真实进程的配置、启动、重启、退出、迁移、健康及静态资源回归已归入 `tests/device_sync/core/{startup,assets}.rs`；全新安装、备份恢复与升级在 `core/install.rs` 中由 `cargo test` 一次执行。当前完整验收不依赖 Python 或 Node；Rust 资源场景核对全部静态文件、同源安全响应头和原生模块引用图，新增网页行为另在真实浏览器验证。
+
+工具链由根目录 `rust-toolchain.toml` 统一固定为 `stable`（含 `rustfmt`、`clippy`）。GitHub Actions 在 `.github/workflows/ci.yml` 按改动路径轻量分流（纯文档改动跳过编译，Shell/Web/探针/主站各自运行最小必要检查且不做 `--release` 构建）；正式 Linux Release 仍由手动触发的 `.github/workflows/publish-linux-release.yml` 负责。
 
 有范围明确的变更时，先运行受影响场景：
 

@@ -1,48 +1,45 @@
 //! Isolated AES-256-GCM sealing for third-party IP quality API keys.
 //! Keys live in a dedicated 0600 file and are never sent to remote agents or echoed in full.
 
-use aes_gcm::{
-    Aes256Gcm, KeyInit, Nonce,
-    aead::{Aead, Payload},
-};
-use base64::{Engine, engine::general_purpose::STANDARD};
-use serde::{Deserialize, Serialize};
-use std::{
-    fs::{self, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-    path::{Path, PathBuf},
-};
+use crate::core::secrets::{SealedBox, SecretError, load_or_create_private_key_file};
+use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Envelope {
-    format: u8,
-    iv: String,
-    ciphertext: String,
-}
+const MAX_PLAINTEXT_BYTES: usize = 2048;
+const MAX_CIPHERTEXT_BYTES: usize = MAX_PLAINTEXT_BYTES + 16;
+const MAX_ENCODED_BYTES: usize = 4096;
 
 pub(crate) struct ProbeSecrets {
-    cipher: Aes256Gcm,
+    sealed_box: SealedBox,
 }
 
 impl ProbeSecrets {
     pub(crate) fn load_or_create(path: &Path) -> Result<Self, String> {
-        let key = if path.exists() {
-            read_key(path)?
-        } else {
-            create_key(path)?
-        };
-        let cipher =
-            Aes256Gcm::new_from_slice(key.as_ref()).map_err(|_| "invalid probe key".to_owned())?;
-        Ok(Self { cipher })
+        let key =
+            load_or_create_private_key_file(path, ".probe-key.tmp.").map_err(
+                |error| match error {
+                    SecretError::Unavailable(msg) => {
+                        format!("cannot load probe key file {}: {msg}", path.display())
+                    }
+                    SecretError::InvalidKeyFile => {
+                        "probe key file must be a 32-byte regular file".to_owned()
+                    }
+                    SecretError::PrivateKeyRequired => {
+                        "probe key file must be owned by service user with mode 0600".to_owned()
+                    }
+                    SecretError::RandomUnavailable => "random generator unavailable".to_owned(),
+                    _ => "invalid probe key".to_owned(),
+                },
+            )?;
+        let sealed_box =
+            SealedBox::from_key_bytes(key.as_ref()).map_err(|_| "invalid probe key".to_owned())?;
+        Ok(Self { sealed_box })
     }
 
     #[cfg(test)]
     pub(crate) fn from_test_bytes(bytes: [u8; 32]) -> Self {
         Self {
-            cipher: Aes256Gcm::new_from_slice(&bytes).unwrap(),
+            sealed_box: SealedBox::from_key_bytes(&bytes).unwrap(),
         }
     }
 
@@ -56,58 +53,29 @@ impl ProbeSecrets {
     }
 
     pub(crate) fn seal(&self, provider: &str, secret: &str) -> Result<String, String> {
-        let plaintext = Zeroizing::new(secret.as_bytes().to_vec());
-        if plaintext.is_empty() || plaintext.len() > 2048 {
+        if secret.is_empty() || secret.len() > MAX_PLAINTEXT_BYTES {
             return Err("invalid_api_key_length".to_owned());
         }
         let aad = Self::aad(provider)?;
-        let mut iv = [0u8; 12];
-        getrandom::fill(&mut iv).map_err(|_| "random generator unavailable".to_owned())?;
-        let ciphertext = self
-            .cipher
-            .encrypt(
-                Nonce::from_slice(&iv),
-                Payload {
-                    msg: &plaintext,
-                    aad: &aad,
-                },
-            )
-            .map_err(|_| "probe secret encryption failed".to_owned())?;
-        serde_json::to_string(&Envelope {
-            format: 1,
-            iv: STANDARD.encode(iv),
-            ciphertext: STANDARD.encode(ciphertext),
-        })
-        .map_err(|_| "probe secret encode failed".to_owned())
+        self.sealed_box
+            .seal_bytes(secret.as_bytes(), &aad, MAX_PLAINTEXT_BYTES)
+            .map_err(|error| match error {
+                SecretError::TooLarge => "invalid_api_key_length".to_owned(),
+                SecretError::RandomUnavailable => "random generator unavailable".to_owned(),
+                SecretError::EncryptionFailed => "probe secret encryption failed".to_owned(),
+                _ => "probe secret encode failed".to_owned(),
+            })
     }
 
     pub(crate) fn open(&self, provider: &str, encoded: &str) -> Result<Zeroizing<String>, String> {
-        let env: Envelope = serde_json::from_str(encoded)
-            .map_err(|_| "invalid probe secret envelope".to_owned())?;
-        if env.format != 1 {
-            return Err("unsupported probe secret format".to_owned());
-        }
-        let iv = STANDARD
-            .decode(&env.iv)
-            .map_err(|_| "invalid probe secret iv".to_owned())?;
-        let ciphertext = STANDARD
-            .decode(&env.ciphertext)
-            .map_err(|_| "invalid probe secret ciphertext".to_owned())?;
-        if iv.len() != 12 {
-            return Err("invalid probe secret iv length".to_owned());
-        }
         let aad = Self::aad(provider)?;
-        let plaintext = Zeroizing::new(
-            self.cipher
-                .decrypt(
-                    Nonce::from_slice(&iv),
-                    Payload {
-                        msg: &ciphertext,
-                        aad: &aad,
-                    },
-                )
-                .map_err(|_| "probe secret key mismatch".to_owned())?,
-        );
+        let plaintext = self
+            .sealed_box
+            .open_bytes(encoded, &aad, MAX_ENCODED_BYTES, MAX_CIPHERTEXT_BYTES)
+            .map_err(|error| match error {
+                SecretError::KeyMismatch => "probe secret key mismatch".to_owned(),
+                _ => "invalid probe secret envelope".to_owned(),
+            })?;
         let text = String::from_utf8(plaintext.to_vec())
             .map_err(|_| "invalid UTF-8 in probe secret".to_owned())?;
         Ok(Zeroizing::new(text))
@@ -123,71 +91,16 @@ pub(crate) fn default_key_path(probe_db_path: &Path) -> PathBuf {
 
 pub(crate) fn mask_key_hint(secret: &str) -> String {
     let trimmed = secret.trim();
-    if trimmed.len() <= 6 {
+    if trimmed.chars().count() <= 6 {
         return "••••••".to_owned();
     }
-    let suffix = &trimmed[trimmed.len().saturating_sub(4)..];
-    format!("••••{suffix}")
-}
-
-fn read_key(path: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(path)
-        .map_err(|e| format!("cannot open probe key file {}: {e}", path.display()))?;
-    let meta = file
-        .metadata()
-        .map_err(|_| "cannot stat probe key file".to_owned())?;
-    if !meta.is_file() || meta.len() != 32 {
-        return Err("probe key file must be a 32-byte regular file".to_owned());
-    }
-    if meta.mode() & 0o077 != 0 || meta.uid() != rustix::process::geteuid().as_raw() {
-        return Err("probe key file must be owned by service user with mode 0600".to_owned());
-    }
-    let mut key = Zeroizing::new([0u8; 32]);
-    file.read_exact(key.as_mut())
-        .map_err(|_| "cannot read probe key file".to_owned())?;
-    Ok(key)
-}
-
-fn create_key(path: &Path) -> Result<Zeroizing<[u8; 32]>, String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| "probe key path missing parent".to_owned())?;
-    fs::create_dir_all(parent).map_err(|e| format!("cannot create probe key dir: {e}"))?;
-    let mut key = Zeroizing::new([0u8; 32]);
-    getrandom::fill(key.as_mut()).map_err(|_| "random generator unavailable".to_owned())?;
-    let tmp = parent.join(format!(".probe-key.tmp.{}", probe_core::random_hex(6)?));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(&tmp)
-        .map_err(|e| format!("cannot create probe key temp: {e}"))?;
-    file.write_all(key.as_ref())
-        .and_then(|()| file.sync_all())
-        .map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            format!("cannot write probe key temp: {e}")
-        })?;
-    drop(file);
-    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    match fs::hard_link(&tmp, path) {
-        Ok(()) => {
-            let _ = fs::remove_file(&tmp);
-            Ok(key)
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-            let _ = fs::remove_file(&tmp);
-            read_key(path)
-        }
-        Err(err) => {
-            let _ = fs::remove_file(&tmp);
-            Err(format!("cannot publish probe key atomically: {err}"))
-        }
-    }
+    let start = trimmed
+        .char_indices()
+        .rev()
+        .nth(3)
+        .map(|(index, _)| index)
+        .unwrap_or(0);
+    format!("••••{}", &trimmed[start..])
 }
 
 #[cfg(test)]
@@ -206,5 +119,8 @@ mod tests {
         assert!(s.open("ipregistry", &sealed).is_err());
         assert_eq!(mask_key_hint("sk-test-secret-1234"), "••••1234");
         assert_eq!(mask_key_hint("abc"), "••••••");
+        assert_eq!(mask_key_hint("密钥一二三四五六七"), "••••四五六七");
+        assert_eq!(mask_key_hint("🔑密钥一二三"), "••••••");
+        assert_eq!(mask_key_hint("🔑🔑密钥一二三四"), "••••一二三四");
     }
 }

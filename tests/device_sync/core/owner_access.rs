@@ -576,12 +576,16 @@ fn browser_invitation_is_atomic_and_independently_revocable() {
         )
     };
     let redeem = |v: &Value| call(&f, &s, &h, "POST", "/invite", Some(v));
+    // Old 64-char hex invite secrets are rejected; new invites are 22-char Base64URL.
+    assert_eq!(redeem(&Value::String("a".repeat(64))).status, 404);
     let expired = issue();
+    assert_eq!(expired.as_str().unwrap().len(), 22);
     f.connection()
         .execute("UPDATE browser_entries SET expires_at=0", [])
         .unwrap();
     assert_eq!(redeem(&expired).status, 404);
     let invite = issue();
+    assert_eq!(invite.as_str().unwrap().len(), 22);
     assert_eq!(call(&f, &s, &h, "GET", "/invite", None).status, 404);
     let mut results = thread::scope(|scope| {
         let other = scope.spawn(|| redeem(&invite));
@@ -599,6 +603,7 @@ fn browser_invitation_is_atomic_and_independently_revocable() {
         for flag in ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"] {
             assert!(cookie.contains(flag));
         }
+        assert!(cookie.contains("Max-Age=15552000"));
         f.header(
             name,
             &format!(
@@ -615,6 +620,190 @@ fn browser_invitation_is_atomic_and_independently_revocable() {
     };
     let first = browser(&results[0], "first");
     let id = f.count("SELECT id FROM browser_entries");
+    let entry_expires = |entry_id: i64| -> i64 {
+        f.connection()
+            .query_row(
+                "SELECT expires_at FROM browser_entries WHERE id=?1",
+                [entry_id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let now_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let initial_exp = entry_expires(id);
+    assert!((initial_exp - (now_ts + 180 * 86400)).abs() < 60);
+
+    // >= 90 days remaining: login and authenticated requests do not write DB or resend entry cookie.
+    let first_login_hdr = f.header(
+        "first-login",
+        &format!(
+            "{}Origin: http://{}\nX-Personal-Hub-Login: 1\n",
+            fs::read_to_string(&first).unwrap(),
+            s.address
+        ),
+    );
+    let first_logged = call(
+        &f,
+        &s,
+        &first_login_hdr,
+        "POST",
+        "/auth/login",
+        Some(&login),
+    );
+    assert_eq!(first_logged.status, 200);
+    assert!(
+        !first_logged
+            .headers
+            .to_ascii_lowercase()
+            .contains("__host-phub_entry="),
+        "entry cookie must not be resent when >=90d remain"
+    );
+    assert_eq!(entry_expires(id), initial_exp);
+    let first_session_cookie = first_logged
+        .headers
+        .lines()
+        .find_map(|l| {
+            l.split_once(':')
+                .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+                .map(|(_, v)| v.trim().split(';').next().unwrap().to_owned())
+        })
+        .unwrap();
+    let first_session = f.header(
+        "first-session",
+        &format!(
+            "Cookie: {first_session_cookie}; {}\nX-Personal-Hub-CSRF: {}\n",
+            fs::read_to_string(&first)
+                .unwrap()
+                .trim()
+                .strip_prefix("Cookie: ")
+                .unwrap(),
+            first_logged.body["csrf"].as_str().unwrap()
+        ),
+    );
+    let stable_check = call(&f, &s, &first_session, "GET", "/auth/session", None);
+    assert_eq!(stable_check.status, 200);
+    assert!(
+        !stable_check
+            .headers
+            .to_ascii_lowercase()
+            .contains("__host-phub_entry=")
+    );
+    assert_eq!(entry_expires(id), initial_exp);
+
+    // < 90 days remaining: unauthenticated /login does NOT renew, confirmed auth request DOES renew.
+    let near_expiry = now_ts + 60 * 86400;
+    f.connection()
+        .execute(
+            "UPDATE browser_entries SET expires_at=?1 WHERE id=?2",
+            rusqlite::params![near_expiry, id],
+        )
+        .unwrap();
+    let login_page = request(&f, &s.address, Some(&first), "GET", "/login", None);
+    assert_eq!(login_page.status, 200);
+    assert!(
+        !login_page
+            .headers
+            .to_ascii_lowercase()
+            .contains("__host-phub_entry=")
+    );
+    assert_eq!(entry_expires(id), near_expiry);
+
+    let renewed_check = call(&f, &s, &first_session, "GET", "/auth/session", None);
+    assert_eq!(renewed_check.status, 200);
+    assert!(
+        renewed_check
+            .headers
+            .to_ascii_lowercase()
+            .contains("__host-phub_entry=")
+    );
+    assert!(renewed_check.headers.contains("Max-Age=15552000"));
+    assert!((entry_expires(id) - (now_ts + 180 * 86400)).abs() < 60);
+
+    // < 90 days remaining on login itself renews entry and sends session cookie first, entry second.
+    f.connection()
+        .execute(
+            "UPDATE browser_entries SET expires_at=?1 WHERE id=?2",
+            rusqlite::params![near_expiry, id],
+        )
+        .unwrap();
+    // Logout with < 90 days left does NOT renew entry and retains entry authorization.
+    let logout_resp = call(
+        &f,
+        &s,
+        &first_session,
+        "POST",
+        "/auth/logout",
+        Some(&json!({})),
+    );
+    assert_eq!(logout_resp.status, 200);
+    assert!(
+        !logout_resp
+            .headers
+            .to_ascii_lowercase()
+            .contains("__host-phub_entry="),
+        "logout must not resend or renew entry cookie"
+    );
+    assert_eq!(entry_expires(id), near_expiry);
+    assert_eq!(
+        request(&f, &s.address, Some(&first), "GET", "/vault", None).status,
+        303
+    );
+    let relog = call(
+        &f,
+        &s,
+        &first_login_hdr,
+        "POST",
+        "/auth/login",
+        Some(&login),
+    );
+    assert_eq!(relog.status, 200);
+    let set_cookies: Vec<&str> = relog
+        .headers
+        .lines()
+        .filter(|l| l.to_ascii_lowercase().starts_with("set-cookie:"))
+        .collect();
+    assert_eq!(set_cookies.len(), 2);
+    assert!(
+        set_cookies[0].contains("__Host-phub_session=") || set_cookies[0].contains("phub_session=")
+    );
+    assert!(set_cookies[1].contains("__Host-phub_entry="));
+    assert!(set_cookies[1].contains("Max-Age=15552000"));
+    assert!((entry_expires(id) - (now_ts + 180 * 86400)).abs() < 60);
+
+    // Expired entry is denied and never auto-restored.
+    f.connection()
+        .execute(
+            "UPDATE browser_entries SET expires_at=?1 WHERE id=?2",
+            rusqlite::params![now_ts - 10, id],
+        )
+        .unwrap();
+    let denied_expired = call(
+        &f,
+        &s,
+        &first_login_hdr,
+        "POST",
+        "/auth/login",
+        Some(&login),
+    );
+    assert_eq!(denied_expired.status, 404);
+    assert!(
+        denied_expired
+            .headers
+            .to_ascii_lowercase()
+            .contains("x-entry-state: denied")
+    );
+    assert_eq!(entry_expires(id), now_ts - 10);
+    // Restore expiry for remaining revocation assertions.
+    f.connection()
+        .execute(
+            "UPDATE browser_entries SET expires_at=?1 WHERE id=?2",
+            rusqlite::params![now_ts + 180 * 86400, id],
+        )
+        .unwrap();
+
     let second = browser(&redeem(&issue()), "second");
     let visit = |header: &Path| request(&f, &s.address, Some(header), "GET", "/vault", None).status;
     assert_eq!(visit(&first), 303);

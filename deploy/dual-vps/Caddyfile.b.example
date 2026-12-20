@@ -1,0 +1,97 @@
+# Dual-VPS Caddyfile example for Machine B (main VPS).
+# - Hub domain (e.g. hub.8444444.xyz) resolves to Machine A and reaches B ONLY via WireGuard (10.66.0.2).
+# - Agent domain (e.g. agent.8444444.xyz) resolves directly to Machine B (<B_PUBLIC_IPV4>).
+# - Root domain does not point to any service.
+# - Replace placeholders before deploying.
+
+{
+    servers {
+        strict_sni_host on
+    }
+}
+
+(backend_proxy) {
+    reverse_proxy 127.0.0.1:3000 {
+        header_up -Forwarded
+        lb_retries 0
+    }
+}
+
+# Hub site: bound exclusively to WireGuard address 10.66.0.2.
+# ACME HTTP-01 (TCP 80) and TLS-ALPN-01 (TCP 443) forwarded from Machine A arrive here.
+hub.example.invalid {
+    bind 10.66.0.2
+    @private path /probe/agent /probe/agent/* /health
+    handle @private {
+        respond "Not Found" 404
+    }
+    handle {
+        request_body {
+            max_size 33554432
+        }
+        @shell path / /login /login.js /login.css /calendar /finance /materials /mail /vault /probe /service-worker.js /assets/*
+        encode @shell zstd gzip
+        import backend_proxy
+    }
+}
+
+# Agent site: bound exclusively to Machine B's public IPv4 address.
+agent.example.invalid {
+    bind <B_PUBLIC_IPV4>
+    @register {
+        method POST
+        path /probe/agent/register
+    }
+    @report {
+        method POST
+        path /probe/agent/report
+    }
+    @tasks {
+        method GET
+        path /probe/agent/tasks
+    }
+    handle @register {
+        request_body {
+            max_size 16384
+        }
+        import backend_proxy
+    }
+    handle @report {
+        request_body {
+            max_size 524288
+        }
+        import backend_proxy
+    }
+    handle @tasks {
+        request_body {
+            max_size 1024
+        }
+        import backend_proxy
+    }
+    handle {
+        respond "Not Found" 404
+    }
+}
+
+# Explicit catch-alls so unmatched Host/SNI cannot route across interfaces.
+# Note: Caddy's certificate cache is process-global; HTTP routes and Host matching
+# are strictly isolated per socket via `bind` + `strict_sni_host on`.
+https:// {
+    bind <B_PUBLIC_IPV4>
+    abort
+}
+
+http:// {
+    bind <B_PUBLIC_IPV4>
+    abort
+}
+
+https:// {
+    bind 10.66.0.2
+    abort
+}
+
+http:// {
+    bind 10.66.0.2
+    abort
+}

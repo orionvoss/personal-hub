@@ -167,8 +167,14 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         assert_eq!(response.status, 200, "missing resource {path}");
         let meta = response.headers.to_ascii_lowercase();
         assert!(meta.contains(&format!("content-type: {mime}\r\n")));
+        let is_html = *mime == "text/html; charset=utf-8";
+        let expected_cache = if is_html {
+            "cache-control: no-store"
+        } else {
+            "cache-control: private, no-cache"
+        };
         for header in [
-            "cache-control: no-store",
+            expected_cache,
             "x-content-type-options: nosniff",
             "referrer-policy: no-referrer",
             "content-security-policy:",
@@ -178,6 +184,13 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             "frame-ancestors 'none'",
         ] {
             assert!(meta.contains(header), "{path}: missing {header}");
+        }
+        if !is_html {
+            assert!(
+                meta.contains("vary: cookie"),
+                "{path}: missing vary: cookie"
+            );
+            assert!(meta.contains("etag: \""), "{path}: missing etag");
         }
         if path == "/service-worker.js" {
             assert!(response.bytes.ends_with(source.as_bytes()));
@@ -345,6 +358,39 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         )
         .status,
         404
+    );
+    // Conditional ETag returns 304 for authorized browsers, and 404 (entry denied) after revocation.
+    let asset_path = "/assets/shared/dom.js";
+    let first = request(&f, &s.address, Some(&browser), "GET", asset_path, None);
+    assert_eq!(first.status, 200);
+    let etag = first
+        .headers
+        .lines()
+        .find_map(|l| {
+            l.split_once(':')
+                .filter(|(k, _)| k.eq_ignore_ascii_case("etag"))
+                .map(|(_, v)| v.trim().to_owned())
+        })
+        .expect("asset must emit ETag");
+    let inm = f.header(
+        "inm.headers",
+        &format!(
+            "{}If-None-Match: {etag}\n",
+            fs::read_to_string(&browser).unwrap()
+        ),
+    );
+    let not_modified = request(&f, &s.address, Some(&inm), "GET", asset_path, None);
+    assert_eq!(not_modified.status, 304);
+    assert!(not_modified.bytes.is_empty());
+
+    assert!(f.admin(&["entry", "revoke-all"]).status.success());
+    let revoked = request(&f, &s.address, Some(&inm), "GET", asset_path, None);
+    assert_eq!(revoked.status, 404);
+    assert!(
+        revoked
+            .headers
+            .to_ascii_lowercase()
+            .contains("x-entry-state: denied")
     );
     s.stop();
 }

@@ -1,8 +1,9 @@
 use std::{
     env,
     ffi::OsStr,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 const BIND_ENV: &str = "PERSONAL_HUB_BIND";
@@ -11,6 +12,151 @@ const DB_ENV: &str = "PERSONAL_HUB_DB_PATH";
 const DEFAULT_DB: &str = "data/personal-hub.sqlite3";
 const PROBE_DB_ENV: &str = "PERSONAL_HUB_PROBE_DB_PATH";
 const PROBE_KEY_ENV: &str = "PERSONAL_HUB_PROBE_KEY_FILE";
+pub(crate) const PUBLIC_ORIGIN_ENV: &str = "PERSONAL_HUB_PUBLIC_ORIGIN";
+pub(crate) const AGENT_ORIGIN_ENV: &str = "PERSONAL_HUB_AGENT_ORIGIN";
+
+static PROCESS_ORIGINS: OnceLock<Origins> = OnceLock::new();
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ParsedOrigin {
+    origin: String,
+    authority: String,
+}
+
+impl ParsedOrigin {
+    fn from_url(url: &reqwest::Url) -> Option<Self> {
+        let host = url.host_str()?;
+        let authority = match url.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        };
+        Some(Self {
+            origin: url.origin().ascii_serialization(),
+            authority,
+        })
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.origin
+    }
+
+    pub(crate) fn authority(&self) -> &str {
+        &self.authority
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Origins {
+    pub(crate) public: Option<ParsedOrigin>,
+    pub(crate) agent: Option<ParsedOrigin>,
+}
+
+impl Origins {
+    pub(crate) fn parse(public_raw: Option<&str>, agent_raw: Option<&str>) -> Result<Self, String> {
+        let public = match public_raw {
+            Some(raw) => Some(parse_public_origin(raw)?),
+            None => None,
+        };
+        let agent = agent_raw
+            .and_then(parse_trusted_agent_origin)
+            .filter(|agent| public.as_ref().map(ParsedOrigin::as_str) != Some(agent.as_str()));
+        Ok(Self { public, agent })
+    }
+
+    pub(crate) fn from_env() -> Result<Self, String> {
+        let public = match env::var_os(PUBLIC_ORIGIN_ENV) {
+            Some(val) => Some(
+                val.to_str()
+                    .ok_or("invalid PERSONAL_HUB_PUBLIC_ORIGIN")?
+                    .to_owned(),
+            ),
+            None => None,
+        };
+        let agent = env::var_os(AGENT_ORIGIN_ENV).and_then(|val| val.to_str().map(str::to_owned));
+        Self::parse(public.as_deref(), agent.as_deref())
+    }
+
+    pub(crate) fn host_matches(expected: &ParsedOrigin, host_header: &str) -> bool {
+        if host_header.contains(['@', '/', '\\', ' ', '\t']) {
+            return false;
+        }
+        host_header.eq_ignore_ascii_case(expected.authority())
+    }
+}
+
+pub(crate) fn origins() -> &'static Origins {
+    PROCESS_ORIGINS.get_or_init(|| {
+        Origins::from_env().unwrap_or_else(|error| {
+            tracing::warn!(error = %error, "invalid origin environment configuration");
+            Origins::default()
+        })
+    })
+}
+
+pub(crate) fn parse_public_origin(raw: &str) -> Result<ParsedOrigin, String> {
+    let url = reqwest::Url::parse(raw).map_err(|_| "invalid PERSONAL_HUB_PUBLIC_ORIGIN")?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || raw != url.origin().ascii_serialization()
+    {
+        return Err(
+            "PERSONAL_HUB_PUBLIC_ORIGIN must be an exact HTTPS origin without path or credentials"
+                .into(),
+        );
+    }
+    ParsedOrigin::from_url(&url).ok_or_else(|| "invalid PERSONAL_HUB_PUBLIC_ORIGIN".into())
+}
+
+pub(crate) fn parse_trusted_agent_origin(raw: &str) -> Option<ParsedOrigin> {
+    let host_port = raw.strip_prefix("https://")?;
+    let authority = host_port.strip_suffix('/').unwrap_or(host_port);
+    if authority.contains(['/', '@', '\\'])
+        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return None;
+    }
+    let url = reqwest::Url::parse(raw).ok()?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+    {
+        return None;
+    }
+    let host = url
+        .host_str()?
+        .trim_matches(['[', ']'])
+        .trim_end_matches('.');
+    match host.parse::<IpAddr>() {
+        Ok(ip) if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() => return None,
+        Ok(IpAddr::V4(ip)) if ip.is_private() || ip.is_link_local() => return None,
+        Ok(IpAddr::V6(ip))
+            if ip.to_ipv4_mapped().is_some()
+                || ip.is_unicast_link_local()
+                || ip.is_unique_local() =>
+        {
+            return None;
+        }
+        Err(_)
+            if !host.contains('.')
+                || host.ends_with(".localhost")
+                || !host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') =>
+        {
+            return None;
+        }
+        _ => {}
+    }
+    ParsedOrigin::from_url(&url)
+}
 
 #[derive(Debug)]
 pub(crate) struct Config {
@@ -28,24 +174,8 @@ impl Config {
         if !bind.ip().is_loopback() {
             return Err("owner access requires a loopback backend; configure an explicit TLS ingress before external deployment".into());
         }
-        if let Some(origin) = env::var_os("PERSONAL_HUB_PUBLIC_ORIGIN") {
-            let origin = origin
-                .to_str()
-                .ok_or("invalid PERSONAL_HUB_PUBLIC_ORIGIN")?;
-            let url =
-                reqwest::Url::parse(origin).map_err(|_| "invalid PERSONAL_HUB_PUBLIC_ORIGIN")?;
-            if url.scheme() != "https"
-                || url.host_str().is_none()
-                || !url.username().is_empty()
-                || url.password().is_some()
-                || url.path() != "/"
-                || url.query().is_some()
-                || url.fragment().is_some()
-                || origin != url.origin().ascii_serialization()
-            {
-                return Err("PERSONAL_HUB_PUBLIC_ORIGIN must be an exact HTTPS origin without path or credentials".into());
-            }
-        }
+        let origins = Origins::from_env()?;
+        let _ = PROCESS_ORIGINS.set(origins);
         let working_dir = env::current_dir()
             .map_err(|error| format!("cannot resolve working directory for {DB_ENV}: {error}"))?;
         let db_path = Self::parse_db_path(env::var_os(DB_ENV).as_deref(), &working_dir)?;
@@ -201,5 +331,54 @@ mod tests {
                 "{value:?}"
             );
         }
+    }
+
+    #[test]
+    fn parses_public_and_agent_origins_without_fixed_slices() {
+        let local = parse_public_origin("https://localhost:8443").unwrap();
+        assert_eq!(local.as_str(), "https://localhost:8443");
+        assert_eq!(local.authority(), "localhost:8443");
+        assert!(Origins::host_matches(&local, "LOCALHOST:8443"));
+        assert!(!Origins::host_matches(&local, "user@localhost:8443"));
+        assert!(!Origins::host_matches(&local, "localhost:443"));
+
+        let v6 = parse_public_origin("https://[::1]:8443").unwrap();
+        assert_eq!(v6.authority(), "[::1]:8443");
+        assert!(Origins::host_matches(&v6, "[::1]:8443"));
+
+        for invalid in [
+            "http://public.example",
+            "https://127.0.0.1",
+            "https://localhost",
+            "https://[::1]",
+            "https://[::ffff:127.0.0.1]",
+            "https://user@hub.example",
+            "https://@hub.example",
+            "https://hub.example/..",
+            "https://hub.example/#frag",
+            "https://hub.example/path",
+            "https://hub.example?x=1",
+            "https://bad'host.example",
+        ] {
+            assert!(parse_trusted_agent_origin(invalid).is_none(), "{invalid}");
+        }
+        assert_eq!(
+            parse_trusted_agent_origin("https://agent.example:443/")
+                .as_ref()
+                .map(ParsedOrigin::as_str),
+            Some("https://agent.example")
+        );
+        let parsed =
+            Origins::parse(Some("https://hub.example"), Some("https://hub.example")).unwrap();
+        assert!(parsed.agent.is_none());
+        let parsed =
+            Origins::parse(Some("https://hub.example"), Some("https://agent.example")).unwrap();
+        assert_eq!(parsed.agent.as_ref().unwrap().authority(), "agent.example");
+        let parsed = Origins::parse(
+            Some("https://hub.example"),
+            Some("https://hub.example/extra"),
+        )
+        .unwrap();
+        assert!(parsed.agent.is_none());
     }
 }

@@ -1,0 +1,15 @@
+# Dual-VPS WireGuard config for Machine A (relay VPS, L4 forwarding only).
+# Replace placeholders with freshly generated keys (`wg genkey` / `wg pubkey`)
+# and Machine B's public IPv4 address. Do NOT commit real keys to Git.
+
+[Interface]
+Address = 10.66.0.1/30
+PrivateKey = <MACHINE_A_WG_PRIVATE_KEY>
+MTU = 1380
+
+[Peer]
+PublicKey = <MACHINE_B_WG_PUBLIC_KEY>
+PresharedKey = <OPTIONAL_WG_PSK>
+Endpoint = <B_PUBLIC_IPV4>:51820
+AllowedIPs = 10.66.0.2/32
+PersistentKeepalive = 25

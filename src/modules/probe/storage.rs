@@ -1,19 +1,15 @@
 //! Dedicated probe.sqlite3 storage engine, schema migration, rollups, retention, backup & restore.
 //! Completely isolated from personal-hub.sqlite3 and business device sync cursors.
 
+use crate::core::storage::SqliteWorker;
 use probe_core::{AgentConfig, unix_now_secs};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
-use tokio::{
-    sync::{Semaphore, oneshot},
-    task::spawn_blocking,
-    time::timeout,
-};
+use tokio::task::spawn_blocking;
 
 const PROBE_APP_ID: i32 = 0x5048_5052; // "PHPR"
 const PROBE_SCHEMA_VERSION: i32 = 2;
@@ -287,10 +283,7 @@ CREATE INDEX IF NOT EXISTS idx_dedup_received_at ON agent_reports_dedup(received
 "#;
 
 pub(crate) struct ProbeDb {
-    connection: Arc<Mutex<Connection>>,
-    admission: Arc<Semaphore>,
-    path: PathBuf,
-    release: OnceLock<oneshot::Sender<()>>,
+    worker: SqliteWorker,
 }
 
 impl ProbeDb {
@@ -300,15 +293,12 @@ impl ProbeDb {
             .await
             .map_err(|_| format!("probe db {}: open worker failed", path.display()))??;
         Ok(Self {
-            connection: Arc::new(Mutex::new(connection)),
-            admission: Arc::new(Semaphore::new(1)),
-            path,
-            release: OnceLock::new(),
+            worker: SqliteWorker::new(connection, path, "probe db"),
         })
     }
 
     pub(crate) fn path(&self) -> &Path {
-        &self.path
+        self.worker.path()
     }
 
     pub(crate) async fn call<T, F>(&self, op: &'static str, action: F) -> Result<T, String>
@@ -316,50 +306,42 @@ impl ProbeDb {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
     {
-        let permit = Arc::clone(&self.admission)
-            .acquire_owned()
-            .await
-            .expect("probe db admission never closed");
-        let connection = Arc::clone(&self.connection);
-        let result = spawn_blocking(move || {
-            let _permit = permit;
-            let mut conn = connection
-                .lock()
-                .map_err(|_| "probe db lock poisoned".to_owned())?;
-            action(&mut conn).map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|_| format!("probe db {}: {op} worker failed", self.path.display()))?;
-        result.map_err(|e| format!("probe db {}: cannot {op}: {e}", self.path.display()))
+        self.worker.call(op, action).await
     }
 
-    pub(crate) async fn close(self: Arc<Self>) -> Result<(), String> {
-        let (tx, rx) = oneshot::channel();
-        let _ = self.release.set(tx);
-        let connection = Arc::clone(&self.connection);
-        let admission = Arc::clone(&self.admission);
-        let path = self.path.clone();
+    pub(crate) async fn close(self: std::sync::Arc<Self>) -> Result<(), String> {
+        let pending = self.worker.prepare_close()?;
         drop(self);
-
-        let _ = timeout(Duration::from_secs(5), rx)
-            .await
-            .map_err(|_| "probe db still in use after shutdown deadline".to_owned())?;
-        let permit = admission
-            .acquire_owned()
-            .await
-            .expect("probe db admission never closed");
-        spawn_blocking(move || {
-            let _permit = permit;
-            let conn = Arc::try_unwrap(connection)
-                .map_err(|_| "probe db connection still in use".to_owned())?
-                .into_inner()
-                .map_err(|_| "probe db lock poisoned".to_owned())?;
-            conn.close().map_err(|(_, e)| e.to_string())
-        })
-        .await
-        .map_err(|_| format!("probe db {}: close worker failed", path.display()))?
-        .map_err(|e| format!("probe db {}: cannot close: {e}", path.display()))
+        pending.finish(Duration::from_secs(5)).await
     }
+}
+
+const REQUIRED_TABLES_PROBE_SQL: &[&str] = &[
+    "SELECT key, value FROM probe_meta LIMIT 0",
+    "SELECT singleton, config_version, config_json, updated_at FROM probe_settings LIMIT 0",
+    "SELECT provider, encrypted_value, hint, updated_at FROM probe_api_keys LIMIT 0",
+    "SELECT id, name, region_code, region_label, group_name, provider, plan_name, notes, is_local, enabled, sort_order, enrollment_token_hash, enrollment_expires_at, device_token_hash, revoked, agent_version, last_seen_at, last_boot_id, static_info_json, latest_metrics_json, latest_rates_json, latest_disk_json, install_hash, install_expires_at, ipv4, ipv6, ipv4_error, ipv6_error, ipv4_changed_at, ipv6_changed_at, ipv6_local_json, ipv6_source, traffic_quota_bytes, traffic_reset_day, traffic_mode, purchase_price_scaled, renewal_price_scaled, currency, billing_cycle, purchased_at, expires_at, auto_renew, billing_notes, created_at, updated_at FROM servers LIMIT 0",
+    "SELECT server_id, report_id, received_at FROM agent_reports_dedup LIMIT 0",
+    "SELECT server_id, ts, cpu_pct, cpu_steal_pct, load1, load5, load15, mem_total_bytes, mem_avail_bytes, mem_used_bytes, mem_used_pct, swap_total_bytes, swap_used_bytes, swap_used_pct, disk_total_bytes, disk_used_bytes, disk_avail_bytes, disk_used_pct, rx_bps, tx_bps, uptime_secs FROM metrics_raw LIMIT 0",
+    "SELECT server_id, bucket_ts, samples, cpu_avg, cpu_max, steal_avg, mem_avg, mem_max, swap_avg, disk_avg, load1_avg, rx_bps_avg, tx_bps_avg FROM metrics_15m LIMIT 0",
+    "SELECT server_id, bucket_ts, samples, cpu_avg, cpu_max, steal_avg, mem_avg, mem_max, swap_avg, disk_avg, load1_avg, rx_bps_avg, tx_bps_avg FROM metrics_1h LIMIT 0",
+    "SELECT server_id, nic_name, last_ts, last_rx, last_tx, boot_id FROM traffic_state LIMIT 0",
+    "SELECT server_id, day, rx_bytes, tx_bytes FROM traffic_daily LIMIT 0",
+    "SELECT id, server_id, ts, target_id, carrier, region, ip_version, method, status, sent, received, loss_pct, min_ms, avg_ms, median_ms, p95_ms, max_ms, jitter_ms, error FROM net_quality_samples LIMIT 0",
+    "SELECT server_id, day, carrier, region, ip_version, samples, ok_samples, median_ms_avg, loss_pct_avg, jitter_ms_avg, peak_median_ms_avg, offpeak_median_ms_avg FROM net_quality_daily LIMIT 0",
+    "SELECT id, server_id, service_id, category, ip_version, status, region, http_status, detail, checked_at FROM service_checks LIMIT 0",
+    "SELECT id, server_id, ip_version, ip, kind, source, status, score, score_scale, risk_level, is_current, checked_at, payload_json, error FROM ip_quality_snapshots LIMIT 0",
+    "SELECT task_id, server_id, task_json, state, message, result_json, created_at, updated_at FROM probe_tasks LIMIT 0",
+    "SELECT task_id, server_id, preset, status, download_mbps, upload_mbps, bytes_downloaded, bytes_uploaded, duration_ms, provider, error, created_at FROM speedtest_runs LIMIT 0",
+];
+
+fn validate_probe_schema(conn: &Connection) -> Result<(), String> {
+    for sql in REQUIRED_TABLES_PROBE_SQL {
+        conn.prepare(sql)
+            .map_err(|e| format!("probe db schema check failed: {e}"))?;
+    }
+    let _ = load_agent_config(conn).map_err(|e| format!("probe db settings invalid: {e}"))?;
+    Ok(())
 }
 
 fn open_probe_file(path: &Path) -> Result<Connection, String> {
@@ -368,6 +350,22 @@ fn open_probe_file(path: &Path) -> Result<Connection, String> {
             "probe db path must be absolute: {}",
             path.display()
         ));
+    }
+    match fs::metadata(path) {
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(format!(
+                "probe db path is not a regular file: {}",
+                path.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!(
+                "cannot inspect probe db file {}: {error}",
+                path.display()
+            ));
+        }
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("cannot create probe db directory: {e}"))?;
@@ -390,20 +388,43 @@ fn open_probe_file(path: &Path) -> Result<Connection, String> {
 
     let app_id: i32 = conn
         .pragma_query_value(None, "application_id", |r| r.get(0))
-        .unwrap_or(0);
+        .map_err(|e| format!("cannot read probe application_id: {e}"))?;
     let user_ver: i32 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
-        .unwrap_or(0);
+        .map_err(|e| format!("cannot read probe user_version: {e}"))?;
     if app_id != 0 && app_id != PROBE_APP_ID {
         return Err("probe db path belongs to a different SQLite application".to_owned());
     }
-    if user_ver > PROBE_SCHEMA_VERSION {
+    if !(0..=PROBE_SCHEMA_VERSION).contains(&user_ver) {
         return Err(format!(
-            "probe db schema version {user_ver} is newer than supported {PROBE_SCHEMA_VERSION}"
+            "probe db schema version {user_ver} is unsupported (expected 0..={PROBE_SCHEMA_VERSION})"
         ));
     }
     if app_id == PROBE_APP_ID && user_ver == PROBE_SCHEMA_VERSION {
+        validate_probe_schema(&conn)?;
         return Ok(conn);
+    }
+    if app_id == 0 && user_ver == 0 {
+        let existing_tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("cannot inspect probe sqlite_master: {e}"))?;
+        if existing_tables > 0 {
+            let recognized: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='servers')
+                        AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='probe_settings')",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| format!("cannot inspect probe tables: {e}"))?;
+            if !recognized {
+                return Err("probe db contains an unrecognized existing schema".to_owned());
+            }
+        }
     }
 
     let tx = conn
@@ -465,6 +486,7 @@ fn open_probe_file(path: &Path) -> Result<Connection, String> {
         .map_err(|e| format!("cannot set probe user_version: {e}"))?;
     tx.commit()
         .map_err(|e| format!("cannot commit probe schema: {e}"))?;
+    validate_probe_schema(&conn)?;
     Ok(conn)
 }
 
@@ -480,8 +502,10 @@ fn legacy_probe_profile_and_schedule_upgrade_once() {
         ('c','c','','only',NULL,555,1,1);
         INSERT INTO probe_tasks(task_id,server_id,task_json,state,created_at,updated_at)
         VALUES('t','a','{\"type\":\"service_check\",\"service_id\":\"copilot\"}','pending',1,1);").unwrap();
-    let mut cfg = AgentConfig::default();
-    cfg.enabled_services = vec!["copilot".into(), "google".into()];
+    let mut cfg = AgentConfig {
+        enabled_services: vec!["copilot".into(), "google".into()],
+        ..AgentConfig::default()
+    };
     cfg.intervals.resource_interval_secs = 300;
     conn.execute(
         "INSERT INTO probe_settings VALUES(1,7,?1,1)",
@@ -530,7 +554,9 @@ pub(crate) fn load_agent_config(conn: &Connection) -> rusqlite::Result<AgentConf
     let Some((ver, json_str)) = row else {
         return Ok(AgentConfig::default());
     };
-    let mut cfg: AgentConfig = serde_json::from_str(&json_str).unwrap_or_default();
+    let mut cfg: AgentConfig = serde_json::from_str(&json_str).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
+    })?;
     cfg.config_version = ver;
     Ok(cfg)
 }
@@ -687,6 +713,14 @@ pub(crate) fn prune_history_older_than(
 
 /// WAL-safe online backup using SQLite Backup API.
 pub(crate) fn backup_probe_db(source: &Path, dest: &Path) -> Result<(), String> {
+    let src_meta = fs::symlink_metadata(source)
+        .map_err(|e| format!("cannot inspect probe db {}: {e}", source.display()))?;
+    if !src_meta.file_type().is_file() {
+        return Err(format!(
+            "probe db source is not a regular file: {}",
+            source.display()
+        ));
+    }
     if dest.exists() {
         return Err(format!(
             "backup destination already exists: {}",
@@ -700,6 +734,13 @@ pub(crate) fn backup_probe_db(source: &Path, dest: &Path) -> Result<(), String> 
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|e| format!("cannot open probe db for backup: {e}"))?;
+    let app_id: i32 = src
+        .pragma_query_value(None, "application_id", |r| r.get(0))
+        .map_err(|e| format!("cannot read probe backup application_id: {e}"))?;
+    if app_id != PROBE_APP_ID {
+        return Err("source database is not a valid probe database".to_owned());
+    }
+    validate_probe_schema(&src)?;
     let mut dst = Connection::open_with_flags(
         dest,
         OpenFlags::SQLITE_OPEN_READ_WRITE

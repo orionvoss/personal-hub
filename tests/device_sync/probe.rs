@@ -2514,3 +2514,168 @@ fn probe_fast_local_collect_agent_long_poll_and_local_cancel() {
     let _ = mock_thread.join();
     s.stop();
 }
+
+#[test]
+fn probe_validation_utf8_keys_body_limits_and_unknown_schema_degrades() {
+    let f = Fixture::new();
+    let owner_hdr = f.add("probe-val-owner");
+    let mut cmd = f.command();
+    cmd.env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1");
+    let mut s = Server::start_command(&f, cmd);
+
+    // 1. UTF-8 API keys: rejected for ASCII header provider (abuseipdb), accepted & masked safely for query provider.
+    let bad_utf8 = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "PUT",
+        "/probe/api/api-keys",
+        Some(&json!({"provider":"abuseipdb","api_key":"密钥测试一二三四五六"})),
+    );
+    assert_eq!(bad_utf8.status, 400);
+    assert_eq!(bad_utf8.body["error"], "invalid_api_key");
+
+    let ok_utf8 = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "PUT",
+        "/probe/api/api-keys",
+        Some(&json!({"provider":"ipinfo","api_key":"令牌一二三四五六七八"})),
+    );
+    assert_eq!(ok_utf8.status, 200);
+    assert_eq!(ok_utf8.body["configured"], true);
+    let hint = ok_utf8.body["hint"].as_str().unwrap();
+    assert!(!hint.contains("令牌一二三四五六七八"));
+
+    // 2. Strict parameter validation replaces silent clamping.
+    for payload in [
+        json!({"id":"bad-sort","name":"Bad","sort_order":1_000_000}),
+        json!({"id":"bad-reset","name":"Bad","traffic_reset_day":32}),
+        json!({"id":"bad-quota","name":"Bad","traffic_quota_gb":-1.0}),
+    ] {
+        let r = request(
+            &f,
+            &s.address,
+            Some(&owner_hdr),
+            "POST",
+            "/probe/api/servers",
+            Some(&payload),
+        );
+        assert_eq!(r.status, 400, "should reject {payload}");
+    }
+    let bad_offline = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "PUT",
+        "/probe/api/settings",
+        Some(&json!({"offline_timeout_secs":10})),
+    );
+    assert_eq!(bad_offline.status, 400);
+    assert_eq!(bad_offline.body["error"], "invalid_json");
+
+    let mut valid_settings = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "GET",
+        "/probe/api/settings",
+        None,
+    )
+    .body["config"]
+        .clone();
+    valid_settings["offline_timeout_secs"] = json!(10);
+    let bad_offline_full = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "PUT",
+        "/probe/api/settings",
+        Some(&valid_settings),
+    );
+    assert_eq!(bad_offline_full.status, 400);
+    assert_eq!(bad_offline_full.body["error"], "invalid_offline_timeout");
+
+    let bad_prune = request(
+        &f,
+        &s.address,
+        Some(&owner_hdr),
+        "POST",
+        "/probe/api/maintenance/prune",
+        Some(&json!({"older_than_days":0})),
+    );
+    assert_eq!(bad_prune.status, 400);
+    assert_eq!(bad_prune.body["error"], "invalid_retention_days");
+
+    // Malformed query params return 400 instead of falling back silently.
+    assert_eq!(
+        request(
+            &f,
+            &s.address,
+            Some(&owner_hdr),
+            "GET",
+            "/probe/api/servers/local-hub/metrics?range=invalid",
+            None
+        )
+        .status,
+        400
+    );
+
+    // 3. Per-route Agent body limits: register > 16 KiB and report > 512 KiB return 413.
+    let big_reg = format!("{{\"pad\":\"{}\"}}", "x".repeat(17 * 1024));
+    let reg_resp = request_text(
+        &f,
+        &s.address,
+        None,
+        "POST",
+        "/probe/agent/register",
+        Some(&big_reg),
+    );
+    assert_eq!(reg_resp.status, 413);
+    assert_eq!(reg_resp.body["error"], "payload_too_large");
+
+    let big_rep = format!("{{\"pad\":\"{}\"}}", "x".repeat(520 * 1024));
+    let rep_resp = request_text(
+        &f,
+        &s.address,
+        None,
+        "POST",
+        "/probe/agent/report",
+        Some(&big_rep),
+    );
+    assert_eq!(rep_resp.status, 413);
+    assert_eq!(rep_resp.body["error"], "payload_too_large");
+
+    s.stop();
+
+    // 4. Unrecognized probe.sqlite3 schema degrades probe to 503 without breaking business modules.
+    let probe_db = f.db.parent().unwrap().join("probe.sqlite3");
+    let _ = fs::remove_file(&probe_db);
+    let foreign = rusqlite::Connection::open(&probe_db).unwrap();
+    foreign
+        .execute_batch(
+            "PRAGMA application_id = 12345; CREATE TABLE unrelated(id INTEGER PRIMARY KEY);",
+        )
+        .unwrap();
+    drop(foreign);
+
+    let mut cmd2 = f.command();
+    cmd2.env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1");
+    let mut s2 = Server::start_command(&f, cmd2);
+    assert_eq!(
+        request(&f, &s2.address, Some(&owner_hdr), "GET", "/todos", None).status,
+        200
+    );
+    let degraded = request(
+        &f,
+        &s2.address,
+        Some(&owner_hdr),
+        "GET",
+        "/probe/api/overview",
+        None,
+    );
+    assert_eq!(degraded.status, 503);
+    assert_eq!(degraded.body["error"], "probe_db_unavailable");
+    s2.stop();
+}

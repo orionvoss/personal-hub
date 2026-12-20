@@ -14,12 +14,22 @@ pub(crate) struct IngestOutcome {
     pub(crate) last_task_result: Option<serde_json::Value>,
 }
 
+fn to_json_text<T: serde::Serialize>(value: &T) -> rusqlite::Result<String> {
+    serde_json::to_string(value).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+}
+
+fn require_tz(tz: Option<Tz>) -> rusqlite::Result<Tz> {
+    tz.ok_or_else(|| {
+        rusqlite::Error::ToSqlConversionFailure("missing hub time zone for traffic sample".into())
+    })
+}
+
 pub(crate) fn ingest_report_items(
     conn: &mut Connection,
     server_id: &str,
     agent_version: &str,
     items: &[ReportItem],
-    tz: Tz,
+    tz: Option<Tz>,
     client_config_version: Option<i64>,
 ) -> rusqlite::Result<IngestOutcome> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -41,7 +51,7 @@ pub(crate) fn ingest_report_items_in_tx(
     server_id: &str,
     agent_version: &str,
     items: &[ReportItem],
-    tz: Tz,
+    tz: Option<Tz>,
     cached_config: Option<&AgentConfig>,
     client_config_version: Option<i64>,
 ) -> rusqlite::Result<IngestOutcome> {
@@ -81,7 +91,7 @@ pub(crate) fn ingest_report_items_in_tx(
         accepted += 1;
 
         if let Some(si) = &item.static_info {
-            let si_json = serde_json::to_string(si).unwrap_or_else(|_| "{}".to_owned());
+            let si_json = to_json_text(si)?;
             tx.execute(
                 "UPDATE servers SET static_info_json=?2, updated_at=?3 WHERE id=?1",
                 params![server_id, si_json, now],
@@ -92,7 +102,14 @@ pub(crate) fn ingest_report_items_in_tx(
             let rates = if m.nics.is_empty() {
                 None
             } else {
-                apply_network_sample(tx, server_id, item.ts, &item.boot_id, &m.nics, tz)?
+                apply_network_sample(
+                    tx,
+                    server_id,
+                    item.ts,
+                    &item.boot_id,
+                    &m.nics,
+                    require_tz(tz)?,
+                )?
             };
             task_rates = rates;
             let rx_bps = rates.map(|r| r.rx_bps);
@@ -149,8 +166,8 @@ pub(crate) fn ingest_report_items_in_tx(
             };
             let (metrics_json, disk_json_opt) = if let Some(ref ds) = fresh_disk {
                 task_disk = Some(ds.clone());
-                let mj = serde_json::to_string(m).unwrap_or_else(|_| "{}".to_owned());
-                let dj = serde_json::to_string(ds).unwrap_or_else(|_| "{}".to_owned());
+                let mj = to_json_text(m)?;
+                let dj = to_json_text(ds)?;
                 (mj, Some(dj))
             } else {
                 let prev_row: Option<(Option<String>, Option<String>)> = tx
@@ -180,13 +197,9 @@ pub(crate) fn ingest_report_items_in_tx(
                     merged.disk_used_pct = prev_m.disk_used_pct;
                     merged.disks = prev_m.disks;
                 }
-                (
-                    serde_json::to_string(&merged).unwrap_or_else(|_| "{}".to_owned()),
-                    None,
-                )
+                (to_json_text(&merged)?, None)
             };
-            let rates_json_opt =
-                rates.map(|r| serde_json::to_string(&r).unwrap_or_else(|_| "{}".to_owned()));
+            let rates_json_opt = rates.as_ref().map(to_json_text).transpose()?;
             tx.execute(
                 "UPDATE servers SET
                     latest_metrics_json=?2,
@@ -198,7 +211,7 @@ pub(crate) fn ingest_report_items_in_tx(
         }
 
         if let Some(ds) = &item.disk_sample {
-            let disk_json = serde_json::to_string(ds).unwrap_or_else(|_| "{}".to_owned());
+            let disk_json = to_json_text(ds)?;
             tx.execute(
                 "UPDATE servers SET latest_disk_json=?2 WHERE id=?1",
                 params![server_id, disk_json],
@@ -220,8 +233,7 @@ pub(crate) fn ingest_report_items_in_tx(
                 prev_m.disk_avail_bytes = Some(ds.disk_avail_bytes);
                 prev_m.disk_used_pct = Some(ds.disk_used_pct);
                 prev_m.disks = Some(ds.disks.clone());
-                let metrics_json =
-                    serde_json::to_string(&prev_m).unwrap_or_else(|_| "{}".to_owned());
+                let metrics_json = to_json_text(&prev_m)?;
                 tx.execute(
                     "UPDATE servers SET latest_metrics_json=?2 WHERE id=?1",
                     params![server_id, metrics_json],
@@ -230,10 +242,16 @@ pub(crate) fn ingest_report_items_in_tx(
         }
 
         if let Some(tsamp) = &item.traffic_sample
-            && let Some(rates) =
-                apply_network_sample(tx, server_id, item.ts, &item.boot_id, &tsamp.nics, tz)?
+            && let Some(rates) = apply_network_sample(
+                tx,
+                server_id,
+                item.ts,
+                &item.boot_id,
+                &tsamp.nics,
+                require_tz(tz)?,
+            )?
         {
-            let rates_json = serde_json::to_string(&rates).unwrap_or_else(|_| "{}".to_owned());
+            let rates_json = to_json_text(&rates)?;
             tx.execute(
                 "UPDATE servers SET latest_rates_json=?2 WHERE id=?1",
                 params![server_id, rates_json],

@@ -1,0 +1,13 @@
+# Dual-VPS WireGuard config for Machine B (main Personal Hub + Caddy VPS).
+# Replace placeholders with freshly generated keys. Do NOT commit real keys to Git.
+
+[Interface]
+Address = 10.66.0.2/30
+ListenPort = 51820
+PrivateKey = <MACHINE_B_WG_PRIVATE_KEY>
+MTU = 1380
+
+[Peer]
+PublicKey = <MACHINE_A_WG_PUBLIC_KEY>
+PresharedKey = <OPTIONAL_WG_PSK>
+AllowedIPs = 10.66.0.1/32

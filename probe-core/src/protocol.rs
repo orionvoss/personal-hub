@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const MAX_REPORT_BATCH_ITEMS: usize = 64;
+pub const MAX_REGISTER_BODY_BYTES: usize = 16 * 1024;
 pub const MAX_REPORT_BODY_BYTES: usize = 512 * 1024;
 pub const MAX_NET_SAMPLES_PER_ROUND: usize = 32;
 pub const MAX_SERVICE_CHECKS_PER_BATCH: usize = 64;
@@ -74,37 +75,6 @@ impl Default for CollectionIntervals {
 }
 
 impl CollectionIntervals {
-    pub fn clamp(&mut self) {
-        self.resource_interval_secs = self
-            .resource_interval_secs
-            .clamp(MIN_RESOURCE_INTERVAL_SECS, MAX_RESOURCE_INTERVAL_SECS);
-        self.traffic_interval_secs = self
-            .traffic_interval_secs
-            .clamp(MIN_RESOURCE_INTERVAL_SECS, MAX_RESOURCE_INTERVAL_SECS);
-        self.heartbeat_interval_secs = self
-            .heartbeat_interval_secs
-            .clamp(MIN_RESOURCE_INTERVAL_SECS, MAX_RESOURCE_INTERVAL_SECS);
-        self.disk_interval_secs = self
-            .disk_interval_secs
-            .clamp(MIN_DISK_INTERVAL_SECS, MAX_DISK_INTERVAL_SECS);
-        self.net_quality_interval_secs = self
-            .net_quality_interval_secs
-            .clamp(MIN_NET_QUALITY_INTERVAL_SECS, MAX_NET_QUALITY_INTERVAL_SECS);
-        self.public_ip_interval_secs = self
-            .public_ip_interval_secs
-            .clamp(MIN_PUBLIC_IP_INTERVAL_SECS, MAX_PUBLIC_IP_INTERVAL_SECS);
-        self.services_interval_secs = self
-            .services_interval_secs
-            .clamp(MIN_SERVICES_INTERVAL_SECS, MAX_SERVICES_INTERVAL_SECS);
-        self.ip_risk_interval_secs = self
-            .ip_risk_interval_secs
-            .clamp(MIN_IP_RISK_INTERVAL_SECS, MAX_IP_RISK_INTERVAL_SECS);
-        self.ip_meta_interval_secs = self
-            .ip_meta_interval_secs
-            .clamp(MIN_IP_META_INTERVAL_SECS, MAX_IP_META_INTERVAL_SECS);
-        self.net_quality_packets = self.net_quality_packets.clamp(5, 30);
-    }
-
     pub fn validate(&self) -> Result<(), &'static str> {
         if !(MIN_RESOURCE_INTERVAL_SECS..=MAX_RESOURCE_INTERVAL_SECS)
             .contains(&self.resource_interval_secs)

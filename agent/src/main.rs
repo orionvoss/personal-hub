@@ -3,6 +3,7 @@
 mod config;
 mod runner;
 mod spool;
+mod transport;
 
 use config::{AgentFileConfig, StagedConfigFile, read_token_file, validate_server_url};
 use probe_core::{AGENT_VERSION, RegisterRequest, RegisterResponse, sysinfo::collect_static_info};

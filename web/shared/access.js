@@ -442,7 +442,10 @@ export function createAccess(area) {
 export function bindAccessControls(io, access, activate, on, show) {
   io.access = access;
   io.writeResultUnknown = () => writeResultUnknown(io);
-  import("/assets/shared/service-worker.js").then(({ registerOfflineShell }) => registerOfflineShell());
+  const startOfflineShell = () =>
+    import("/assets/shared/service-worker.js").then(({ registerOfflineShell }) => registerOfflineShell());
+  if (document.readyState === "complete") startOfflineShell();
+  else window.addEventListener("load", startOfflineShell, { once: true });
   import("/assets/shared/search.js").then(({ connectWorkspaceSearch }) => connectWorkspaceSearch(io));
   const originalLock = io.lock, originalDisconnect = io.disconnect;
   let restoring = true, publishedMode, publishedPending, progress;
