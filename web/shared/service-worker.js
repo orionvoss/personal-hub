@@ -60,7 +60,7 @@ export function registerOfflineShell() {
     }
     watch(result.installing);
     result.addEventListener("updatefound", () => watch(result.installing));
-    // A failed update leaves the active shell and every page's drafts intact.
+    // A failed update leaves the active shell intact.
     if (!result.installing && !result.waiting) result.update().catch(() => {});
     return result;
   }).catch(() => {

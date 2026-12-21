@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn owner_key_initialization_cookie_csrf_independent_contexts_logout_and_expiry() {
+fn owner_key_initialization_cookie_csrf_shared_session_logout_and_expiry() {
     let f = Fixture::new();
     let non_terminal = f.admin(&["owner", "init"]);
     assert!(!non_terminal.status.success());
@@ -78,36 +78,13 @@ fn owner_key_initialization_cookie_csrf_independent_contexts_logout_and_expiry()
     let updated = call(&f, &s, &without_csrf, "GET", "/auth/session", None);
     assert_eq!(updated.body["time_zone"], "Pacific/Auckland");
     assert_eq!(updated.body["high_watermark"], 0);
-    let time = call(&f, &s, &cookie, "POST", "/auth/client", Some(&Value::Null));
-    let finance = call(&f, &s, &cookie, "POST", "/auth/client", Some(&Value::Null));
-    assert_eq!(time.status, 200);
-    assert_eq!(finance.status, 200);
-    assert_ne!(time.body["client"]["id"], finance.body["client"]["id"]);
-    let incorrect_proof = json!({"id":time.body["client"]["id"],"secret":"0".repeat(64)});
-    let unavailable = call(
-        &f,
-        &s,
-        &cookie,
-        "POST",
-        "/auth/client",
-        Some(&incorrect_proof),
-    );
-    assert_eq!(unavailable.status, 409);
-    assert_eq!(unavailable.body["error"], "client_context_unavailable");
-    let unavailable = key_login(&f, &s, &key, Some(incorrect_proof.clone()), true);
-    assert_eq!(unavailable.status, 409);
-    assert_eq!(unavailable.body["error"], "client_context_unavailable");
-    let incorrect = cookie_header(&f, &login, true, Some(&incorrect_proof));
+    assert!(login.body.get("client").is_none());
     assert_eq!(
-        call(&f, &s, &incorrect, "GET", "/devices/me", None).status,
-        401
+        call(&f, &s, &cookie, "POST", "/auth/client", Some(&Value::Null)).status,
+        404
     );
-    let a = cookie_header(&f, &login, true, Some(&time.body["client"]));
-    let b = cookie_header(&f, &login, true, Some(&finance.body["client"]));
-    assert_ne!(
-        call(&f, &s, &a, "GET", "/devices/me", None).body["device_id"],
-        call(&f, &s, &b, "GET", "/devices/me", None).body["device_id"]
-    );
+    let a = cookie.clone();
+    let b = cookie.clone();
     assert_eq!(
         push(&f, &s, &a, &put("one", "one", 0, "shared owner data")).status,
         200
@@ -117,34 +94,13 @@ fn owner_key_initialization_cookie_csrf_independent_contexts_logout_and_expiry()
         "shared owner data"
     );
     assert_eq!(
-        call(&f, &s, &a, "POST", "/sync/ack", Some(&json!({"cursor":1}))).status,
-        200
-    );
-    assert_eq!(
-        call(&f, &s, &b, "GET", "/devices/me", None).body["acknowledged_cursor"],
-        0
-    );
-    assert_eq!(
         call(&f, &s, &cookie, "POST", "/auth/logout", Some(&json!({}))).status,
         200
     );
     assert_eq!(pull(&f, &s, &a, 0, 1).status, 401);
     let relogin = key_login(&f, &s, &key, None, false);
     let cookie2 = cookie_header(&f, &relogin, true, None);
-    let resumed = call(
-        &f,
-        &s,
-        &cookie2,
-        "POST",
-        "/auth/client",
-        Some(&time.body["client"]),
-    );
-    assert_eq!(resumed.status, 200);
-    let a2 = cookie_header(&f, &relogin, true, Some(&time.body["client"]));
-    assert_eq!(
-        call(&f, &s, &a2, "GET", "/devices/me", None).body["acknowledged_cursor"],
-        1
-    );
+    let a2 = cookie2;
     assert_eq!(
         push(&f, &s, &a2, &put("one", "one", 0, "shared owner data")).status,
         200
@@ -226,76 +182,13 @@ fn owner_key_initialization_cookie_csrf_independent_contexts_logout_and_expiry()
     assert_eq!(call(&f, &s, &p1, "GET", "/devices/me", None).status, 200);
     assert!(f.admin(&["owner", "revoke-all"]).status.success());
     assert_eq!(call(&f, &s, &p1, "GET", "/devices/me", None).status, 401);
-    let resumed = key_login(&f, &s, &rotated, Some(login.body["client"].clone()), true);
+    let resumed = key_login(&f, &s, &rotated, None, true);
     let p2 = program_header(&f, &resumed);
     assert_eq!(
         call(&f, &s, &p2, "GET", "/devices/me", None).body["device_id"],
-        login.body["client"]["id"]
+        login.body["namespace"]
     );
     s.stop();
-}
-
-#[test]
-fn schema_thirteen_conversion_refuses_to_modify_the_previous_generation() {
-    let mut f = Fixture::new();
-    let key = owner_key(&f, "init");
-    let mut old = Server::start(&f);
-    let session = key_login(&f, &old, &key, None, true);
-    let header = program_header(&f, &session);
-    let body = put("applied", "entry", 0, "retained data");
-    let receipt = push(&f, &old, &header, &body);
-    assert_eq!(receipt.status, 200);
-    let competing = put("conflict", "entry", 0, "retained candidate");
-    let conflict = push(&f, &old, &header, &competing);
-    assert_eq!(conflict.status, 409);
-    assert_eq!(
-        call(
-            &f,
-            &old,
-            &header,
-            "POST",
-            "/sync/ack",
-            Some(&json!({"cursor":1}))
-        )
-        .status,
-        200
-    );
-    old.stop();
-
-    let old_path = f.directory.path().join("old-schema14.sqlite3");
-    schema_fourteen_copy(&f, &old_path);
-    f.db = old_path;
-    // The exact migration-13 table and still-live phub2 sessions model the old database.
-    let original_table = include_str!("../../../migrations/0013_owner_sessions_conflicts.sql")
-        .split("CREATE TABLE owner_login_limit")
-        .next()
-        .unwrap();
-    let mut c = f.connection();
-    let tx = c.transaction().unwrap();
-    tx.execute_batch("DROP TABLE owner_access").unwrap();
-    tx.execute_batch(original_table).unwrap();
-    tx.execute(
-        "INSERT INTO owner_account VALUES(1,'old-owner',zeroblob(16),zeroblob(32),1)",
-        [],
-    )
-    .unwrap();
-    tx.pragma_update(None, "user_version", 13).unwrap();
-    tx.commit().unwrap();
-    c.close().unwrap();
-    let retained = f.snapshot();
-    let candidates =
-        f.rows("SELECT json_array(id,request_json,local_json,remote_json) FROM sync_conflicts");
-    assert_eq!(candidates.len(), 1);
-
-    let original = fs::read(&f.db).unwrap();
-    assert!(!owner_terminal(&f, "convert").status.success());
-    assert_eq!(f.count("PRAGMA user_version"), 13);
-    assert_eq!(fs::read(&f.db).unwrap(), original);
-    assert_eq!(f.snapshot(), retained);
-    assert_eq!(
-        f.rows("SELECT json_array(id,request_json,local_json,remote_json) FROM sync_conflicts"),
-        candidates
-    );
 }
 
 #[test]
@@ -307,8 +200,8 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
     let login_b = key_login(&f, &s, &key, None, true);
     let a = program_header(&f, &login_a);
     let b = program_header(&f, &login_b);
-    let a_id = login_a.body["client"]["id"].as_str().unwrap();
-    let b_id = login_b.body["client"]["id"].as_str().unwrap();
+    let a_id = login_a.body["csrf"].as_str().unwrap();
+    let b_id = login_b.body["csrf"].as_str().unwrap();
     for header in [&a, &b, &a, &b] {
         assert_eq!(call(&f, &s, header, "GET", "/devices/me", None).status, 200);
     }
@@ -339,7 +232,7 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
     let last_seen = |id: &str| -> i64 {
         f.connection()
             .query_row(
-                "SELECT last_seen FROM owner_sessions WHERE client_id=?1",
+                "SELECT last_seen FROM owner_sessions WHERE csrf=?1",
                 [id],
                 |row| row.get(0),
             )
@@ -373,13 +266,9 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
     assert_eq!(f.count("SELECT count(*) FROM sync_requests"), 1);
 
     let browser = key_login(&f, &s, &key, None, false);
-    let cookie = cookie_header(&f, &browser, true, None);
-    let first = call(&f, &s, &cookie, "POST", "/auth/client", Some(&Value::Null));
-    let second = call(&f, &s, &cookie, "POST", "/auth/client", Some(&Value::Null));
-    assert_eq!(first.status, 200);
-    assert_eq!(second.status, 200);
-    let ca = cookie_header(&f, &browser, true, Some(&first.body["client"]));
-    let cb = cookie_header(&f, &browser, true, Some(&second.body["client"]));
+    let ca = cookie_header(&f, &browser, true, None);
+    let second = key_login(&f, &s, &key, None, false);
+    let cb = cookie_header(&f, &second, true, None);
     let program = key_login(&f, &s, &key, None, true);
     let bearer = program_header(&f, &program);
     assert_eq!(
@@ -387,24 +276,10 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
         200
     );
     assert_eq!(
-        call(&f, &s, &ca, "POST", "/sync/ack", Some(&json!({"cursor":2}))).status,
+        call(&f, &s, &ca, "POST", "/auth/logout", Some(&json!({}))).status,
         200
     );
-    for _ in 0..5 {
-        for (header, client, cursor) in [
-            (&ca, &first.body["client"]["id"], 2),
-            (&bearer, &program.body["client"]["id"], 0),
-            (&cb, &second.body["client"]["id"], 0),
-        ] {
-            let response = call(&f, &s, header, "GET", "/devices/me", None);
-            assert_eq!(response.status, 200);
-            assert_eq!(&response.body["device_id"], client);
-            assert_eq!(response.body["acknowledged_cursor"], cursor);
-        }
-    }
-    let first_id = first.body["client"]["id"].as_str().unwrap();
-    assert!(f.admin(&["device", "revoke", first_id]).status.success());
-    assert_eq!(call(&f, &s, &ca, "GET", "/devices/me", None).status, 401);
+    assert_eq!(call(&f, &s, &ca, "GET", "/auth/session", None).status, 401);
     assert_eq!(call(&f, &s, &cb, "GET", "/devices/me", None).status, 200);
     assert_eq!(
         call(&f, &s, &bearer, "GET", "/devices/me", None).status,
@@ -434,7 +309,7 @@ fn read_requests_throttle_last_seen_refresh_and_honor_revocation() {
     let mut s = Server::start(&f);
     let login = key_login(&f, &s, &key, None, true);
     let h = program_header(&f, &login);
-    let client_id = login.body["client"]["id"].as_str().unwrap();
+    let client_id = login.body["csrf"].as_str().unwrap();
 
     // Warm up client generation header so test requests hit the server directly.
     assert_eq!(call(&f, &s, &h, "GET", "/devices/me", None).status, 200);
@@ -446,7 +321,7 @@ fn read_requests_throttle_last_seen_refresh_and_honor_revocation() {
     let within_window = now - 60;
     f.connection()
         .execute(
-            "UPDATE owner_sessions SET created_at=?1,last_seen=?1 WHERE client_id=?2",
+            "UPDATE owner_sessions SET created_at=?1,last_seen=?1 WHERE csrf=?2",
             rusqlite::params![within_window, client_id],
         )
         .unwrap();
@@ -461,7 +336,7 @@ fn read_requests_throttle_last_seen_refresh_and_honor_revocation() {
     let last_seen = |id: &str| -> i64 {
         f.connection()
             .query_row(
-                "SELECT last_seen FROM owner_sessions WHERE client_id=?1",
+                "SELECT last_seen FROM owner_sessions WHERE csrf=?1",
                 [id],
                 |row| row.get(0),
             )
@@ -476,7 +351,7 @@ fn read_requests_throttle_last_seen_refresh_and_honor_revocation() {
     let expired_window = now - 305;
     f.connection()
         .execute(
-            "UPDATE owner_sessions SET created_at=?1,last_seen=?1 WHERE client_id=?2",
+            "UPDATE owner_sessions SET created_at=?1,last_seen=?1 WHERE csrf=?2",
             rusqlite::params![expired_window, client_id],
         )
         .unwrap();
@@ -488,7 +363,7 @@ fn read_requests_throttle_last_seen_refresh_and_honor_revocation() {
 
     f.connection()
         .execute(
-            "UPDATE owner_sessions SET created_at=?1,last_seen=?1 WHERE client_id=?2",
+            "UPDATE owner_sessions SET created_at=?1,last_seen=?1 WHERE csrf=?2",
             rusqlite::params![expired_window, client_id],
         )
         .unwrap();
@@ -847,5 +722,55 @@ fn browser_invitation_is_atomic_and_independently_revocable() {
         404
     );
     assert_eq!(redeem(&issue()).status, 204);
+    s.stop();
+}
+
+#[test]
+fn owner_lists_and_revokes_a_single_session_without_exposing_credentials() {
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let mut s = Server::start(&f);
+    let browser = key_login(&f, &s, &key, None, false);
+    let a = cookie_header(&f, &browser, true, None);
+    let b = program_header(&f, &key_login(&f, &s, &key, None, true));
+    let list = call(&f, &s, &a, "GET", "/auth/sessions", None);
+    assert_eq!(list.status, 200, "{}", list.body);
+    let rows = list.body["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row.as_object().unwrap().len(), 6);
+        assert_eq!(row["id"].as_str().unwrap().len(), 32);
+        assert_ne!(row["program"], row["current"]);
+    }
+    let id = &rows.iter().find(|v| v["program"] == true).unwrap()["id"];
+    let body = json!({"id":id});
+    let no_csrf = cookie_header(&f, &browser, false, None);
+    assert_eq!(
+        call(
+            &f,
+            &s,
+            &no_csrf,
+            "POST",
+            "/auth/sessions/revoke",
+            Some(&body)
+        )
+        .status,
+        401
+    );
+    assert_eq!(call(&f, &s, &b, "GET", "/auth/session", None).status, 200);
+    for expected in [true, false] {
+        assert_eq!(
+            call(&f, &s, &a, "POST", "/auth/sessions/revoke", Some(&body)).body["revoked"],
+            expected
+        );
+    }
+    assert_eq!(call(&f, &s, &b, "GET", "/auth/session", None).status, 401);
+    assert_eq!(
+        call(&f, &s, &a, "GET", "/auth/sessions", None).body["sessions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     s.stop();
 }

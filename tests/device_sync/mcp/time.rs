@@ -187,43 +187,13 @@ async fn mcp_sdk_time_lifecycle_execution_and_recurrence() {
         200
     );
     let exec_conflict = m.call("todo_update", json!({"request_id":"exec-local-edit","id":"exec-task","base_version":2,"patch":{"title":"completed local candidate"}})).await;
-    assert_eq!(exec_conflict["error"], "todo_deleted");
-    let conflicts = m.ok("conflict_list", json!({})).await;
-    let cid = conflicts["conflicts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["entity_id"] == "exec-task")
-        .unwrap()["id"]
-        .clone();
-    let review = m.ok("conflict_get", json!({"id":cid})).await;
-    assert_eq!(review["conflict"]["base"], exec_done["todo"]);
-    assert_eq!(review["conflict"]["current"]["deleted"], true);
-    m.ok("conflict_decide", json!({"request_id":"exec-recreate","id":cid,"expected_version":3,"choice":"recreate_local","new_id":"exec-recreated","confirm":true})).await;
-    m.ok(
-        "conflict_apply",
-        json!({"request_id":"exec-apply","id":cid,"decision_id":"exec-recreate","confirm":true}),
-    )
-    .await;
-    let mut expected = exec_done["todo"].clone();
-    expected["id"] = json!("exec-recreated");
-    expected["version"] = json!(1);
-    expected["title"] = json!("completed local candidate");
-    assert_eq!(
-        m.ok("todo_get", json!({"id":"exec-recreated"})).await["todo"],
-        expected
-    );
-    assert_eq!(
-        call(&f, &server, &web, "GET", "/todos/exec-recreated", None).body["todo"],
-        expected
-    );
+    assert_eq!(exec_done["todo"]["completed_at"], completed_at);
+    assert_eq!(exec_conflict["error"], "version_conflict");
+    assert!(exec_conflict["data"]["current"].is_null());
+    assert_eq!(exec_conflict["data"]["reread_tool"], "todo_get");
     assert_eq!(
         f.count("SELECT count(*) FROM todos WHERE id='exec-task' AND deleted=1 AND version=3"),
         1
-    );
-    assert_eq!(
-        m.ok("conflict_get", json!({"id":cid})).await["conflict"]["resolved"],
-        true
     );
 
     m.ok("series_create", json!({"request_id":"series","id":"series","base_version":0,"data":event("系列"),"rule":rule()})).await;
@@ -345,14 +315,9 @@ async fn mcp_sdk_time_projects_subtasks_and_recurring_todos() {
         .await["error"],
         "version_conflict"
     );
-    let list = m.ok("conflict_list", json!({})).await;
-    let pid = &list["conflicts"][0]["id"];
-    let candidate = m.ok("conflict_get", json!({"id":pid})).await;
-    assert_eq!(candidate["conflict"]["local"]["data"]["title"], "local");
-    m.ok("conflict_decide", json!({"request_id":"choose","id":pid,"expected_version":2,"choice":"use_local","confirm":true})).await;
     m.ok(
-        "conflict_apply",
-        json!({"request_id":"apply","id":pid,"decision_id":"choose","confirm":true}),
+        "project_update",
+        json!({"request_id":"choose","id":"p","base_version":2,"patch":{"title":"local"}}),
     )
     .await;
     assert_eq!(
@@ -417,20 +382,7 @@ async fn mcp_sdk_time_projects_subtasks_and_recurring_todos() {
         200
     );
     assert_eq!(m.call("todo_series_update", json!({"request_id":"repeat-stale","id":"repeat","base_version":1,"patch":{"title":"本地标题"}})).await["error"], "version_conflict");
-    let conflicts = m.ok("conflict_list", json!({})).await;
-    let conflict_id = conflicts["conflicts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["entity_id"] == "repeat" && c["resolved"] == false)
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    let details = m.ok("conflict_get", json!({"id":conflict_id})).await;
-    assert_eq!(details["conflict"]["base"]["data"]["title"], "月末核对");
-    assert_eq!(details["conflict"]["local"]["data"]["title"], "本地标题");
-    m.ok("conflict_decide", json!({"request_id":"repeat-decision","id":conflict_id,"expected_version":2,"choice":"use_local","confirm":true})).await;
-    m.ok("conflict_apply", json!({"request_id":"repeat-apply","id":conflict_id,"decision_id":"repeat-decision","confirm":true})).await;
+    m.ok("todo_series_update",json!({"request_id":"repeat-new","id":"repeat","base_version":2,"patch":{"title":"本地标题"}})).await;
     let current = m.ok("todo_series_get", json!({"id":"repeat"})).await;
     assert_eq!(current["todo_series"]["data"]["title"], "本地标题");
     let calendar = m
@@ -465,21 +417,15 @@ async fn mcp_sdk_time_projects_subtasks_and_recurring_todos() {
         200
     );
     assert_eq!(m.call("todo_update", json!({"request_id":"local-title","id":id,"base_version":4,"patch":{"title":"保留本地未跳过候选"}})).await["error"], "version_conflict");
-    let conflicts = m.ok("conflict_list", json!({})).await;
-    let conflict_id = conflicts["conflicts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["entity_id"] == id && c["resolved"] == false)
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    m.ok("conflict_decide", json!({"request_id":"skip-choice","id":conflict_id,"expected_version":5,"choice":"use_local","confirm":true})).await;
-    m.ok("conflict_apply", json!({"request_id":"skip-apply","id":conflict_id,"decision_id":"skip-choice","confirm":true})).await;
+    m.ok(
+        "todo_update",
+        json!({"request_id":"skip-title","id":id,"base_version":5,"patch":{"title":"更新标题"}}),
+    )
+    .await;
     let resolved = m.ok("todo_get", json!({"id":id})).await;
-    assert_eq!(resolved["todo"]["title"], "保留本地未跳过候选");
+    assert_eq!(resolved["todo"]["title"], "更新标题");
     assert_eq!(resolved["todo"]["completed"], false);
-    assert!(resolved["todo"].get("skipped").is_none());
+    assert_eq!(resolved["todo"]["skipped"], true);
     assert_eq!(resolved["todo"]["source"], skipped["todo"]["source"]);
 
     m.close().await;

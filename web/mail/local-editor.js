@@ -19,37 +19,22 @@ export function createMailLocalEditor({ io }) {
   }
   function controls() {
     const available = io.available?.();
-    $("save-local").disabled = !available || !localEditor;
+    $("save-local").disabled = !!io.session?.offline || !available || !localEditor;
     for (const id of ["local-tags", "local-archived", "local-links"])
       $(id).disabled = !available || !localEditor;
     $("local-close").disabled = !!io.preparing;
     picker.controls();
   }
-  function installLocal(snapshot, form, id) {
-    localEditor = { snapshot: structuredClone(snapshot), id: id || crypto.randomUUID() };
-    $("local-tags").value = form?.tags ?? snapshot.data.local.tags.join(", ");
-    $("local-archived").checked = form?.archived ?? snapshot.data.local.archived;
+  function installLocal(snapshot) {
+    localEditor = { snapshot: structuredClone(snapshot) };
+    $("local-tags").value = snapshot.data.local.tags.join(", ");
+    $("local-archived").checked = snapshot.data.local.archived;
     $("local-links").value =
-      form?.links ?? snapshot.data.local.links.map((v) => v.kind + ":" + v.id).join("\n");
+      snapshot.data.local.links.map((v) => v.kind + ":" + v.id).join("\n");
     $("local-base").textContent =
       "原版本 " + snapshot.version + "；只更新 Hub 整理，不移动原邮箱。";
     $("local-dialog").showModal();
-    io.drafts.begin("mail-local");
     controls();
-  }
-  function captureLocal() {
-    return localEditor
-      ? {
-          id: localEditor.id,
-          entityId: localEditor.snapshot.id,
-          snapshot: localEditor.snapshot,
-          form: {
-            tags: $("local-tags").value,
-            archived: $("local-archived").checked,
-            links: $("local-links").value,
-          },
-        }
-      : null;
   }
   async function saveLocal(event) {
     event.preventDefault();
@@ -63,52 +48,24 @@ export function createMailLocalEditor({ io }) {
       links: links($("local-links").value),
     };
     if (!validLocal(local)) throw new Error("标签或关联格式无效。");
-    io.preparing = true;
-    io.lock();
-    let draft;
-    try {
-      draft = await io.drafts.saveCurrent("mail-local", { announce: false });
-    } finally {
-      if (own === io.session) {
-        io.preparing = false;
-        io.lock();
-      }
-    }
-    if (own !== io.session || localEditor !== editing) return;
-    if (own.offline) {
-      status("本机整理草稿已保留，未提交。");
-      return;
-    }
+    if (own.offline) return status("请联网后保存。", true);
     const result = await io.command(
       editing.snapshot.id,
       editing.snapshot.version,
       { type: "annotate", local },
-      { draftId: draft.id, draftRevision: draft.revision },
     );
     if (result && own === io.session) {
       localEditor = null;
       $("local-dialog").close();
     }
   }
-  function mountDrafts() {
-    io.drafts.register("mail-local", {
-      capture: captureLocal,
-      restore: async (record) => installLocal(record.snapshot, record.form, record.id),
-      label: (record) => "邮件整理 · " + record.snapshot.data.subject,
-    });
-  }
-  on("local-form", "submit", saveLocal);
   on("local-close", "click", async () => {
-    io.drafts.autoSave("mail-local");
-    await io.drafts.flush();
     localEditor = null;
     $("local-dialog").close();
   });
-  $("local-form").addEventListener("input", () => io.drafts.autoSave("mail-local"));
-  $("local-form").addEventListener("change", () => io.drafts.autoSave("mail-local"));
   $("local-dialog").addEventListener("cancel", (event) => {
     event.preventDefault();
     $("local-close").click();
   });
-  return { reset, controls, open: installLocal, mountDrafts };
+  return { reset, controls, open: installLocal };
 }

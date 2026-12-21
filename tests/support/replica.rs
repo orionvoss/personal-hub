@@ -24,7 +24,6 @@ struct DiskReplica {
     cursor: i64,
     remote: BTreeMap<String, Value>,
     operations: BTreeMap<String, LocalOperation>,
-    decisions: BTreeMap<String, Value>,
 }
 
 pub(crate) struct Replica {
@@ -48,13 +47,11 @@ impl Replica {
                 cursor: 0,
                 remote: BTreeMap::new(),
                 operations: BTreeMap::new(),
-                decisions: BTreeMap::new(),
             }
         };
         assert_eq!(disk.format, 1);
         assert_eq!(disk.generation, me.body["sync_generation"]);
         assert_eq!(disk.client_id, me.body["device_id"]);
-        assert!(disk.cursor >= me.body["acknowledged_cursor"].as_i64().unwrap());
         let replica = Self { file, header, disk };
         replica.save();
         replica
@@ -148,17 +145,7 @@ impl Replica {
             }
             assert_eq!(page.body["next_cursor"], sequence);
             self.disk.cursor = sequence;
-            self.save(); // Complete page on durable storage before ack; operations are untouched.
-            let ack = request_text_generation(
-                f,
-                &s.address,
-                Some(&self.header),
-                "POST",
-                "/sync/ack",
-                Some(&json!({"cursor":sequence}).to_string()),
-                Some(&self.disk.generation),
-            );
-            assert_eq!(ack.status, 200);
+            self.save(); // Complete page on durable storage; operations are untouched.
             if page.body["has_more"] == false {
                 break;
             }
@@ -188,27 +175,6 @@ impl Replica {
             self.save();
         }
         r.status
-    }
-
-    pub(crate) fn decide(
-        &mut self,
-        f: &Fixture,
-        s: &Server,
-        conflict: &str,
-        body: Value,
-    ) -> Response {
-        let key = body["decision_id"].as_str().unwrap().to_owned();
-        assert!(!self.disk.decisions.contains_key(&key));
-        self.disk.decisions.insert(key, body.clone());
-        self.save();
-        call(
-            f,
-            s,
-            &self.header,
-            "POST",
-            &format!("/sync/conflicts/{conflict}/decision"),
-            Some(&body),
-        )
     }
 }
 
@@ -289,7 +255,6 @@ impl ModuleReplica {
         assert_eq!(disk.scope, scope);
         assert_eq!(disk.client_id, me.body["device_id"]);
         assert_eq!(disk.generation, me.body["sync_generation"]);
-        assert!(disk.cursor >= me.body["acknowledged_cursor"].as_i64().unwrap());
         let replica = Self { header, path, disk };
         replica.persist();
         replica
@@ -378,32 +343,10 @@ impl ModuleReplica {
         self.persist();
     }
 
-    pub(crate) fn ack(&self, f: &Fixture, s: &Server) -> Response {
-        self.request(
-            f,
-            s,
-            "POST",
-            &format!("/sync/modules/{}/ack", self.disk.scope),
-            Some(&json!({"cursor":self.disk.cursor})),
-        )
-    }
-
     pub(crate) fn sync(&mut self, f: &Fixture, s: &Server, limit: usize) {
-        let me = self.request(f, s, "GET", "/devices/me", None);
-        assert_eq!(me.status, 200);
-        if me.body["acknowledged_cursor"].as_i64().unwrap() < self.disk.cursor {
-            assert_eq!(
-                self.ack(f, s).status,
-                200,
-                "resume durable page before pulling"
-            );
-        }
         loop {
             let page = self.page(f, s, limit);
             self.accept(&page);
-            let ack = self.ack(f, s);
-            assert_eq!(ack.status, 200, "{}", ack.body);
-            assert_eq!(ack.body["acknowledged_cursor"], self.disk.cursor);
             if page.body["has_more"] == false {
                 break;
             }

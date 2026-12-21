@@ -135,9 +135,3 @@ export const materialReferences = [
     cachedTitle: (snapshot) => (snapshot.data || snapshot).title,
   },
 ];
-
-export const materialConflictRedirect = {
-  href: "/materials#conflicts",
-  linkText: "前往资料比较完整候选",
-  description: "资料的正文、分类、标签和文件引用在专用页面逐字段核对。",
-};

@@ -557,10 +557,6 @@ fn calendar_restore_wal_backup_recovery_full_baselines_and_strict_damage_rejecti
     let rb = r.add("new-B");
     let mut rs = Server::start(&r);
     assert_eq!(restore(&r, &rs, &a, "one", 1, &op("old", 4)).status, 401);
-    assert_eq!(
-        restore(&r, &rs, &ra, "one", 1, &op("early", 4)).body["error"],
-        "baseline_required"
-    );
     for h in [&ra, &rb] {
         let mut t = Terminal::new(&r, &rs, h.clone());
         t.sync(&r, &rs);

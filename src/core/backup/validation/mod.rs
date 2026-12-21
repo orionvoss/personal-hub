@@ -1,9 +1,6 @@
 //! Exact schema/history validation plus explicit record and domain receipt adapters.
 mod access;
 
-#[cfg(test)]
-pub(crate) use access::validate_clients;
-
 use super::{BackupDomain, Context};
 use crate::core::{
     identity::valid_id,
@@ -33,7 +30,7 @@ pub(in crate::core::backup) fn database(
     if identity != storage::APPLICATION_ID {
         return Err("snapshot belongs to another application".to_owned());
     }
-    if !(24..=storage::SCHEMA_VERSION).contains(&version) {
+    if version != storage::SCHEMA_VERSION {
         return Err(format!(
             "unsupported snapshot schema version; use schema {} or the matching old release",
             storage::SCHEMA_VERSION,
@@ -41,11 +38,6 @@ pub(in crate::core::backup) fn database(
     }
     storage::validate_schema(connection, version)
         .context("snapshot is missing required schema or history")?;
-    if storage::schema_objects(connection).context("cannot inspect snapshot schema")?
-        != storage::expected_schema(version).context("cannot construct supported schema")?
-    {
-        return Err("snapshot schema differs from the supported application schema".to_owned());
-    }
     let integrity: String = connection
         .query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))
         .context("cannot check SQLite snapshot integrity")?;
@@ -101,18 +93,10 @@ pub(in crate::core::backup) fn database(
         }
         _ => return Err("invalid snapshot restore provenance".to_owned()),
     }
-    let device_progress = if version >= 22 {
-        "SELECT count(*) FROM devices WHERE length(id) NOT BETWEEN 1 AND 64 OR id GLOB '*[^A-Za-z0-9_-]*'
-         OR acknowledged_cursor > (SELECT coalesce(max(sequence), 0) FROM sync_changes)
-         OR baseline_seen_cursor > (SELECT coalesce(max(sequence), 0) FROM sync_changes)
-         OR (sync_scope='all' AND baseline_required=1 AND acknowledged_cursor>0 AND acknowledged_cursor>baseline_seen_cursor)"
-    } else {
-        "SELECT count(*) FROM devices WHERE length(id) NOT BETWEEN 1 AND 64 OR id GLOB '*[^A-Za-z0-9_-]*'
-         OR acknowledged_cursor > (SELECT coalesce(max(sequence), 0) FROM sync_changes)
-         OR baseline_seen_cursor > (SELECT coalesce(max(sequence), 0) FROM sync_changes)
-         OR (baseline_required=1 AND acknowledged_cursor>0 AND acknowledged_cursor>baseline_seen_cursor)"
-    };
-    no_violations(connection, device_progress)?;
+    no_violations(
+        connection,
+        "SELECT count(*) FROM receipt_namespaces WHERE length(id) NOT BETWEEN 1 AND 64 OR id GLOB '*[^A-Za-z0-9_-]*'",
+    )?;
     for sql in [
         "SELECT count(*) FROM sync_records WHERE length(id) NOT BETWEEN 1 AND 64 OR id GLOB '*[^A-Za-z0-9_-]*'
          OR length(CAST(content AS BLOB))>8192",
@@ -130,35 +114,23 @@ pub(in crate::core::backup) fn database(
         "SELECT abs(coalesce(max(sequence), 0) - count(*)) FROM sync_changes",
         "SELECT abs(coalesce((SELECT seq FROM sqlite_sequence WHERE name='sync_changes'),0)
          - coalesce((SELECT max(sequence) FROM sync_changes),0))",
-        if version >= 26 {
             "SELECT count(*) FROM sqlite_sequence WHERE name NOT IN ('sync_changes','browser_entries')
-             OR (name='browser_entries' AND (typeof(seq)!='integer' OR seq<coalesce((SELECT max(id) FROM browser_entries),0)))"
-        } else {
-            "SELECT count(*) FROM sqlite_sequence WHERE name!='sync_changes'"
-        },
+             OR (name='browser_entries' AND (typeof(seq)!='integer' OR seq<coalesce((SELECT max(id) FROM browser_entries),0)))",
         "SELECT count(*) FROM (SELECT name FROM sqlite_sequence GROUP BY name HAVING count(*)!=1)",
     ] {
         no_violations(connection, sql)?;
-    }
-    if version >= 22 {
-        access::validate_clients(connection, entities, domains)?;
     }
     validate_records(connection)?;
     for domain in domains {
         (domain.validate)(connection, version)?;
     }
-    if version >= 13 {
-        access::validate(connection, version, entities)?;
-    }
+    access::validate(connection)?;
     // Every committed change and its one success receipt belong to the same transaction.
     // Aggregate once. A correlated receipt scan for every historical change
     // was quadratic (measured by scripts/performance-baseline.sh). The domain
     // adapters above still validate every request, transition and response.
     let mut select_parts = Vec::new();
     for entity in entities {
-        if version < entity.min_schema {
-            continue;
-        }
         if let Some(custom) = entity.receipt_sequence_sql {
             for sql in custom(version) {
                 select_parts.push((*sql).to_owned());

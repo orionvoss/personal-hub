@@ -3,9 +3,7 @@ use super::{baseline, client::Fault, schema, session::Session, state::Frozen};
 use serde_json::{Value, json};
 
 pub(super) fn reread(tool: &str) -> &'static str {
-    if matches!(tool, "conflict_decide" | "conflict_apply") {
-        "conflict_get"
-    } else if tool.starts_with("project_") {
+    if tool.starts_with("project_") {
         "project_get"
     } else if tool.starts_with("mail_") {
         "mail_get"
@@ -43,16 +41,6 @@ pub(super) fn valid_receipt(request: &Frozen, data: &Value) -> bool {
             && receipt["started_at"]
                 .as_i64()
                 .is_some_and(|timestamp| timestamp > 0);
-    }
-    if tool == "conflict_decide" {
-        return data["saved"] == true
-            && data["decision_id"] == request.arguments["request_id"]
-            && data["conflict_id"] == request.arguments["id"];
-    }
-    if tool == "conflict_apply" {
-        return data["decision_id"] == request.arguments["decision_id"]
-            && data["conflict_id"] == request.arguments["id"]
-            && data["result"].is_object();
     }
     if tool == "todo_series_materialize" {
         let todo = &data["todo"];
@@ -134,113 +122,6 @@ pub(super) fn valid_receipt(request: &Frozen, data: &Value) -> bool {
             })
 }
 
-fn todo_operation(todo: &Value, kind: &str) -> Value {
-    let recurring = kind == "set_scheduled_details" && !todo["source"].is_null();
-    let mut operation = json!({"type":if recurring {"set_recurring_details"} else {kind},"title":todo["title"],"completed":todo["completed"],
-        "completed_at":todo["completed_at"],"deadline":todo["deadline"],"plan":todo["plan"],
-        "extra_plans":todo.get("extra_plans").cloned().unwrap_or_else(||json!([])),"relations":todo["relations"]});
-    if recurring {
-        operation["skipped"] = json!(todo["skipped"].as_bool().unwrap_or(false));
-    }
-    operation
-}
-
-// Prepare an owner-selected whole candidate. Arbitrary field combinations remain
-// on the existing domain tools, and the server rechecks the saved viewing version.
-fn prepare_decision(candidate: &Value, args: &Value) -> Result<Value, Fault> {
-    if candidate["entity_type"] == "vault" || candidate["browser_required"] == true {
-        return Err(Fault::local("vault_browser_required"));
-    }
-    let current = &candidate["current"];
-    if current["version"].as_i64().unwrap_or(0) != args["expected_version"].as_i64().unwrap() {
-        return Err(conflict(current.clone(), "conflict_decide"));
-    }
-    let action = match args["choice"].as_str().unwrap() {
-        "keep_remote" => "keep_remote",
-        "use_local" => "submit",
-        "recreate_local" => "recreate",
-        _ => return Err(Fault::local("invalid_arguments")),
-    };
-    let mut decision = json!({
-        "decision_id":args["request_id"], "expected_version":args["expected_version"],
-        "action":action, "confirm":true
-    });
-    if action == "keep_remote" {
-        return Ok(decision);
-    }
-    let kind = candidate["entity_type"]
-        .as_str()
-        .ok_or_else(|| Fault::local("invalid_conflict_response"))?;
-    let local = &candidate["local"];
-    let explicit = !local["candidate_kind"].is_null();
-    let mut command = candidate["command"].clone();
-    command["request_id"] = args["request_id"].clone();
-    if action == "recreate" {
-        if current["deleted"] != true {
-            return Err(Fault::local("recreate_requires_tombstone"));
-        }
-        if local["deleted"] == true
-            || explicit
-            || (kind == "todo" && !local["source"].is_null())
-            || (kind == "todo_series" && !local["data"]["ended_on"].is_null())
-            || (kind == "series"
-                && local["data"]["exceptions"]
-                    .as_array()
-                    .is_some_and(|a| !a.is_empty()))
-            || (kind == "finance" && local["kind"] == "account")
-        {
-            return Err(Fault::local("candidate_requires_explicit_new_record"));
-        }
-        let field = match kind {
-            "record" => "record_id",
-            "todo" => "todo_id",
-            "event" => "event_id",
-            "series" => "series_id",
-            "todo_series" => "todo_series_id",
-            "project" => "project_id",
-            "material" => "material_id",
-            "finance" => "id",
-            "mail" if local["kind"] == "draft" => "mail_object_id",
-            _ => return Err(Fault::local("invalid_conflict_response")),
-        };
-        command[field] = args["new_id"].clone();
-        command["base_version"] = json!(0);
-        match kind {
-            "material" => {
-                command["operation"] =
-                    json!({"type":"create","kind":local["kind"],"data":local["data"]});
-            }
-            "mail" => command["operation"]["type"] = json!("create_draft"),
-            "event" | "series" | "project" | "todo_series" => {
-                command["operation"]["type"] = json!("create")
-            }
-            "todo" => {
-                command["operation"] = todo_operation(local, "create_scheduled");
-            }
-            _ => {}
-        }
-    } else {
-        if current["deleted"] == true {
-            return Err(Fault::local("deleted_entity_requires_new_id"));
-        }
-        command["base_version"] = args["expected_version"].clone();
-        if kind == "material" && local["deleted"] != true {
-            command["operation"] = json!({"type":"replace","data":local["data"]});
-        }
-        if local["deleted"] != true && !explicit {
-            if kind == "todo" && command["operation"]["type"] != "set_skipped" {
-                command["operation"] = todo_operation(local, "set_scheduled_details");
-            } else if matches!(kind, "event" | "series" | "project" | "todo_series")
-                && command["operation"]["type"] == "create"
-            {
-                command["operation"]["type"] = json!("replace");
-            }
-        }
-    }
-    decision["command"] = command;
-    Ok(decision)
-}
-
 fn prepare_mail(tool: &str, a: &Value) -> Result<(String, String, Value), Fault> {
     let id = a["id"].as_str().unwrap();
     let (path, body) = match tool {
@@ -281,21 +162,7 @@ impl Session {
         };
         let current = response[field].clone();
         if current["version"] != a["base_version"] {
-            let id = a["id"].as_str().unwrap();
-            let base = self
-                .http(
-                    "GET",
-                    &format!("/sync/history/{field}/{id}"),
-                    &[("version".into(), a["base_version"].to_string())],
-                    None,
-                )
-                .await?;
-            if base["snapshot"]["version"] != a["base_version"] {
-                return Err(Fault::local("common_base_unavailable"));
-            }
-            // Build the original old-version request from its verified base.
-            // The formal domain rejects it and durably records all candidates.
-            return Ok(base["snapshot"].clone());
+            return Err(conflict(current, &format!("{field}_update")));
         }
         Ok(current)
     }
@@ -305,30 +172,11 @@ impl Session {
         tool: &str,
         a: &Value,
     ) -> Result<(String, String, Value), Fault> {
-        let id = a["id"].as_str().unwrap();
         if tool.starts_with("material_") {
             return prepare_material(tool, a);
         }
         if tool.starts_with("mail_") {
             return prepare_mail(tool, a);
-        }
-        if tool == "conflict_apply" {
-            return Ok((
-                "POST".into(),
-                format!("/sync/conflicts/{id}/apply"),
-                json!({"decision_id":a["decision_id"]}),
-            ));
-        }
-        if tool == "conflict_decide" {
-            let path = format!("/sync/conflicts/{id}/decision");
-            let review = self
-                .http("GET", &format!("/sync/conflicts/{id}"), &[], None)
-                .await?;
-            return Ok((
-                "POST".into(),
-                path,
-                prepare_decision(&review["conflict"], a)?,
-            ));
         }
         if tool.starts_with("event_")
             || tool.starts_with("todo_")
@@ -441,7 +289,6 @@ impl Session {
                 body["data"] = schema::merge(&projection["instance"]["data"], &a["patch"]);
             }
             "series_instance_cancel" | "series_instance_restore" => {
-                self.current(&target, "series", a).await?;
                 path = format!(
                     "{target}/instances/{}{}",
                     a["position"],
@@ -458,7 +305,6 @@ impl Session {
                 };
             }
             "todo_series_materialize" => {
-                self.current(&target, field, a).await?;
                 path = format!(
                     "{target}/occurrences/{}/materialize",
                     a["date"].as_str().unwrap()
@@ -466,19 +312,16 @@ impl Session {
                 body = json!({"request_id":a["request_id"],"series_version":a["base_version"],"action":a["action"],"completed_at":a["completed_at"]});
             }
             "todo_series_end" => {
-                self.current(&target, field, a).await?;
                 path = format!("{target}/end");
                 body["date"] = a["date"].clone();
             }
             "todo_skip" => {
-                self.current(&target, field, a).await?;
                 method = "PUT";
                 path = format!("{target}/skip");
                 body["skipped"] = a["skipped"].clone();
             }
             "event_delete" | "todo_delete" | "series_delete" | "project_delete"
             | "todo_series_delete" => {
-                self.current(&target, field, a).await?;
                 method = "DELETE";
                 path = target;
             }

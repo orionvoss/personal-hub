@@ -77,25 +77,6 @@ pub(crate) enum Operation {
     Delete {},
 }
 
-pub(crate) fn sync_canonical(command: serde_json::Value) -> Result<String, ApiError> {
-    let mut command: Mutation = serde_json::from_value(command)
-        .map_err(|_| ApiError::bad_request("invalid_decision_command"))?;
-    command.normalize().map_err(ApiError::bad_request)?;
-    serde_json::to_string(&command).map_err(|_| ApiError::internal())
-}
-pub(crate) fn sync_command(
-    tx: &Transaction<'_>,
-    device: Device,
-    command: serde_json::Value,
-) -> Result<Reply, ApiError> {
-    mutate(
-        tx,
-        device,
-        serde_json::from_value(command)
-            .map_err(|_| ApiError::bad_request("invalid_decision_command"))?,
-    )
-}
-
 fn decode_sync_row(row: &Row<'_>) -> rusqlite::Result<serde_json::Value> {
     let encoded: Option<String> = row.get("event_data")?;
     let data = encoded
@@ -109,39 +90,12 @@ fn decode_sync_row(row: &Row<'_>) -> rusqlite::Result<serde_json::Value> {
     }))
 }
 
-fn local_candidate(base: &serde_json::Value, command: &serde_json::Value) -> serde_json::Value {
-    let mut local = crate::core::sync::conflicts::base_candidate("event_id", base, command);
-    let op = &command["operation"];
-    match op["type"].as_str().unwrap_or("") {
-        "put" | "replace" | "create" => local["data"] = op["data"].clone(),
-        "delete" => {
-            local["deleted"] = json!(true);
-            local["data"] = serde_json::Value::Null;
-        }
-        _ => return crate::core::sync::conflicts::explicit_candidate(base, op),
-    }
-    local
-}
-
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "event",
     scope: Scope::Time,
-    min_schema: 6,
-    sync_id_column: "event_id",
-    command_id_field: "event_id",
     request_table: "event_requests",
-    sync_columns: &[(6, "event_id"), (6, "event_data")],
+    sync_columns: &["event_id", "event_data"],
     decode_sync_row,
-    sync_canonical,
-    sync_command,
-    local_candidate,
-    validate_decision: None,
-    validate_current: None,
-    recheck_decision_on_apply: false,
-    check_backup_decision_current: None,
-    dedicated_channel_reject: None,
-    redact_conflict_detail: None,
-    enrich_conflict_detail: None,
     receipt_sequence_sql: None,
 };
 
@@ -312,9 +266,6 @@ impl Mutation {
 
 fn mutate(tx: &Transaction<'_>, device: Device, mut request: Mutation) -> Result<Reply, ApiError> {
     device.sync_scope.check(Scope::Time)?;
-    if device.baseline_required {
-        return Err(ApiError::conflict("baseline_required"));
-    }
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
     let cached=tx.query_row("SELECT request_json,response_status,response_json FROM event_requests WHERE device_id=?1 AND request_id=?2",
@@ -349,7 +300,6 @@ fn mutate(tx: &Transaction<'_>, device: Device, mut request: Mutation) -> Result
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error":code,"current":current})),
     };
-    crate::core::sync::conflicts::capture(tx, &device.device_id, &SYNC_ENTITY, &canonical, &reply)?;
     tx.execute("INSERT INTO event_requests(device_id,request_id,request_json,response_status,response_json) VALUES(?1,?2,?3,?4,?5)",
         (&device.device_id,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string()))?;
     Ok(reply)

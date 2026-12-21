@@ -8,7 +8,6 @@ pub(crate) const BACKUP_DOMAIN: crate::core::backup::BackupDomain =
     crate::core::backup::BackupDomain {
         validate: validation::validate,
         extra_receipt_sequences: |_| &[],
-        extra_client_activity: |_| &[],
     };
 
 #[cfg(test)]
@@ -92,28 +91,6 @@ pub(crate) enum Operation {
     Delete {},
 }
 
-pub(crate) fn sync_canonical(
-    value: serde_json::Value,
-) -> Result<String, crate::core::http::ApiError> {
-    let mut r: Mutation = serde_json::from_value(value)
-        .map_err(|_| crate::core::http::ApiError::bad_request("invalid_decision_command"))?;
-    r.normalize()
-        .map_err(crate::core::http::ApiError::bad_request)?;
-    serde_json::to_string(&r).map_err(|_| crate::core::http::ApiError::internal())
-}
-pub(crate) fn sync_command(
-    tx: &rusqlite::Transaction<'_>,
-    device: crate::core::identity::Device,
-    value: serde_json::Value,
-) -> Result<crate::core::http::Reply, crate::core::http::ApiError> {
-    http::mutate(
-        tx,
-        device,
-        serde_json::from_value(value)
-            .map_err(|_| crate::core::http::ApiError::bad_request("invalid_decision_command"))?,
-    )
-}
-
 fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Value> {
     let encoded: String = row.get("vault_data")?;
     let snapshot: Snapshot =
@@ -128,113 +105,12 @@ fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Valu
     Ok(serde_json::json!(snapshot))
 }
 
-fn local_candidate(base: &serde_json::Value, command: &serde_json::Value) -> serde_json::Value {
-    let mut local = crate::core::sync::conflicts::base_candidate("vault_object_id", base, command);
-    let op = &command["operation"];
-    local["kind"] = serde_json::json!(if command["vault_object_id"].as_str() == Some(HEADER_ID) {
-        "header"
-    } else {
-        "item"
-    });
-    local["data"] = op.get("data").cloned().unwrap_or(serde_json::Value::Null);
-    local["deleted"] = serde_json::json!(op["type"] == "delete");
-    local
-}
-
-fn validate_current(
-    conflict: &crate::core::sync::conflicts::Conflict,
-    decision: &crate::core::sync::conflicts::Decision,
-    current: &serde_json::Value,
-) -> Result<(), crate::core::http::ApiError> {
-    use crate::core::http::ApiError;
-    if decision.action != "keep_remote" && current["data"].is_object() {
-        let candidate = &decision
-            .command
-            .as_ref()
-            .ok_or_else(|| ApiError::bad_request("decision_command_required"))?["operation"]["data"];
-        if conflict.entity_id == HEADER_ID {
-            if candidate["kdf"]["salt"] == current["data"]["kdf"]["salt"]
-                || candidate["wrap"]["iv"] == current["data"]["wrap"]["iv"]
-                || candidate["wrap"]["ciphertext"] == current["data"]["wrap"]["ciphertext"]
-            {
-                return Err(ApiError::bad_request("vault_fresh_wrap_required"));
-            }
-        } else if decision.action == "recreate"
-            && ["revision_id", "iv", "ciphertext"]
-                .iter()
-                .any(|key| candidate[*key] == current["data"][*key])
-        {
-            return Err(ApiError::bad_request("vault_reencrypt_required"));
-        }
-    }
-    Ok(())
-}
-
-fn validate_decision(
-    conflict: &crate::core::sync::conflicts::Conflict,
-    decision: &crate::core::sync::conflicts::Decision,
-    command: &serde_json::Value,
-) -> Result<(), crate::core::http::ApiError> {
-    use crate::core::http::ApiError;
-    let operation = &command["operation"];
-    let recreate = decision.action == "recreate";
-    if conflict.entity_id == HEADER_ID {
-        if recreate || operation["type"] != "rewrap" {
-            return Err(ApiError::bad_request("vault_header_requires_rewrap"));
-        }
-    } else if recreate && operation["type"] != "put" {
-        return Err(ApiError::bad_request("vault_reencrypt_required"));
-    }
-    // Reject reuse of every known candidate. The server still cannot authenticate AEAD.
-    for known in [&conflict.base, &conflict.local, &conflict.remote] {
-        validate_current(conflict, decision, known)?;
-    }
-    Ok(())
-}
-
-fn redact_conflict_detail(
-    conflict: &crate::core::sync::conflicts::Conflict,
-    row: &mut serde_json::Value,
-) {
-    // The ordinary UI and MCP receive identity/version metadata only.
-    for field in ["base", "local", "remote", "current"] {
-        let snapshot = &row[field];
-        row[field] = if snapshot.is_null() {
-            serde_json::Value::Null
-        } else {
-            serde_json::json!({
-                "id": snapshot["id"],
-                "kind": snapshot["kind"],
-                "version": snapshot["version"],
-                "deleted": snapshot["deleted"]
-            })
-        };
-    }
-    row["command"] = serde_json::json!({});
-    row["decisions"] = serde_json::json!([]);
-    row["base_available"] = serde_json::json!(conflict.base_available());
-    row["browser_required"] = serde_json::json!(true);
-}
-
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "vault",
     scope: crate::core::identity::Scope::Vault,
-    min_schema: 18,
-    sync_id_column: "vault_id",
-    command_id_field: "vault_object_id",
     request_table: "vault_requests",
-    sync_columns: &[(18, "vault_id"), (18, "vault_data")],
+    sync_columns: &["vault_id", "vault_data"],
     decode_sync_row,
-    sync_canonical,
-    sync_command,
-    local_candidate,
-    validate_decision: Some(validate_decision),
-    validate_current: Some(validate_current),
-    recheck_decision_on_apply: true,
-    check_backup_decision_current: Some(|conflict| conflict.entity_id == HEADER_ID),
-    dedicated_channel_reject: Some("vault_browser_required"),
-    redact_conflict_detail: Some(redact_conflict_detail),
-    enrich_conflict_detail: None,
     receipt_sequence_sql: None,
 };
 

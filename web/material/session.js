@@ -12,12 +12,11 @@ export const show = (error) => status(error.message || "操作未完成。", tru
 export const on = bindErrors(show);
 const words = {
   invalid_response: "服务器响应异常，请稍后重试。",
-  network: "连接失败。结果未知的请求已保留，请原样重试；本机草稿不会自动提交。",
+  network: "连接失败。结果未知的请求已保留，请原样重试。",
   unauthorized: "请重新登录。",
-  sync_generation_mismatch: "服务器已切换数据库世代。请重新接入后再下载。",
-  baseline_required: "请重建同步基线后再上传或下载。",
-  version_conflict: "资料已有并发修改，请查看资料冲突并核对完整候选。",
-  offline_unavailable: "文件上传下载需要联网，文字和元数据可保存为本机草稿。",
+  sync_generation_mismatch: "服务器已切换数据库世代，请重新登录后下载。",
+  version_conflict: "服务器上的内容已变更，请核对最新版本后再保存。",
+  offline_unavailable: "文件上传下载需要联网。",
   material_file_unavailable: "文件服务暂不可用，请稍后重试。",
   material_blob_not_found: "文件内容不可用，请重新上传或恢复包含文件的备份。",
 };
@@ -32,7 +31,7 @@ export function createMaterialSession(callbacks) {
     io = { access, session: null, pending: null, busy: false, accessing: false, preparing: false };
   function lock() {
     const busy = io.busy || io.accessing || io.preparing || io.session?.syncing;
-    for (const id of ["connect", "logout", "reconnect"]) $(id).disabled = busy;
+    for (const id of ["connect", "logout"]) $(id).disabled = busy;
     $("refresh").disabled = !io.session || busy || !!io.pending;
     $("reconnect-online").disabled = !io.session || busy;
     $("pending").hidden = !io.writeResultUnknown();
@@ -40,10 +39,8 @@ export function createMaterialSession(callbacks) {
     $("baseline").hidden = !io.session?.baseline || !!io.session?.offline;
     $("baseline").disabled = busy || !!io.pending;
     callbacks.controls();
-    io.drafts?.refresh();
   }
   function disconnect() {
-    io.drafts?.autoSave();
     io.session?.controller.abort();
     io.session = null;
     io.pending = null;
@@ -53,7 +50,7 @@ export function createMaterialSession(callbacks) {
     $("login-form").hidden = false;
     $("logout").hidden = true;
     lock();
-    status("已退出。本机草稿仍保留，资料内容已从页面隐藏。");
+    status("已退出。资料内容已从页面隐藏。");
   }
   async function refresh({ sync = true } = {}) {
     const own = io.session;
@@ -76,7 +73,7 @@ export function createMaterialSession(callbacks) {
   }
   async function activate(saved) {
     callbacks.reset();
-    const own = await activateSync(io, access, saved, safe, failure, syncSchema);
+    const own = await activateSync(io, access, saved, safe, failure, syncSchema, show);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("login-form").hidden = true;
     $("logout").hidden = false;
@@ -87,7 +84,7 @@ export function createMaterialSession(callbacks) {
       own.offline
         ? "离线本机副本，登录尚未验证。可编辑文字和文件元数据，文件字节需联网。"
         : io.pending
-          ? "上次资料请求结果未知，请原样重试；不会自动提交本机草稿。"
+          ? "上次资料请求结果未知，请原样重试。"
           : "已接入。笔记、文件与书签可在这里整理。",
     );
   }
@@ -120,13 +117,12 @@ export function createMaterialSession(callbacks) {
     !io.session.syncing &&
     !io.session.syncIncomplete;
   io.online = () => io.available() && !io.session.offline && !io.session.baseline;
-  io.command = (id, version, operation, draft) =>
+  io.command = (id, version, operation) =>
     io.commit(
       "/materials/commands",
       "POST",
       { request_id: crypto.randomUUID(), material_id: id, base_version: version, operation },
       undefined,
-      draft,
     );
   io.binary = createBinaryApi(io, access, failure, disconnect, "material_file_unavailable");
   on("refresh", "click", refresh);

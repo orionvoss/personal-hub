@@ -44,7 +44,7 @@ fun MaterialApp(repo: HubRepository) {
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         when (vm.page) {
             "edit" -> vm.editor?.let { value ->
-                Text(if (vm.draftSaved) "本机草稿 · 服务器原版本 ${value.version}" else "正在保存本机草稿…", style = MaterialTheme.typography.labelMedium)
+                Text("服务器原版本 ${value.version}", style = MaterialTheme.typography.bodySmall)
                 MaterialField("标题", value.title, vm.busy) { vm.change(value.copy(title = it)) }
                 if (value.kind == "bookmark") MaterialField("网址", value.url, vm.busy) { vm.change(value.copy(url = it)) }
                 if (value.kind == "file") {
@@ -70,8 +70,7 @@ fun MaterialApp(repo: HubRepository) {
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { vm.save() }, enabled = !vm.busy && sync.connected && sync.baselineReady && !sync.pending) { Text("保存到服务器") }
-                    OutlinedButton(onClick = { vm.saveLocal() }, enabled = !vm.busy) { Text("保存到本机") }
-                    TextButton(onClick = { discard = true }, enabled = !vm.busy) { Text("丢弃本机草稿") }
+                    TextButton(onClick = { discard = true }, enabled = !vm.busy) { Text("放弃修改") }
                 }
             }
             "detail" -> vm.selected?.let { s ->
@@ -111,7 +110,6 @@ fun MaterialApp(repo: HubRepository) {
                 }
             }
             else -> {
-                if (vm.hasDraft) Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) { Text("有尚未提交的本机草稿"); TextButton(onClick = { vm.restore() }) { Text("恢复草稿") } } }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { materialKinds.forEach { (kind, label) -> OutlinedButton(onClick = { vm.newEntry(kind) }, enabled = !vm.busy) { Text("新建$label") } } }
                 var query by rememberSaveable { mutableStateOf("") }
                 var kind by rememberSaveable { mutableStateOf("") }
@@ -146,8 +144,8 @@ fun MaterialApp(repo: HubRepository) {
         Spacer(Modifier.height(24.dp))
     }
     }
-    if (delete) AlertDialog(onDismissRequest = { delete = false }, title = { Text("删除这项资料？") }, text = { Text("保存过的版本和文件历史仍保留，独立本机草稿不会删除。") }, confirmButton = { TextButton(onClick = { delete = false; vm.delete() }) { Text("删除") } }, dismissButton = { TextButton(onClick = { delete = false }) { Text("取消") } })
-    if (discard) AlertDialog(onDismissRequest = { discard = false }, title = { Text("丢弃本机草稿？") }, text = { Text("只删除当前尚未提交的编辑，不会修改服务器资料。") }, confirmButton = { TextButton(onClick = { discard = false; vm.discard() }) { Text("丢弃") } }, dismissButton = { TextButton(onClick = { discard = false }) { Text("保留") } })
+    if (delete) AlertDialog(onDismissRequest = { delete = false }, title = { Text("删除这项资料？") }, text = { Text("保存过的版本和文件历史仍保留，独立未保存的输入不会删除。") }, confirmButton = { TextButton(onClick = { delete = false; vm.delete() }) { Text("删除") } }, dismissButton = { TextButton(onClick = { delete = false }) { Text("取消") } })
+    if (discard) AlertDialog(onDismissRequest = { discard = false }, title = { Text("放弃修改？") }, text = { Text("只删除当前尚未提交的编辑，不会修改服务器资料。") }, confirmButton = { TextButton(onClick = { discard = false; vm.discard() }) { Text("丢弃") } }, dismissButton = { TextButton(onClick = { discard = false }) { Text("保留") } })
     vm.conflict?.let { current -> AlertDialog(onDismissRequest = vm::dismissConflict, title = { Text("资料版本发生变化") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("本机候选与共同旧值已保留。请到“连接与恢复”的冲突处理比较完整候选并明确决定；不会自动合并字段。")

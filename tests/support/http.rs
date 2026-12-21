@@ -487,18 +487,6 @@ impl Terminal {
                     .insert((kind.to_owned(), id.to_owned()), snapshot.clone());
             }
             let cursor = page.body["next_cursor"].as_i64().unwrap();
-            assert_eq!(
-                call(
-                    f,
-                    s,
-                    &self.header,
-                    "POST",
-                    "/sync/ack",
-                    Some(&json!({"cursor":cursor}))
-                )
-                .status,
-                200
-            );
             self.cursor = cursor;
             if page.body["has_more"] == false {
                 break;

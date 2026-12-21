@@ -1,5 +1,5 @@
 //! Unified history paging, scoped module streams, and read-only snapshot row projection.
-use super::{Ack, EntityAdapter, Pull, find_entity};
+use super::{EntityAdapter, Pull, find_entity};
 use crate::core::{
     http::{ApiError, Reply, json_bytes},
     identity::{Device, Scope},
@@ -20,7 +20,7 @@ fn select_columns<'a>(entities: impl Iterator<Item = &'a &'a EntityAdapter>) -> 
     let mut columns = vec!["sequence", "version", "deleted", "device_id", "entity_type"];
     let mut seen = BTreeSet::new();
     for entity in entities {
-        for &(_, column) in entity.sync_columns {
+        for &column in entity.sync_columns {
             if seen.insert(column) {
                 columns.push(column);
             }
@@ -84,9 +84,6 @@ pub(super) fn pull(
     if !(1..=200).contains(&query.limit) {
         return Err(ApiError::bad_request("invalid_page_limit"));
     }
-    if device.baseline_required && query.after != device.acknowledged_cursor {
-        return Err(ApiError::conflict("baseline_required"));
-    }
     let columns = select_columns(entities.iter());
     let sql = format!(
         "SELECT {columns} FROM sync_changes WHERE sequence>?1 ORDER BY sequence ASC LIMIT ?2"
@@ -116,12 +113,6 @@ pub(super) fn pull(
         .last()
         .and_then(|change| change["sequence"].as_i64())
         .unwrap_or(query.after);
-    if device.baseline_required {
-        transaction.execute(
-            "UPDATE devices SET baseline_seen_cursor=max(baseline_seen_cursor, ?1) WHERE id=?2",
-            (next_cursor, &device.device_id),
-        )?;
-    }
     let mut body = json!({
         "next_cursor": next_cursor, "has_more": has_more, "high_watermark": high
     });
@@ -129,35 +120,6 @@ pub(super) fn pull(
     Ok(Reply::ok(body))
 }
 
-pub(super) fn ack(
-    transaction: &Transaction<'_>,
-    device: Device,
-    request: Ack,
-) -> Result<Reply, ApiError> {
-    if !device.sync_scope.is_all() {
-        return Err(ApiError::conflict("module_sync_required"));
-    }
-    if request.cursor < 0 || request.cursor > high_watermark(transaction)? {
-        return Err(ApiError::bad_request("invalid_cursor"));
-    }
-    if request.cursor < device.acknowledged_cursor {
-        return Err(ApiError::conflict("cursor_regression"));
-    }
-    if device.baseline_required
-        && (device.baseline_seen_cursor < 0 || request.cursor > device.baseline_seen_cursor)
-    {
-        return Err(ApiError::conflict("baseline_required"));
-    }
-    transaction.execute(
-        "UPDATE devices SET acknowledged_cursor=?1,
-         baseline_required=CASE WHEN ?1 >= (SELECT baseline_sequence FROM sync_history WHERE singleton=1) THEN 0 ELSE baseline_required END
-         WHERE id=?2",
-        (request.cursor, &device.device_id),
-    )?;
-    Ok(Reply::ok(json!({"acknowledged_cursor": request.cursor})))
-}
-
-// Explicit module-only replication. Legacy protocol-14 streams stay complete.
 pub(super) fn check_module_request(
     headers: &axum::http::HeaderMap,
     device: &Device,
@@ -187,35 +149,16 @@ pub(super) fn module_pull(
     if !(1..=200).contains(&query.limit) {
         return Err(ApiError::bad_request("invalid_page_limit"));
     }
-    if query.after != device.acknowledged_cursor {
-        return Err(ApiError::conflict("module_sync_cursor_mismatch"));
-    }
-    let high = high_watermark(tx)?;
-    let upper = if device.baseline_required {
-        device.baseline_target
-    } else {
-        high
-    };
-    if query.after < 0 || query.after > upper || upper > high {
+    let upper = high_watermark(tx)?;
+    if query.after < 0 || query.after > upper {
         return Err(ApiError::bad_request("invalid_cursor"));
     }
-    // -1 means no outstanding page. An empty delivered page may end exactly at
-    // acknowledged_cursor, so equality cannot represent "already acknowledged".
-    let replay = device.baseline_seen_cursor >= 0;
-    let end = if replay {
-        device.baseline_seen_cursor
-    } else {
-        upper
-    };
-    if end < query.after || end > upper {
-        return Err(ApiError::internal());
-    }
-    let limit = if replay { 201 } else { query.limit + 1 };
+    let limit = query.limit + 1;
     let sql = module_select_sql(entities, device.sync_scope);
     let mut stmt = tx.prepare(&sql)?;
     let mut rows = stmt.query(params![
         query.after,
-        end,
+        upper,
         device.sync_scope.as_str(),
         limit as i64
     ])?;
@@ -223,25 +166,20 @@ pub(super) fn module_pull(
     let mut bytes = MODULE_ENVELOPE_BYTES;
     let mut more = false;
     while let Some(row) = rows.next()? {
-        if replay && changes.len() == 200 {
-            return Err(ApiError::internal());
-        }
-        if !replay && changes.len() == query.limit {
+        if changes.len() == query.limit {
             more = true;
             break;
         }
         let change = from_row(entities, row)?;
         let size = json_bytes(&change)? + usize::from(!changes.is_empty());
-        if !replay && !changes.is_empty() && bytes + size > MODULE_PAGE_BYTES {
+        if !changes.is_empty() && bytes + size > MODULE_PAGE_BYTES {
             more = true;
             break;
         }
         bytes += size;
         changes.push(change);
     }
-    let next = if replay {
-        end
-    } else if more {
+    let next = if more {
         changes
             .last()
             .and_then(|change| change["sequence"].as_i64())
@@ -249,40 +187,12 @@ pub(super) fn module_pull(
     } else {
         upper
     };
-    if !replay {
-        tx.execute(
-            "UPDATE devices SET baseline_seen_cursor=?1 WHERE id=?2",
-            (next, &device.device_id),
-        )?;
-    }
     let mut body = json!({
         "sync_scope":device.sync_scope, "module_sync_protocol":MODULE_PROTOCOL,
         "next_cursor":next, "has_more":next<upper, "high_watermark":upper
     });
     body["changes"] = Value::Array(changes);
     Ok(Reply::ok(body))
-}
-
-pub(super) fn module_ack(
-    tx: &Transaction<'_>,
-    device: Device,
-    request: Ack,
-) -> Result<Reply, ApiError> {
-    let delivered = device.baseline_seen_cursor;
-    if request.cursor == device.acknowledged_cursor && request.cursor != delivered {
-        // A replay of an old ACK must not discard the next unacknowledged page,
-        // nor bypass an initially empty baseline that has not been pulled.
-        return Ok(Reply::ok(json!({"acknowledged_cursor":request.cursor})));
-    }
-    if delivered < 0 || request.cursor != delivered {
-        return Err(ApiError::conflict("module_sync_cursor_mismatch"));
-    }
-    tx.execute(
-        "UPDATE devices SET acknowledged_cursor=?1,baseline_seen_cursor=-1,
-         baseline_required=CASE WHEN ?1>=baseline_target THEN 0 ELSE baseline_required END WHERE id=?2",
-        (request.cursor, &device.device_id),
-    )?;
-    Ok(Reply::ok(json!({"acknowledged_cursor":request.cursor})))
 }
 
 // Read-only historical projections; domain rules remain in each domain module.

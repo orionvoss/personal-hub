@@ -9,13 +9,13 @@ import java.net.URI
 import java.net.URL
 
 internal data class ConnectionInfo(
-    val origin: String, val clientId: String, val clientSecret: String,
+    val origin: String, val clientId: String = "",
     val token: String = "", val generation: String = ""
 ) {
     val contextId: String get() = "$clientId:$generation"
-    fun toJson() = json("origin" to origin, "clientId" to clientId, "clientSecret" to clientSecret, "token" to token, "generation" to generation)
+    fun toJson() = json("origin" to origin, "clientId" to clientId, "token" to token, "generation" to generation)
     companion object {
-        fun parse(o: JSONObject) = ConnectionInfo(o.getString("origin"), o.getString("clientId"), o.getString("clientSecret"), o.getString("token"), o.getString("generation"))
+        fun parse(o: JSONObject) = ConnectionInfo(o.getString("origin"), o.getString("clientId"), o.getString("token"), o.getString("generation"))
     }
 }
 internal class HubHttp {

@@ -224,25 +224,6 @@ enum PlanFilter {
     None,
 }
 
-pub(crate) fn sync_canonical(command: serde_json::Value) -> Result<String, ApiError> {
-    let mut command: Mutation = serde_json::from_value(command)
-        .map_err(|_| ApiError::bad_request("invalid_decision_command"))?;
-    command.normalize().map_err(ApiError::bad_request)?;
-    serde_json::to_string(&command).map_err(|_| ApiError::internal())
-}
-pub(crate) fn sync_command(
-    tx: &Transaction<'_>,
-    device: Device,
-    command: serde_json::Value,
-) -> Result<Reply, ApiError> {
-    mutate(
-        tx,
-        device,
-        serde_json::from_value(command)
-            .map_err(|_| ApiError::bad_request("invalid_decision_command"))?,
-    )
-}
-
 fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Value> {
     let parse = |column: &str| -> rusqlite::Result<Option<String>> { row.get(column) };
     Ok(json!(Todo {
@@ -272,90 +253,23 @@ fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Valu
     }))
 }
 
-fn local_candidate(base: &serde_json::Value, command: &serde_json::Value) -> serde_json::Value {
-    let mut local = crate::core::sync::conflicts::base_candidate("todo_id", base, command);
-    let op = &command["operation"];
-    if op["type"].as_str() == Some("delete") {
-        local["deleted"] = json!(true);
-        local["title"] = serde_json::Value::Null;
-        local["completed"] = serde_json::Value::Null;
-        let obj = local.as_object_mut().unwrap();
-        for key in [
-            "deadline",
-            "plan",
-            "relations",
-            "extra_plans",
-            "completed_at",
-            "skipped",
-        ] {
-            obj.remove(key);
-        }
-        return local;
-    }
-    for name in [
+pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
+    entity_type: "todo",
+    scope: Scope::Time,
+    request_table: "todo_requests",
+    sync_columns: &[
+        "todo_id",
         "title",
         "completed",
         "deadline",
         "plan",
         "relations",
-        "extra_plans",
-        "completed_at",
-        "skipped",
-    ] {
-        if let Some(value) = op.get(name) {
-            if (value.is_null()
-                && matches!(name, "deadline" | "plan" | "relations" | "completed_at"))
-                || (name == "extra_plans" && value.as_array().is_some_and(Vec::is_empty))
-                || (name == "skipped" && value.as_bool() == Some(false))
-            {
-                local.as_object_mut().unwrap().remove(name);
-            } else {
-                local[name] = value.clone();
-            }
-        }
-    }
-    if local.get("completed").is_none() {
-        local["completed"] = json!(false);
-    }
-    if local["completed"] == false {
-        local.as_object_mut().unwrap().remove("completed_at");
-    }
-    if op.get("plan").is_some_and(serde_json::Value::is_null) {
-        local.as_object_mut().unwrap().remove("extra_plans");
-    }
-    local
-}
-
-pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
-    entity_type: "todo",
-    scope: Scope::Time,
-    min_schema: 5,
-    sync_id_column: "todo_id",
-    command_id_field: "todo_id",
-    request_table: "todo_requests",
-    sync_columns: &[
-        (5, "todo_id"),
-        (5, "title"),
-        (5, "completed"),
-        (8, "deadline"),
-        (9, "plan"),
-        (15, "relations"),
-        (16, "todo_extra_plans"),
-        (16, "todo_completed_at"),
-        (17, "todo_source"),
-        (17, "todo_skipped"),
+        "todo_extra_plans",
+        "todo_completed_at",
+        "todo_source",
+        "todo_skipped",
     ],
     decode_sync_row,
-    sync_canonical,
-    sync_command,
-    local_candidate,
-    validate_decision: None,
-    validate_current: None,
-    recheck_decision_on_apply: false,
-    check_backup_decision_current: None,
-    dedicated_channel_reject: None,
-    redact_conflict_detail: None,
-    enrich_conflict_detail: None,
     receipt_sequence_sql: None,
 };
 
@@ -438,9 +352,6 @@ fn mutate(
     mut request: Mutation,
 ) -> Result<Reply, ApiError> {
     device.sync_scope.check(Scope::Time)?;
-    if device.baseline_required {
-        return Err(ApiError::conflict("baseline_required"));
-    }
     request.normalize().map_err(ApiError::bad_request)?;
     // Includes the path ID and operation (therefore the method/path meaning).
     // Typed serialization preserves text exactly, normalizes JSON property order,
@@ -487,13 +398,6 @@ fn mutate(
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error": code, "current": current})),
     };
-    crate::core::sync::conflicts::capture(
-        transaction,
-        &device.device_id,
-        &SYNC_ENTITY,
-        &canonical,
-        &reply,
-    )?;
     transaction.execute(
         "INSERT INTO todo_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence) VALUES(?1,?2,?3,?4,?5,?6)",
         (&device.device_id, &request.request_id, canonical, reply.status.as_u16(), reply.body.to_string(), reference),

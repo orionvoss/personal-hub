@@ -220,13 +220,13 @@ export function createTransactions({ io, editor, accounts }) {
           amounts.append(leg);
         }
       const returnFocus = () => transactionReturnFocus(s.id, index);
-      const reuse = () => openTransaction(s.id, undefined, { reused: true, returnFocus });
+      const reuse = () => openTransaction(s.id, { reused: true, returnFocus });
       const edit = button("", () => {
         if (!editor.begin("detail", s, "账单详情 · 版本 " + s.version, returnFocus)) return;
         const fields = $("fields");
         for (const line of transactionLines(accounts, t)) fields.append(node("p", line, "transaction-detail"));
         fields.append(button(t.kind === "adjustment" ? "专用余额调整" : "编辑", () =>
-          openTransaction(s.id, undefined, { returnFocus })));
+          openTransaction(s.id, { returnFocus })));
         if (t.kind !== "adjustment") fields.append(button("再记一笔", reuse));
       });
       edit.dataset.editTransaction = s.id;
@@ -245,11 +245,11 @@ export function createTransactions({ io, editor, accounts }) {
     }
     io.lock();
   }
-  function transactionFields(t, { fresh = false, reused = false, restoredKind } = {}) {
+  function transactionFields(t, { fresh = false, reused = false } = {}) {
     const f = $("fields"),
       kind = field(f, "kind", "类型", "", "select");
     for (const [k, l] of Object.entries(labels)) if (k !== "adjustment") option(kind, k, l);
-    kind.value = restoredKind ?? t?.kind ?? "expense";
+    kind.value = t?.kind ?? "expense";
     const legs = node("div");
     legs.className = "grid";
     f.append(legs);
@@ -356,19 +356,19 @@ export function createTransactions({ io, editor, accounts }) {
       kind.addEventListener("change", switchKind);
     }
   }
-  async function openTransaction(id, restored, { reused = false, returnFocus, check } = {}) {
-    if (!restored && !check) {
-      const opened = await editor.read((guard) => openTransaction(id, null, { reused, returnFocus, check: guard }));
+  async function openTransaction(id, { reused = false, returnFocus, check } = {}) {
+    if (!check) {
+      const opened = await editor.read((guard) => openTransaction(id, { reused, returnFocus, check: guard }));
       if (opened?.mode === "transaction" && editor.current === opened)
         $($("kind").value === "income" ? "to-amount" : "from-amount").focus();
       return;
     }
     const own = io.session;
-    const result = !restored && id ? await io.api("/finance/entries/" + id) : null,
-      snapshot = restored ? restored.snapshot : result?.finance;
+    const result = id ? await io.api("/finance/entries/" + id) : null,
+      snapshot = result?.finance;
     check?.();
     if (snapshot?.deleted) throw new Error("原账单已删除。");
-    if (!restored && !own.offline) {
+    if (!own.offline) {
       // A single entry includes the server date and watermark. New entries only need a lightweight probe.
       const latest = result || await io.api("/finance/accounts?limit=1&directory_only=true");
       check();
@@ -379,38 +379,34 @@ export function createTransactions({ io, editor, accounts }) {
     }
     if (snapshot?.data.kind === "adjustment") {
       if (reused) throw new Error("余额调整须重新核对当前余额，不能复用为交易。");
-      return openAdjust(snapshot, (snapshot.data.from || snapshot.data.to).endpoint, undefined, returnFocus, check);
+      return openAdjust(snapshot, (snapshot.data.from || snapshot.data.to).endpoint, returnFocus, check);
     }
-    const fresh = !restored && (!id || reused);
+    const fresh = (!id || reused);
     const title = reused ? "再记一笔 · 请核对后保存" : id ? "编辑账单（整笔）" : "记一笔";
     if (!editor.begin("transaction", reused ? null : snapshot, title, returnFocus)) return;
     const values = fresh ? entryDefaults({ generation: own.generation, reference: io.reference,
       offline: own.offline, endpoint: accounts.endpoint, source: reused ? snapshot.data : null }) : snapshot?.data;
-    transactionFields(values, { fresh, reused, restoredKind: restored?.form.values.kind });
+    transactionFields(values, { fresh, reused });
     editor.ready();
     return editor.current;
   }
   async function readBalance(id, check) {
-    const e = accounts.endpoint(id) || editor.current?.endpointContext[id];
+    const e = accounts.endpoint(id) || editor.current?.endpointContext?.[id];
     if (!e) throw new Error("请刷新账户清单。");
     const { finance, balances, reference } = await io.api("/finance/entries/" + e.account.id);
     check();
     if (reference) io.reference = reference;
     const currency = finance.data?.currencies.find((c) => c.id === id);
     if (!currency || !balances?.[id]) throw new Error(io.session.offline
-      ? "此账户的精确余额未缓存，不能离线发起调整。已保存的调整草稿仍可恢复。"
+      ? "此账户的精确余额未缓存，不能离线发起调整。"
       : "账户币种已移除或起始日期之前余额未知，不能调整。");
     return { endpoint: id, accountVersion: finance.version, expected: balances[id].exact,
       endpointContext: { [id]: { ...currency, account: finance } } };
   }
-  async function openAdjust(snapshot, id, restored, returnFocus, check) {
-    if (!restored && !check)
-      return editor.read((guard) => openAdjust(snapshot, id, null, returnFocus, guard));
-    const context = restored?.form.context;
-    const balance = context ? {
-      endpoint: id, accountVersion: context.accountVersion, expected: context.expected,
-      endpointContext: context.endpointContext,
-    } : await readBalance(id, check);
+  async function openAdjust(snapshot, id, returnFocus, check) {
+    if (!check)
+      return editor.read((guard) => openAdjust(snapshot, id, returnFocus, guard));
+    const balance = await readBalance(id, check);
     if (!editor.begin("adjust", snapshot, "专用余额调整 · " + accounts.text(id), returnFocus)) return;
     const editing = editor.current;
     const selector = accounts.field($("fields"), "adjust-endpoint", "调整账户币种（更换后重新核对目标余额）", id);
@@ -439,7 +435,6 @@ export function createTransactions({ io, editor, accounts }) {
       editor.read(async (guard) => {
         const updated = await readBalance(next, guard);
         applyBalance(updated);
-        editing.draftId = crypto.randomUUID();
         editor.changed();
       }).catch(show);
     });
@@ -543,7 +538,7 @@ export function createTransactions({ io, editor, accounts }) {
     defaults = buildFilterQuery();
     activeFilter = defaults;
     on("amount-mode", "change", updateAmountMode);
-    on("new-transaction", "click", () => openTransaction(undefined, undefined, { returnFocus: transactionReturnFocus }));
+    on("new-transaction", "click", () => openTransaction(undefined, { returnFocus: transactionReturnFocus }));
     const filters = $("filters");
     on("reset-filters", "click", () => {
       restoreFilters(defaults);
@@ -567,7 +562,6 @@ export function createTransactions({ io, editor, accounts }) {
   return {
     open: openTransaction,
     openAdjust,
-    restore: (r) => r.form.mode === "adjust" ? openAdjust(r.snapshot, r.form.context.endpoint, r) : openTransaction(r.snapshot?.id, r),
     fields: transactionFields,
     operation,
     setCategories,

@@ -16,7 +16,6 @@ pub(crate) const BACKUP_DOMAIN: crate::core::backup::BackupDomain =
     crate::core::backup::BackupDomain {
         validate: validation::validate,
         extra_receipt_sequences: |_| &[],
-        extra_client_activity: |_| &[],
     };
 
 // Shared title policy for the two existing time entities; preserve original text.

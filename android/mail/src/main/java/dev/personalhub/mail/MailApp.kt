@@ -63,13 +63,12 @@ fun MailApp(repo: HubRepository, authorizationReturn: Int = 0) {
                         FilterChip(selected = vm.tab == id, onClick = { vm.tab = id }, label = { Text(title) })
                     }
                 }
-                if (vm.hasDraft) Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) { Text("有尚未提交的本机写信草稿"); TextButton(onClick = { vm.restoreDraft() }, enabled = !vm.busy) { Text("恢复写信草稿") } } }
                 when (vm.tab) {
                     "accounts" -> MailAccounts(vm, canWrite, edit = { pageState.removeState("account$accountEditorSession"); editingAccountJson = it?.toString(); accountEditorSession = newId(); vm.page = "account"; vm.loadConfig() }, confirm = { confirm = it })
                     "drafts" -> {
                         Button(onClick = { vm.newDraft() }, enabled = !vm.busy) { Text("写邮件") }
                         val drafts = vm.objects("draft").filter { vm.accountId.isEmpty() || it.getJSONObject("data").getString("account_id") == vm.accountId }
-                        if (drafts.isEmpty()) Text("暂无已保存的 Hub 草稿。本机草稿需要明确保存后才会出现在这里。")
+                        if (drafts.isEmpty()) Text("暂无已保存的 Hub 草稿。")
                         drafts.forEach { s ->
                             val d = s.getJSONObject("data")
                             OutlinedCard(Modifier.fillMaxWidth().testTag("mail-draft-${s.getString("id")}")) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

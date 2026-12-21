@@ -248,7 +248,7 @@ fn calendar_two_terminals_crud_moves_conversions_conflicts_and_three_type_isolat
         .status,
         200
     );
-    assert!(f.admin(&["device", "revoke", "C"]).status.success());
+    assert!(f.revoke_session("C"));
 
     let retry_req = create("conc-retry", "conc-retry", standard());
     let (l, r) = thread::scope(|scope| {
@@ -336,10 +336,6 @@ fn calendar_two_terminals_crud_moves_conversions_conflicts_and_three_type_isolat
     assert_eq!(
         call(&f, &next, &a, "GET", "/events/shared", None).status,
         404
-    );
-    assert_eq!(
-        call(&f, &next, &a, "GET", "/devices/me", None).body["acknowledged_cursor"],
-        ca.cursor
     );
     next.stop();
     f.assert_no_credentials_in_logs(&next.log, &[&a, &b, &revoked]);
@@ -450,7 +446,6 @@ fn calendar_strict_inputs_gates_and_range_queries() {
                 Some(r#"{"local":"bad","time_zone":"UTC"}"#),
             ),
             ("GET", "/sync/changes", None),
-            ("POST", "/sync/ack", Some(r#"{"cursor":1}"#)),
             (
                 "POST",
                 "/sync/push",
@@ -606,7 +601,7 @@ fn calendar_strict_inputs_gates_and_range_queries() {
             "America/New_York"
         )) == vec!["fold"]
     );
-    assert!(f.admin(&["device", "revoke", "A"]).status.success());
+    assert!(f.revoke_session("A"));
     assert_eq!(post(&f, &s, &a, &initial).status, 401);
     assert_eq!(call(&f, &s, &a, "GET", "/events/all", None).status, 401);
     assert_eq!(call(&f, &s, &b, "GET", "/events/all", None).status, 200);
@@ -704,10 +699,6 @@ fn calendar_backup_restore_wal_and_corruption_rejection() {
         )
         .body["error"],
         "sync_generation_mismatch"
-    );
-    assert_eq!(
-        post(&restored, &s, &ra, &create("early", "early", standard())).body["error"],
-        "baseline_required"
     );
     let mut ca = Terminal::new(&restored, &s, ra.clone());
     let mut cb = Terminal::new(&restored, &s, rb.clone());

@@ -2,7 +2,6 @@ import { businessClock } from "./entry-defaults.js";
 import { mountDatePicker } from "/assets/shared/date-picker.js";
 import { $, node } from "/assets/shared/dom.js";
 import { readMessage, status, show } from "./ui.js";
-import { createDraftManager } from "/assets/shared/drafts.js";
 import { createFinanceSession } from "./session.js";
 import { historyDirectory } from "./snapshot.js";
 import { createEditor } from "./editor.js";
@@ -75,8 +74,6 @@ export function startFinancePage() {
         "bill-period": periods,
       })[editor.current.mode].operation(),
     reload,
-    endpoint: (id) => accounts.endpoint(id),
-    restoreForm: (record) => featureFor(record.form.mode).restore(record),
   });
   accounts = createAccounts({
     io,
@@ -92,40 +89,11 @@ export function startFinancePage() {
     showProcessed: (plan) => periods.showProcessed(plan),
   });
   periods = createBillPeriods({ io, editor, accounts, transactions });
-  function featureFor(mode) {
-    const feature = {
-      account: accounts,
-      transaction: transactions,
-      adjust: transactions,
-      budget: budgets,
-      bill: plans,
-      "bill-period": periods,
-    }[mode];
-    if (!feature) throw new Error("不支持的记账草稿类型。");
-    return feature;
-  }
   features = [editor, accounts, transactions, budgets, plans, periods];
-  createDraftManager({ io, area: "finance", show: status });
   mountDatePicker((field) => {
     if (io.session?.offline) return businessClock().date;
     if (field.id === "date" && field.max) return field.max;
     return io.reference?.today || businessClock().date;
-  });
-  io.drafts.register("finance-editor", {
-    capture: editor.capture,
-    restore: editor.restore,
-    label: (record) => {
-      const f = record.form,
-        v = f.values;
-      return (
-        (f.title || "记账表单") +
-        " · " +
-        (v.name || v["bill-name"] || v["date"] || f.context.month || "") +
-        (v["from-amount"] || v["to-amount"] || v["bill-amount"] || v["budget-limit"]
-          ? " · " + (v["from-amount"] || v["to-amount"] || v["bill-amount"] || v["budget-limit"])
-          : "")
-      );
-    },
   });
   function invalidateViews() {
     loadedViews.clear();
@@ -231,19 +199,19 @@ export function startFinancePage() {
   });
   async function reload(editing, check) {
     const s = editing.snapshot;
-    if (editing.mode === "account") return accounts.open(s.id, undefined, check);
-    if (editing.mode === "transaction") return transactions.open(s.id, undefined, { check });
+    if (editing.mode === "account") return accounts.open(s.id, check);
+    if (editing.mode === "transaction") return transactions.open(s.id, { check });
     if (editing.mode === "bill") {
       await accounts.load(check, true);
-      return plans.open(s.id, undefined, check);
+      return plans.open(s.id, check);
     }
     if (editing.mode === "bill-period")
-      return periods.open(editing.period.plan_id, editing.period.month, undefined, check);
+      return periods.open(editing.period.plan_id, editing.period.month, check);
     if (editing.mode === "adjust") {
       const latest = s ? (await io.api("/finance/entries/" + s.id)).finance : null;
       check();
       if (latest?.deleted) throw new Error("原余额调整已删除。");
-      return transactions.openAdjust(latest, editing.endpoint, undefined, undefined, check);
+      return transactions.openAdjust(latest, editing.endpoint, undefined, check);
     }
     if (editing.mode === "budget") return budgets.reload(check);
   }

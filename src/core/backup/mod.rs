@@ -3,8 +3,6 @@ mod storage;
 #[cfg(test)]
 mod tests;
 mod validation;
-#[cfg(test)]
-pub(crate) use validation::validate_clients;
 
 use crate::core::{
     storage::{self as db_storage, ErrorContext as Context},
@@ -30,7 +28,6 @@ use tokio::task::spawn_blocking;
 pub(crate) struct BackupDomain {
     pub(crate) validate: fn(&Connection, i32) -> Result<(), String>,
     pub(crate) extra_receipt_sequences: fn(i32) -> &'static [&'static str],
-    pub(crate) extra_client_activity: fn(i32) -> &'static [&'static str],
 }
 
 pub(crate) enum Command {
@@ -76,11 +73,16 @@ pub(crate) async fn run(
     domains: &'static [&'static BackupDomain],
 ) -> Result<(), String> {
     let message = spawn_blocking(move || match command {
-        Command::Create { source, target } => create(&source, &target, entities, domains).map(|()| "backup complete"),
+        Command::Create { source, target } => {
+            create(&source, &target, entities, domains).map(|()| "backup complete")
+        }
         Command::Check { source } => check(&source, entities, domains).map(|()| "backup verified"),
-        Command::Restore { source, target } => restore(&source, &target, entities, domains)
-            .map(|()| "restore complete; database.sqlite3 is ready; all previous devices are revoked; register new device IDs and rebuild sync baselines"),
-    }).await.context("backup worker failed")??;
+        Command::Restore { source, target } => restore(&source, &target, entities, domains).map(
+            |()| "restore complete; database.sqlite3 is ready; old sessions revoked; sign in again",
+        ),
+    })
+    .await
+    .context("backup worker failed")??;
     println!("{message}");
     Ok(())
 }
@@ -103,6 +105,11 @@ fn create(
     let schema_version = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .context("cannot read candidate schema version")?;
+    if schema_version != db_storage::SCHEMA_VERSION {
+        return Err(format!(
+            "unsupported snapshot schema version {schema_version}"
+        ));
+    }
     let sync_generation = connection
         .query_row(
             "SELECT generation FROM sync_history WHERE singleton=1",
@@ -278,10 +285,6 @@ fn restore(
          restored_at_utc=?4, baseline_sequence=?5 WHERE singleton=1",
         (&generation, &manifest.sync_generation, &manifest.backup_id, restored_at, manifest.high_watermark),
     ).context("cannot establish restored sync history")?;
-    transaction.execute(
-        "UPDATE devices SET revoked=1, acknowledged_cursor=0, baseline_required=1, baseline_seen_cursor=-1,
-         baseline_target=CASE WHEN sync_scope='all' THEN 0 ELSE ?1 END", [manifest.high_watermark],
-    ).context("cannot invalidate restored device authorizations")?;
     transaction
         .execute("DELETE FROM browser_entries", [])
         .context("cannot invalidate restored entries")?;

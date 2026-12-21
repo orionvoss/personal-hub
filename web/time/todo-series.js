@@ -2,7 +2,6 @@ import { $, node } from "/assets/shared/dom.js";
 import { ApiFailure, on, safeInteger, showError } from "./ui.js";
 import { canSaveInterval, ruleSummary, setIntervalOptions, weeklySelection, readRule } from "./recurrence.js";
 import { validateTodoSeries, validateTodoOccurrence } from "./snapshot.js";
-import { fieldValues, restoreFields, checkedLinks, restoreLinks, bindDraftForm } from "./drafts.js";
 
 const uid = () => crypto.randomUUID();
 const failure = (code) => new ApiFailure(code);
@@ -11,9 +10,7 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
   let rows = [], editing = null, ruleLocked = false, occurrence = null;
   let after = null, nextAfter = null, previous = [], deleteArmed = false, endArmed = false;
   let loadingList = false, listSerial = 0;
-  let draftId = null, createId = null;
-  const draftFields = ["todo-repeat-title", "todo-repeat-start", "todo-repeat-frequency", "todo-repeat-interval",
-    "todo-repeat-ending", "todo-repeat-count", "todo-repeat-until", "todo-repeat-parent", "todo-repeat-project", "todo-repeat-end-date"];
+  let createId = null;
   const busy = () => !io.session || io.pending || io.busy || io.preparing || io.loading || loadingList;
 
   function renderList() {
@@ -48,7 +45,6 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
     try {
       await Promise.all([load(), projects.load()]);
       if (own !== io.session || ticket !== io.editSerial) return;
-      io.drafts.autoSave("todo_series");
       $("todo-repeat-form").hidden = true; editing = null;
       if (!$("todo-repeat-dialog").open) $("todo-repeat-dialog").showModal();
     } finally { if (own === io.session) { io.preparing = false; io.lock(); } }
@@ -67,9 +63,8 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
   }
   const weekly = weeklySelection("todo-repeat-weekday", $("todo-repeat-start"),
     (day) => { $("todo-repeat-start").value = day; }, ruleFieldsChanged);
-  function form(series = null, locked = false, preserve = true) {
-    if (preserve) io.drafts.autoSave("todo_series");
-    createId = "tr-" + uid(); draftId = "todo_series:" + uid();
+  function form(series = null, locked = false) {
+    createId = "tr-" + uid();
     editing = series; ruleLocked = locked; deleteArmed = false; endArmed = false; io.editSerial++;
     const data = series?.data;
     $("todo-repeat-form").reset(); $("todo-repeat-form").hidden = false;
@@ -105,7 +100,6 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
     $("delete-todo-repeat").hidden = !series; $("delete-todo-repeat").textContent = "删除系列";
     $("reload-todo-repeat").hidden = true; $("todo-repeat-error").textContent = "";
     ruleFieldsChanged(); io.lock(); $("todo-repeat-title").focus();
-    io.drafts.begin("todo_series");
   }
   async function open(id) {
     if (busy()) return;
@@ -143,7 +137,6 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
   }
   async function save(event) {
     event.preventDefault(); if (busy()) return;
-    if (await io.saveOfflineDraft("todo_series", () => $("todo-repeat-dialog").close())) return;
     const interval = $("todo-repeat-interval");
     if (!canSaveInterval(interval.value, editing?.data.rule.interval)) {
       interval.focus();
@@ -154,10 +147,9 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
     const own = io.session, ticket = io.editSerial, path = editing ? "/todo-series/" + editing.id : "/todo-series", method = editing ? "PUT" : "POST";
     io.preparing = true; io.lock();
     try {
-      const draft = await io.drafts.saveCurrent("todo_series", { announce: false });
       if (own !== io.session || ticket !== io.editSerial || !$("todo-repeat-dialog").open) throw new ApiFailure("cancelled");
       io.preparing = false;
-      await io.commit(path, method, body, afterWrite, { draftId: draft.id, draftRevision: draft.revision });
+      await io.commit(path, method, body, afterWrite);
     } finally { if (own === io.session) { io.preparing = false; io.lock(); } }
   }
   function occurrenceButton(item, style = "chip") {
@@ -212,22 +204,6 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
     $("todo-repeat-dialog").close(); $("todo-occurrence-dialog").close(); $("todo-repeat-form").hidden = true; renderList();
   }
   function mount() {
-    io.drafts.register("todo_series", {
-      label: (record) => "重复待办 · " + (record.form.values["todo-repeat-title"] || "未命名"),
-      capture: () => !$("todo-repeat-dialog").open || $("todo-repeat-form").hidden ? null : ({ id: draftId,
-        entityId: editing?.id || createId, createId, snapshot: editing, form: { values: fieldValues(draftFields), ruleLocked,
-          links: checkedLinks("todo-repeat-links"),
-          weekdays: [...document.querySelectorAll('[name="todo-repeat-weekday"]:checked')].map((input) => input.value) } }),
-      restore: (record) => {
-        form(record.snapshot, record.form.ruleLocked); draftId = record.id; createId = record.createId;
-        restoreFields(draftFields, record.form.values);
-        syncIntervalOptions();
-        restoreLinks("todo-repeat-links", record.form.links);
-        weekly.select(record.form.weekdays);
-        ruleFieldsChanged(); io.lock(); if (!$("todo-repeat-dialog").open) $("todo-repeat-dialog").showModal();
-      },
-    });
-    bindDraftForm(io, "todo-repeat-form", "todo_series");
     on("manage-todo-series", "click", manage);
     on("new-todo-repeat", "click", () => { if (!busy()) form(); });
     on("todo-repeat-form", "submit", save);
@@ -258,8 +234,8 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
       on(({ open: "materialize", complete: "complete", skip: "skip" })[action] + "-todo-occurrence", "click", () => materialize(action));
     on("occurrence-source", "click", () => { const id = occurrence.series_id; $("todo-occurrence-dialog").close(); return open(id); });
     for (const [button, dialog] of [["close-todo-repeat", "todo-repeat-dialog"], ["close-todo-occurrence", "todo-occurrence-dialog"]]) {
-      on(button, "click", () => { io.drafts.autoSave("todo_series"); io.editSerial++; $(dialog).close(); });
-      $(dialog).addEventListener("cancel", () => { io.drafts.autoSave("todo_series"); io.editSerial++; });
+      on(button, "click", () => { io.editSerial++; $(dialog).close(); });
+      $(dialog).addEventListener("cancel", () => { io.editSerial++; });
     }
     on("retry-todo-repeat", "click", io.sendPending); on("retry-todo-occurrence", "click", io.sendPending);
   }

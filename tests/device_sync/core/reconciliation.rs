@@ -104,28 +104,6 @@ fn domain(kind: &str) -> &str {
     }
 }
 
-fn conflict_id(f: &Fixture, s: &Server, h: &Path, request: &str) -> String {
-    let mut after = String::new();
-    loop {
-        let r = call(
-            f,
-            s,
-            h,
-            "GET",
-            &format!("/sync/conflicts?include_resolved=true&after={after}"),
-            None,
-        );
-        assert_eq!(r.status, 200);
-        for c in r.body["conflicts"].as_array().unwrap() {
-            if c["request_id"] == request {
-                return c["id"].as_str().unwrap().into();
-            }
-        }
-        assert_eq!(r.body["has_more"], true, "missing durable conflict");
-        after = r.body["next_after"].as_str().unwrap().into();
-    }
-}
-
 #[test]
 fn reconciliation_two_durable_offline_online_replicas_keep_all_independent_deltas_and_all_types() {
     let f = Fixture::new();
@@ -235,7 +213,12 @@ fn reconciliation_two_durable_offline_online_replicas_keep_all_independent_delta
         200
     );
     assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), high);
-    assert_eq!(f.count("SELECT count(*) FROM sync_conflicts"), 0);
+    assert_eq!(
+        f.count(
+            "SELECT count(*) FROM sqlite_schema WHERE name IN ('sync_conflicts','sync_decisions')"
+        ),
+        0
+    );
     s.stop();
 }
 
@@ -269,14 +252,8 @@ fn reconciliation_text_appends_true_conflict_delete_edit_and_missing_base_never_
         .status,
         409
     );
-    let id = conflict_id(&f, &s, &a, "local-append");
-    let c = call(&f, &s, &a, "GET", &format!("/sync/conflicts/{id}"), None);
     assert_eq!(
-        c.body["conflict"]["local"]["content"],
-        "共同文本\n本地追加\n"
-    );
-    assert_eq!(
-        c.body["conflict"]["remote"]["content"],
+        pull(&f, &s, &a, 1, 1).body["changes"][0]["record"]["content"],
         "共同文本\n远端追加\n"
     );
     assert_eq!(
@@ -294,28 +271,12 @@ fn reconciliation_text_appends_true_conflict_delete_edit_and_missing_base_never_
         .status,
         409
     );
-    let id = conflict_id(&f, &s, &a, "offline-edit");
-    let decision = json!({"decision_id":"new-record","expected_version":3,"action":"recreate","confirm":true,"command":put("new-record","retained-note",0,"保留这段离线内容")});
     assert_eq!(
-        call(
+        push(
             &f,
             &s,
             &a,
-            "POST",
-            &format!("/sync/conflicts/{id}/decision"),
-            Some(&decision)
-        )
-        .status,
-        200
-    );
-    assert_eq!(
-        call(
-            &f,
-            &s,
-            &a,
-            "POST",
-            &format!("/sync/conflicts/{id}/apply"),
-            Some(&json!({"decision_id":"new-record"}))
+            &put("new-record", "retained-note", 0, "保留这段离线内容")
         )
         .status,
         200
@@ -332,36 +293,11 @@ fn reconciliation_text_appends_true_conflict_delete_edit_and_missing_base_never_
         push(&f, &s, &a, &put("guess", "retained-note", 999, "guess")).status,
         409
     );
-    let missing = conflict_id(&f, &s, &a, "guess");
-    assert_eq!(
-        call(
-            &f,
-            &s,
-            &a,
-            "GET",
-            &format!("/sync/conflicts/{missing}"),
-            None
-        )
-        .body["conflict"]["base_available"],
-        false
-    );
-    assert_eq!(
-        call(
-            &f,
-            &s,
-            &a,
-            "POST",
-            &format!("/sync/conflicts/{missing}/decision"),
-            Some(&json!({"decision_id":"no-guess","expected_version":1,"action":"submit","command":put("no-guess","retained-note",1,"guess"),"confirm":true}))
-        )
-        .body["error"],
-        "common_base_unavailable"
-    );
     s.stop();
 }
 
 #[test]
-fn reconciliation_all_concurrent_edits_are_manual_and_decisions_survive_restart_and_third_change() {
+fn stale_edits_do_not_overwrite_a_third_change_after_restart() {
     let f = Fixture::new();
     let ah = f.add("A");
     let bh = f.add("B");
@@ -395,17 +331,6 @@ fn reconciliation_all_concurrent_edits_are_manual_and_decisions_survive_restart_
         "原地点"
     );
     assert_eq!(a.send(&f, &s, "local-title", false), 409);
-    let id = conflict_id(&f, &s, &ah, "local-title");
-    let review = call(&f, &s, &ah, "GET", &format!("/sync/conflicts/{id}"), None);
-    assert_eq!(review.body["conflict"]["base"]["data"]["title"], "old");
-    assert_eq!(
-        review.body["conflict"]["local"]["data"]["title"],
-        "local title"
-    );
-    let mut chosen = remote.clone();
-    chosen["title"] = json!("local title");
-    let d = json!({"decision_id":"decision-one","expected_version":2,"action":"submit","confirm":true,"command":{"request_id":"decision-one","event_id":"meeting","base_version":2,"operation":{"type":"replace","data":chosen}}});
-    assert_eq!(a.decide(&f, &s, &id, d).status, 200);
     remote["description"] = json!("第三端又改了描述");
     assert_eq!(
         call(
@@ -422,55 +347,9 @@ fn reconciliation_all_concurrent_edits_are_manual_and_decisions_survive_restart_
     drop(a);
     s.stop();
     s = Server::start(&f);
-    let mut a = Replica::open(&f, &s, ah.clone(), "alpha");
-    let failed = call(
-        &f,
-        &s,
-        &ah,
-        "POST",
-        &format!("/sync/conflicts/{id}/apply"),
-        Some(&json!({"decision_id":"decision-one"})),
-    );
-    assert_eq!(failed.status, 409);
-    assert_eq!(failed.body["error"], "conflict_remote_changed");
-    let refreshed = call(&f, &s, &ah, "GET", &format!("/sync/conflicts/{id}"), None);
-    assert_eq!(refreshed.body["conflict"]["decisions"][0]["status"], 409);
-    assert_eq!(refreshed.body["conflict"]["resolved"], false);
-    let mut chosen = remote;
-    chosen["title"] = json!("local title");
-    assert_eq!(
-        a.decide(
-            &f,
-            &s,
-            &id,
-            json!({"decision_id":"decision-two","expected_version":3,"action":"submit","confirm":true,"command":{"request_id":"decision-two","event_id":"meeting","base_version":3,"operation":{"type":"replace","data":chosen}}})
-        )
-        .status,
-        200
-    );
-    let result = call(
-        &f,
-        &s,
-        &ah,
-        "POST",
-        &format!("/sync/conflicts/{id}/apply"),
-        Some(&json!({"decision_id":"decision-two"})),
-    );
-    assert_eq!(result.status, 200);
-    assert_eq!(
-        call(
-            &f,
-            &s,
-            &ah,
-            "POST",
-            &format!("/sync/conflicts/{id}/apply"),
-            Some(&json!({"decision_id":"decision-two"}))
-        )
-        .bytes,
-        result.bytes
-    );
+    let a = Replica::open(&f, &s, ah.clone(), "alpha");
     let normal = call(&f, &s, &bh, "GET", "/events/meeting", None);
-    assert_eq!(normal.body["event"]["version"], 4);
+    assert_eq!(normal.body["event"]["version"], 3);
     assert_eq!(normal.body["event"]["data"]["location"], "另一地点");
     assert_eq!(
         normal.body["event"]["data"]["description"],
@@ -485,7 +364,7 @@ fn reconciliation_all_concurrent_edits_are_manual_and_decisions_survive_restart_
 }
 
 #[test]
-fn reconciliation_manual_decisions_cover_each_domain_and_immutable_bill_facts() {
+fn stale_writes_preserve_each_domain_and_immutable_bill_facts() {
     let f = Fixture::new();
     let a = f.add("A");
     let b = f.add("B");
@@ -519,37 +398,12 @@ fn reconciliation_manual_decisions_cover_each_domain_and_immutable_bill_facts() 
             call(&f, &s, &a, &local.0, &local.1, Some(&local.2)).status,
             409
         );
-        let id = conflict_id(&f, &s, &a, &format!("local-{kind}"));
-        let review = call(&f, &s, &a, "GET", &format!("/sync/conflicts/{id}"), None);
-        assert_eq!(review.body["conflict"]["base"]["version"], 1);
-        assert_eq!(review.body["conflict"]["remote"]["version"], 2);
-        let mut command = review.body["conflict"]["command"].clone();
-        let key = format!("chosen-{kind}");
-        command["request_id"] = json!(key);
-        command["base_version"] = json!(2);
-        let d = json!({"decision_id":key,"expected_version":2,"action":"submit","confirm":true,"command":command});
-        assert_eq!(
-            call(
-                &f,
-                &s,
-                &a,
-                "POST",
-                &format!("/sync/conflicts/{id}/decision"),
-                Some(&d)
-            )
-            .status,
-            200
-        );
-        let result = call(
-            &f,
-            &s,
-            &a,
-            "POST",
-            &format!("/sync/conflicts/{id}/apply"),
-            Some(&json!({"decision_id":key})),
-        );
-        assert_eq!(result.status, 200, "{kind}");
-        assert_eq!(result.body["result"][domain(kind)]["version"], 3);
+        let mut retry = local.2;
+        retry["request_id"] = json!(format!("reviewed-{kind}"));
+        retry["base_version"] = json!(2);
+        let result = call(&f, &s, &a, &local.0, &local.1, Some(&retry));
+        assert_eq!(result.status, 200);
+        assert_eq!(result.body[domain(kind)]["version"], 3);
     }
     let period = call(
         &f,
@@ -571,39 +425,17 @@ fn reconciliation_manual_decisions_cover_each_domain_and_immutable_bill_facts() 
         call(&f, &s, &a, "POST", "/finance/commands", Some(&confirm)).status,
         409
     );
-    let id = conflict_id(&f, &s, &a, "offline-confirm");
     let high = f.count("SELECT max(sequence) FROM sync_changes");
     assert_eq!(
-        call(
-            &f,
-            &s,
-            &a,
-            "POST",
-            &format!("/sync/conflicts/{id}/decision"),
-            Some(&json!({"decision_id":"keep-fact","expected_version":1,"action":"keep_remote","confirm":true}))
-        )
-        .status,
-        200
-    );
-    assert_eq!(
-        call(
-            &f,
-            &s,
-            &a,
-            "POST",
-            &format!("/sync/conflicts/{id}/apply"),
-            Some(&json!({"decision_id":"keep-fact"}))
-        )
-        .status,
-        200
+        call(&f, &s, &a, "POST", "/finance/commands", Some(&confirm)).status,
+        409
     );
     assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), high);
     s.stop();
 }
 
 #[test]
-fn reconciliation_candidate_receipt_and_decision_sql_failures_roll_back_and_rehashed_damage_is_rejected()
- {
+fn rejected_receipts_roll_back_and_replay_without_overwriting_authority() {
     let f = Fixture::new();
     let a = f.add("A");
     let b = f.add("B");
@@ -621,119 +453,25 @@ fn reconciliation_candidate_receipt_and_decision_sql_failures_roll_back_and_reha
     let before = f.snapshot();
     assert_eq!(push(&f, &s, &a, &body).status, 500);
     assert_eq!(f.snapshot(), before);
-    assert_eq!(f.count("SELECT count(*) FROM sync_conflicts"), 0);
     f.connection()
         .execute_batch("DROP TRIGGER reject_conflict_receipt")
         .unwrap();
     assert_eq!(push(&f, &s, &a, &body).status, 409);
-    assert_eq!(f.count("SELECT count(*) FROM sync_conflicts"), 1);
-    let id = conflict_id(&f, &s, &a, "local");
-    let d = json!({"decision_id":"approved","expected_version":2,"action":"submit","confirm":true,"command":put("approved","note",2,"local")});
-    assert_eq!(
-        call(
-            &f,
-            &s,
-            &a,
-            "POST",
-            &format!("/sync/conflicts/{id}/decision"),
-            Some(&d)
-        )
-        .status,
-        200
-    );
-    f.connection().execute_batch("CREATE TRIGGER reject_decision_result BEFORE UPDATE ON sync_decisions BEGIN SELECT RAISE(ABORT,'fixture-only'); END;").unwrap();
     let before = f.snapshot();
-    assert_eq!(
-        call(
-            &f,
-            &s,
-            &a,
-            "POST",
-            &format!("/sync/conflicts/{id}/apply"),
-            Some(&json!({"decision_id":"approved"}))
-        )
-        .status,
-        500
-    );
-    assert_eq!(f.snapshot(), before);
-    assert_eq!(
-        f.count("SELECT count(*) FROM sync_requests WHERE request_id='approved'"),
-        0
-    );
-    f.connection()
-        .execute_batch("DROP TRIGGER reject_decision_result")
-        .unwrap();
-    let applied = call(
-        &f,
-        &s,
-        &a,
-        "POST",
-        &format!("/sync/conflicts/{id}/apply"),
-        Some(&json!({"decision_id":"approved"})),
-    );
-    assert_eq!(applied.status, 200);
-    assert_eq!(
-        f.count("SELECT version FROM sync_records WHERE id='note'"),
-        3
-    );
-    let artifact = f.directory.path().join("with-conflicts");
+    let replay = push(&f, &s, &a, &body);
+    assert_eq!(replay.status, 409);
+    assert_eq!(replay.body["current"]["content"], "remote");
+    assert_eq!(before, f.snapshot());
+    let artifact = f.directory.path().join("with-receipts");
     backup_ok(&f, "create", &f.db, Some(&artifact));
     backup_ok(&f, "check", &artifact, None);
-    let original = artifact_bytes(&artifact);
     assert_corruptions_rejected(
         &f,
         &artifact,
-        &[
-            (
-                "candidate",
-                "UPDATE sync_conflicts SET local_json=json_set(local_json,'$.content','forged')",
-            ),
-            (
-                "result",
-                "UPDATE sync_decisions SET result_json=json_set(result_json,'$.result.record.content','forged')",
-            ),
-            (
-                "decision",
-                "UPDATE sync_decisions SET decision_json=json_set(decision_json,'$.command.operation.content','forged')",
-            ),
-            (
-                "second-success",
-                "INSERT INTO sync_decisions
-                 SELECT 'also-approved',id,client_id,generation,
-                    json_object('decision_id','also-approved','expected_version',2,'action','keep_remote','confirm',json('true')),
-                    200,json_object('conflict_id',id,'decision_id','also-approved','result',
-                        json_object('kept_remote',json('true'),'current',json(remote_json),'decision_id','also-approved'))
-                 FROM sync_conflicts",
-            ),
-            ("limit", "DELETE FROM owner_login_limit"),
-            ("owner-epoch", "UPDATE owner_access SET epoch=epoch+1"),
-        ],
+        &[(
+            "changed-current",
+            "UPDATE sync_requests SET response_json=json_set(response_json,'$.current.content','tampered') WHERE request_id='local'",
+        )],
     );
-    assert_eq!(artifact_bytes(&artifact), original);
-    let restored = restore_fixture(&artifact, "conflict-restore");
-    let new = restored.add("new");
-    let mut rs = Server::start(&restored);
-    assert_eq!(
-        call(&restored, &rs, &a, "GET", "/devices/me", None).status,
-        401
-    );
-    let mut terminal = Terminal::new(&restored, &rs, new.clone());
-    terminal.sync(&restored, &rs);
-    assert_eq!(terminal.item("record", "note")["content"], "local");
-    assert_eq!(
-        call(
-            &restored,
-            &rs,
-            &new,
-            "POST",
-            &format!("/sync/conflicts/{id}/apply"),
-            Some(&json!({"decision_id":"approved"}))
-        )
-        .body["error"],
-        "decision_not_found"
-    );
-    let restored_generation = restored.generation();
-    assert_ne!(restored_generation, f.generation());
-    rs.stop();
     s.stop();
 }

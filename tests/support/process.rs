@@ -36,6 +36,16 @@ impl Fixture {
         self.command().args(arguments).output().unwrap()
     }
 
+    pub(crate) fn revoke_session(&self, id: &str) -> bool {
+        self.connection()
+            .execute(
+                "UPDATE owner_sessions SET revoked=1 WHERE client_id=?1",
+                [id],
+            )
+            .unwrap()
+            > 0
+    }
+
     pub(crate) fn add(&self, id: &str) -> PathBuf {
         let path = self.directory.path().join(format!("{id}.header"));
         // Mock access sessions are generated only inside this shared private fixture.
@@ -69,7 +79,8 @@ impl Fixture {
             [],
         )
         .unwrap();
-        c.execute("INSERT INTO devices(id,token_hash,baseline_required) SELECT ?1,?2,restored_from_generation IS NOT NULL FROM sync_history WHERE singleton=1",rusqlite::params![id,Sha256::digest(token.as_bytes()).as_slice()]).unwrap();
+        c.execute("INSERT INTO receipt_namespaces(id) VALUES(?1)", [id])
+            .unwrap();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -118,7 +129,7 @@ impl Fixture {
                 "SELECT json_array(id, version, deleted, content) FROM sync_records ORDER BY id",
                 "SELECT json_array(sequence, record_id, version, deleted, content, device_id, entity_type, todo_id, title, completed, event_id, event_data, series_id, series_data, deadline, plan) FROM sync_changes ORDER BY sequence",
                 "SELECT json_array(device_id, request_id, request_json, response_status, response_json) FROM sync_requests ORDER BY device_id, request_id",
-                "SELECT json_array(id, revoked, acknowledged_cursor, length(token_hash), baseline_required, baseline_seen_cursor) FROM devices ORDER BY id",
+                "SELECT json_array(client_id, revoked, length(token_hash)) FROM owner_sessions ORDER BY client_id,session_id",
                 "SELECT json_array(name, seq) FROM sqlite_sequence ORDER BY name",
                 "SELECT json_array(generation, restored_from_generation, restored_from_backup, restored_at_utc, baseline_sequence) FROM sync_history",
                 "SELECT json_array(id,version,deleted,data) FROM events ORDER BY id",

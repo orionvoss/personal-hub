@@ -4,8 +4,8 @@ import org.json.JSONObject
 
 /** Explicit capability boundary; older App builds must upgrade before reading the new mail model. */
 internal object HubProtocol {
-    const val sync = 15L
-    const val module = 2L
+    const val sync = 16L
+    const val module = 3L
     fun requireSync(response: JSONObject) {
         if (response.exactLong("sync_protocol") != sync) throw HubException("sync_protocol_upgrade_required")
     }

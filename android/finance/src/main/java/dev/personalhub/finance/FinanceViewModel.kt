@@ -48,10 +48,6 @@ internal class FinanceViewModel(val repo: HubRepository) : ViewModel() {
     var periodDetail by mutableStateOf<JSONObject?>(null)
     var selectedAccount by mutableStateOf<JSONObject?>(null)
     var form by mutableStateOf<JSONObject?>(null)
-    var restorable by mutableStateOf<JSONObject?>(null)
-    var savedDrafts by mutableStateOf<List<JSONObject>>(emptyList())
-    private var draftPool = JSONObject()
-    private var draftsLoaded = false
     var error by mutableStateOf<String?>(null)
     var notice by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
@@ -65,9 +61,6 @@ internal class FinanceViewModel(val repo: HubRepository) : ViewModel() {
     private var work: Job? = null
     private var workSerial = 0L
     private var refreshAfterWork = false
-    private val draftMutex = Mutex()
-    private var draftSerial = 0L
-    private val draftKey = "finance.editor.v1"
     val today get() = reference.s("today", hkToday())
     val endpoints get() = accounts.flatMap { a -> a.o("data").rows("currencies").map { Endpoint(it.s("id"), it.s("currency"), it.s("start_date"), a) } }
     fun endpoint(id: String) = endpoints.firstOrNull { it.id == id }
@@ -85,20 +78,14 @@ internal class FinanceViewModel(val repo: HubRepository) : ViewModel() {
         if (contextId == next) return
         workSerial++; work?.cancel(); contextId = next; busy = false; refreshAfterWork = false; entries = emptyList(); accounts = emptyList(); plans = emptyList()
         balances = JSONObject(); reference = JSONObject(); history = null; summary = null; periods = null
-        periodDetail = null; selectedAccount = null; form = null; restorable = null; historySequence = null; savedDrafts = emptyList(); draftPool = JSONObject(); draftsLoaded = false
-        error = null; notice = "接入上下文已改变，旧草稿保留在原上下文中"
+        periodDetail = null; selectedAccount = null; form = null; historySequence = null
+        error = null; notice = "接入上下文已改变"
     }
     fun refresh() { if (busy) refreshAfterWork = true else run { refreshData() } }
     private suspend fun refreshData() {
         entries = repo.snapshots("finance").filterNot { it.optBoolean("deleted") }
         accounts = entries.filter { it.s("kind") == "account" }
         plans = entries.filter { it.s("kind") == "bill_plan" }
-        // Durable local work is loaded before any network/cache lookup can fail.
-        if (!draftsLoaded) draftMutex.withLock {
-            val stored = repo.draft(draftKey) ?: JSONObject()
-            draftPool = if (stored.has("mode")) JSONObject().put(stored.s("id"), stored) else stored
-            updateDrafts(); draftsLoaded = true
-        }
         when (tab) { 0 -> history = null; 2 -> summary = null; 3 -> periods = null }
         try { loadAccounts() } catch (e: Exception) { if (!repo.state.value.offline) throw e }
         when (tab) { 0 -> loadHistory(0); 2 -> loadSummary(); 3 -> loadPeriods(false) }
@@ -167,22 +154,20 @@ internal class FinanceViewModel(val repo: HubRepository) : ViewModel() {
     fun openAccount(row: JSONObject) { selectedAccount = row; tab = 1 }
     fun accountHistory(row: JSONObject) { selectedAccount = null; tab = 0; applyFilter(obj("account" to row.s("id"))) }
     fun begin(mode: String, data: JSONObject, snapshot: JSONObject? = null, id: String = snapshot?.s("id") ?: uuid(), extra: JSONObject? = null) {
-        form = draftPool.optJSONObject(id)?.copyJson() ?: obj("mode" to mode, "id" to id, "snapshot" to snapshot, "data" to data, "extra" to extra, "context_id" to contextId)
-        error = null; if (snapshot == null || draftPool.has(id)) persistForm()
+        form = obj("mode" to mode, "id" to id, "snapshot" to snapshot, "data" to data, "extra" to extra, "context_id" to contextId)
+        error = null
     }
     fun change(key: String, value: Any?) {
         if (busy) return
         form = form?.copyJson()?.apply { o("data").put(key, value ?: JSONObject.NULL) }
-        persistForm()
     }
-    fun replaceData(value: JSONObject) { if (busy) return; form = form?.copyJson()?.apply { put("data", value) }; persistForm() }
+    fun replaceData(value: JSONObject) { if (busy) return; form = form?.copyJson()?.apply { put("data", value) } }
     fun chooseEndpoint(side: String, id: String) {
         if (busy) return
         form = form?.copyJson()?.apply {
             val data = o("data"); val leg = data.optJSONObject(side) ?: JSONObject().also { data.put(side, it) }
             leg.put("endpoint", id); o("extra").o("automatic").remove(side)
         }
-        persistForm()
     }
     fun changeTransactionDate(date: String) {
         if (busy) return
@@ -196,41 +181,13 @@ internal class FinanceViewModel(val repo: HubRepository) : ViewModel() {
                 if (!valid) { data.o(side).put("endpoint", ""); automatic.remove(side) }
             }
         }
-        persistForm()
     }
-    private fun persistForm() {
-        val frozen = form?.copyJson() ?: return
-        val serial = ++draftSerial
-        notice = "正在保存草稿…"
-        viewModelScope.launch {
-            draftMutex.withLock {
-                try {
-                    val updated = draftPool.copyJson().put(frozen.s("id"), frozen)
-                    repo.saveDraft(draftKey, updated, frozen.s("context_id"))
-                    if (frozen.s("context_id") != contextId) return@withLock
-                    draftPool = updated; updateDrafts(); restorable = frozen
-                    if (serial == draftSerial) notice = "已保存到本机，尚未提交"
-                }
-                catch (e: Exception) { error = "草稿保存失败：${e.message}" }
-            }
-        }
-    }
-    fun closeForm() { form = null; notice = "草稿已保留，可继续编辑" }
-    private fun updateDrafts() { savedDrafts = draftPool.keys().asSequence().mapNotNull { draftPool.optJSONObject(it) }.toList(); restorable = savedDrafts.lastOrNull() }
-    fun restoreForm(row: JSONObject? = restorable) { form = row?.copyJson(); error = null }
-    private suspend fun removeDraft(id: String, expectedContext: String) {
-        draftMutex.withLock {
-            val updated = draftPool.copyJson().apply { remove(id) }
-            repo.saveDraft(draftKey, updated, expectedContext); draftPool = updated; updateDrafts()
-        }
-    }
-    fun discardForm() = run { form?.let { removeDraft(it.s("id"), it.s("context_id")) }; form = null; notice = "已丢弃这份本机草稿" }
+    fun closeForm() { form = null }
     fun newAccount(snapshot: JSONObject? = null) {
         begin("account", snapshot?.o("data")?.copyJson() ?: obj("type" to "account", "name" to "", "currencies" to JSONArray().put(obj("id" to uuid(), "currency" to "CNY", "initial" to "0", "start_date" to today))), snapshot)
     }
     fun newTransaction(snapshot: JSONObject? = null, reuse: Boolean = false, kind: String = "expense") = run {
         try { loadAccounts() } catch (e: Exception) {
-            // A complete module replica can prepare a local draft without a list-cache hit.
             // Never guess a current server date or permit a network mutation while offline.
             if (!repo.state.value.offline) throw e
         }
@@ -267,7 +224,6 @@ internal class FinanceViewModel(val repo: HubRepository) : ViewModel() {
         if (form?.s("id") == original.s("id")) {
             form = original.apply { o("data").put("endpoint", id).put("account_version", current.o("finance").getLong("version"))
                 .put("expected_balance", amount).put("target_balance", amount) }
-            persistForm()
         }
     }
     fun newBudget(currency: String, snapshot: JSONObject? = null) = begin("budget", snapshot?.o("data")?.copyJson() ?: obj("type" to "budget", "month" to month, "currency" to currency, "limit" to ""), snapshot)
@@ -329,13 +285,13 @@ internal class FinanceViewModel(val repo: HubRepository) : ViewModel() {
             else -> error("未知表单")
         }
         submit(f.s("id"), snapshot?.getLong("version") ?: 0, operation, f.s("context_id"))
-        require(f.s("context_id") == repo.state.value.contextId) { "接入上下文已改变，原草稿留在原上下文供核对" }
+        require(f.s("context_id") == repo.state.value.contextId) { "接入上下文已改变" }
         if (f.s("mode") == "transaction") {
             val pref = JSONObject()
             for (side in listOf("from", "to")) data.optJSONObject(side)?.let { leg -> endpoint(leg.s("endpoint"))?.let { pref.put(side, obj("endpoint" to it.id, "currency" to it.currency)) } }
             repo.setPreference("finance.endpoints.${data.s("kind")}", pref.toString())
         }
-        removeDraft(f.s("id"), f.s("context_id")); if (form?.s("id") == f.s("id")) form = null
+        if (form?.s("id") == f.s("id")) form = null
         notice = "已保存到服务器"; refreshData()
         if (again && f.s("mode") == "transaction") {
             val next = data.copyJson().apply { put("date", today); put("minute", hkMinute()); put("note", ""); optJSONObject("from")?.put("amount", ""); optJSONObject("to")?.put("amount", "") }

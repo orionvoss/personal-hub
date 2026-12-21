@@ -1,7 +1,7 @@
 import { $, node } from "/assets/shared/dom.js";
 import { on } from "../ui.js";
 import { timeRange } from "../dates.js";
-import { choiceState, restoreChoice } from "../drafts.js";
+import { choiceState, restoreChoice } from "../form-state.js";
 
 // First/additional execution windows and completion time retain independent DST choices.
 export function createTodoSchedule({ io, time, calendar, onPlanChange }) {
@@ -31,7 +31,6 @@ export function createTodoSchedule({ io, time, calendar, onPlanChange }) {
     $("todo-plan-kind").value = value;
     planKindChanged();
     if (focus) $(focus).focus();
-    io.drafts.autoSave("todo");
   }
 
   // Each endpoint owns its original instant and its own explicit DST choice.
@@ -139,7 +138,6 @@ export function createTodoSchedule({ io, time, calendar, onPlanChange }) {
       fieldset.remove();
       extraPlanLabels();
       onPlanChange();
-      io.drafts.autoSave("todo");
       $("add-todo-plan").focus();
     };
     fieldset.append(row, remove);
@@ -353,11 +351,9 @@ export function createTodoSchedule({ io, time, calendar, onPlanChange }) {
     on("add-todo-plan", "click", () => {
       addExtraPlan();
       onPlanChange();
-      io.drafts.autoSave("todo");
     });
     on("remove-first-todo-plan", "click", () => {
       removeFirstPlan();
-      io.drafts.autoSave("todo");
     });
     on("todo-completed", "change", () => completionChanged(true));
   }

@@ -200,9 +200,3 @@ export const mailReferences = [
     },
   },
 ];
-
-export const mailConflictRedirect = {
-  href: "/mail#conflicts",
-  linkText: "前往邮件核对本地整理",
-  description: "查看并核对本地整理的两方版本。",
-};

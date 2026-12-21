@@ -215,7 +215,7 @@ fn stage(state: &State, page: &Value) -> Result<Page, Fault> {
     Ok(staged)
 }
 
-// Persist each validated page before acknowledging its cursor, and run
+// Persist each validated page with its local cursor, and run
 // cross-object link checks after the complete snapshot stream is applied.
 impl Session {
     pub(in crate::mcp) async fn sync_baseline(
@@ -246,25 +246,9 @@ impl Session {
             self.journal.state.snapshots.extend(staged.snapshots);
             self.journal.state.cursor = staged.cursor;
             applied += staged.applied;
-            // Persist before ACK; reconnect can acknowledge exactly this cursor.
             self.save()?;
-            let ack = self
-                .http(
-                    "POST",
-                    "/sync/ack",
-                    &[],
-                    Some(&json!({"cursor":self.journal.state.cursor}).to_string()),
-                )
-                .await?;
-            if ack["acknowledged_cursor"] != self.journal.state.cursor {
-                return Err(Fault::local("invalid_baseline_ack"));
-            }
             if page["has_more"] == false {
                 self.check_links()?;
-                let me = self.connect().await?;
-                if me["baseline_required"] != false {
-                    return Err(Fault::local("baseline_required"));
-                }
                 self.journal.state.baseline_complete = true;
                 self.save()?;
                 return Ok(

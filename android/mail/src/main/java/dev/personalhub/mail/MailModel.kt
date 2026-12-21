@@ -6,7 +6,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.OffsetDateTime
 
-internal const val MAIL_DRAFT = "mail.compose"
 internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 internal fun JSONArray.strings(): List<String> = (0 until length()).map { getString(it) }
 internal fun JSONObject.nullString(key: String): String? = if (isNull(key)) null else getString(key)
@@ -93,11 +92,7 @@ internal data class MailEditor(
         return json("account_id" to account, "mode" to mode, "source_message_id" to source, "to" to t, "cc" to c, "bcc" to b,
             "subject" to subject, "body_text" to body, "attachments" to JSONArray(files), "tags" to JSONArray(tagValues), "links" to JSONArray(refs))
     }
-    fun stored() = json("id" to id, "version" to version, "original" to original, "account" to account, "mode" to mode, "source" to source,
-        "to" to to, "cc" to cc, "bcc" to bcc, "subject" to subject, "body" to body, "tags" to tags, "links" to links, "attachments" to attachments, "original_data" to originalData, "context_id" to contextId, "local_files" to localFiles)
     companion object {
-        fun restore(s: JSONObject) = MailEditor(s.getString("id"), s.getLong("version"), s.nullString("original"), s.getString("account"), s.getString("mode"), s.nullString("source"),
-            s.getString("to"), s.getString("cc"), s.getString("bcc"), s.getString("subject"), s.getString("body"), s.getString("tags"), s.getString("links"), s.getString("attachments"), s.nullString("original_data"), s.optString("context_id"), s.optString("local_files", "[]"))
         fun from(s: JSONObject): MailEditor = fromData(s.getJSONObject("data")).copy(id = s.getString("id"), version = s.getLong("version"), original = s.toString())
         fun fromData(d: JSONObject) = MailEditor(account = d.getString("account_id"), mode = d.getString("mode"), source = d.nullString("source_message_id"), to = formatAddresses(d.getJSONArray("to")),
             cc = formatAddresses(d.getJSONArray("cc")), bcc = formatAddresses(d.getJSONArray("bcc")), subject = d.getString("subject"), body = d.getString("body_text"),

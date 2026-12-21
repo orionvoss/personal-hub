@@ -195,14 +195,6 @@ fn material_kinds_conflicts_and_real_file_backup() {
         mutate(&f, &s, &b, "note-stale", "note", 1, conflict_op.clone()).body,
         conflict.body
     );
-    let conflicts = call(&f, &s, &b, "GET", "/sync/conflicts", None);
-    assert_eq!(conflicts.status, 200);
-    assert_eq!(
-        f.count(
-            "SELECT count(*) FROM sync_conflicts WHERE entity_type='material' AND entity_id='note'"
-        ),
-        1
-    );
     let selected = mutate(
         &f,
         &s,

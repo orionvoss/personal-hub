@@ -3,7 +3,9 @@ use super::*;
 #[test]
 fn backup_creation_refuses_a_legacy_database_and_preserves_its_bytes() {
     let old = Fixture::new();
-    seed_v4(&old);
+    old.connection()
+        .execute_batch("PRAGMA application_id=1346917698; PRAGMA user_version=4;")
+        .unwrap();
     let original = fs::read(&old.db).unwrap();
     let artifact = old.directory.path().join("old-backup");
     let create = backup_command(&old, "create", &old.db, Some(&artifact))
@@ -147,20 +149,6 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
         .body["error"],
         "sync_generation_mismatch"
     );
-    for (method, path, body) in [
-        ("POST", "/todos", create("too-early", "early", "blocked")),
-        (
-            "PUT",
-            "/todos/live/title",
-            title("too-early-title", 3, "blocked"),
-        ),
-        ("DELETE", "/todos/live", remove("too-early-delete", 3)),
-    ] {
-        assert_eq!(
-            call(&restored, &s, &ra, method, path, Some(&body)).body["error"],
-            "baseline_required"
-        );
-    }
     let mut ca = Terminal::new(&restored, &s, ra.clone());
     let mut cb = Terminal::new(&restored, &s, rb.clone());
     ca.sync(&restored, &s);

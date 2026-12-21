@@ -188,7 +188,7 @@ fn execution_http_keeps_one_authority_and_validates_complete_atomic_details() {
 }
 
 #[test]
-fn execution_conflicts_sync_and_restore_keep_base_candidates_slots_and_completion_time() {
+fn execution_conflicts_sync_and_restore_keep_slots_and_completion_time() {
     let f = Fixture::new();
     let a = f.add("A");
     let b = f.add("B");
@@ -231,42 +231,20 @@ fn execution_conflicts_sync_and_restore_keep_base_candidates_slots_and_completio
         &title("remote", 1, "remote choice"),
     );
     assert_eq!(replica.send(&f, &s, "offline", false), 409);
-    let conflicts = call(&f, &s, &b, "GET", "/sync/conflicts", None);
-    let id = conflicts.body["conflicts"][0]["id"].as_str().unwrap();
-    let detail =
-        call(&f, &s, &b, "GET", &format!("/sync/conflicts/{id}"), None).body["conflict"].clone();
-    assert_eq!(detail["base"], created["todo"]);
-    assert_eq!(detail["local"]["extra_plans"], local["extra_plans"]);
-    assert_eq!(detail["local"]["completed_at"], local["completed_at"]);
-    assert_eq!(detail["current"], remote["todo"]);
     assert_eq!(
-        detail["current"]["extra_plans"],
+        remote["todo"]["extra_plans"],
         created["todo"]["extra_plans"]
     );
-    let mut operation = local.clone();
-    operation.as_object_mut().unwrap().remove("request_id");
-    operation.as_object_mut().unwrap().remove("base_version");
-    operation["type"] = json!("set_scheduled_details");
-    let command = json!({"request_id":"choose-local","todo_id":"task","base_version":2,"operation":operation});
-    accepted(
-        &f,
-        &s,
-        &b,
-        "POST",
-        &format!("/sync/conflicts/{id}/decision"),
-        &json!({"decision_id":"choose-local","expected_version":2,"action":"submit","confirm":true,"command":command}),
+    assert_eq!(
+        call(&f, &s, &b, "GET", "/todos/task", None).body["todo"],
+        remote["todo"]
     );
+    local["request_id"] = json!("choose-local");
+    local["base_version"] = json!(2);
     s.stop();
     s = Server::start(&f);
-    let applied = accepted(
-        &f,
-        &s,
-        &b,
-        "POST",
-        &format!("/sync/conflicts/{id}/apply"),
-        &json!({"decision_id":"choose-local"}),
-    );
-    let expected = applied["result"]["todo"].clone();
+    let applied = accepted(&f, &s, &b, "PUT", "/todos/task/scheduled-details", &local);
+    let expected = applied["todo"].clone();
     assert_eq!(expected["extra_plans"], local["extra_plans"]);
     assert_eq!(expected["completed_at"], local["completed_at"]);
     replica.pull(&f, &s, 1);

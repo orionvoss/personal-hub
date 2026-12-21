@@ -63,11 +63,7 @@ async fn mcp_revocation_generation_and_journal_corruption_fail_closed() {
     let request =
         json!({"request_id":"created","id":"event","base_version":0,"data":event("created")});
     m.ok("event_create", request.clone()).await;
-    assert!(
-        f.admin(&["device", "revoke", "revoked-device"])
-            .status
-            .success()
-    );
+    assert!(f.revoke_session("revoked-device"));
     assert_eq!(
         m.call("event_create", request.clone()).await["error"],
         "unauthorized"
@@ -170,7 +166,10 @@ async fn mcp_restore_full_five_type_five_finance_baseline_persists_every_page_be
     auth["service_url"] = contents["service_url"].clone();
     fs::write(auth_path, auth.to_string()).unwrap();
     let mut client = Mcp::start(&restored, &restored_config, ProtocolVersion::V_2025_11_25).await;
-    assert_eq!(client.call("todo_create",json!({"request_id":"premature","id":"premature","base_version":0,"data":{"title":"no"}})).await["error"],"baseline_required");
+    assert_eq!(
+        client.ok("connection_status", json!({})).await["writes_ready"],
+        true
+    );
     proxy.arm(5);
     assert_eq!(
         client
@@ -178,19 +177,11 @@ async fn mcp_restore_full_five_type_five_finance_baseline_persists_every_page_be
             .await["error"],
         "invalid_baseline"
     );
-    assert_eq!(
-        restored.count("SELECT acknowledged_cursor FROM devices WHERE id='mcp-recovered'"),
-        0
-    );
     let partial = client
         .ok("baseline_sync", json!({"max_pages":1,"page_size":1}))
         .await;
     assert_eq!(partial["complete"], false);
     assert_eq!(partial["cursor"], 1);
-    assert_eq!(
-        restored.count("SELECT acknowledged_cursor FROM devices WHERE id='mcp-recovered'"),
-        1
-    );
     client.close().await;
     let state_path = restored.directory.path().join("baseline-state/state.json");
     let partial_state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
@@ -208,24 +199,12 @@ async fn mcp_restore_full_five_type_five_finance_baseline_persists_every_page_be
     assert_eq!(before_period["cursor"], 9);
     assert_eq!(
         restarted.ok("connection_status", json!({})).await["writes_ready"],
-        false
+        true
     );
     restarted.close().await;
-    // A durable page may precede the server ack at a process crash.
-    restored
-        .connection()
-        .execute(
-            "UPDATE devices SET acknowledged_cursor=8 WHERE id='mcp-recovered'",
-            [],
-        )
-        .unwrap();
     let mut restarted =
         Mcp::start(&restored, &restored_config, ProtocolVersion::V_2025_11_25).await;
     restarted.ok("connection_status", json!({})).await;
-    assert_eq!(
-        restored.count("SELECT acknowledged_cursor FROM devices WHERE id='mcp-recovered'"),
-        9
-    );
     assert_eq!(
         restarted.ok("baseline_sync", json!({"page_size":1})).await["complete"],
         true
@@ -251,10 +230,6 @@ async fn mcp_restore_full_five_type_five_finance_baseline_persists_every_page_be
     let status = restarted.ok("connection_status", json!({})).await;
     assert_eq!(status["writes_ready"], true);
     assert_ne!(status["pinned_generation"], json!(f.generation()));
-    assert_eq!(
-        restored.count("SELECT baseline_required FROM devices WHERE id='mcp-recovered'"),
-        0
-    );
     restarted.ok("todo_update",json!({"request_id":"after-recovery","id":"todo","base_version":1,"patch":{"completed":true}})).await;
     restarted.close().await;
     restored_server.stop();
@@ -328,25 +303,7 @@ fn check_http_pages(f: &Fixture, s: &Server, reader: &Path, content: &str, ciphe
         if pages == 0 {
             assert_eq!(changes.len(), 2, "wire escaping must determine page size");
             assert_eq!(page.body["has_more"], true);
-            assert_eq!(
-                f.count("SELECT baseline_seen_cursor FROM devices WHERE id='page-reader'"),
-                2
-            );
-            let too_early = call(
-                f,
-                s,
-                reader,
-                "POST",
-                "/sync/ack",
-                Some(&json!({"cursor":3})),
-            );
-            assert_eq!(too_early.status, 409);
-            assert_eq!(too_early.body["error"], "baseline_required");
-            assert_eq!(
-                f.count("SELECT acknowledged_cursor FROM devices WHERE id='page-reader'"),
-                0
-            );
-            assert_eq!(pull(f, s, reader, 2, 200).status, 409);
+            assert_eq!(pull(f, s, reader, 2, 200).status, 200);
             assert!(
                 pull(f, s, reader, 0, 200).bytes == page.bytes,
                 "unacked page changed"
@@ -371,22 +328,6 @@ fn check_http_pages(f: &Fixture, s: &Server, reader: &Path, content: &str, ciphe
             }
         }
         assert_eq!(page.body["next_cursor"], cursor);
-        assert_eq!(
-            f.count("SELECT baseline_seen_cursor FROM devices WHERE id='page-reader'"),
-            cursor
-        );
-        assert_eq!(
-            call(
-                f,
-                s,
-                reader,
-                "POST",
-                "/sync/ack",
-                Some(&json!({"cursor":cursor}))
-            )
-            .status,
-            200
-        );
         pages += 1;
         if page.body["has_more"] == false {
             break;
@@ -396,10 +337,6 @@ fn check_http_pages(f: &Fixture, s: &Server, reader: &Path, content: &str, ciphe
     assert_eq!(cursor, 25);
     assert_eq!(ids.len(), 25);
     assert!(pages > 1);
-    assert_eq!(
-        f.count("SELECT baseline_required FROM devices WHERE id='page-reader'"),
-        0
-    );
     let empty = pull(f, s, reader, cursor, 200);
     assert_eq!(empty.status, 200);
     assert_eq!(
@@ -459,12 +396,6 @@ async fn mcp_byte_pages_bound_escaped_notes_and_ciphertext_and_resume_durable_ac
     let content = "\u{1}".repeat(65_536);
     let ciphertext = STANDARD.encode(vec![4u8; 65_552]);
     seed(&f, &server, &writer, &content, &ciphertext);
-    // Pin a required baseline, so fetching a lookahead row must never authorize
-    // acking it. Only complete returned changes can update baseline_seen_cursor.
-    f.connection()
-        .execute("UPDATE sync_history SET baseline_sequence=25,restored_from_generation=lower(hex(zeroblob(32))),restored_from_backup=lower(hex(zeroblob(32))),restored_at_utc='2024-01-01T00:00:00.000000000Z'", [])
-        .unwrap();
-    f.connection().execute("UPDATE devices SET baseline_required=1,baseline_seen_cursor=-1 WHERE id IN('page-reader','page-mcp')", []).unwrap();
     check_http_pages(&f, &server, &reader, &content, &ciphertext);
 
     let config = mcp_config(&f, &server.address, &adapter, "byte-pages", false);
@@ -484,20 +415,8 @@ async fn mcp_byte_pages_bound_escaped_notes_and_ciphertext_and_resume_durable_ac
         saved["snapshots"]["material:note-01"]["data"]["content"] == content,
         "checkpoint lost the complete page"
     );
-    // Recreate the supported crash window: durable page exists, server ack did
-    // not arrive. Restart must ack that page before fetching later snapshots.
-    f.connection()
-        .execute(
-            "UPDATE devices SET acknowledged_cursor=0 WHERE id='page-mcp'",
-            [],
-        )
-        .unwrap();
     let mut restarted = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
     restarted.ok("connection_status", json!({})).await;
-    assert_eq!(
-        f.count("SELECT acknowledged_cursor FROM devices WHERE id='page-mcp'"),
-        2
-    );
     let complete = restarted
         .ok("baseline_sync", json!({"page_size":200}))
         .await;
@@ -505,14 +424,6 @@ async fn mcp_byte_pages_bound_escaped_notes_and_ciphertext_and_resume_durable_ac
     assert_eq!(complete["cursor"], 25);
     assert_eq!(complete["applied"], 23);
     assert_eq!(complete["snapshot_count"], 25);
-    assert_eq!(
-        f.count("SELECT acknowledged_cursor FROM devices WHERE id='page-mcp'"),
-        25
-    );
-    assert_eq!(
-        f.count("SELECT baseline_required FROM devices WHERE id='page-mcp'"),
-        0
-    );
     let final_state: Value = serde_json::from_slice(&fs::read(state_path).unwrap()).unwrap();
     for number in 0..10 {
         assert!(

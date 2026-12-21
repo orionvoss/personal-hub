@@ -23,11 +23,11 @@
   <p id="workspace-alert" class="workspace-alert" role="status" hidden></p>
   <div id="pending" hidden><p>Hub 请求结果未知，请原样重试核对同一请求。</p><button id="retry">原样重试 Hub 请求</button></div>
   <details id="workspace-state" class="workspace-state">
-    <summary>状态与本机草稿</summary>
+    <summary>连接状态</summary>
     <div class="workspace-state-content">
       <p id="status" role="status" aria-live="polite">正在接入…</p>
       <section class="access" aria-label="会话管理">
-        <div class="actions"><button id="logout" hidden>退出登录</button><button id="reconnect-online">联网核对会话</button><button id="reconnect">重新接入此页面</button><button id="retained-export">导出保留操作</button></div>
+        <div class="actions"><button id="logout" hidden>退出登录</button><button id="reconnect-online">联网核对会话</button></div>
         <button id="baseline" hidden>重建同步基线</button>
       </section>
     </div>
@@ -37,7 +37,6 @@
     <button id="mail-tab-inbox" data-workspace-tab="mail-inbox" type="button" role="tab" aria-controls="mail-inbox" aria-selected="true">邮件</button>
     <button id="mail-tab-operations" data-workspace-tab="mail-operations" type="button" role="tab" aria-controls="mail-operations" aria-selected="false" tabindex="-1">同步记录</button>
     <button id="mail-tab-settings" data-workspace-tab="mail-settings" type="button" role="tab" aria-controls="mail-settings" aria-selected="false" tabindex="-1">邮箱设置</button>
-    <button id="mail-tab-conflicts" data-workspace-tab="mail-conflicts" type="button" role="tab" aria-controls="mail-conflicts" aria-selected="false" tabindex="-1">冲突处理</button>
   </div>
   <div id="mail-operation-alert" class="mail-operation-alert" role="status" hidden>
     <span id="mail-operation-note"></span><button id="mail-review-operations" type="button">查看并重试</button>
@@ -108,11 +107,6 @@
     <div class="section-title"><h2 id="mail-settings-heading" tabindex="-1">来源邮箱</h2><button id="new-account" class="primary">添加邮箱</button></div>
     <p id="config-status" class="meta"></p><div id="accounts-list" class="accounts"></div>
   </section>
-  <section id="mail-conflicts" data-workspace-panel hidden role="tabpanel" aria-labelledby="mail-tab-conflicts">
-    <div class="section-title"><h2 id="conflicts">Hub 并发修改</h2><button id="load-conflicts">查看邮件冲突</button></div>
-    <p class="meta">本地整理使用共同基准手动处理。</p>
-    <div id="conflict-list" class="actions"></div><div id="conflict-detail"></div>
-  </section>
 </main>
 <dialog id="account-dialog" aria-labelledby="account-heading"><form id="account-form">
   <div class="section-title"><h2 id="account-heading">来源邮箱设置</h2><button id="account-close" type="button">关闭</button></div>
@@ -127,7 +121,7 @@
     <button id="hosted-provision" type="button" class="primary">在自己的服务器创建邮箱</button>
     <details><summary>连接或重新连接邮箱</summary><p class="muted">由本系统创建的邮箱重新连接时可留空；其他已有邮箱需要当前凭据。</p><label>邮箱凭据<input id="hosted-password" type="password" autocomplete="off"></label><button id="hosted-authorize">连接邮箱</button></details>
   </form>
-  <p class="meta">新邮箱的访问凭据由服务器安全生成；不会写入本机草稿。创建地址不会修改真实域名的 DNS。</p>
+  <p class="meta">新邮箱的访问凭据由服务器安全生成。创建地址不会修改真实域名的 DNS。</p>
 </dialog>
 <dialog id="local-dialog" aria-labelledby="local-heading"><form id="local-form"><div class="section-title"><h2 id="local-heading">整理邮件</h2><button id="local-close" type="button">关闭</button></div><p id="local-base" class="meta"></p><label>标签（逗号分隔）<input id="local-tags"></label><label class="check"><input id="local-archived" type="checkbox">在 Hub 归档</label><label>关联（类型:ID，每行一项）<textarea id="local-links" rows="3"></textarea></label><button id="save-local" class="primary">保存整理</button></form></dialog>
 <footer>Personal Hub · 邮件</footer>

@@ -32,7 +32,7 @@ class MailThreeProvidersUiTest {
         val origin = requireNotNull(args.getString("hubOrigin"))
         require(URI(origin).host in setOf("127.0.0.1", "localhost", "::1"))
         val key = requireNotNull(args.getString("hubAccessKey"))
-        if (args.getString("hubReattach") == "true") runBlocking { repo.login(origin, key, reattach = true) }
+        if (args.getString("hubLogin") == "true") runBlocking { repo.login(origin, key) }
         compose.waitUntil(60000) { repo.state.value.connected || shown("服务器地址") }
         if (!repo.state.value.connected) {
             compose.onNodeWithText("服务器地址").performTextReplacement(origin)
@@ -86,8 +86,8 @@ class MailThreeProvidersUiTest {
 
         click("回复全部")
         compose.waitUntil(10000) { shown("邮件正文") }
-        val reply = runBlocking { repo.draft(MAIL_DRAFT) }!!
-        assertEquals("reply_all", reply.getString("mode")); assertEquals(message.getString("id"), reply.getString("source"))
+        val reply = compose.runOnIdle { androidx.lifecycle.ViewModelProvider(compose.activity)[MailViewModel::class.java].editor!! }
+        assertEquals("reply_all", reply.mode); assertEquals(message.getString("id"), reply.source)
         val replySubject = "Android $provider 回复草稿 ${System.nanoTime()}"
         compose.onNodeWithText("主题").performTextReplacement(replySubject)
         compose.activityRule.scenario.recreate()
@@ -110,10 +110,10 @@ class MailThreeProvidersUiTest {
         val body = "只在隔离环境发送的合成邮件。\n原附件完整转发。"
         compose.onNodeWithText("邮件正文").performTextReplacement(body)
         compose.onNodeWithText(body).assertExists()
-        val staged = runBlocking { repo.draft(MAIL_DRAFT) }!!
-        val draftId = staged.getString("id")
-        assertEquals("forward", staged.getString("mode"))
-        assertTrue(org.json.JSONArray(staged.getString("attachments")).length() > 0)
+        val staged = compose.runOnIdle { androidx.lifecycle.ViewModelProvider(compose.activity)[MailViewModel::class.java].editor!! }
+        val draftId = staged.id
+        assertEquals("forward", staged.mode)
+        assertTrue(org.json.JSONArray(staged.attachments).length() > 0)
         screenshot("mail-$provider-forward-editor")
         if (provider != "hosted") {
             click("保存原邮箱草稿"); compose.onNodeWithText("确认").performClick()

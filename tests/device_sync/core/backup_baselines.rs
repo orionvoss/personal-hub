@@ -3,7 +3,9 @@ use super::*;
 
 pub(super) fn private_state(connection: &Connection) -> Vec<String> {
     connection
-        .prepare("SELECT json_array(id,hex(token_hash),revoked,acknowledged_cursor,baseline_required,baseline_seen_cursor,sync_scope,baseline_target) FROM devices ORDER BY id")
+        .prepare(
+            "SELECT json_array(session_id,hex(token_hash),revoked,expires_at) FROM owner_sessions ORDER BY session_id",
+        )
         .unwrap()
         .query_map([], |row| row.get(0))
         .unwrap()
@@ -38,24 +40,7 @@ pub(super) fn seeded() -> (Fixture, Server, [PathBuf; 4]) {
         .status,
         409
     );
-    assert_eq!(
-        request(
-            &fixture,
-            &server.address,
-            Some(&headers[0]),
-            "POST",
-            "/sync/ack",
-            Some(&json!({"cursor": 5}))
-        )
-        .status,
-        200
-    );
-    assert!(
-        fixture
-            .admin(&["device", "revoke", "revoked-before-backup"])
-            .status
-            .success()
-    );
+    assert!(fixture.revoke_session("revoked-before-backup"));
     fixture
         .connection()
         .execute(
@@ -81,8 +66,6 @@ pub(super) fn bootstrap(
     );
     assert_eq!(me.status, 200);
     assert_eq!(me.body["sync_generation"], fixture.generation());
-    assert_eq!(me.body["acknowledged_cursor"], 0);
-    assert_eq!(me.body["baseline_required"], true);
     let mut cursor = 0;
     let mut records = HashMap::new();
     loop {
@@ -93,34 +76,10 @@ pub(super) fn bootstrap(
             records.insert(record["id"].as_str().unwrap().to_owned(), record.clone());
         }
         cursor = page.body["next_cursor"].as_i64().unwrap();
-        assert_eq!(
-            request(
-                fixture,
-                &server.address,
-                Some(header),
-                "POST",
-                "/sync/ack",
-                Some(&json!({"cursor": cursor}))
-            )
-            .status,
-            200
-        );
         if page.body["has_more"] == false {
             break;
         }
     }
-    assert_eq!(
-        request(
-            fixture,
-            &server.address,
-            Some(header),
-            "GET",
-            "/devices/me",
-            None
-        )
-        .body["baseline_required"],
-        false
-    );
     records
 }
 
@@ -183,19 +142,14 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
     assert_eq!(
         snapshot
             .query_row(
-                "SELECT revoked FROM devices WHERE id='revoked-after-backup'",
+                "SELECT revoked FROM owner_sessions WHERE client_id='revoked-after-backup'",
                 [],
                 |row| row.get::<_, i64>(0)
             )
             .unwrap(),
         0
     );
-    assert!(
-        fixture
-            .admin(&["device", "revoke", "revoked-after-backup"])
-            .status
-            .success()
-    );
+    assert!(fixture.revoke_session("revoked-after-backup"));
     assert_eq!(
         push(
             &fixture,
@@ -238,7 +192,10 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
     );
     assert!(restored.generation() != old_generation);
     assert!(second.generation() != old_generation && second.generation() != restored.generation());
-    assert_eq!(restored.count("SELECT count(*) FROM devices WHERE revoked!=1 OR acknowledged_cursor!=0 OR baseline_required!=1 OR baseline_seen_cursor!=-1"), 0);
+    assert_eq!(
+        restored.count("SELECT count(*) FROM owner_sessions WHERE revoked!=1"),
+        0
+    );
     assert_eq!(
         restored.count("SELECT count(*) FROM sync_records WHERE id='outside-backup'"),
         0
@@ -265,7 +222,6 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
     let old_cases = [
         ("GET", "/devices/me", None),
         ("GET", "/sync/changes?after=3", None),
-        ("POST", "/sync/ack", Some(json!({"cursor": 3}))),
         (
             "POST",
             "/sync/push",
@@ -335,7 +291,6 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
         Some(&old_generation),
         &[
             ("GET", "/sync/changes?after=3", None),
-            ("POST", "/sync/ack", Some(json!({"cursor": 3}))),
             (
                 "POST",
                 "/sync/push",
@@ -377,23 +332,7 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
         .status,
         400
     );
-    assert_sync_error(
-        &restored,
-        &server,
-        &a,
-        Some(&generation),
-        &[
-            (
-                "POST",
-                "/sync/push",
-                Some(put("too-early", "new", 0, "blocked")),
-            ),
-            ("GET", "/sync/changes?after=3&limit=2", None),
-            ("POST", "/sync/ack", Some(json!({"cursor": 5}))),
-        ],
-        409,
-        Some("baseline_required"),
-    );
+    assert_eq!(pull(&restored, &server, &a, 3, 2).status, 200);
     let a_records = bootstrap(&restored, &server, &a);
     let b_records = bootstrap(&restored, &server, &b);
     assert!(
@@ -457,18 +396,6 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
     assert_eq!(changes.status, 200);
     assert_eq!(changes.body["changes"].as_array().unwrap().len(), 3);
     assert_eq!(changes.body["changes"][2]["record"]["deleted"], true);
-    assert_eq!(
-        request(
-            &restored,
-            &server.address,
-            Some(&b),
-            "POST",
-            "/sync/ack",
-            Some(&json!({"cursor": 8}))
-        )
-        .status,
-        200
-    );
     let committed = restored.snapshot();
     let first_pid = server.pid;
     server.stop();
@@ -481,18 +408,6 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
     );
     assert!(push(&restored, &restarted, &a, &new_request).body == success.body);
     assert!(push(&restored, &restarted, &a, &conflict_request).body == conflict.body);
-    assert_eq!(
-        request(
-            &restored,
-            &restarted.address,
-            Some(&b),
-            "GET",
-            "/devices/me",
-            None
-        )
-        .body["acknowledged_cursor"],
-        8
-    );
     assert!(
         fixture.snapshot() == original_state,
         "restore modified the original running database"
@@ -520,7 +435,7 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
 }
 
 #[test]
-fn restored_empty_history_requires_an_explicit_empty_pull_and_ack_before_writes() {
+fn restored_empty_history_allows_direct_writes() {
     let fixture = Fixture::new();
     let old = fixture.add("old");
     let artifact = fixture.directory.path().join("empty-history");
@@ -541,23 +456,6 @@ fn restored_empty_history_requires_an_explicit_empty_pull_and_ack_before_writes(
     );
     let new = restored.add("new");
     assert_eq!(
-        request(
-            &restored,
-            &server.address,
-            Some(&new),
-            "POST",
-            "/sync/ack",
-            Some(&json!({"cursor": 0}))
-        )
-        .body["error"],
-        "baseline_required"
-    );
-    assert_eq!(
-        push(&restored, &server, &new, &put("early", "one", 0, "blocked")).body["error"],
-        "baseline_required"
-    );
-    assert!(bootstrap(&restored, &server, &new).is_empty());
-    assert_eq!(
         push(
             &restored,
             &server,
@@ -570,28 +468,13 @@ fn restored_empty_history_requires_an_explicit_empty_pull_and_ack_before_writes(
     server.stop();
 }
 
-fn scoped_progress(c: &Connection) -> Vec<String> {
-    sql_rows(
-        c,
-        "SELECT json_array(id,sync_scope,baseline_target,acknowledged_cursor,baseline_seen_cursor,baseline_required) FROM devices ORDER BY id",
-    )
-}
-
 #[test]
-fn scoped_client_backup_preserves_progress_revokes_on_restore_and_rejects_corruption() {
+fn session_backup_preserves_receipts_revokes_sessions_and_rejects_corruption() {
     let (fixture, mut server, _headers) = seeded();
     server.stop();
     let c = fixture.connection();
-    for (id, scope, target, ack, seen, pending) in [
-        ("scoped-time", "time", 5, 1, -1, true),
-        ("scoped-finance", "finance", 5, 1, 3, true),
-        ("scoped-material", "material", 5, 5, -1, false),
-        ("scoped-mail", "mail", 3, 4, 5, false),
-        ("scoped-vault", "vault", 0, 0, 0, false),
-    ] {
-        c.execute("INSERT INTO devices(id,token_hash,sync_scope,baseline_target,acknowledged_cursor,baseline_seen_cursor,baseline_required) VALUES(?1,randomblob(32),?2,?3,?4,?5,?6)", (id, scope, target, ack, seen, pending)).unwrap();
-    }
-    let progress = scoped_progress(&c);
+
+    let progress = private_state(&c);
     let history = historical_state(&c);
     assert!(fixture.count("SELECT count(*) FROM owner_sessions") > 0);
     c.close().unwrap();
@@ -600,7 +483,7 @@ fn scoped_client_backup_preserves_progress_revokes_on_restore_and_rejects_corrup
     backup_ok(&fixture, "check", &artifact, None);
     let original = artifact_bytes(&artifact);
     let snapshot = read_snapshot(&artifact.join("database.sqlite3"));
-    assert_eq!(scoped_progress(&snapshot), progress);
+    assert_eq!(private_state(&snapshot), progress);
     assert_eq!(historical_state(&snapshot), history);
     snapshot.close().unwrap();
 
@@ -608,70 +491,22 @@ fn scoped_client_backup_preserves_progress_revokes_on_restore_and_rejects_corrup
     assert_eq!(restored.count("PRAGMA user_version"), SCHEMA_VERSION);
     assert_ne!(restored.generation(), fixture.generation());
     assert_eq!(historical_state(&restored.connection()), history);
-    assert_eq!(restored.count("SELECT count(*) FROM devices WHERE revoked!=1 OR acknowledged_cursor!=0 OR baseline_required!=1 OR baseline_seen_cursor!=-1"), 0);
     assert_eq!(
         restored.count("SELECT count(*) FROM owner_sessions WHERE revoked!=1"),
         0
     );
-    assert_eq!(restored.count("SELECT count(*) FROM devices WHERE (sync_scope='all' AND baseline_target!=0) OR (sync_scope!='all' AND baseline_target!=5)"), 0);
     assert_eq!(
-        restored.count("SELECT count(*) FROM devices WHERE sync_scope!='all'"),
-        5
-    );
-    assert_eq!(
-        restored.rows("SELECT id||':'||sync_scope FROM devices ORDER BY id"),
-        fixture.rows("SELECT id||':'||sync_scope FROM devices ORDER BY id"),
+        restored.rows("SELECT session_id||':'||expires_at FROM owner_sessions ORDER BY session_id"),
+        fixture.rows("SELECT session_id||':'||expires_at FROM owner_sessions ORDER BY session_id"),
     );
 
     assert_corruptions_rejected(
         &fixture,
         &artifact,
-        &[
-            (
-                "unknown-scope",
-                "UPDATE devices SET sync_scope='other' WHERE id='scoped-finance'",
-            ),
-            (
-                "negative-target",
-                "UPDATE devices SET baseline_target=-1 WHERE id='scoped-finance'",
-            ),
-            (
-                "future-target",
-                "UPDATE devices SET baseline_target=6 WHERE id='scoped-finance'",
-            ),
-            (
-                "all-target",
-                "UPDATE devices SET baseline_target=1 WHERE id='A'",
-            ),
-            (
-                "ack-beyond-seen",
-                "UPDATE devices SET acknowledged_cursor=4 WHERE id='scoped-finance'",
-            ),
-            (
-                "pending-seen-beyond-target",
-                "UPDATE devices SET baseline_target=2 WHERE id='scoped-finance'",
-            ),
-            (
-                "pending-ack-beyond-target",
-                "UPDATE devices SET baseline_target=1 WHERE id='scoped-finance'",
-            ),
-            (
-                "ready-before-target",
-                "UPDATE devices SET baseline_required=0 WHERE id='scoped-finance'",
-            ),
-            (
-                "cross-scope-history",
-                "UPDATE devices SET sync_scope='time',baseline_target=0,baseline_seen_cursor=-1 WHERE id='A'",
-            ),
-            (
-                "ready-ack-beyond-seen",
-                "UPDATE devices SET baseline_required=0,baseline_target=1,acknowledged_cursor=4 WHERE id='scoped-finance'",
-            ),
-            (
-                "future-seen",
-                "UPDATE devices SET baseline_seen_cursor=6 WHERE id='scoped-finance'",
-            ),
-        ],
+        &[(
+            "invalid-session-expiry",
+            "UPDATE owner_sessions SET expires_at=created_at WHERE session_id=(SELECT min(session_id) FROM owner_sessions)",
+        )],
     );
     assert_no_pending(&fixture);
     assert_eq!(artifact_bytes(&artifact), original);

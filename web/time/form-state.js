@@ -34,7 +34,3 @@ export function restoreLinks(container, values) {
   }
   for (const input of element.querySelectorAll("input")) input.checked = values.includes(input.value);
 }
-export function bindDraftForm(io, formId, kind) {
-  for (const event of ["input", "change"])
-    $(formId).addEventListener(event, () => io.drafts.autoSave(kind));
-}

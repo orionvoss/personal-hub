@@ -124,18 +124,6 @@ fn recurrence_wal_snapshot_restore_and_corruption_rejection() {
     let ra = restored.add("restored-A");
     let rb = restored.add("restored-B");
     assert_eq!(
-        call(
-            &restored,
-            &rs,
-            &ra,
-            "PUT",
-            "/event-series/series/instances/0",
-            Some(&instance("early", 3, standard()))
-        )
-        .body["error"],
-        "baseline_required"
-    );
-    assert_eq!(
         request_text_generation(
             &restored,
             &rs.address,

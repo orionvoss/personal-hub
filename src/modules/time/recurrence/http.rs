@@ -309,9 +309,6 @@ pub(super) fn mutate(
     mut request: Mutation,
 ) -> Result<Reply, ApiError> {
     device.sync_scope.check(Scope::Time)?;
-    if device.baseline_required {
-        return Err(ApiError::conflict("baseline_required"));
-    }
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
     let cached=tx.query_row("SELECT request_json,response_status,response_json FROM series_requests WHERE device_id=?1 AND request_id=?2",
@@ -347,13 +344,6 @@ pub(super) fn mutate(
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error":code,"current":current})),
     };
-    crate::core::sync::conflicts::capture(
-        tx,
-        &device.device_id,
-        &super::SYNC_ENTITY,
-        &canonical,
-        &reply,
-    )?;
     tx.execute("INSERT INTO series_requests(device_id,request_id,request_json,response_status,response_json) VALUES(?1,?2,?3,?4,?5)",
         (&device.device_id,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string()))?;
     Ok(reply)

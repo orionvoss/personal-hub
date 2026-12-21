@@ -165,7 +165,7 @@ function mountStatus(main, keepBelowTopbar) {
   document.addEventListener("personal-hub-shell-update", ({ detail: { confirmation } }) => {
     updateButton.onclick = () => showDetails(updateButton, confirmation);
     updateButton.hidden = false;
-    announcement.textContent = "网页有更新，可在状态与本机草稿中确认。";
+    announcement.textContent = "网页有更新，可在连接状态中确认。";
   });
   const refresh = document.getElementById("refresh");
   const mobileRefresh = node("button", "刷新当前页面数据", "hub-mobile-refresh");
@@ -177,7 +177,7 @@ function mountStatus(main, keepBelowTopbar) {
   mirrorRefresh();
 
   function collect() {
-    for (const panel of document.querySelectorAll("main > .offline-panel, main > .conflict-panel, body > .offline-shell-status")) content.append(panel);
+    for (const panel of document.querySelectorAll("main > .offline-panel, body > .offline-shell-status")) content.append(panel);
   }
   function update() {
     const text = status.textContent.trim();
@@ -185,17 +185,15 @@ function mountStatus(main, keepBelowTopbar) {
     const offline = connection.mode === "offline" || connection.mode === "online" && !navigator.onLine;
     if (form.hidden || connection.mode !== "connecting") login.hidden = form.hidden;
     const mode = offline ? "offline" : connection.mode;
-    const drafts = content.querySelectorAll(".offline-draft-row").length;
-    const conflicts = content.querySelector("[data-conflict], #conflict-list button");
-    const label = attention ? "需要处理" : mode === "online" && conflicts ? "有冲突" :
-      mode === "online" && drafts ? "草稿 " + drafts : {
+    const label = attention ? "需要处理" :
+      {
       connecting: "正在加载", baseline: "待重建基线", "signed-out": "未登录", online: "已连接", offline: "离线副本",
     }[mode];
     if (badge.textContent !== label) badge.textContent = label;
     badge.dataset.mode = mode;
-    badge.title = "状态与本机草稿";
-    badge.setAttribute("aria-label", label + "，状态与本机草稿");
-    badge.classList.toggle("has-items", !!drafts || !!conflicts);
+    badge.title = "连接状态";
+    badge.setAttribute("aria-label", label + "，连接状态");
+    badge.classList.toggle("has-items", !!conflicts);
     badge.classList.toggle("needs-attention", !!attention);
     badge.setAttribute("aria-expanded", String(details.open));
     alert.hidden = !attention && !offline && connection.mode !== "baseline";

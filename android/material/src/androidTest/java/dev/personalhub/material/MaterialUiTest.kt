@@ -21,7 +21,7 @@ class MaterialUiTest {
         val origin = requireNotNull(args.getString("hubOrigin")) { "Use the isolated UI fixture; hubOrigin is required" }
         require(java.net.URI(origin).host in setOf("127.0.0.1", "localhost", "::1", "10.0.2.2")) { "UI acceptance must target the isolated loopback fixture" }
         val key = requireNotNull(args.getString("hubAccessKey")) { "hubAccessKey is required" }
-        if (args.getString("hubReattach") == "true") runBlocking { repo.login(origin, key, reattach = true) }
+        if (args.getString("hubLogin") == "true") runBlocking { repo.login(origin, key) }
         compose.waitUntil(60000) { repo.state.value.connected || shown("服务器地址") }
         if (!repo.state.value.connected) {
             compose.onNodeWithText("服务器地址").performTextReplacement(origin)
@@ -38,7 +38,7 @@ class MaterialUiTest {
         val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
         try { File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } } finally { bitmap.recycle() }
     }
-    @Test fun noteBookmarkAndLocalDraftThroughNativeUi() {
+    @Test fun noteBookmarkAndCancelThroughNativeUi() {
         login()
         val suffix = System.nanoTime().toString()
         val title = "Android UI 验收笔记 $suffix"
@@ -69,16 +69,10 @@ class MaterialUiTest {
         screenshot("material-bookmark-detail")
         click("返回资料列表")
         click("新建笔记")
-        compose.onNodeWithText("标题").performTextInput("Android UI 验收本机草稿 $suffix")
-        compose.onNodeWithText("正文").performTextInput("仅本机保存，未提交服务器。")
-        click("保存到本机")
-        compose.waitUntil(10000) { runBlocking { repo.draft(MATERIAL_DRAFT) }?.getString("content") == "仅本机保存，未提交服务器。" }
-        assertTrue(runBlocking { repo.snapshots("material") }.none { !it.getBoolean("deleted") && it.getJSONObject("data").getString("title") == "Android UI 验收本机草稿 $suffix" })
-        screenshot("material-local-draft")
-        click("返回资料列表")
-        click("恢复草稿")
-        compose.onNodeWithText("仅本机保存，未提交服务器。").assertExists()
-        click("丢弃本机草稿")
+        compose.onNodeWithText("标题").performTextInput("Android UI 验收取消编辑 $suffix")
+        compose.onNodeWithText("正文").performTextInput("尚在编辑，未提交服务器。")
+        assertTrue(runBlocking { repo.snapshots("material") }.none { !it.getBoolean("deleted") && it.getJSONObject("data").getString("title") == "Android UI 验收取消编辑 $suffix" })
+        click("放弃修改")
         compose.onNodeWithText("丢弃").performClick()
         compose.waitUntil(10000) { shown("新建笔记") }
     }

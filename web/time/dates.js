@@ -84,7 +84,7 @@ export function createTimeDisplay(getZone) {
 }
 
 // The compact range uses one date for same-day entries. Keep the original local
-// datetime fields as the single representation used by drafts and DST resolution.
+// datetime fields as the single representation used by DST resolution.
 export function timeRange(prefix, clearChoice) {
   const field = (suffix) => document.getElementById(prefix + "-" + suffix);
   const day = field("start-date"), last = field("last-date"), start = field("start-clock"), end = field("end-clock");

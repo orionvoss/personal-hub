@@ -131,7 +131,6 @@ class MailAuthorizationUiTest {
         compose.waitUntil(20000) { shown("添加邮箱") && !shown("first@example.test · First") }
         val connected = accounts().single { it.getString("id") == cloud.getString("id") }.getJSONObject("data")
         assertEquals("ready", connected.getString("status")); assertEquals("11", connected.getString("remote_id")); assertEquals("first@example.test", connected.getString("address"))
-        assertFalse(runBlocking { repo.retainedDrafts() }.any { it.payload.contains("isolated-cloud-login-password") })
         assertFalse(runBlocking { repo.requestHistory() }.any { it.body.contains("isolated-cloud-login-password") })
         compose.onNodeWithText(cloud.getJSONObject("data").getString("label")).performScrollTo()
         screenshot("mail-cloud-account-ready")

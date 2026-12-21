@@ -68,10 +68,6 @@ pub(crate) const ASSETS: &[StaticAsset] = &[
         include_str!("../../../web/shared/access.js"),
     ),
     (
-        "/assets/shared/conflicts.js",
-        include_str!("../../../web/shared/conflicts.js"),
-    ),
-    (
         "/assets/shared/dom.js",
         include_str!("../../../web/shared/dom.js"),
     ),
@@ -86,10 +82,6 @@ pub(crate) const ASSETS: &[StaticAsset] = &[
     (
         "/assets/shared/service-worker.js",
         include_str!("../../../web/shared/service-worker.js"),
-    ),
-    (
-        "/assets/shared/drafts.js",
-        include_str!("../../../web/shared/drafts.js"),
     ),
     (
         "/assets/shared/offline.js",

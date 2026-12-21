@@ -18,7 +18,7 @@ export function createSecrets(io, { cleared, changed, hiddenGrace, idleMinutes =
   function hidesLock() {
     return hiddenGrace() !== null;
   }
-  function lock(reason = "密码库已锁定；已加密保存的草稿仍保留。") {
+  function lock(reason = "密码库已锁定，未提交的内容已清除。") {
     epoch++;
     loadSerial++;
     key = null;

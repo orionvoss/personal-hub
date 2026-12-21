@@ -27,8 +27,8 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class VaultUiTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
-    private val master = "fixture-master-original-OnlyForTests-29"
-    private val nextMaster = "fixture-master-changed-OnlyForTests-29"
+    private val master = "phubk2_" + "01".repeat(32)
+    private val nextMaster = "phubk2_" + "02".repeat(32)
 
     private fun waitFor(text: String, timeout: Long = 45000) {
         rule.waitUntil(timeout) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -81,8 +81,8 @@ class VaultUiTest {
         val origin = arguments.getString("hubOrigin") ?: error("Supply isolated hubOrigin")
         val accessKey = arguments.getString("hubAccessKey") ?: error("Supply synthetic hubAccessKey")
         require(origin.startsWith("http://127.0.0.1:")) { "UI test requires the isolated ADB-reversed loopback server" }
-        if (arguments.getString("hubReattach") == "true") runBlocking {
-            (rule.activity.application as Application).repository.login(origin, accessKey, reattach = true)
+        if (arguments.getString("hubLogin") == "true") runBlocking {
+            (rule.activity.application as Application).repository.login(origin, accessKey)
         }
         rule.waitUntil(45000) { listOf("登录并同步", "初始化密码库", "在本机解锁", "新建条目").any(::exists) }
         if (exists("登录并同步")) {
@@ -92,7 +92,7 @@ class VaultUiTest {
         if (exists("新建条目")) click("立即锁定")
         val activeMaster = if (exists("初始化密码库")) {
             screenshot("vault-01-locked")
-            enter("设置主密码", master); enter("确认主密码", master); click("初始化密码库")
+            enter("设置Hub 访问密钥", master); enter("确认Hub 访问密钥", master); click("初始化密码库")
             master
         } else {
             val verifier = VaultFixturePeer(origin, accessKey)
@@ -107,7 +107,7 @@ class VaultUiTest {
         val title = "Android device vault fixture ${VaultCrypto.id().take(8)}"
         val editedUser = "fixture-user-edited-${VaultCrypto.id().take(8)}"
         var currentItemId = ""
-        waitFor("在本机解锁"); screenshot("vault-01-locked"); enter("主密码", activeMaster); click("在本机解锁")
+        waitFor("在本机解锁"); screenshot("vault-01-locked"); enter("Hub 访问密钥", activeMaster); click("在本机解锁")
         waitFor("新建条目"); click("新建条目")
         enter("标题", title)
         enter("用户名", "fixture-user")
@@ -137,46 +137,36 @@ class VaultUiTest {
                 currentItemId = itemId
                 click(title)
                 enter("备注", "Explicit local field choice")
-                click("只保存加密草稿"); waitFor("已保存到本机：加密草稿")
                 val remote = VaultCrypto.decrypt(secret, header, itemId, snapshot.getJSONObject("data")).put("note", "Remote ciphertext candidate")
                 peer.request("/vault/items/$itemId", "PUT", JSONObject().put("request_id", VaultCrypto.id())
                     .put("base_version", snapshot.getLong("version")).put("data", VaultCrypto.encrypt(secret, header, itemId, remote)))
                 click("明确提交到服务器"); waitFor("对象已有更新")
-                click("返回"); click("加密保存并返回"); waitFor("新建条目")
-                click("查看冲突"); waitFor("条目冲突 · ${itemId.take(8)}")
-                click("条目冲突 · ${itemId.take(8)}"); waitFor("密文冲突核对")
-                rule.onNodeWithText("密文冲突核对").performScrollTo(); screenshot("vault-06-ciphertext-conflict")
-                rule.onNode(hasText("本地候选") and hasClickAction()).performScrollTo().performClick()
-                click("加密并提交选择结果"); waitFor("冲突处理已确认")
+                click("返回"); click("放弃修改"); waitFor("新建条目")
                 val chosen = peer.request("/vault/items/$itemId").getJSONObject("vault")
-                check(VaultCrypto.decrypt(secret, header, itemId, chosen.getJSONObject("data")).getString("note") == "Explicit local field choice")
+                check(VaultCrypto.decrypt(secret, header, itemId, chosen.getJSONObject("data")).getString("note") == "Remote ciphertext candidate")
             } finally { secret.close() }
         } finally { peer.close() }
 
-        // Persist a ciphertext draft and recreate the Activity. Plaintext must not survive.
+        // Locking clears unsaved plaintext.
         click(title)
-        enter("备注", "Encrypted draft survives activity recreation")
-        click("只保存加密草稿")
-        waitFor("已保存到本机：加密草稿")
+        enter("备注", "unsaved-private-edit")
         hideKeyboard(); rule.activityRule.scenario.recreate()
         waitFor("在本机解锁")
         rule.onAllNodesWithText(editedUser).assertCountEquals(0)
         screenshot("vault-04-recreated-locked")
-        enter("主密码", activeMaster); click("在本机解锁"); waitFor("恢复 · ${currentItemId.take(8)}")
-        click("恢复 · ${currentItemId.take(8)}")
-        rule.onNodeWithText("备注").performScrollTo().assertTextContains("Encrypted draft survives activity recreation")
-        click("明确提交到服务器"); waitFor("新建条目")
+        enter("Hub 访问密钥", activeMaster); click("在本机解锁"); waitFor("新建条目")
+        rule.onAllNodesWithText("unsaved-private-edit").assertCountEquals(0)
 
-        click("修改主密码")
-        enter("当前主密码", activeMaster); enter("新主密码", changedMaster); enter("确认新主密码", changedMaster)
+        click("修改Hub 访问密钥")
+        enter("当前Hub 访问密钥", activeMaster); enter("新Hub 访问密钥", changedMaster); enter("确认新Hub 访问密钥", changedMaster)
         click("确认变更"); waitFor("在本机解锁")
-        enter("主密码", activeMaster); click("在本机解锁"); waitFor("主密码不正确或密码库数据已损坏")
-        enter("主密码", changedMaster); click("在本机解锁"); waitFor("新建条目")
+        enter("Hub 访问密钥", activeMaster); click("在本机解锁"); waitFor("Hub 访问密钥不正确或密码库数据已损坏")
+        enter("Hub 访问密钥", changedMaster); click("在本机解锁"); waitFor("新建条目")
         click(title)
         rule.onNodeWithText("备注").performScrollTo().assertTextContains("Encrypted draft survives activity recreation")
-        click("返回"); click("加密保存并返回"); waitFor("新建条目")
+        click("返回"); click("放弃修改"); waitFor("新建条目")
         click("立即锁定"); waitFor("在本机解锁")
-        enter("主密码", changedMaster); click("在本机解锁"); waitFor("新建条目")
+        enter("Hub 访问密钥", changedMaster); click("在本机解锁"); waitFor("新建条目")
         screenshot("vault-05-rewrapped-list")
         click(title); click("删除条目"); click("确认删除")
         waitFor("服务器已确认删除")
@@ -191,7 +181,7 @@ private class VaultFixturePeer(private val origin: String, accessKey: String) : 
     private var generation = ""
     private val snapshots = linkedMapOf<String, JSONObject>()
     init {
-        val login = request("/auth/login", "POST", JSONObject().put("access_key", accessKey).put("program", true).put("sync_scope", "vault"), login = true)
+        val login = request("/auth/login", "POST", JSONObject().put("auth_key", dev.personalhub.shared.HubKey.auth(accessKey)).put("program", true).put("sync_scope", "vault"), login = true)
         token = login.getString("session_token")
         generation = request("/devices/me", discovery = true).getString("sync_generation")
         var cursor = 0L
@@ -203,7 +193,6 @@ private class VaultFixturePeer(private val origin: String, accessKey: String) : 
                 snapshots[snapshot.getString("id")] = snapshot
             }
             cursor = page.getLong("next_cursor")
-            request("/sync/modules/vault/ack", "POST", JSONObject().put("cursor", cursor))
         } while (page.getBoolean("has_more"))
     }
     fun items(): List<JSONObject> = snapshots.values.filter { it.getString("kind") == "item" && !it.getBoolean("deleted") }

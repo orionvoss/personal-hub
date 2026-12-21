@@ -109,33 +109,10 @@ impl Session {
             self.stop(&fault)?;
             return Err(fault);
         }
-        if !me["baseline_required"].is_boolean() {
-            return Err(Fault::local("invalid_device_response"));
-        }
-        let ack = me["acknowledged_cursor"]
-            .as_i64()
-            .filter(|n| *n >= 0)
-            .ok_or_else(|| Fault::local("invalid_device_response"))?;
-        if ack > self.journal.state.cursor {
-            return Err(Fault::local("dedicated_device_state_missing"));
-        }
         if self.journal.state.generation.is_none() {
             self.journal.state.generation = Some(generation.into());
             self.journal.state.device_id = Some(device.into());
             self.save()?;
-        }
-        if ack < self.journal.state.cursor {
-            let result = self
-                .http(
-                    "POST",
-                    "/sync/ack",
-                    &[],
-                    Some(&json!({"cursor":self.journal.state.cursor}).to_string()),
-                )
-                .await?;
-            if result["acknowledged_cursor"] != self.journal.state.cursor {
-                return Err(Fault::local("invalid_baseline_ack"));
-            }
         }
         Ok(me)
     }
@@ -198,7 +175,7 @@ impl Session {
                 "已核对当前设备连接。",
                 json!({"device":me,"pinned_generation":self.journal.state.generation,
                 "reference":reference["reference"],"reference_sequence":reference["reference_sequence"],"allow_writes":self.allow_writes,
-                "writes_ready":self.allow_writes&&self.journal.state.baseline_complete&&me["baseline_required"]==false&&self.journal.state.pending.is_none(),
+                "writes_ready":self.allow_writes&&self.journal.state.pending.is_none(),
                 "baseline_complete":self.journal.state.baseline_complete,"cursor":self.journal.state.cursor,
                 "snapshot_count":self.journal.state.snapshots.len(),"pending_request_id":self.journal.state.pending}),
                 None,
@@ -215,14 +192,6 @@ impl Session {
         }
         if name == "operation_status" {
             let key = a["request_id"].as_str().unwrap();
-            if let Some(draft) = self.journal.state.drafts.get(key) {
-                return Ok(schema::envelope(
-                    "failed",
-                    "本地候选已保存，尚未发送；请核对共同基准和最新版本后由用户明确决定。",
-                    json!({"draft":draft,"sent":false,"request_id":key}),
-                    Some("unsent_candidate"),
-                ));
-            }
             let operation = self
                 .journal
                 .state
@@ -233,9 +202,6 @@ impl Session {
                 json!({"request_id":key,"tool":operation.tool,"pending":self.journal.state.pending.as_deref()==Some(key),"next_tool":"retry_operation"}),None)));
         }
         if writes {
-            if !self.journal.state.baseline_complete || me["baseline_required"] != false {
-                return Err(Fault::local("baseline_required"));
-            }
             let key = a["request_id"].as_str().unwrap();
             if self
                 .journal
@@ -260,16 +226,6 @@ impl Session {
                 if name == "retry_operation" {
                     return Err(Fault::local("operation_not_found"));
                 }
-                if let Some(draft) = self.journal.state.drafts.get(key)
-                    && (draft["tool"] != name || draft["arguments"] != *a)
-                {
-                    return Err(Fault::local("idempotency_key_reused"));
-                }
-                self.journal.state.drafts.insert(
-                    key.into(),
-                    json!({"tool":name,"arguments":a,"generation":self.journal.state.generation}),
-                );
-                self.save()?;
                 let (method, path, body) = self.prepare(name, a).await?;
                 let frozen = Frozen {
                     tool: name.into(),
@@ -280,7 +236,7 @@ impl Session {
                     body: body.to_string(),
                     outcome: None,
                 };
-                let limit = if name.starts_with("material_") || name == "conflict_decide" {
+                let limit = if name.starts_with("material_") {
                     512 * 1024
                 } else if name.starts_with("mail_") {
                     256 * 1024
@@ -291,7 +247,6 @@ impl Session {
                     return Err(Fault::local("request_body_too_large"));
                 }
                 self.journal.state.operations.insert(key.into(), frozen);
-                self.journal.state.drafts.remove(key);
                 self.journal.state.pending = Some(key.into());
                 self.save()?; // durable before the first byte of the mutation
             }

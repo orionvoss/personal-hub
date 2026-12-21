@@ -15,50 +15,6 @@ fn ok(f: &Fixture, s: &Server, h: &Path, method: &str, path: &str, body: Value) 
 }
 
 #[test]
-fn schema_fifteen_tasks_and_receipts_stay_in_the_old_database() {
-    let mut f15 = Fixture::new();
-    let a15 = f15.add("A");
-    let mut s15 = Server::start(&f15);
-    ok(
-        &f15,
-        &s15,
-        &a15,
-        "POST",
-        "/projects",
-        json!({"request_id":"project","id":"project","base_version":0,"data":data("project",None)}),
-    );
-    ok(
-        &f15,
-        &s15,
-        &a15,
-        "POST",
-        "/todos",
-        json!({"request_id":"old","id":"old","base_version":0,"title":"old completion","relations":links(None,Some("project"),&[])}),
-    );
-    let done = json!({"request_id":"old-done","base_version":1,"completed":true});
-    let receipt15 = ok(
-        &f15,
-        &s15,
-        &a15,
-        "PUT",
-        "/todos/old/completion",
-        done.clone(),
-    );
-    s15.stop();
-    let old15 = f15.directory.path().join("schema15.sqlite3");
-    schema_fifteen_copy(&f15, &old15);
-    f15.db = old15;
-    let before = fs::read(&f15.db).unwrap();
-    let open = f15.command().output().unwrap();
-    assert!(!open.status.success());
-    assert!(String::from_utf8_lossy(&open.stderr).contains("requires the schema 23 release"));
-    assert_eq!(f15.count("PRAGMA user_version"), 15);
-    assert_eq!(fs::read(&f15.db).unwrap(), before);
-    assert!(receipt15["todo"].get("completed_at").is_none());
-    assert!(receipt15["todo"].get("extra_plans").is_none());
-}
-
-#[test]
 fn projects_and_subtasks_preserve_single_authority_and_explicit_lifecycle_rules() {
     let f = Fixture::new();
     let a = f.add("A");
@@ -278,7 +234,7 @@ fn projects_and_subtasks_preserve_single_authority_and_explicit_lifecycle_rules(
 }
 
 #[test]
-fn projects_relations_conflict_sync_and_restore_preserve_candidates_and_links() {
+fn projects_relations_conflict_sync_and_restore_preserve_links() {
     let f = Fixture::new();
     let a = f.add("A");
     let b = f.add("B");
@@ -320,21 +276,9 @@ fn projects_relations_conflict_sync_and_restore_preserve_candidates_and_links() 
         json!({"request_id":"remote","base_version":1,"title":"remote title"}),
     );
     assert_eq!(replica.send(&f, &s, "offline", false), 409);
-    let list = call(&f, &s, &b, "GET", "/sync/conflicts", None);
-    let id = list.body["conflicts"][0]["id"].as_str().unwrap();
-    let detail =
-        call(&f, &s, &b, "GET", &format!("/sync/conflicts/{id}"), None).body["conflict"].clone();
-    assert_eq!(detail["base"]["relations"]["primary_project_id"], "p");
-    assert_eq!(detail["local"]["relations"], local);
-    assert_eq!(detail["current"]["title"], "remote title");
-    let command = json!({"request_id":"chosen","todo_id":"task","base_version":2,"operation":{"type":"set_organized_details","title":"chosen title","completed":false,"plan":null,"deadline":null,"relations":local}});
-    ok(
-        &f,
-        &s,
-        &b,
-        "POST",
-        &format!("/sync/conflicts/{id}/decision"),
-        json!({"decision_id":"chosen","expected_version":2,"action":"submit","confirm":true,"command":command}),
+    assert_eq!(
+        call(&f, &s, &b, "GET", "/todos/task", None).body["todo"]["title"],
+        "remote title"
     );
     s.stop();
     s = Server::start(&f);
@@ -342,17 +286,17 @@ fn projects_relations_conflict_sync_and_restore_preserve_candidates_and_links() 
         &f,
         &s,
         &b,
-        "POST",
-        &format!("/sync/conflicts/{id}/apply"),
-        json!({"decision_id":"chosen"}),
+        "PUT",
+        "/todos/task/relations",
+        json!({"request_id":"chosen","base_version":2,"relations":local}),
     );
-    assert_eq!(applied["result"]["todo"]["relations"], local);
+    assert_eq!(applied["todo"]["relations"], local);
     replica.pull(&f, &s, 1);
     drop(replica);
     let replica = Replica::open(&f, &s, b.clone(), "project-device");
     assert_eq!(replica.item("todo", "task")["relations"], local);
     assert_eq!(replica.item("project", "q")["data"]["title"], "q");
-    // A relation write failure must roll back authority, history, receipt and candidate.
+    // Relation writes are atomic with history and receipts.
     f.connection().execute_batch("CREATE TRIGGER fail_project_change BEFORE INSERT ON sync_changes WHEN NEW.entity_type='project' BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
     let change =
         json!({"request_id":"rollback","base_version":1,"data":data("must rollback",None)});
@@ -377,18 +321,6 @@ fn projects_relations_conflict_sync_and_restore_preserve_candidates_and_links() 
     let restored = restore_fixture(&artifact, "restored");
     let h = restored.add("restored-client");
     let mut rs = Server::start(&restored);
-    assert_eq!(
-        call(
-            &restored,
-            &rs,
-            &h,
-            "PUT",
-            "/todos/task/relations",
-            Some(&json!({"request_id":"blocked","base_version":3,"relations":null}))
-        )
-        .body["error"],
-        "baseline_required"
-    );
     let mut terminal = Terminal::new(&restored, &rs, h.clone());
     terminal.sync(&restored, &rs);
     assert_eq!(terminal.item("todo", "task")["relations"], local);

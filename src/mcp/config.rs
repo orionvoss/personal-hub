@@ -26,7 +26,6 @@ pub(super) struct LoginState {
     pub format: u8,
     pub service_url: String,
     pub client_id: String,
-    pub client_secret: String,
     pub session_token: String,
 }
 
@@ -35,7 +34,6 @@ impl LoginState {
         if self.format != 1
             || self.service_url != service_url
             || !crate::core::identity::valid_id(&self.client_id)
-            || !crate::core::sync::valid_generation(&self.client_secret)
             || !self
                 .session_token
                 .strip_prefix(&format!("phub2.{}.", self.client_id))
@@ -47,16 +45,10 @@ impl LoginState {
     }
 
     pub fn binding(&self) -> String {
-        Sha256::digest(
-            format!(
-                "client-v1\0{}\0{}\0{}",
-                self.service_url, self.client_id, self.client_secret
-            )
-            .as_bytes(),
-        )
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+        Sha256::digest(format!("hub\0{}\0{}", self.service_url, self.client_id).as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 }
 
@@ -160,10 +152,7 @@ pub(super) async fn login(path: &Path, stdin: bool) -> Result<(), String> {
         None
     };
     let auth_key = crate::core::identity::read_auth_key(stdin)?;
-    let mut body = json!({"auth_key":auth_key,"program":true});
-    if let Some(a) = &previous {
-        body["client"] = json!({"id":a.client_id,"secret":a.client_secret});
-    }
+    let body = json!({"auth_key":auth_key,"program":true});
     let mut url = config.origin()?;
     url.set_path("/auth/login");
     let mut request = config
@@ -188,11 +177,7 @@ pub(super) async fn login(path: &Path, stdin: bool) -> Result<(), String> {
     let a = LoginState {
         format: 1,
         service_url: config.service_url.clone(),
-        client_id: data["client"]["id"]
-            .as_str()
-            .ok_or("invalid_login_response")?
-            .into(),
-        client_secret: data["client"]["secret"]
+        client_id: data["namespace"]
             .as_str()
             .ok_or("invalid_login_response")?
             .into(),
@@ -205,9 +190,9 @@ pub(super) async fn login(path: &Path, stdin: bool) -> Result<(), String> {
         .map_err(|_| "invalid_login_response")?;
     if previous
         .as_ref()
-        .is_some_and(|old| old.client_id != a.client_id || old.client_secret != a.client_secret)
+        .is_some_and(|old| old.client_id != a.client_id)
     {
-        return Err("login_client_identity_changed".into());
+        return Err("login_database_changed".into());
     }
     private_fs::publish(
         &config.state_dir,

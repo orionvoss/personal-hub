@@ -3,9 +3,7 @@ import { $ } from "/assets/shared/dom.js";
 import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
 import { bindAccessControls, createAccess } from "/assets/shared/access.js";
 import { createPendingWrites, createSyncApi } from "/assets/shared/requests.js";
-import { mountConflicts } from "/assets/shared/conflicts.js";
-import { createDraftManager } from "/assets/shared/drafts.js";
-import { syncSchema, conflictConfig } from "/assets/domains.js";
+import { syncSchema } from "/assets/domains.js";
 import { timeOffline, validTimeReceipt } from "./snapshot.js";
 import { ApiFailure, safeInteger, message, notice, showError, on } from "./ui.js";
 
@@ -29,8 +27,8 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
     if (!io.session) return;
     $("connection-label").textContent = io.session.offline ? "离线本地副本（未验证登录）" : "已登录 Personal Hub";
     $("connection-help").textContent = io.session.offline
-      ? "仅查看已缓存内容和保存本地草稿。联网后重新验证登录，再打开草稿核对提交。"
-      : "日程使用独立同步进度。登录状态可跨页面保持。";
+      ? "离线时仅可查看已缓存的内容。"
+      : "所有模块共享登录状态。";
   }
 
   function lock() {
@@ -38,28 +36,24 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
     document.querySelectorAll("[data-write]").forEach((n) => {
       n.disabled = !io.session || io.session.baseline || busy || io.preparing || io.loading || !!io.pending;
     });
-    for (const id of ["connect", "logout", "reconnect"]) $(id).disabled = busy;
+    for (const id of ["connect", "logout"]) $(id).disabled = busy;
     $("retry-panel").hidden = !io.writeResultUnknown();
     $("retry").disabled = busy || !io.session;
     $("baseline").hidden = !io.session || !io.session.baseline;
     $("baseline").disabled = busy || io.preparing || io.loading || !!io.pending;
     lockFeatures();
-    for (const [id, label] of [["save-project", "保存"], ["save-todo", "保存任务"], ["save-todo-repeat", "保存系列"]]) {
-      $(id).formNoValidate = !!io.session?.offline;
-      $(id).textContent = io.session?.offline ? "保存离线草稿" : label;
+    for (const id of ["save-project", "save-todo", "save-todo-repeat", "save-event"]) {
+      if (io.session?.offline) $(id).disabled = true;
     }
-    $("save-event").formNoValidate = !!io.session?.offline;
     if (io.session?.offline) {
       for (const id of ["delete-event", "delete-todo", "delete-project", "delete-todo-repeat", "end-todo-repeat",
         "skip-todo", "materialize-todo-occurrence", "complete-todo-occurrence", "skip-todo-occurrence"])
         $(id).disabled = true;
       $("series-exceptions").querySelectorAll("[data-write]").forEach((button) => { button.disabled = true; });
     }
-    io.drafts?.refresh();
   }
 
   function disconnect(text = "已退出登录。未确认操作仍保存在此浏览器，重新登录后可核对和原样重试。") {
-    io.drafts?.autoSave();
     io.serial++;
     io.loadSerial++;
     io.editSerial++;
@@ -70,17 +64,16 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
     io.loading = false;
     io.busy = false;
     reset();
-    conflicts.reset();
     $("logout").hidden = true;
     $("login-form").hidden = false;
     $("connection-label").textContent = "登录 Personal Hub";
-    $("connection-help").textContent = "粘贴访问密钥。未确认操作和冲突候选会保留。";
+    $("connection-help").textContent = "粘贴访问密钥。未确认操作会保留。";
     lock();
     notice(text);
   }
 
   async function activate(saved) {
-    const own = await activateSync(io, access, saved, safeInteger, failure, syncSchema);
+    const own = await activateSync(io, access, saved, safeInteger, failure, syncSchema, showError);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("logout").hidden = false;
     $("login-form").hidden = true;
@@ -134,9 +127,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
       disconnect: endSession,
     }),
   });
-  const conflicts = mountConflicts(io, { ...conflictConfig, openTodo });
   bindAccessControls(io, access, activate, on, showError);
-  io.drafts = createDraftManager({ io, area: "time", show: notice });
   window.addEventListener("personal-hub-offline-change", () => { connectionLabel(); lock(); });
   on("baseline", "click", rebuild);
   on("retry", "click", io.sendPending);

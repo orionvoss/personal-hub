@@ -49,7 +49,7 @@ class HubRepository(context: Context, val scope: String) {
         }
     }
     internal suspend fun invalidateBaseline(error: Exception) {
-        if ((error as? HubException)?.code in setOf("baseline_required", "sync_generation_mismatch", "cursor_ahead",
+        if ((error as? HubException)?.code in setOf("sync_generation_mismatch", "cursor_ahead",
                 "sync_protocol_upgrade_required", "module_sync_protocol_upgrade_required")) {
             // Close the live gate before disk access, then keep it closed across process restart.
             publish { it.copy(baselineReady = false) }
@@ -78,41 +78,29 @@ class HubRepository(context: Context, val scope: String) {
     }
     internal fun requireConnection(): ConnectionInfo = connection?.takeIf { it.token.isNotEmpty() } ?: throw HubException("unauthorized", 401)
 
-    suspend fun login(origin: String, accessKey: String, reattach: Boolean = false) = locked {
+    suspend fun login(origin: String, accessKey: String) = locked {
         val normalized = HubHttp.origin(origin)
         val previous = connection
-        val switching = reattach && previous != null
-        if (previous != null && previous.origin != normalized && !reattach) throw HubException("origin_changed_requires_reattach")
-        val own = if (switching) {
-            // Freeze enrollment separately. Failed authentication never replaces the active installation.
-            val retained = dao.meta("enrollment")?.let { ConnectionInfo.parse(JSONObject(secure.open(it))) }
-            (retained?.takeIf { it.origin == normalized } ?: ConnectionInfo(normalized, newId(), CredentialStore.secret())).also {
-                dao.putMeta(LocalMeta("enrollment", secure.seal(it.toJson().toString())))
-            }
-        } else {
-            if (previous == null) persistConnection(ConnectionInfo(normalized, newId(), CredentialStore.secret()))
-            connection!!
-        }
-        val result = http.jsonRequest(own, "/auth/login", "POST",
-            json("access_key" to accessKey, "program" to true, "sync_scope" to scope,
-                "client" to json("id" to own.clientId, "secret" to own.clientSecret)).toString(), login = true)
-        val returned = result.getJSONObject("client")
-        check(returned.getString("id") == own.clientId && returned.getString("secret") == own.clientSecret)
+        val result = http.jsonRequest(ConnectionInfo(normalized), "/auth/login", "POST",
+            json("auth_key" to HubKey.auth(accessKey), "program" to true, "sync_scope" to scope).toString(), login = true)
         check(result.getString("sync_scope") == scope)
         HubProtocol.requireModule(result)
-        val authenticated = own.copy(token = result.getString("session_token"))
+        val namespace = result.getString("namespace")
+        check(namespace.matches(Regex("hub-[0-9a-f]{32}")))
+        val switching = previous != null && (previous.origin != normalized || previous.clientId != namespace)
+        val authenticated = ConnectionInfo(normalized, namespace, result.getString("session_token"),
+            if (switching) "" else previous?.generation.orEmpty())
         if (switching) {
             val sealed = secure.seal(authenticated.toJson().toString())
             db.withTransaction {
                 val snapshots = JSONArray(dao.allSnapshots().map { json("type" to it.entityType, "snapshot" to JSONObject(it.payload)) })
-                dao.archive(LocalArchive(newId(), json("credentials" to dao.meta("credentials"),
+                dao.archive(LocalArchive(newId(), json("origin" to previous?.origin, "generation" to previous?.generation,
                     "cursor" to (dao.meta("cursor") ?: "0"), "snapshots" to snapshots).toString(), System.currentTimeMillis()))
                 dao.pending()?.let { dao.updateRequest(it.copy(state = "archived")) }
                 dao.clearSnapshots(); dao.clearCaches()
-                dao.putMeta(LocalMeta("cursor", "0")); dao.putMeta(LocalMeta("ackPending", "false"))
+                dao.putMeta(LocalMeta("cursor", "0"))
                 dao.putMeta(LocalMeta("baselineReady", "false"))
                 dao.putMeta(LocalMeta("credentials", sealed))
-                dao.removeMeta("enrollment")
             }
             // Publish only after Room confirms the entire replacement transaction.
             connection = authenticated
@@ -128,7 +116,7 @@ class HubRepository(context: Context, val scope: String) {
             try { http.jsonRequest(own, "/auth/logout", "POST", "{}") } catch (_: Exception) { }
             persistConnection(own.copy(token = ""))
         }
-        publish { it.copy(connected = false, offline = false, status = "已退出；本机草稿、身份与待核对请求保留") }
+        publish { it.copy(connected = false, offline = false, status = "已退出；本机副本与待核对请求保留") }
     }
 
     suspend fun synchronize() = locked { synchronizeUnsafe() }
@@ -166,7 +154,7 @@ class HubRepository(context: Context, val scope: String) {
         checkWritable()
         val own = requireConnection()
         val frozen = body.toString()
-        val id = body.optString("request_id", body.optString("decision_id"))
+        val id = body.optString("request_id")
         check(id.matches(Regex("[A-Za-z0-9_-]{1,64}")))
         check(method in setOf("POST", "PUT", "DELETE"))
         val row = FrozenRequest(newId(), own.clientId, own.generation, path, method, frozen)
@@ -181,26 +169,12 @@ class HubRepository(context: Context, val scope: String) {
     }
     internal suspend fun checkWritable(allowPending: Boolean = false) {
         requireConnection()
-        if (!state.value.baselineReady) throw HubException("baseline_required")
         if (!allowPending && dao.pending() != null) throw HubException("pending_request")
-        if (state.value.offline) throw HubException("offline_save_draft")
+        if (state.value.offline) throw HubException("offline_write_unavailable")
     }
     suspend fun snapshots(entityType: String): List<JSONObject> = locked {
         check(SyncRules.allowed(scope, entityType))
         dao.snapshots(entityType).map { JSONObject(it.payload) }
-    }
-    suspend fun saveDraft(key: String, data: JSONObject, expectedContext: String = state.value.contextId) = locked {
-        if (expectedContext != state.value.contextId) throw HubException("old_context")
-        val own = connection ?: throw HubException("unauthorized")
-        dao.putDraft(LocalDraft(own.contextId, key, data.toString(), System.currentTimeMillis()))
-        // Each editor reports its own saved draft; do not overwrite the server/connection status.
-    }
-    suspend fun draft(key: String): JSONObject? = locked {
-        connection?.let { dao.draft(it.contextId, key)?.let { row -> JSONObject(row.payload) } }
-    }
-    suspend fun deleteDraft(key: String, expectedContext: String = state.value.contextId) = locked {
-        if (expectedContext != state.value.contextId) throw HubException("old_context")
-        connection?.let { dao.deleteDraft(it.contextId, key) }; Unit
     }
     suspend fun preference(key: String): String? = locked { dao.meta("preference:${connection?.contextId}:$key") }
     suspend fun setPreference(key: String, value: String) = locked {
@@ -237,13 +211,12 @@ class HubRepository(context: Context, val scope: String) {
     }
     suspend fun clearQueryCache() = locked {
         dao.clearCaches()
-        publish { it.copy(status = "已清理查询缓存；草稿、同步副本、身份与请求保留") }
+        publish { it.copy(status = "已清理查询缓存；同步副本、身份与请求保留") }
     }
-    suspend fun retainedDrafts(): List<LocalDraft> = locked { dao.allDrafts() }
     suspend fun requestHistory(): List<FrozenRequest> = locked { dao.requests() }
     suspend fun retainedArchives(): List<LocalArchive> = locked { dao.archives() }
     private fun cacheable(path: String) = !path.startsWith("/sync/") && !path.startsWith("/devices/") &&
-        !path.contains("/conflicts/") && !path.startsWith("/auth/") && !path.endsWith("/config")
+        !path.startsWith("/auth/") && !path.endsWith("/config")
     private suspend fun trimContentCache(context: String) {
         var bytes = 0
         var count = 0

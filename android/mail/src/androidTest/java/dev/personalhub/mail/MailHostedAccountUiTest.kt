@@ -22,7 +22,7 @@ class MailHostedAccountUiTest {
         val args = InstrumentationRegistry.getArguments()
         val origin = requireNotNull(args.getString("hubOrigin")); require(URI(origin).host == "127.0.0.1")
         val key = requireNotNull(args.getString("hubAccessKey"))
-        if (args.getString("hubReattach") == "true") runBlocking { repo.login(origin, key, reattach = true) }
+        if (args.getString("hubLogin") == "true") runBlocking { repo.login(origin, key) }
         compose.waitUntil(30000) { repo.state.value.connected && repo.state.value.baselineReady && !repo.state.value.syncing }
         val config = runBlocking { repo.get("/mail/config") }
         assertTrue(config.getBoolean("hosted")); assertTrue(config.getBoolean("hosted_provisioning"))

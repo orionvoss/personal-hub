@@ -12,13 +12,6 @@ internal object ReceiptRules {
         val body = JSONObject(request.body)
         val segments = request.path.split('/').filter { it.isNotEmpty() }
         val area = segments.first()
-        if (area in setOf("sync", "vault") && segments.getOrNull(1) == "conflicts") {
-            check(result.getString("conflict_id") == segments[2])
-            check(result.getString("decision_id") == body.getString("decision_id"))
-            if (segments.last() == "decision") check(result.getBoolean("saved"))
-            else result.getJSONObject("result")
-            return
-        }
         if (area == "todo-series" && segments.last() == "materialize") {
             val todo = result.getJSONObject("todo")
             val id = MessageDigest.getInstance("SHA-256")

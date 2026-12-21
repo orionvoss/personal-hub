@@ -1,6 +1,6 @@
-//! Request credential extraction, session/context verification, and write-locked transactions.
+//! Request credential extraction, session verification, and write-locked transactions.
 use super::{Device, Scope, valid_id};
-use crate::core::{config, http::ApiError, storage::Database, sync::valid_generation};
+use crate::core::{config, http::ApiError, storage::Database};
 use axum::http::{
     HeaderMap,
     header::{AUTHORIZATION, COOKIE},
@@ -20,36 +20,25 @@ pub(crate) struct Credential {
     entry: Option<[u8; 32]>,
     pub(super) csrf: Option<String>,
     pub(super) discovery: bool,
-    pub(super) context: Option<(String, [u8; 32])>,
 }
 
 // Retained behind a short-lived capability after authenticating a browser POST.
 pub(crate) struct BrowserBinding {
     digest: [u8; 32],
-    context: (String, [u8; 32]),
 }
 
 impl BrowserBinding {
     pub(crate) fn credential(&self, headers: &HeaderMap) -> Result<Credential, ApiError> {
-        let mut credential = Credential::discovery(headers)?;
-        if credential.program
-            || credential.context.is_some()
-            || !bool::from(credential.digest.ct_eq(&self.digest))
-        {
+        let credential = Credential::discovery(headers)?;
+        if credential.program || !bool::from(credential.digest.ct_eq(&self.digest)) {
             return Err(ApiError::unauthorized());
         }
-        credential.context = Some(self.context.clone());
         Ok(credential)
     }
 }
 
 pub(super) fn digest(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
-}
-
-pub(super) fn proof_digest(id: &str, secret: &str) -> Option<[u8; 32]> {
-    (valid_id(id) && valid_generation(secret))
-        .then(|| digest(&format!("client-v1\0{id}\0{secret}")))
 }
 
 pub(super) fn now() -> i64 {
@@ -106,13 +95,12 @@ pub(super) fn check_browser_shell(
     let valid: Option<(Vec<u8>, bool, i64)> = tx
         .prepare_cached(
             "SELECT s.token_hash,
-                    (s.revoked OR d.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3
+                    (s.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3
                      OR s.last_seen<=?3-604800 OR s.program!=0),
                     s.entry_id
              FROM owner_sessions s
-             JOIN devices d ON d.id=s.client_id
              JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL
-             WHERE d.id=?1 AND s.token_hash=?2",
+             WHERE s.client_id=?1 AND s.token_hash=?2",
         )?
         .query_row(
             rusqlite::params![&cred.device_id, cred.digest.as_slice(), current],
@@ -143,7 +131,6 @@ impl Credential {
         }
         Ok(BrowserBinding {
             digest: self.digest,
-            context: self.context.clone().ok_or_else(ApiError::unauthorized)?,
         })
     }
 
@@ -203,28 +190,6 @@ impl Credential {
         if !program && !discovery && csrf.is_none() {
             return Err(ApiError::unauthorized());
         }
-        let context = match (
-            headers.get("x-personal-hub-client"),
-            headers.get("x-personal-hub-client-proof"),
-        ) {
-            (None, None) => None,
-            (Some(id), Some(proof)) if !program => {
-                let id = id.to_str().map_err(|_| ApiError::unauthorized())?;
-                let proof = proof.to_str().map_err(|_| ApiError::unauthorized())?;
-                if headers.get_all("x-personal-hub-client").iter().count() != 1
-                    || headers
-                        .get_all("x-personal-hub-client-proof")
-                        .iter()
-                        .count()
-                        != 1
-                {
-                    return Err(ApiError::unauthorized());
-                }
-                let proof = proof_digest(id, proof).ok_or_else(ApiError::unauthorized)?;
-                Some((id.to_owned(), proof))
-            }
-            _ => return Err(ApiError::unauthorized()),
-        };
         let mut parts = token.split('.');
         let prefix = parts.next();
         let device_id = parts.next().ok_or_else(ApiError::unauthorized)?;
@@ -246,7 +211,6 @@ impl Credential {
             program,
             csrf,
             discovery,
-            context,
         })
     }
 
@@ -261,17 +225,15 @@ impl Credential {
         let stored = transaction
             .prepare_cached(
                 "SELECT s.token_hash,
-                        (s.revoked OR d.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3
+                        (s.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3
                          OR s.last_seen<=?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END
                          OR s.program!=?4),
-                        d.acknowledged_cursor, d.baseline_required, d.baseline_seen_cursor,
-                        s.csrf, d.sync_scope, d.baseline_target, s.last_seen,
+                        s.csrf, s.sync_scope, s.last_seen,
                         e.id, e.token_hash, e.expires_at
                  FROM owner_sessions s
-                 JOIN devices d ON d.id=s.client_id
                  JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL
                  LEFT JOIN browser_entries e ON e.id=s.entry_id AND e.agent IS NOT NULL
-                 WHERE d.id=?1 AND s.token_hash=?2",
+                 WHERE s.client_id=?1 AND s.token_hash=?2",
             )?
             .query_row(
                 rusqlite::params![
@@ -284,48 +246,28 @@ impl Credential {
                     Ok((
                         row.get::<_, Vec<u8>>(0)?,
                         row.get::<_, bool>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, bool>(3)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Scope>(3)?,
                         row.get::<_, i64>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, Scope>(6)?,
-                        row.get::<_, i64>(7)?,
-                        row.get::<_, i64>(8)?,
-                        row.get::<_, Option<i64>>(9)?,
-                        row.get::<_, Option<Vec<u8>>>(10)?,
-                        row.get::<_, Option<i64>>(11)?,
+                        row.get::<_, Option<i64>>(5)?,
+                        row.get::<_, Option<Vec<u8>>>(6)?,
+                        row.get::<_, Option<i64>>(7)?,
                     ))
                 },
             )
             .optional()?;
         // Always compare a fixed-size digest; never compare a raw bearer secret.
-        let (
-            expected,
-            revoked,
-            cursor,
-            baseline_required,
-            baseline_seen_cursor,
-            csrf,
-            scope,
-            target,
-            last_seen,
-            entry_id,
-            entry_stored_hash,
-            entry_expires,
-        ) = stored.unwrap_or((
-            vec![0; 32],
-            true,
-            0,
-            true,
-            -1,
-            String::new(),
-            Scope::All,
-            0,
-            0,
-            None,
-            None,
-            None,
-        ));
+        let (expected, revoked, csrf, scope, last_seen, entry_id, entry_stored_hash, entry_expires) =
+            stored.unwrap_or((
+                vec![0; 32],
+                true,
+                String::new(),
+                Scope::All,
+                0,
+                None,
+                None,
+                None,
+            ));
         let matches = bool::from(expected.as_slice().ct_eq(self.digest.as_slice()));
         if !matches || revoked {
             return Err(ApiError::unauthorized());
@@ -369,27 +311,6 @@ impl Credential {
                     refresh_cutoff
                 ])?;
         }
-        let (client_id, cursor, baseline_required, baseline_seen_cursor, scope, target) =
-            if let Some((id, proof)) = &self.context {
-                let data=transaction.prepare_cached("SELECT token_hash,revoked,acknowledged_cursor,baseline_required,baseline_seen_cursor,sync_scope,baseline_target FROM devices WHERE id=?1")?.query_row([id],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,bool>(1)?,r.get::<_,i64>(2)?,r.get::<_,bool>(3)?,r.get::<_,i64>(4)?,r.get::<_,Scope>(5)?,r.get::<_,i64>(6)?))).optional()?.ok_or_else(ApiError::unauthorized)?;
-                if data.1 || !bool::from(data.0.as_slice().ct_eq(proof)) {
-                    return Err(ApiError::unauthorized());
-                }
-                // The browser's independent page contexts always retain the all-module contract.
-                if !data.5.is_all() {
-                    return Err(ApiError::conflict("sync_scope_mismatch"));
-                }
-                (id.clone(), data.2, data.3, data.4, data.5, data.6)
-            } else {
-                (
-                    self.device_id.clone(),
-                    cursor,
-                    baseline_required,
-                    baseline_seen_cursor,
-                    scope,
-                    target,
-                )
-            };
         let renewed =
             if allow_entry_renewal && let Some((eid, req_hash, expires_at)) = verified_entry {
                 super::entry::maybe_renew_in_tx(transaction, eid, &req_hash, expires_at, current)?
@@ -398,15 +319,11 @@ impl Credential {
             };
         Ok((
             Device {
-                device_id: client_id,
-                acknowledged_cursor: cursor,
+                device_id: self.device_id.clone(),
                 sync_generation: transaction
                     .prepare_cached("SELECT generation FROM sync_history WHERE singleton=1")?
                     .query_row([], |row| row.get(0))?,
-                baseline_required,
-                baseline_seen_cursor,
                 sync_scope: scope,
-                baseline_target: target,
             },
             renewed,
         ))
@@ -427,14 +344,12 @@ pub(crate) fn authorize_oauth_session(
     }
     let result = transaction
         .query_row(
-            "SELECT d.acknowledged_cursor,d.baseline_required,d.baseline_seen_cursor,h.generation,d.sync_scope,d.baseline_target
+            "SELECT h.generation,s.sync_scope
          FROM owner_sessions s
-         JOIN devices original ON original.id=s.client_id AND original.revoked=0
          JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL AND o.epoch=s.epoch
-         JOIN devices d ON d.id=?2 AND d.revoked=0
          JOIN sync_history h ON h.singleton=1
          WHERE s.token_hash=?1 AND s.revoked=0
-         AND (s.program=0 OR s.client_id=?2)
+         AND s.client_id=?2
          AND (s.program=1 OR EXISTS (SELECT 1 FROM browser_entries e WHERE e.id=s.entry_id AND e.expires_at>?3))
          AND s.expires_at>?3
          AND s.last_seen>?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END",
@@ -442,12 +357,8 @@ pub(crate) fn authorize_oauth_session(
             |row| {
                 Ok(Device {
                     device_id: client_id.to_owned(),
-                    acknowledged_cursor: row.get(0)?,
-                    baseline_required: row.get(1)?,
-                    baseline_seen_cursor: row.get(2)?,
-                    sync_generation: row.get(3)?,
-                    sync_scope: row.get(4)?,
-                    baseline_target: row.get(5)?,
+                    sync_generation: row.get(0)?,
+                    sync_scope: row.get(1)?,
                 })
             },
         )

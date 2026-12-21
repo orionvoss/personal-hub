@@ -286,15 +286,7 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
     );
     assert_eq!(refused.status, 409);
     assert_eq!(refused.body["error"], "occurrence_already_materialized");
-    let conflicts = call(&f, &s, &a, "GET", "/sync/conflicts", None);
-    let conflict_id = conflicts.body["conflicts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["entity_id"] == "c-series")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
+    assert_eq!(remote["todo"]["id"], cid);
     ok(
         &f,
         &s,
@@ -312,33 +304,8 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
         json!({"request_id":"c-remote-skip","base_version":3,"skipped":true}),
     );
     let c_high = f.count("SELECT max(sequence) FROM sync_changes");
-    let detail = call(
-        &f,
-        &s,
-        &a,
-        "GET",
-        &format!("/sync/conflicts/{conflict_id}"),
-        None,
-    );
-    assert_eq!(detail.status, 200);
-    let review = &detail.body["conflict"];
-    assert_eq!(review["occurrence_remote"], remote["todo"]);
-    assert_eq!(review["occurrence_current"], current["todo"]);
-    assert_eq!(review["occurrence_local"]["id"], cid);
-    assert_eq!(review["occurrence_local"]["title"], "original template");
-    assert_eq!(review["occurrence_local"]["completed"], true);
-    assert_eq!(
-        review["occurrence_local"]["completed_at"],
-        "2026-11-10T03:00:00.000000000Z"
-    );
-    assert_eq!(
-        review["occurrence_local"]["source"],
-        c_opened["todo"]["source"]
-    );
-    assert_eq!(review["current"]["id"], "c-series");
-    assert_eq!(review["current"]["version"], 1);
     assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), c_high);
-    let actual_id = review["occurrence_current"]["id"].as_str().unwrap();
+    let actual_id = current["todo"]["id"].as_str().unwrap();
     let actual = call(&f, &s, &a, "GET", &format!("/todos/{actual_id}"), None);
     assert_eq!(actual.body["todo"], current["todo"]);
     let edited_c = ok(
@@ -351,23 +318,6 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
     );
     assert_eq!(edited_c["todo"]["source"], c_opened["todo"]["source"]);
     assert_eq!(edited_c["todo"]["skipped"], true);
-    let after = call(
-        &f,
-        &s,
-        &a,
-        "GET",
-        &format!("/sync/conflicts/{conflict_id}"),
-        None,
-    );
-    assert_eq!(after.body["conflict"]["occurrence_remote"], remote["todo"]);
-    assert_eq!(
-        after.body["conflict"]["occurrence_current"],
-        edited_c["todo"]
-    );
-    assert_eq!(
-        after.body["conflict"]["occurrence_local"],
-        review["occurrence_local"]
-    );
     terminal.sync(&f, &s);
 
     let artifact = f.directory.path().join("recurring-backup");

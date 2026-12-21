@@ -25,7 +25,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Test APK installation failed' }
 $arguments = @('-s',$serial,'shell','am','instrument','-w','-r','-e','hubOrigin',$Origin,'-e','hubAccessKey',$key)
 if ($Class) { $arguments += @('-e','class',$Class) }
 if ($MailUnknown) { $arguments += @('-e','hubMailUnknown','true') }
-if ($Reattach) { $arguments += @('-e','hubReattach','true') }
+if ($Reattach) { $arguments += @('-e','hubLogin','true') }
 if ($MailAccountId) { $arguments += @('-e','hubMailAccountId',$MailAccountId) }
 if ($FixtureId) { $arguments += @('-e','hubFixtureId',$FixtureId,'-e','hubProxyPort',$ProxyPort.ToString()) }
 $arguments += "dev.personalhub.$Module.test/androidx.test.runner.AndroidJUnitRunner"

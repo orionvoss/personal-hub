@@ -381,16 +381,6 @@ fn finance_versions_currencies_boundaries_restart_and_wal_restore() {
         call(&r1, &rs, &a, "GET", "/finance/accounts", None).status,
         401
     );
-    let denied = save(
-        &r1,
-        &rs,
-        &ra,
-        "blocked",
-        "blocked",
-        0,
-        account("blocked", &[("blocked", "USD", "0", "2026-10-01")]),
-    );
-    assert_eq!(denied.body["error"], "baseline_required");
     let mut ca = Terminal::new(&r1, &rs, ra);
     let mut cb = Terminal::new(&r1, &rs, rb);
     ca.sync(&r1, &rs);

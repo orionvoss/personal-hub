@@ -1,4 +1,4 @@
-// Cookie access is shared across pages. Each page holds one durable sync context.
+// A shared login cookie authenticates all pages. Only read caches and uncertain requests are local.
 import { deriveLoginKeys } from "/assets/shared/hub-key.js";
 import { readPreference, saveDisplayZone } from "/assets/shared/preferences.js";
 import { $ } from "/assets/shared/dom.js";
@@ -10,12 +10,11 @@ const areaInvalid = (saved) => saved.localAccess === false
   && ["sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(saved.invalidReason);
 
 function freshState() {
-  return { format: 2, client: null, generation: null, cursor: 0, snapshots: [], pending: null, drafts: [], views: [] };
+  return { format: 2, client: null, generation: null, cursor: 0, snapshots: [], pending: null };
 }
 
 function validClient(client) {
-  return typeof client?.id === "string" && /^[\w-]{1,64}$/.test(client.id)
-    && typeof client.secret === "string" && /^[0-9a-f]{64}$/.test(client.secret);
+  return typeof client?.id === "string" && /^[\w-]{1,64}$/.test(client.id);
 }
 
 function authFailure(code, status = 0) {
@@ -49,7 +48,6 @@ export function createAccess(area) {
   let csrf = null, state = null, release = null, held = false, loading = null, closing = false, writing = 0;
   let blocked = false, blockedHandler = null;
   let updates = Promise.resolve();
-  let splitMailBodies = null;
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("personal-hub-access") : null;
   function notifyBlocked() {
     leaseId = null;
@@ -116,7 +114,7 @@ export function createAccess(area) {
     });
   }
 
-  // This separate record is shared by every module; snapshots and drafts remain in their own contexts.
+  // This separate record is shared by every module; snapshots remain in their own contexts.
   async function gateTransaction(change) {
     await ready;
     return transaction(change ? "readwrite" : "readonly", (store) => {
@@ -173,14 +171,12 @@ export function createAccess(area) {
           return () => request.result;
         }).then((saved) => {
           state = saved ?? freshState();
-          if (state.format === 1) state = { ...state, format: 2, drafts: [], views: [] };
         }).finally(() => { loading = null; });
       await loading;
     }
     const pending = state.pending;
     if (state.format !== 2 || !Number.isSafeInteger(state.cursor) || state.cursor < 0
         || !Array.isArray(state.snapshots) || (state.client !== null && !validClient(state.client))
-        || !Array.isArray(state.drafts) || !Array.isArray(state.views)
         || (state.baselinePending !== undefined && typeof state.baselinePending !== "boolean")
         || (state.cursor > 0 && !state.snapshots.length)
         || (pending !== null && (!state.client || typeof pending?.path !== "string"
@@ -206,15 +202,9 @@ export function createAccess(area) {
       const saved = await load();
       if (clientId !== undefined && saved.client?.id !== clientId) throw authFailure("cancelled");
       let next = typeof change === "function" ? change(saved) : { ...saved, ...change };
-      const retireLegacyBodies = splitMailBodies && next.mailDetails === splitMailBodies.legacy
-        && next.client?.id === splitMailBodies.clientId && next.generation === splitMailBodies.generation;
-      if (retireLegacyBodies) {
-        next = { ...next };
-        delete next.mailDetails;
-      }
       await transaction("readwrite", (store) => {
         if (area !== "vault") { store.put(next, area); return; }
-        // Multiple vault tabs may read together. Never overwrite a newer draft or pending write.
+        // Multiple vault tabs may read together. Never overwrite a newer pending write.
         const request = store.get(area);
         let stale = false;
         request.onsuccess = () => {
@@ -228,7 +218,6 @@ export function createAccess(area) {
         return () => { if (stale) throw new Error("另一标签页已更新密码库，请刷新后再操作。"); };
       });
       state = next;
-      if (retireLegacyBodies) splitMailBodies = null;
       return state;
     });
   }
@@ -249,8 +238,7 @@ export function createAccess(area) {
     checkCacheOwner(state, own);
     if (record?.clientId === own.clientId && record.generation === own.generation && Array.isArray(record[kind]))
       return record[kind];
-    // The previous build kept mail bodies and view entries in the context.
-    return Array.isArray(saved[kind]) ? saved[kind] : [];
+    return [];
   }
   function updateCache(kind, own, isCurrent, change) {
     return enqueueWrite(async () => {
@@ -261,15 +249,11 @@ export function createAccess(area) {
       await transaction("readwrite", (store) => {
         store.put({ clientId: own.clientId, generation: own.generation, [kind]: next }, cacheKeys[kind]);
       }, own.controller.signal);
-      // Retire an embedded legacy copy on the next durable write that was
-      // already needed. The independent cache is committed before this flag.
-      if (kind === "mailDetails" && Array.isArray(state.mailDetails))
-        splitMailBodies = { clientId: own.clientId, generation: own.generation, legacy: state.mailDetails };
     }, true);
   }
 
-  function raw(path, method = "GET", body, client) {
-    const headers = client ? { "X-Personal-Hub-Client": client.id, "X-Personal-Hub-Client-Proof": client.secret } : {};
+  function raw(path, method = "GET", body) {
+    const headers = {};
     if (csrf) headers["X-Personal-Hub-CSRF"] = csrf;
     if (path === "/auth/login") headers["X-Personal-Hub-Login"] = "1";
     if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -287,7 +271,7 @@ export function createAccess(area) {
     useSessionProof(await raw("/auth/session"));
   }
 
-  async function restoreUnlocked({ allowOffline = true, sessionVerified = false, loginClient } = {}) {
+  async function restoreUnlocked({ allowOffline = true } = {}) {
     let saved = await load();
     const gate = await readGate(); blocked = gate.blocked;
     if (gate.blocked) {
@@ -298,33 +282,18 @@ export function createAccess(area) {
     if (saved.localAccess === false && !areaInvalid(saved))
       saved = await updateState((current) => ({ ...current, localAccess: true, logoutPending: false, invalidReason: null }));
     try {
-      if (validClient(saved.client) && /^[0-9a-f]{64}$/.test(saved.generation)) {
-        // Discovery with the stored proof authenticates the cookie and this page's client in one request.
-        // An absent client after server recovery can still use the registration path below.
-        let proof;
-        try { proof = await raw("/auth/session", "GET", undefined, saved.client); }
-        catch (error) {
-          if (error.status !== 401) throw error;
-          // A replacement client must not inherit a rejected device's unlock grant.
-          if (area === "vault") await lockVault();
-        }
-        if (proof) {
-          useSessionProof(proof);
-          if ((await readGate()).blocked) throw authFailure("unauthorized", 401);
-          return { ...await load(), checkedDevice: { ...proof.device, sync_protocol: proof.sync_protocol,
-            high_watermark: proof.high_watermark }, requireOnline: !allowOffline };
-        }
-      }
-      if (!sessionVerified) await sessionProof();
-      // Only a new context may adopt the client just registered by this login.
-      const client = !saved.client && validClient(loginClient)
-        ? loginClient : (await raw("/auth/client", "POST", saved.client)).client;
-      if (!validClient(client) || (saved.client && (saved.client.id !== client.id || saved.client.secret !== client.secret))) {
-        throw new Error("同步身份发生变化，已停止接入。");
-      }
-      if (!saved.client) await updateState((current) => ({ ...current, client }));
+      const proof = await raw("/auth/session");
+      useSessionProof(proof);
       if ((await readGate()).blocked) throw authFailure("unauthorized", 401);
-      return { ...state, requireOnline: !allowOffline };
+      const client = { id: proof.device?.device_id };
+      if (!validClient(client)) throw authFailure("invalid_session_response");
+      if (saved.client && saved.client.id !== client.id) {
+        if (saved.pending) throw authFailure("sync_generation_mismatch");
+        saved = await updateState(() => freshState());
+      }
+      if (!saved.client) saved = await updateState({ client });
+      return { ...saved, checkedDevice: { ...proof.device, sync_protocol: proof.sync_protocol,
+        high_watermark: proof.high_watermark }, requireOnline: !allowOffline };
     } catch (error) {
       if (error.status === 401) await invalidateLocal(error.code);
       if (allowOffline && isNetworkFailure(error) && !(await readGate()).blocked && saved.localAccess !== false && validClient(saved.client)
@@ -428,7 +397,7 @@ export function createAccess(area) {
       blocked = false;
       await rememberVaultKey(vaultKey);
       if (area === "entry") return;
-      const saved = await restoreUnlocked({ sessionVerified: true, loginClient: session.client });
+      const saved = await restoreUnlocked();
       if (closing || saved.offline || csrf !== session.csrf) return { saved };
       // Pass direct login material separately. It must never become part of a saved context.
       if (area === "vault") return { saved, vaultKey };
@@ -453,8 +422,6 @@ export function createAccess(area) {
     if (!csrf || !state?.client || state.client.id !== clientId) throw authFailure("cancelled");
     return {
       "X-Personal-Hub-CSRF": csrf,
-      "X-Personal-Hub-Client": state.client.id,
-      "X-Personal-Hub-Client-Proof": state.client.secret,
     };
   }
 
@@ -474,40 +441,8 @@ export function createAccess(area) {
     else await blockGate(false);
   }
 
-  async function reconnect() {
-    return ownerAccess(async () => {
-      await assertAccess();
-      await sessionProof();
-      await enqueueWrite(async () => {
-        const saved = await load(), fresh = freshState();
-        await transaction("readwrite", (store) => {
-          store.put(saved, area + ":retained:" + (saved.client?.id || crypto.randomUUID()));
-          store.put(fresh, area);
-        });
-        state = fresh;
-        splitMailBodies = null;
-      });
-      return restoreUnlocked({ sessionVerified: true });
-    });
-  }
-
-  async function exportRetained() {
-    const gate = await readGate(); if (gate.blocked) throw authFailure("unauthorized", 401);
-    await raw("/auth/session");
-    const retained = await transaction("readonly", (store) => {
-      const keys = store.getAllKeys(), values = store.getAll();
-      return () => values.result.filter((_, index) => String(keys.result[index]).startsWith(area + ":retained:"));
-    });
-    const link = document.createElement("a");
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ format: 1, area, retained }, null, 2)], { type: "application/json" }));
-    link.href = url;
-    link.download = "personal-hub-" + area + "-retained.json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
   window.addEventListener("focus", () => { readGate().then((gate) => { if (gate.blocked) notifyBlocked(); }).catch(() => {}); });
-  return { restore, login, save, updateState, load, loadCache, updateCache, headers, logout, invalidateLocal, reconnect, exportRetained,
+  return { restore, login, save, updateState, load, loadCache, updateCache, headers, logout, invalidateLocal,
     assertAccess, takeVaultKey, rememberVaultKey, lockVault, updateLease, onVaultLock: (handler) => { onVaultLock = handler; }, onBlocked: (handler) => { blockedHandler = handler; } };
 }
 
@@ -538,16 +473,14 @@ export function bindAccessControls(io, access, activate, on, show) {
       if (progress.parentElement !== dialog) dialog.append(progress);
       if (progress.textContent !== io.writeProgress) progress.textContent = io.writeProgress;
     } else if (progress?.isConnected) progress.remove();
-    io.drafts?.refresh();
     return result;
   };
   io.disconnect = (...args) => {
     io.writeProgress = "";
     const result = originalDisconnect(...args);
-    io.drafts?.refresh();
     return result;
   };
-  access.onBlocked(() => { io.beforeLogout?.(); io.drafts?.autoSave(); io.disconnect(); });
+  access.onBlocked(() => { io.beforeLogout?.(); io.disconnect(); });
   async function run(action, { connecting = false, silentUnauthorized = false } = {}) {
     if (io.accessing || io.busy) return;
     io.accessing = true;
@@ -581,17 +514,10 @@ export function bindAccessControls(io, access, activate, on, show) {
     return io.login(key);
   });
   on("logout", "click", () => { io.beforeLogout?.(); return run(async () => {
-    io.drafts?.autoSave(); await io.drafts?.flush();
     const { remotePending } = await access.logout(); io.disconnect();
     if (!remotePending) window.location.replace("/login");
-    if (remotePending) show(new Error("本机已退出，草稿仍保留。服务器会话尚未撤销；联网后将先撤销该会话，再重新登录。"));
+    if (remotePending) show(new Error("本机已退出。服务器会话尚未撤销；联网后将先撤销该会话，再重新登录。"));
   }); });
-  on("reconnect", "click", () => {
-    if (io.accessing || io.busy) return;
-    if (!confirm("将保留旧上下文和未确认操作供核对，再建立独立的新同步上下文。旧操作不会在新身份下重发。继续重新接入？")) return;
-    return run(async () => { io.disconnect(); await activate(await access.reconnect()); }, { connecting: true });
-  });
-  on("retained-export", "click", () => access.exportRetained());
   io.reconnectOnline = () => run(async () => activate(await access.restore({ allowOffline: false })));
   window.addEventListener("online", () => { if (io.session?.offline) io.reconnectOnline(); });
   window.addEventListener("pagehide", () => io.disconnect());

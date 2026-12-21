@@ -19,15 +19,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Serialize)]
 pub(crate) struct Device {
     pub(crate) device_id: String,
-    pub(crate) acknowledged_cursor: i64,
     pub(crate) sync_generation: String,
-    pub(crate) baseline_required: bool,
     #[serde(skip_serializing_if = "Scope::is_all")]
     pub(crate) sync_scope: Scope,
-    #[serde(skip)]
-    pub(crate) baseline_target: i64,
-    #[serde(skip)]
-    pub(crate) baseline_seen_cursor: i64,
 }
 
 pub(crate) fn valid_id(value: &str) -> bool {

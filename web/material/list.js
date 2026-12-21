@@ -352,7 +352,7 @@ export function createMaterialList({ io, edit }) {
     const s = selected;
     if (
       !confirm(
-        "删除“" + s.data.title + "”？已保存的旧版本与冲突候选保留；此操作不会删除本机独立草稿。",
+        "删除“" + s.data.title + "”？",
       )
     )
       return;

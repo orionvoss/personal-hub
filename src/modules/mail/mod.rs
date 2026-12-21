@@ -27,55 +27,17 @@ fn extra_receipt_sequences(schema: i32) -> &'static [&'static str] {
 }
 
 #[cfg(target_os = "linux")]
-fn extra_client_activity(schema: i32) -> &'static [&'static str] {
-    if schema >= 24 {
-        &[
-            "SELECT actor_device_id,'mail' FROM mail_effect_receipts",
-            "SELECT client_id,'mail' FROM mail_authorizations",
-            "SELECT actor_id,'mail' FROM mail_hosted_provisions",
-            "SELECT actor_id,'mail' FROM mail_sync_runs",
-        ]
-    } else {
-        &[]
-    }
-}
-
-#[cfg(target_os = "linux")]
 pub(crate) const BACKUP_DOMAIN: crate::core::backup::BackupDomain =
     crate::core::backup::BackupDomain {
         validate: validation::validate_backup,
         extra_receipt_sequences,
-        extra_client_activity,
     };
 
-use crate::core::{
-    http::{ApiError, Reply},
-    identity::{Device, Scope},
-};
+use crate::core::{http::ApiError, identity::Scope};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use driver::{recover_inflight, shutdown};
 pub(crate) use effects::validate_effect;
-
-pub(crate) fn sync_canonical(value: serde_json::Value) -> Result<String, ApiError> {
-    let mut r: Mutation = serde_json::from_value(value)
-        .map_err(|_| ApiError::bad_request("invalid_decision_command"))?;
-    r.normalize().map_err(ApiError::bad_request)?;
-    serde_json::to_string(&r).map_err(|_| ApiError::internal())
-}
-
-pub(crate) fn sync_command(
-    tx: &rusqlite::Transaction<'_>,
-    device: Device,
-    value: serde_json::Value,
-) -> Result<Reply, ApiError> {
-    let canonical = sync_canonical(value)?;
-    commands::mutate(
-        tx,
-        device,
-        serde_json::from_str(&canonical).map_err(|_| ApiError::internal())?,
-    )
-}
 
 fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Value> {
     let encoded: String = row.get("mail_data")?;
@@ -91,54 +53,12 @@ fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Valu
     Ok(serde_json::json!(snapshot))
 }
 
-fn local_candidate(base: &serde_json::Value, command: &serde_json::Value) -> serde_json::Value {
-    let mut local = crate::core::sync::conflicts::base_candidate("mail_object_id", base, command);
-    let op = &command["operation"];
-    match op["type"].as_str().unwrap_or("") {
-        "annotate" => local["data"]["local"] = op["local"].clone(),
-        "set_local_read" => local["data"]["local"]["read"] = op["read"].clone(),
-        "update_account" => {
-            local["data"]["label"] = op["label"].clone();
-            local["data"]["enabled"] = op["enabled"].clone();
-        }
-        _ => return crate::core::sync::conflicts::explicit_candidate(base, op),
-    }
-    local
-}
-
-fn validate_decision(
-    _: &crate::core::sync::conflicts::Conflict,
-    decision: &crate::core::sync::conflicts::Decision,
-    command: &serde_json::Value,
-) -> Result<(), ApiError> {
-    let operation = command["operation"]["type"].as_str().unwrap_or("");
-    if !matches!(operation, "annotate" | "set_local_read" | "update_account")
-        || decision.action == "recreate"
-    {
-        return Err(ApiError::bad_request("mail_explicit_operation_required"));
-    }
-    Ok(())
-}
-
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "mail",
     scope: Scope::Mail,
-    min_schema: 24,
-    sync_id_column: "mail_id",
-    command_id_field: "mail_object_id",
     request_table: "mail_requests",
-    sync_columns: &[(24, "mail_id"), (24, "mail_data")],
+    sync_columns: &["mail_id", "mail_data"],
     decode_sync_row,
-    sync_canonical,
-    sync_command,
-    local_candidate,
-    validate_decision: Some(validate_decision),
-    validate_current: None,
-    recheck_decision_on_apply: false,
-    check_backup_decision_current: None,
-    dedicated_channel_reject: None,
-    redact_conflict_detail: None,
-    enrich_conflict_detail: None,
     receipt_sequence_sql: None,
 };
 

@@ -52,7 +52,7 @@ export function createAccounts({ io, queue, select }) {
         throw new Error("邮件配置响应无效。");
       config = value;
       $("config-status").textContent = value.credentials_ready
-        ? "连接凭据保护已就绪。授权内容不会保存到本机草稿。"
+        ? "连接凭据保护已就绪。"
         : "服务端连接密钥尚未配置，请按部署文档配置后授权。";
       controls();
     } catch (error) {

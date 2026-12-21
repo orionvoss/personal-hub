@@ -31,7 +31,7 @@ async fn mcp_first_login_is_exclusive_before_any_journal_exists() {
     assert!(first.status.success());
     assert!(!competing.status.success());
     assert!(competing.stdout.is_empty());
-    assert_eq!(f.count("SELECT count(*) FROM devices"), 1);
+    assert_eq!(f.count("SELECT count(*) FROM owner_sessions"), 1);
     let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
     m.baseline().await;
     let occupied = login_command(&f, &args, &key);
@@ -44,7 +44,7 @@ async fn mcp_first_login_is_exclusive_before_any_journal_exists() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after_relogin() {
+async fn mcp_account_login_stale_edit_and_unknown_result_resume_after_relogin() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let mut s = Server::start(&f);
@@ -82,34 +82,16 @@ async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after
     );
     let failed=m.call("event_update",json!({"request_id":"offline","id":"meeting","base_version":1,"patch":{"title":"local title"}})).await;
     assert_eq!(failed["error"], "version_conflict");
-    let list = m.ok("conflict_list", json!({})).await;
-    assert_eq!(list["conflicts"].as_array().unwrap().len(), 1);
-    let id = list["conflicts"][0]["id"].clone();
-    let review = m.ok("conflict_get", json!({"id":id})).await;
-    assert_eq!(review["conflict"]["local"]["data"]["title"], "local title");
-    let stale = m.call("conflict_decide",json!({"request_id":"stale-review","id":id,"expected_version":1,"choice":"use_local","confirm":true})).await;
-    assert_eq!(stale["error"], "version_conflict");
-    assert_eq!(stale["data"]["reread_tool"], "conflict_get");
-    let live = m.call("conflict_decide",json!({"request_id":"live-recreate","id":id,"expected_version":2,"choice":"recreate_local","new_id":"new-meeting","confirm":true})).await;
-    assert_eq!(live["error"], "recreate_requires_tombstone");
-    assert_eq!(m.call("conflict_decide",json!({"request_id":"bad","id":id,"expected_version":2,"choice":"use_local","confirm":false})).await["error"],"invalid_arguments");
-    m.ok("conflict_decide",json!({"request_id":"choose-local","id":id,"expected_version":2,"choice":"use_local","confirm":true})).await;
+    assert_eq!(failed["data"]["reread_tool"], "event_get");
     assert_eq!(f.count("SELECT version FROM events WHERE id='meeting'"), 2);
     m.close().await;
     let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
-    let applied = m
-        .ok(
-            "conflict_apply",
-            json!({"request_id":"apply","id":id,"decision_id":"choose-local","confirm":true}),
-        )
-        .await;
-    assert_eq!(applied["result"]["event"]["version"], 3);
+    let applied=m.ok("event_update",json!({"request_id":"choose-local","id":"meeting","base_version":2,"patch":{"title":"local title"}})).await;
+    assert_eq!(applied["event"]["version"], 3);
     assert_eq!(
         call(&f, &s, &other, "GET", "/events/meeting", None).body["event"]["data"]["title"],
         "local title"
     );
-    // An original partial HTTP command has a full local candidate. Choosing
-    // that candidate must not silently keep a competing completion field.
     assert_eq!(
         call(
             &f,
@@ -148,13 +130,7 @@ async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after
         .status,
         409
     );
-    let candidate = m.ok("conflict_list", json!({})).await["conflicts"][0]["id"].clone();
-    m.ok("conflict_decide",json!({"request_id":"full-todo","id":candidate,"expected_version":2,"choice":"use_local","confirm":true})).await;
-    m.ok(
-        "conflict_apply",
-        json!({"request_id":"apply-todo","id":candidate,"decision_id":"full-todo","confirm":true}),
-    )
-    .await;
+    m.ok("todo_update",json!({"request_id":"full-todo","id":"manual-todo","base_version":2,"patch":{"completed":false,"title":"chosen"}})).await;
     let todo = call(&f, &s, &other, "GET", "/todos/manual-todo", None).body["todo"].clone();
     assert_eq!(todo["title"], "chosen");
     assert_eq!(todo["completed"], false);
@@ -197,13 +173,10 @@ async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after
         .status,
         409
     );
-    let candidate = m.ok("conflict_list", json!({})).await["conflicts"][0]["id"].clone();
-    m.ok("conflict_decide",json!({"request_id":"do-not-drop-completion","id":candidate,"expected_version":5,"choice":"recreate_local","new_id":"new-todo","confirm":true})).await;
-    m.ok("conflict_apply",json!({"request_id":"apply-completed-copy","id":candidate,"decision_id":"do-not-drop-completion","confirm":true})).await;
-    let copy = m.ok("todo_get", json!({"id":"new-todo"})).await;
-    assert_eq!(copy["todo"]["completed"], true);
-    assert!(copy["todo"].get("completed_at").is_none());
-    assert_eq!(copy["todo"]["title"], "retain completion");
+    assert_eq!(
+        m.call("todo_get", json!({"id":"manual-todo"})).await["error"],
+        "todo_not_found"
+    );
     // Existing owned proxy really discards the committed HTTP response.
     proxy.arm(2);
     let request = json!({"request_id":"unknown","id":"unknown","base_version":0,"data":event("must appear once")});
@@ -230,7 +203,7 @@ async fn mcp_account_login_manual_conflict_tools_and_unknown_result_resume_after
     assert!(login_command(&f, &args, &rotated).status.success());
     let current: Value = serde_json::from_slice(&fs::read(&login_path).unwrap()).unwrap();
     assert_eq!(current["client_id"], login["client_id"]);
-    assert_eq!(current["client_secret"], login["client_secret"]);
+    assert!(current.get("client_secret").is_none());
     assert_ne!(current["session_token"], login["session_token"]);
     let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
     let retried = m

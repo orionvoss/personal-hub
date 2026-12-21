@@ -14,18 +14,12 @@ function safeExternalUrl(raw) {
   }
 }
 
-// Rendering owns its late-result guard; decrypted values remain in the unlock session.
 export function createEntryLists({
-  io,
   secrets,
-  drafts,
   available,
   open,
-  restore,
   controls,
-  changed,
 }) {
-  let renderSerial = 0;
   async function copyField(entryId, field, label) {
     if (!available()) return;
     const token = secrets.ticket();
@@ -39,55 +33,6 @@ export function createEntryLists({
     } catch (_) {
       if (secrets.valid(token)) show(new Error("浏览器未允许复制，请打开条目手动复制。"));
     }
-  }
-  async function renderDrafts() {
-    const serial = ++renderSerial,
-      own = io.session;
-    const records = await drafts.list();
-    if (serial !== renderSerial || own !== io.session) return;
-    const list = $("draft-list");
-    const focused = list.contains(document.activeElement) ? document.activeElement.dataset : null;
-    list.replaceChildren();
-    $("draft-count").textContent = own && records.length ? "（" + records.length + "）" : "";
-    if (!own) return;
-    for (const record of records) {
-      const row = node("li"),
-        label = node(
-          "span",
-          "加密草稿 · " +
-            record.entityId +
-            " · 原版本 " +
-            (record.baseSnapshot?.version || 0) +
-            " · " +
-            (record.deleted ? "删除候选" : "未提交") +
-            " · " +
-            localTimestamp(record.savedAt),
-        );
-      row.append(label);
-      const restoreButton = node("button");
-      restoreButton.dataset.draftId = record.id;
-      restoreButton.dataset.draftAction = "restore";
-      restoreButton.onclick = () => restore(record, restoreButton).catch(show);
-      const removeButton = node("button", "删除本机草稿");
-      removeButton.dataset.draftId = record.id;
-      removeButton.dataset.draftAction = "remove";
-      removeButton.onclick = async () => {
-        if (!available()) return;
-        if (!confirm("只删除此本机加密草稿？服务器条目不变。")) return;
-        await drafts.remove(record.id, record.revision);
-        await renderDrafts();
-      };
-      row.append(restoreButton, removeButton);
-      list.append(row);
-    }
-    if (!records.length) list.append(node("li", "暂无本机加密草稿。"));
-    controls();
-    if (focused?.draftId) {
-      const replacement = [...list.querySelectorAll("button")].find((button) =>
-        button.dataset.draftId === focused.draftId && button.dataset.draftAction === focused.draftAction);
-      (replacement || $("vault-drafts").querySelector("summary")).focus();
-    }
-    changed?.();
   }
   function render() {
     const list = $("entry-list");
@@ -165,9 +110,5 @@ export function createEntryLists({
   }
   return {
     render,
-    renderDrafts,
-    invalidate() {
-      renderSerial++;
-    },
   };
 }

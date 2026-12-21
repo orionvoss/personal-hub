@@ -1,7 +1,7 @@
-//! Owner access key generation, CLI provisioning and device/session revocation.
-use super::{digest, key::auth_key, valid_id};
+//! Owner access key generation, CLI provisioning and session revocation.
+use super::{digest, key::auth_key};
 use crate::core::storage::Database;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, TransactionBehavior};
 use std::{
     ffi::OsString,
     io::{self, IsTerminal, Read, Write},
@@ -56,7 +56,6 @@ pub(super) fn random_hex() -> Result<String, String> {
 
 pub(crate) enum KeyChange {
     Init,
-    Convert,
     Rotate,
 }
 
@@ -65,13 +64,9 @@ fn set_key(connection: &mut Connection, change: KeyChange) -> Result<String, Str
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| "owner_transaction_unavailable")?;
     match (change, key_active(&tx)?) {
-        (KeyChange::Init, None)
-        | (KeyChange::Convert, Some(false))
-        | (KeyChange::Rotate, Some(true)) => {}
-        (_, Some(false)) => return Err("legacy owner found; run owner convert".into()),
-        (KeyChange::Convert, _) => return Err("no legacy owner to convert".into()),
-        (KeyChange::Init, _) => return Err("access key already initialized".into()),
-        (KeyChange::Rotate, None) => return Err("owner not initialized; run owner init".into()),
+        (KeyChange::Init, false) | (KeyChange::Rotate, true) => {}
+        (KeyChange::Init, true) => return Err("access key already initialized".into()),
+        (KeyChange::Rotate, false) => return Err("owner not initialized; run owner init".into()),
     }
     let key = generate_key()?;
     let verifier = digest(&auth_key(&key));
@@ -89,40 +84,19 @@ fn set_key(connection: &mut Connection, change: KeyChange) -> Result<String, Str
     Ok(key)
 }
 
-fn key_active(connection: &Connection) -> Result<Option<bool>, String> {
+fn key_active(connection: &Connection) -> Result<bool, String> {
     connection
         .query_row(
-            "SELECT verifier IS NOT NULL FROM owner_access WHERE singleton=1",
+            "SELECT EXISTS(SELECT 1 FROM owner_access WHERE singleton=1)",
             [],
             |r| r.get(0),
         )
-        .optional()
         .map_err(|_| "owner_state_unavailable".into())
-}
-
-fn revoke(connection: &mut Connection, device_id: &str) -> Result<(), String> {
-    let tx = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|_| "cannot begin client revocation")?;
-    if tx
-        .execute("UPDATE devices SET revoked=1 WHERE id=?1", [device_id])
-        .map_err(|_| "cannot revoke client")?
-        == 0
-    {
-        return Err("unknown client ID".into());
-    }
-    tx.execute(
-        "UPDATE owner_sessions SET revoked=1 WHERE client_id=?1",
-        [device_id],
-    )
-    .map_err(|_| "cannot revoke sessions")?;
-    tx.commit().map_err(|_| "cannot commit revocation".into())
 }
 
 pub(crate) enum Command {
     SetKey(KeyChange),
     Status,
-    Revoke { device_id: String },
     RevokeAll,
 }
 
@@ -134,16 +108,12 @@ impl Command {
         let args: Vec<_> = arguments.iter().map(|s| s.to_str().unwrap_or("")).collect();
         let command = match args.as_slice() {
             ["owner", "init"] => Self::SetKey(KeyChange::Init),
-            ["owner", "convert"] => Self::SetKey(KeyChange::Convert),
             ["owner", "rotate"] => Self::SetKey(KeyChange::Rotate),
             ["owner", "status"] => Self::Status,
             ["owner", "revoke-all"] => Self::RevokeAll,
-            ["device", "revoke", id] if valid_id(id) => Self::Revoke {
-                device_id: (*id).to_owned(),
-            },
             _ => {
                 return Err(
-                    "usage: personal-hub [owner init/convert/rotate/status/revoke-all | device revoke <client-id> | backup ... | mcp ...]".into(),
+                    "usage: personal-hub [owner init/rotate/status/revoke-all | backup ... | mcp ...]".into(),
                 );
             }
         };
@@ -159,7 +129,7 @@ impl Command {
                 return Err("a local output terminal is required to display the access key".into());
             }
             if !matches!(change, KeyChange::Init) && !path.is_file() {
-                return Err("owner convert/rotate requires an existing database file".into());
+                return Err("owner rotate requires an existing database file".into());
             }
         }
         Ok(())
@@ -184,16 +154,13 @@ pub(crate) async fn run(database: &Database, command: Command) -> Result<(), Str
         .call("manage owner access", move |connection| {
             Ok(match command {
                 Command::SetKey(_) => unreachable!(),
-                Command::Revoke { device_id } => revoke(connection, &device_id)
-                    .map(|()| "client access revoked; history and receipts retained"),
                 Command::Status => key_active(connection).map(|active| match active {
-                    Some(true) => "owner access key initialized",
-                    Some(false) => "legacy owner found; run owner convert",
-                    None => "owner not initialized; run owner init",
+                    true => "owner access key initialized",
+                    false => "owner not initialized; run owner init",
                 }),
                 Command::RevokeAll => connection
                     .execute("UPDATE owner_sessions SET revoked=1 WHERE revoked=0", [])
-                    .map(|_| "all login sessions revoked; sync progress retained")
+                    .map(|_| "all login sessions revoked")
                     .map_err(|_| "session_revoke_failed".into()),
             })
         })

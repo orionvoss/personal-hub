@@ -194,12 +194,12 @@ fn startup_configuration_and_unusable_databases_fail_without_fallback_or_file_ch
 fn startup_refuses_legacy_db_without_opening_a_service_or_changing_bytes() {
     let f = Fixture::new();
     let c = f.connection();
-    c.execute_batch(include_str!("../../../migrations/0001_storage_probe.sql"))
+    c.execute_batch("CREATE TABLE _storage_probe(id INTEGER,value TEXT)")
         .unwrap();
     c.execute_batch("PRAGMA application_id=1346917698; PRAGMA user_version=1; INSERT INTO _storage_probe(id,value) VALUES(17,'old fixture');").unwrap();
     drop(c);
     let original = fs::read(&f.db).unwrap();
-    failure(f.command(), "requires the schema 23 release");
+    failure(f.command(), "unsupported database version");
     assert_eq!(fs::read(&f.db).unwrap(), original);
     assert_eq!(f.count("PRAGMA user_version"), 1);
 }

@@ -20,11 +20,11 @@
   </section>
   <p id="workspace-alert" class="workspace-alert" role="status" hidden></p>
   <details id="workspace-state" class="workspace-state">
-    <summary>状态与本机草稿</summary>
+    <summary>连接状态</summary>
     <div class="workspace-state-content">
       <p id="status" role="status" aria-live="polite">正在接入…</p>
       <section class="access" aria-label="会话管理">
-        <div class="actions"><button id="logout" hidden>退出登录</button><button id="reconnect-online">联网核对会话</button><button id="reconnect">重新接入首页</button><button id="retained-export">导出保留操作</button></div>
+        <div class="actions"><button id="logout" hidden>退出登录</button><button id="reconnect-online">联网核对会话</button></div>
         <button id="baseline" hidden>重建同步基线</button>
       </section>
     </div>
@@ -34,12 +34,19 @@
       <h1>工作台</h1>
       <div class="home-date">
         <p id="today-label" class="meta"></p>
+        <button id="sessions-open" type="button" aria-haspopup="dialog" disabled>登录会话</button>
         <button id="zone-open" type="button" aria-haspopup="dialog" disabled>
           <svg class="hub-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
           <span id="zone-name">时区</span>
         </button>
       </div>
     </div>
+    <dialog id="sessions-dialog" aria-labelledby="sessions-title">
+      <h2 id="sessions-title">登录会话</h2>
+      <div id="sessions-list"></div>
+      <p id="sessions-error" role="alert"></p>
+      <form method="dialog"><button>关闭</button></form>
+    </dialog>
     <dialog id="zone-dialog" aria-labelledby="zone-title">
       <form id="zone-form">
         <h2 id="zone-title">工作台时区</h2>

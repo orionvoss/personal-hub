@@ -31,11 +31,7 @@ pub(crate) fn mcp_config(
     let raw = fs::read_to_string(header).unwrap();
     let token = raw.trim().strip_prefix("Authorization: Bearer ").unwrap();
     let id = token.split('.').nth(1).unwrap();
-    let secret = Sha256::digest(id.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
-    let auth = json!({"format":1,"service_url":format!("http://{address}"),"client_id":id,"client_secret":secret,"session_token":token});
+    let auth = json!({"format":1,"service_url":format!("http://{address}"),"client_id":id,"session_token":token});
     let mut auth_file = OpenOptions::new()
         .write(true)
         .create(true)

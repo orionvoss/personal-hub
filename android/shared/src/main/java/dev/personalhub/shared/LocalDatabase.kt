@@ -6,8 +6,6 @@ import androidx.room.*
 data class LocalMeta(@PrimaryKey val key: String, val value: String)
 @Entity(tableName = "snapshots", primaryKeys = ["entityType", "id"])
 data class StoredSnapshot(val entityType: String, val id: String, val version: Long, val payload: String)
-@Entity(tableName = "drafts", primaryKeys = ["contextId", "key"])
-data class LocalDraft(val contextId: String, val key: String, val payload: String, val updatedAt: Long)
 @Entity(tableName = "requests")
 data class FrozenRequest(
     @PrimaryKey val id: String, val clientId: String, val generation: String,
@@ -29,10 +27,6 @@ interface HubDao {
     @Query("SELECT * FROM snapshots WHERE entityType=:type AND id=:id") suspend fun snapshot(type: String, id: String): StoredSnapshot?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSnapshots(rows: List<StoredSnapshot>)
     @Query("DELETE FROM snapshots") suspend fun clearSnapshots()
-    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putDraft(draft: LocalDraft)
-    @Query("SELECT * FROM drafts WHERE contextId=:context AND [key]=:key") suspend fun draft(context: String, key: String): LocalDraft?
-    @Query("SELECT * FROM drafts ORDER BY updatedAt DESC") suspend fun allDrafts(): List<LocalDraft>
-    @Query("DELETE FROM drafts WHERE contextId=:context AND [key]=:key") suspend fun deleteDraft(context: String, key: String)
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertRequest(request: FrozenRequest)
     @Update suspend fun updateRequest(request: FrozenRequest)
     @Query("SELECT * FROM requests WHERE state='pending' ORDER BY createdAt LIMIT 1") suspend fun pending(): FrozenRequest?
@@ -46,5 +40,5 @@ interface HubDao {
     @Query("SELECT * FROM archives ORDER BY createdAt DESC") suspend fun archives(): List<LocalArchive>
 }
 
-@Database(entities = [LocalMeta::class, StoredSnapshot::class, LocalDraft::class, FrozenRequest::class, CachedQuery::class, LocalArchive::class], version = 1, exportSchema = true)
+@Database(entities = [LocalMeta::class, StoredSnapshot::class, FrozenRequest::class, CachedQuery::class, LocalArchive::class], version = 2, exportSchema = true)
 abstract class HubDatabase : RoomDatabase() { abstract fun dao(): HubDao }

@@ -1,10 +1,8 @@
 import { $, node } from "/assets/shared/dom.js";
-import { createDraftManager } from "/assets/shared/drafts.js";
 import { createMailSession, show, status } from "./session.js";
 import { createAccounts } from "./accounts.js";
 import { createMessages } from "./messages.js";
 import { createSyncJobs } from "./sync-jobs.js";
-import { createMailConflicts } from "./conflicts.js";
 import { createMailReference } from "./reference.js";
 import { mountMailWorkspace } from "./workspace.js";
 const pageUrl = new URL(window.location.href),
@@ -23,7 +21,6 @@ if (authorizationNotice) {
 let accounts,
   messages,
   syncJobs,
-  conflicts,
   features = [],
   inboxDirty = true,
   requestedPanel = null;
@@ -65,12 +62,9 @@ const io = createMailSession({
 syncJobs = createSyncJobs({ io, accountLabel: (id) => accounts.label(id) });
 accounts = createAccounts({ io, queue: syncJobs.queue, select: (id) => messages.select(id) });
 messages = createMessages({ io, accountLabel: accounts.label });
-conflicts = createMailConflicts({ io });
-features = [accounts, messages, syncJobs, conflicts];
+features = [accounts, messages, syncJobs];
 const reference = createMailReference({ io, accounts, messages, targetPanel, targetLinks });
 features.push(reference);
-createDraftManager({ io, area: "mail", show: status });
-messages.mountDrafts();
 reference.mount();
 mountMailWorkspace(messages.leaveReading);
 async function readJobs() {

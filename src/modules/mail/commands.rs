@@ -14,9 +14,6 @@ pub(crate) fn mutate(
     mut request: Mutation,
 ) -> Result<Reply, ApiError> {
     device.sync_scope.check(Scope::Mail)?;
-    if device.baseline_required {
-        return Err(ApiError::conflict("baseline_required"));
-    }
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
     let prior = tx
@@ -78,13 +75,6 @@ pub(crate) fn mutate(
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error":code,"current":current})),
     };
-    crate::core::sync::conflicts::capture(
-        tx,
-        &device.device_id,
-        &super::SYNC_ENTITY,
-        &canonical,
-        &reply,
-    )?;
     tx.execute(
         "INSERT INTO mail_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence) VALUES(?1,?2,?3,?4,?5,?6)",
         (

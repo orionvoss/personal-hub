@@ -103,9 +103,6 @@ pub(super) fn mutate(
     mut r: Mutation,
 ) -> Result<Reply, ApiError> {
     device.sync_scope.check(Scope::Finance)?;
-    if device.baseline_required {
-        return Err(ApiError::conflict("baseline_required"));
-    }
     r.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&r).map_err(|_| ApiError::internal())?;
     let cached=tx.query_row("SELECT request_json,response_status,response_json FROM finance_requests WHERE device_id=?1 AND request_id=?2",
@@ -141,13 +138,6 @@ pub(super) fn mutate(
             json!({"error":code,"current":SqlBook(tx).get(&r.id).map_err(|_|ApiError::internal())?,"reference_sequence":reference}),
         ),
     };
-    crate::core::sync::conflicts::capture(
-        tx,
-        &device.device_id,
-        &super::SYNC_ENTITY,
-        &canonical,
-        &reply,
-    )?;
     tx.execute("INSERT INTO finance_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence,as_of,time_zone) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
   (&device.device_id,&r.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference,at,zone.name()))?;
     Ok(reply)

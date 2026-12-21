@@ -20,7 +20,7 @@ import org.json.JSONObject
     var deleteConfirm by remember { mutableStateOf(false) }
     val title = when (mode) { "account" -> "账户设置"; "transaction" -> if (snapshot == null) "记一笔" else "编辑整笔交易"; "budget" -> "月预算"; "adjust" -> "核对余额"; "bill" -> "周期计划"; "confirm" -> "核对本期实际收支"; else -> "编辑" }
     FinanceEditorFrame(title, vm::closeForm, writable, vm.busy, { vm.save() }, if (mode == "transaction" && snapshot == null) ({ vm.save(true) }) else null) {
-        if (!writable) Text("当前仅保存本机草稿。完成登录和同步后，核对并明确保存。", color = MaterialTheme.colorScheme.primary)
+        if (!writable) Text("联网后可保存。关闭会放弃未保存的修改。", color = MaterialTheme.colorScheme.primary)
         when (mode) {
             "account" -> AccountFields(vm, data)
             "transaction", "confirm" -> TransactionFields(vm, data, mode == "confirm")
@@ -44,7 +44,6 @@ import org.json.JSONObject
         vm.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (snapshot != null && mode != "confirm") TextButton({ deleteConfirm = true }, enabled = writable && !vm.busy) { Text("删除", color = MaterialTheme.colorScheme.error) }
-        TextButton(vm::discardForm, enabled = !state.pending && !vm.busy) { Text("丢弃本机草稿") }
     }
     if (deleteConfirm && snapshot != null) AlertDialog(onDismissRequest = { deleteConfirm = false }, title = { Text("确认删除？") }, text = { Text("删除后该 ID 不能复活；有引用的账户会被拒绝。") }, confirmButton = { TextButton({ deleteConfirm = false; vm.delete(snapshot) }) { Text("确认删除") } }, dismissButton = { TextButton({ deleteConfirm = false }) { Text("取消") } })
 }

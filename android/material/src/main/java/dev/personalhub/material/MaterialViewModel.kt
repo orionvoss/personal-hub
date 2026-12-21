@@ -27,7 +27,6 @@ internal class MaterialViewModel(private val repo: HubRepository, context: Conte
     // Only the process Application context is retained; never an Activity or View.
     @SuppressLint("StaticFieldLeak")
     private val app = context.applicationContext
-    private val draftLock = Mutex()
     var rows by mutableStateOf<List<JSONObject>>(emptyList()); private set
     var page by mutableStateOf("list")
     var editor by mutableStateOf<MaterialEditor?>(null); private set
@@ -35,17 +34,14 @@ internal class MaterialViewModel(private val repo: HubRepository, context: Conte
     var conflict by mutableStateOf<JSONObject?>(null); private set
     var notice by mutableStateOf(""); private set
     var busy by mutableStateOf(false); private set
-    var hasDraft by mutableStateOf(false); private set
-    var draftSaved by mutableStateOf(true); private set
     var refs by mutableStateOf<List<String>>(emptyList()); private set
-    private var revision = 0L
     private var activeContext = repo.state.value.contextId
 
     fun contextChanged(value: String) {
         if (activeContext == value) return
-        activeContext = value; revision++; editor = null; selected = null; conflict = null; rows = emptyList(); page = "list"; hasDraft = false; refs = emptyList()
+        activeContext = value; editor = null; selected = null; conflict = null; rows = emptyList(); page = "list"; refs = emptyList()
     }
-    fun load() = work(false) { rows = repo.snapshots("material"); hasDraft = repo.draft(MATERIAL_DRAFT) != null }
+    fun load() = work(false) { rows = repo.snapshots("material") }
     private fun work(lock: Boolean = true, block: suspend () -> Unit) = viewModelScope.launch {
         if (lock && busy) return@launch
         if (lock) busy = true
@@ -56,44 +52,31 @@ internal class MaterialViewModel(private val repo: HubRepository, context: Conte
     }
     fun showMessage(text: String) { notice = text }
     fun newEntry(kind: String) = work {
-        require(!hasDraft) { "请先恢复并处理已有本机草稿，再新建资料。" }
-        editor = MaterialEditor(kind = kind, contextId = activeContext); page = "edit"; persist(editor!!)
+        editor = MaterialEditor(kind = kind, contextId = activeContext); page = "edit"
     }
     fun edit(snapshot: JSONObject) = work {
-        require(!hasDraft) { "请先恢复并处理已有本机草稿。" }
-        editor = MaterialEditor.from(snapshot).copy(contextId = activeContext); page = "edit"; persist(editor!!)
+        editor = MaterialEditor.from(snapshot).copy(contextId = activeContext); page = "edit"
     }
-    fun restore() = work { editor = repo.draft(MATERIAL_DRAFT)?.let(MaterialEditor::restore); if (editor != null) page = "edit" }
     fun change(value: MaterialEditor) {
-        editor = value; draftSaved = false
-        val ticket = ++revision
-        viewModelScope.launch {
-            try { persist(value); if (ticket == revision) draftSaved = true }
-            catch (_: Exception) { notice = "本机草稿保存失败，请保留当前页面重试。" }
-        }
+        editor = value
     }
-    private suspend fun persist(value: MaterialEditor) = draftLock.withLock { repo.saveDraft(MATERIAL_DRAFT, value.stored(), value.contextId); hasDraft = true }
-    fun saveLocal() = work { editor?.let { persist(it) }; draftSaved = true; notice = "已保存到本机，尚未提交服务器。" }
     fun discard() = work {
         val localFile = editor?.localFile
-        draftLock.withLock { repo.deleteDraft(MATERIAL_DRAFT, editor?.contextId ?: activeContext) }
-        cleanupLocal(localFile); editor = null; hasDraft = false; page = "list"; notice = "已删除这份本机草稿。"
+        cleanupLocal(localFile); editor = null; page = "list"; notice = "已放弃修改。"
     }
     fun save() = work {
         val value = editor ?: return@work
-        persist(value)
         val result = repo.command("/materials/commands", "POST", value.command(), value.contextId)
         val saved = result.getJSONObject("material")
         require(saved.getString("id") == value.id && saved.getLong("version") == value.version + 1) { "保存回执与资料不匹配，请保留原请求核对。" }
-        draftLock.withLock { repo.deleteDraft(MATERIAL_DRAFT, value.contextId) }
-        cleanupLocal(value.localFile); editor = null; hasDraft = false; selected = saved; page = "detail"; rows = repo.snapshots("material")
+        cleanupLocal(value.localFile); editor = null; selected = saved; page = "detail"; rows = repo.snapshots("material")
         notice = "已保存到服务器。"
     }
     fun open(snapshot: JSONObject) { selected = snapshot; page = "detail"; refs = emptyList() }
     fun delete() = work {
         val s = selected ?: return@work
         repo.command("/materials/commands", "POST", json("request_id" to newId(), "material_id" to s.getString("id"), "base_version" to s.getLong("version"), "operation" to json("type" to "delete")), activeContext)
-        rows = repo.snapshots("material"); selected = null; page = "list"; notice = "资料已删除，历史与独立草稿保留。"
+        rows = repo.snapshots("material"); selected = null; page = "list"; notice = "资料已删除，历史保留。"
     }
     fun dismissConflict() { conflict = null }
     fun resolveReferences() = work {
@@ -123,7 +106,7 @@ internal class MaterialViewModel(private val repo: HubRepository, context: Conte
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             Triple(file.name, json("hash" to hash, "bytes" to length, "filename" to name, "content_type" to (resolver.getType(uri) ?: "application/octet-stream")).toString(), name)
         }
-        editor = value.copy(staged = f.first, localFile = f.first, file = f.second, title = value.title.ifBlank { f.third }); persist(editor!!); cleanupLocal(value.localFile)
+        editor = value.copy(staged = f.first, localFile = f.first, file = f.second, title = value.title.ifBlank { f.third }); cleanupLocal(value.localFile)
         notice = "文件已保存到本机。联网后点击上传文件，再明确保存条目。"
     }
     fun uploadFile() = work {
@@ -134,7 +117,7 @@ internal class MaterialViewModel(private val repo: HubRepository, context: Conte
         val expected = JSONObject(value.file!!)
         val result = repo.upload("/materials/blobs", bytes, expectedContext = value.contextId)
         require(result.getString("hash") == expected.getString("hash") && result.getLong("bytes") == bytes.size.toLong()) { "文件回执校验失败。" }
-        editor = value.copy(staged = null); persist(editor!!)
+        editor = value.copy(staged = null)
         notice = "文件内容已上传，请核对元数据后保存资料条目。"
     }
     private suspend fun cleanupLocal(name: String?) {

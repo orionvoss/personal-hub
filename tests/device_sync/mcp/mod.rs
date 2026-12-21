@@ -89,7 +89,7 @@ async fn mcp_sdk_protocol_discovery_strict_schemas_and_runtime_readonly() {
         ProtocolVersion::V_2025_06_18
     );
     let tools = m.service.as_ref().unwrap().list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 36);
+    assert_eq!(tools.len(), 34);
     for tool in &tools {
         assert_eq!(tool.input_schema["additionalProperties"], false);
         assert!(tool.output_schema.is_some());
@@ -165,7 +165,7 @@ fn mcp_wire_lifecycle_stdout_purity_and_no_default_database() {
     assert_eq!(raw.receive()["result"], json!({}));
     raw.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
     let list = raw.receive();
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 81);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 77);
     assert!(
         list["result"]["tools"]
             .as_array()
@@ -270,7 +270,6 @@ fn mcp_configuration_rejects_unsafe_origins_permissions_and_state_aliasing() {
     let login_path = state_directory.join("login.json");
     let mut login: Value = serde_json::from_slice(&fs::read(&login_path).unwrap()).unwrap();
     login["client_id"] = json!("other");
-    login["client_secret"] = json!("1".repeat(64));
     login["session_token"] = json!(format!("phub2.other.{}", "2".repeat(64)));
     fs::write(login_path, login.to_string()).unwrap();
     assert!(

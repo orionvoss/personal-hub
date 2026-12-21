@@ -1,6 +1,6 @@
 # Personal Hub Android
 
-五个原生 App 的唯一源码是本目录；Windows 目录 F:\work\PersonalHubAndroid\source 仅为脚本生成的构建副本，不能在其中修改源码。五个应用各有独立应用 ID、沙箱、Room、Keystore、会话、同步身份、偏好、草稿和冻结请求。
+五个应用独立安装，使用各自的会话与 Room 数据库。唯一源码在本目录，Windows 构建副本由脚本生成。
 
 | 模块 | 安装名称 | applicationId |
 |---|---|---|
@@ -10,7 +10,7 @@
 | mail | Hub 邮件 | dev.personalhub.mail |
 | vault | Hub 密码库 | dev.personalhub.vault |
 
-当前为 0.2.0-dev / versionCode 2 开发版，minSdk 29、targetSdk 36。五包随全量同步协议 15、模块合同 2 一并兼容升级，使用原开发签名覆盖安装；Room 仍为 schema 1，不重建数据库。开发 APK 可直接安装；开发密钥不用于商店发布。邮件接入 Gmail、Outlook 和自建域名邮箱的客户端合同见[本阶段说明](../docs/android/mail-providers.md)。
+开发版使用协议 16、模块分页协议 3 和 Room schema 2。使用全新应用数据目录。
 
 ## 构建与设备
 
@@ -51,14 +51,8 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PH
 
 ## 存储与恢复
 
-本地 Room schema 1 导出在 shared/schemas。禁止 destructive migration；未来数据库升级必须提供保留草稿、身份、请求及游标的显式迁移。自动系统备份与设备迁移被排除，重装会成为新的独立安装，不能承诺卸载后恢复未提交草稿。
-
-凭据只以 Android Keystore AES-GCM 密文保存。完整模块页和返回游标在同一事务落盘后才 ACK；空页也确认；每个安装的同步和命令串行化。HTTP 业务请求先持久冻结完整原文，收到完整有效回执才释放。断网、无效回执及恢复门禁均保留原请求，需用户明确核对。
-
-普通重登保持身份。整库恢复后明确“恢复后重新接入”，旧副本、草稿和未确认请求归档，只读查看且不自动跨世代重放。退出和普通查询缓存清理保留这些内容。附件缓存可由 Android 回收，尚未保存的本机文件暂存独立保留。密码库仅持久化密文草稿，后台、锁定或界面重建清除可控明文状态。
+登录材料使用 Android Keystore 加密。模块快照与游标原子持久化。重登保留待核对请求，数据库世代变更时隔离旧请求。缓存可离线读取，完整离线增删改和自动同步尚未实现。见[接入合同](../docs/native-clients.md)。
 
 功能矩阵、真实测试结果、最终 APK/hash、限制及本轮资源记录见[日程与记账](../docs/android/time-finance.md)、[资料与邮件](../docs/android/mail-material.md)、[密码库](../docs/android/vault.md)（早期阶段交付文档归档在 Git 标签 `archive/milestone-reports-2026-11`）。
 
 最终交付前运行 package.ps1，它检查五包的 applicationId、实际版本和签名后复制到 android/artifacts/0.2.0-dev，并生成 manifest.json 与 SHA256SUMS.txt。发布商店或正式签名不在本阶段范围。
-
-离线生命周期专项可运行 verify-lifecycle.ps1 -FixtureKeyFile <模拟密钥文件>，要求此前已登录的资料测试安装且无当前草稿；脚本只暂时撤销3391转发、恢复转发并强停本轮资料App，验证后台/界面重建/进程重启。真实空基线及 CLI 整库换世代专项见[恢复验证](../docs/android/recovery-validation.md)，与3391模拟邮箱使用不同临时库和端口。

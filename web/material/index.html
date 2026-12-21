@@ -21,13 +21,13 @@
     <form id="login-form"><label>访问密钥<input id="login-key" type="password" autocomplete="off" required></label><button id="connect">登录</button></form>
   </section>
   <p id="workspace-alert" class="workspace-alert" role="status" hidden></p>
-  <div id="pending" hidden><p>上次请求结果未知，请原样重试。独立本机草稿不会自动提交。</p><button id="retry">原样重试资料请求</button></div>
+  <div id="pending" hidden><p>上次请求结果未知，请原样重试。</p><button id="retry">原样重试资料请求</button></div>
   <details id="workspace-state" class="workspace-state">
-    <summary>状态与本机草稿</summary>
+    <summary>连接状态</summary>
     <div class="workspace-state-content">
       <p id="status" role="status" aria-live="polite">正在接入…</p>
       <section class="access" aria-label="会话管理">
-        <div class="actions"><button id="logout" hidden>退出登录</button><button id="reconnect-online">联网核对会话</button><button id="reconnect">重新接入此页面</button><button id="retained-export">导出保留操作</button></div>
+        <div class="actions"><button id="logout" hidden>退出登录</button><button id="reconnect-online">联网核对会话</button></div>
         <button id="baseline" hidden>重建同步基线</button>
       </section>
     </div>
@@ -67,7 +67,6 @@
       <details class="material-links" open><summary>关联对象</summary><ul id="detail-links"></ul></details>
     </section>
   </div>
-  <section id="conflicts" class="conflict-panel"><div class="section-title"><h2>并发修改</h2><button id="load-conflicts">查看资料冲突</button></div><p class="meta">比较各端候选后明确选择内容，不会按修改时间覆盖。</p><div id="conflict-list" class="actions"></div><div id="conflict-detail"></div></section>
   <footer>书签保存网址与备注 · 文件上传和下载需联网 · 单文件最多 32 MiB</footer>
 </main>
 <dialog id="editor-dialog" aria-labelledby="editor-heading">
@@ -92,7 +91,7 @@
     </details>
     <p class="meta">正文与备注最多 64 KiB，以纯文本保存。</p>
     <p id="material-save-status" class="meta error" role="status"></p>
-    <div class="actions editor-actions"><button id="save-local" type="button">只保存本机草稿</button><button id="save-material" type="submit" class="primary">保存到服务器</button></div>
+    <div class="actions editor-actions"><button id="save-material" type="submit" class="primary">保存到服务器</button></div>
   </form>
 </dialog>
 <datalist id="material-collections"></datalist><datalist id="material-tags"></datalist>

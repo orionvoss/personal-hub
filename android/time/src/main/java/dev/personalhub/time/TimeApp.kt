@@ -30,24 +30,17 @@ import java.time.*
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(state.revision, state.connected, state.contextId) { vm.contextChanged(state.contextId); if (state.connected || state.offline) vm.refresh() }
-    var showDrafts by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf("待办", "日历", "项目", "重复").forEachIndexed { index, title -> FilterChip(vm.tab == index, { vm.chooseTab(index) }, label = { Text(title) }, modifier = Modifier.weight(1f)) }
         }
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         vm.error?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.error) }
-        if (vm.drafts.isNotEmpty() && vm.form == null) TextButton({ showDrafts = true }, Modifier.padding(horizontal = 8.dp)) { Text("本机草稿 ${vm.drafts.size} 份") }
         when (vm.tab) { 0 -> TodoPage(vm); 1 -> CalendarPage(vm); 2 -> ProjectPage(vm); else -> RecurringPage(vm) }
     }
     vm.form?.let { key(it.s("mode"), it.s("id")) { TimeForm(vm) } }
     vm.seriesAction?.let { instance -> SeriesActionDialog(vm, instance) }
     vm.exceptions?.let { result -> ExceptionDialog(vm, result) }
-    if (showDrafts) AlertDialog(onDismissRequest = { showDrafts = false }, title = { Text("本机草稿") }, text = {
-        LazyColumn(Modifier.heightIn(max = 400.dp)) { items(vm.drafts, key = { it.s("mode") + ":" + it.s("id") }) { draft ->
-            TextButton({ showDrafts = false; vm.restore(draft) }, Modifier.fillMaxWidth()) { Text(draft.o("data").s("title", draft.o("data").o("event").s("title")).ifBlank { "未命名草稿" }) }
-        } }
-    }, confirmButton = { TextButton({ showDrafts = false }) { Text("关闭") } })
 }
 
 @Composable private fun TodoPage(vm: TimeViewModel) {

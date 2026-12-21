@@ -21,7 +21,6 @@ import java.net.URLEncoder
 
 internal class MailViewModel(val repo: HubRepository, context: Context) : ViewModel() {
     val files = MailFiles(context.applicationContext, repo)
-    private val draftLock = Mutex()
     private var revision = 0L
     private var activeContext = repo.state.value.contextId
     var rows by mutableStateOf<List<JSONObject>>(emptyList()); private set
@@ -29,8 +28,6 @@ internal class MailViewModel(val repo: HubRepository, context: Context) : ViewMo
     var page by mutableStateOf("home")
     var busy by mutableStateOf(false); private set
     var notice by mutableStateOf(""); private set
-    var hasDraft by mutableStateOf(false); private set
-    var draftSaved by mutableStateOf(true); private set
     var editor by mutableStateOf<MailEditor?>(null); private set
     var selected by mutableStateOf<JSONObject?>(null); private set
     var content by mutableStateOf<JSONObject?>(null); private set
@@ -74,13 +71,12 @@ internal class MailViewModel(val repo: HubRepository, context: Context) : ViewMo
     fun contextChanged(value: String) {
         if (activeContext == value) return
         activeContext = value; revision++; listTicket++; detailTicket++; editor = null; selected = null; content = null; conflict = null
-        rows = emptyList(); messageRows = emptyList(); accountId = ""; page = "home"; hasDraft = false; next = null; localMore = false
+        rows = emptyList(); messageRows = emptyList(); accountId = ""; page = "home"; next = null; localMore = false
         cloudTicket = null; cloudChoices = emptyList(); cloudAccount = null; hostedAccount = null
     }
     fun load() = viewModelScope.launch {
         try {
             rows = repo.snapshots("mail")
-            hasDraft = repo.draft(MAIL_DRAFT) != null
             if (accountId.isEmpty()) accountId = repo.preference("mail.account").orEmpty().takeIf { id -> accounts.any { it.getString("id") == id } } ?: ""
             if (accountId.isNotEmpty() && account(accountId) == null) accountId = ""
         } catch (e: Exception) { notice = e.message ?: "本机副本读取失败。" }
@@ -157,7 +153,7 @@ internal class MailViewModel(val repo: HubRepository, context: Context) : ViewMo
         val safe = c.optString("html").replace(Regex("(?is)<(script|style|iframe|object|embed)[^>]*>.*?</\\1\\s*>"), "").replace(Regex("(?is)<img[^>]*>"), "")
         return Html.fromHtml(safe, Html.FROM_HTML_MODE_LEGACY).toString().replace("\uFFFC", "")
     }
-    private suspend fun begin(value: MailEditor) { require(!hasDraft) { "请先恢复并处理已有本机写信草稿。" }; editor = value.copy(contextId = activeContext); persist(editor!!); page = "compose" }
+    private suspend fun begin(value: MailEditor) { editor = value.copy(contextId = activeContext); page = "compose" }
     fun newDraft() = work { require(accounts.isNotEmpty()) { "请先添加来源邮箱。" }; begin(MailEditor(account = accountId.ifEmpty { accounts.first().getString("id") })) }
     fun editDraft(s: JSONObject) = work { begin(MailEditor.from(s)) }
     fun reply(mode: String) = work {
@@ -179,26 +175,21 @@ internal class MailViewModel(val repo: HubRepository, context: Context) : ViewMo
         begin(MailEditor.fromData(d.getJSONObject("frozen_draft")).copy(mode = "new", source = null, to = "", cc = "", bcc = ""))
         notice = "已另建本机草稿并清空收件人。请根据原操作和退信，只填写需要重新投递的地址；部分收件人可能已经收到。"
     }
-    fun restoreDraft() = work { editor = repo.draft(MAIL_DRAFT)?.let(MailEditor::restore); if (editor != null) page = "compose" }
-    private suspend fun persist(value: MailEditor) = draftLock.withLock { repo.saveDraft(MAIL_DRAFT, value.stored(), value.contextId); hasDraft = true }
     fun change(value: MailEditor) {
-        editor = value; draftSaved = false; val ticket = ++revision
-        viewModelScope.launch { try { persist(value); if (ticket == revision) draftSaved = true } catch (_: Exception) { notice = "本机草稿保存失败，请保留页面并重试。" } }
+        editor = value
     }
-    fun saveLocal() = work { editor?.let { persist(it) }; draftSaved = true; notice = "已保存到本机；未保存服务器草稿，未发送。" }
-    fun discardLocal() = work { val staged = JSONArray(editor?.localFiles ?: "[]").strings(); draftLock.withLock { repo.deleteDraft(MAIL_DRAFT, editor?.contextId ?: activeContext) }; files.discardStaged(staged); editor = null; hasDraft = false; page = "home" }
+    fun discardLocal() = work { val staged = JSONArray(editor?.localFiles ?: "[]").strings(); files.discardStaged(staged); editor = null; page = "home" }
     private suspend fun saveDraftInternal(): JSONObject {
         val value = editor ?: error("没有编辑中的草稿")
-        persist(value)
         val data = value.data()
         require(!isCloud(value.account) || (data.getJSONArray("cc").length() == 0 && data.getJSONArray("bcc").length() == 0 && value.mode != "reply_all")) { "cloud-mail 不支持抄送、密送和回复全部。" }
         val body = json("request_id" to newId(), "base_version" to value.version, "data" to data)
         if (value.version == 0L) body.put("id", value.id)
         val saved = repo.command(if (value.version == 0L) "/mail/drafts" else "/mail/drafts/${value.id}", if (value.version == 0L) "POST" else "PUT", body, value.contextId).getJSONObject("mail")
         require(saved.getString("id") == value.id && saved.getLong("version") == value.version + 1) { "草稿回执不匹配，请保留请求核对。" }
-        editor = MailEditor.from(saved).copy(contextId = value.contextId); persist(editor!!); files.discardStaged(JSONArray(value.localFiles).strings()); rows = repo.snapshots("mail"); return saved
+        editor = MailEditor.from(saved).copy(contextId = value.contextId); files.discardStaged(JSONArray(value.localFiles).strings()); rows = repo.snapshots("mail"); return saved
     }
-    fun saveServer() = work { val expectedContext = editor?.contextId ?: activeContext; saveDraftInternal(); draftLock.withLock { repo.deleteDraft(MAIL_DRAFT, expectedContext) }; hasDraft = false; editor = null; page = "home"; tab = "drafts"; notice = "已保存 Hub 草稿，未发送。" }
+    fun saveServer() = work { saveDraftInternal(); editor = null; page = "home"; tab = "drafts"; notice = "已保存 Hub 草稿，未发送。" }
     fun send(remoteSave: Boolean = false) = work {
         val e = editor ?: return@work
         val d = e.data()
@@ -211,7 +202,7 @@ internal class MailViewModel(val repo: HubRepository, context: Context) : ViewMo
         val action = json("type" to if (remoteSave) "save_draft" else "send", "draft_id" to saved.getString("id"), "draft_version" to saved.getLong("version"))
         if (!remoteSave) { action.put("retry_of", JSONObject.NULL); action.put("duplicate_warning_ack", false) }
         queueInternal(e.account, action, true, e.contextId)
-        draftLock.withLock { repo.deleteDraft(MAIL_DRAFT, e.contextId) }; hasDraft = false; editor = null; page = "home"; tab = "operations"
+        editor = null; page = "home"; tab = "operations"
     }
     suspend fun queueInternal(account: String, action: JSONObject, execute: Boolean, expectedContext: String = activeContext): JSONObject {
         val op = repo.command("/mail/operations", "POST", json("request_id" to newId(), "id" to newId(), "base_version" to 0L, "account_id" to account, "action" to action, "confirm" to true), expectedContext).getJSONObject("mail")

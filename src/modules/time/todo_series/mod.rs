@@ -69,29 +69,6 @@ pub(crate) enum Operation {
     },
 }
 
-pub(crate) fn sync_canonical(
-    value: serde_json::Value,
-) -> Result<String, crate::core::http::ApiError> {
-    let mut request: Mutation = serde_json::from_value(value)
-        .map_err(|_| crate::core::http::ApiError::bad_request("invalid_decision_command"))?;
-    request
-        .normalize()
-        .map_err(crate::core::http::ApiError::bad_request)?;
-    serde_json::to_string(&request).map_err(|_| crate::core::http::ApiError::internal())
-}
-pub(crate) fn sync_command(
-    tx: &rusqlite::Transaction<'_>,
-    device: crate::core::identity::Device,
-    value: serde_json::Value,
-) -> Result<crate::core::http::Reply, crate::core::http::ApiError> {
-    http::mutate(
-        tx,
-        device,
-        serde_json::from_value(value)
-            .map_err(|_| crate::core::http::ApiError::bad_request("invalid_decision_command"))?,
-    )
-}
-
 fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Value> {
     let encoded: Option<String> = row.get("todo_series_data")?;
     let data = encoded
@@ -105,77 +82,15 @@ fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Valu
     }))
 }
 
-fn local_candidate(base: &serde_json::Value, command: &serde_json::Value) -> serde_json::Value {
-    let mut local = crate::core::sync::conflicts::base_candidate("todo_series_id", base, command);
-    let op = &command["operation"];
-    match op["type"].as_str().unwrap_or("") {
-        "create" | "replace" => local["data"] = op["data"].clone(),
-        "end" => local["data"]["ended_on"] = op["date"].clone(),
-        "delete" => {
-            local["deleted"] = serde_json::json!(true);
-            local["data"] = serde_json::Value::Null;
-        }
-        _ => return crate::core::sync::conflicts::explicit_candidate(base, op),
-    }
-    local
-}
-
 // A materialization conflicts on the series viewing version, but an existing
 // occurrence has its own authority. Preserve that distinction in the review.
-fn enrich_conflict_detail(
-    c: &rusqlite::Connection,
-    conflict: &crate::core::sync::conflicts::Conflict,
-    detail: &mut serde_json::Value,
-) -> Result<(), crate::core::http::ApiError> {
-    let request: Mutation = serde_json::from_value(conflict.command.clone())
-        .map_err(|_| crate::core::http::ApiError::internal())?;
-    let Operation::Materialize { date, .. } = &request.operation else {
-        return Ok(());
-    };
-    let receipt: String = c.query_row(
-        "SELECT response_json FROM todo_series_requests WHERE device_id=?1 AND request_id=?2",
-        (&conflict.client_id, &conflict.request_id),
-        |r| r.get(0),
-    )?;
-    let receipt: serde_json::Value =
-        serde_json::from_str(&receipt).map_err(|_| crate::core::http::ApiError::internal())?;
-    detail["occurrence_remote"] = receipt["todo"].clone();
-    detail["occurrence_current"] = crate::core::sync::conflicts::historical_entity(
-        c,
-        &super::todos::SYNC_ENTITY,
-        &occurrence_id(&request.todo_series_id, date),
-        None,
-    )?;
-    // No existing Todo is supplied: this is only the original creation candidate,
-    // never a replacement command for the independently materialized occurrence.
-    detail["occurrence_local"] = serde_json::json!(
-        serde_json::from_value::<TodoSeries>(conflict.base.clone())
-            .ok()
-            .and_then(|base| request.materialize(Some(&base), None).ok())
-            .map(|(todo, _)| todo)
-    );
-    Ok(())
-}
 
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "todo_series",
     scope: crate::core::identity::Scope::Time,
-    min_schema: 17,
-    sync_id_column: "todo_series_id",
-    command_id_field: "todo_series_id",
     request_table: "todo_series_requests",
-    sync_columns: &[(17, "todo_series_id"), (17, "todo_series_data")],
+    sync_columns: &["todo_series_id", "todo_series_data"],
     decode_sync_row,
-    sync_canonical,
-    sync_command,
-    local_candidate,
-    validate_decision: None,
-    validate_current: None,
-    recheck_decision_on_apply: false,
-    check_backup_decision_current: None,
-    dedicated_channel_reject: None,
-    redact_conflict_detail: None,
-    enrich_conflict_detail: Some(enrich_conflict_detail),
     receipt_sequence_sql: None,
 };
 

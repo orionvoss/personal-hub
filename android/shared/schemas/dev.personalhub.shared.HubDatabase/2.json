@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
   "database": {
-    "version": 1,
-    "identityHash": "bc81dac8133d57129cb4f029be9a6817",
+    "version": 2,
+    "identityHash": "bf3f9bdf0ad3b6ef0234ca95d0a1055b",
     "entities": [
       {
         "tableName": "metadata",
@@ -62,43 +62,6 @@
           "columnNames": [
             "entityType",
             "id"
-          ]
-        }
-      },
-      {
-        "tableName": "drafts",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`contextId` TEXT NOT NULL, `key` TEXT NOT NULL, `payload` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`contextId`, `key`))",
-        "fields": [
-          {
-            "fieldPath": "contextId",
-            "columnName": "contextId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "key",
-            "columnName": "key",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "payload",
-            "columnName": "payload",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "updatedAt",
-            "columnName": "updatedAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "contextId",
-            "key"
           ]
         }
       },
@@ -237,7 +200,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'bc81dac8133d57129cb4f029be9a6817')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'bf3f9bdf0ad3b6ef0234ca95d0a1055b')"
     ]
   }
 }

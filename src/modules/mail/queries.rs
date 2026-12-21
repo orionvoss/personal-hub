@@ -562,11 +562,8 @@ mod tests {
         );
         // New mail after page one makes continuation explicit instead of mixing
         // old and new pages (including new mail with an older source timestamp).
-        c.execute(
-            "INSERT INTO devices(id,token_hash) VALUES('synthetic',zeroblob(32))",
-            [],
-        )
-        .unwrap();
+        c.execute("INSERT INTO receipt_namespaces(id) VALUES('synthetic')", [])
+            .unwrap();
         let added = message("arrived-later", Some("2026-11-02T00:00:00Z"), None, false);
         save(&c, &added);
         c.execute("INSERT INTO sync_changes(entity_type,mail_id,version,deleted,mail_data,device_id) VALUES('mail',?1,1,0,?2,'synthetic')", ("arrived-later",added.to_string())).unwrap();

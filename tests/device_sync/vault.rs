@@ -142,22 +142,8 @@ fn item_data(revision: &str, byte: u8, size: usize) -> Value {
         "iv":STANDARD.encode([byte;12]),"ciphertext":STANDARD.encode(vec![byte;size])})
 }
 
-fn conflict_for(f: &Fixture, s: &Server, h: &Path, request: &str) -> String {
-    let list = call(f, s, h, "GET", "/sync/conflicts", None);
-    assert_eq!(list.status, 200);
-    list.body["conflicts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["request_id"] == request)
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
 #[test]
-fn vault_http_bounded_ciphertext_independent_changes_and_dedicated_conflicts() {
+fn vault_rejects_stale_ciphertext_and_replays_only_matching_edits() {
     let f = Fixture::new();
     let left = f.add("vault-left");
     let right = f.add("vault-right");
@@ -302,87 +288,31 @@ fn vault_http_bounded_ciphertext_independent_changes_and_dedicated_conflicts() {
         .body["error"],
         "version_conflict"
     );
-    let conflict = conflict_for(&f, &server, &right, "stale-a");
-    let ordinary_detail = call(
-        &f,
-        &server,
-        &right,
-        "GET",
-        &format!("/sync/conflicts/{conflict}"),
-        None,
+    assert_eq!(
+        call(&f, &server, &right, "GET", "/vault/items/entry-a", None).body["vault"]["data"],
+        left_change
     );
-    assert_eq!(ordinary_detail.body["conflict"]["browser_required"], true);
-    assert!(!ordinary_detail.body.to_string().contains("ciphertext"));
-    let dedicated = call(
-        &f,
-        &server,
-        &right,
-        "GET",
-        &format!("/vault/conflicts/{conflict}"),
-        None,
-    );
-    assert_eq!(dedicated.body["conflict"]["base"]["data"], large);
-    assert_eq!(dedicated.body["conflict"]["local"]["data"], local);
-    assert_eq!(dedicated.body["conflict"]["current"]["data"], left_change);
-    let refused = call(
-        &f,
-        &server,
-        &right,
-        "POST",
-        &format!("/sync/conflicts/{conflict}/decision"),
-        Some(
-            &json!({"decision_id":"not-permitted","expected_version":2,"action":"keep_remote","confirm":true}),
-        ),
-    );
-    assert_eq!(refused.body["error"], "vault_browser_required");
-    assert_eq!(f.count("SELECT count(*) FROM sync_decisions"), 0);
     let merged = item_data("a-merged", 10, 65_552);
-    let decision = json!({"decision_id":"merge-a","expected_version":2,"action":"submit","confirm":true,"command":{"request_id":"merge-a","vault_object_id":"entry-a","base_version":2,"operation":{"type":"put","data":merged}}});
-    assert!(decision.to_string().len() > 32 * 1024);
-    assert_eq!(
-        call(
-            &f,
-            &server,
-            &right,
-            "POST",
-            &format!("/vault/conflicts/{conflict}/decision"),
-            Some(&decision)
-        )
-        .status,
-        200
-    );
-    let apply = json!({"decision_id":"merge-a"});
-    assert_eq!(
-        call(
-            &f,
-            &server,
-            &right,
-            "POST",
-            &format!("/sync/conflicts/{conflict}/apply"),
-            Some(&apply)
-        )
-        .body["error"],
-        "vault_browser_required"
-    );
+    let reviewed = json!({"request_id":"merge-a","base_version":2,"data":merged});
+    assert!(reviewed.to_string().len() > 32 * 1024);
     let applied = call(
         &f,
         &server,
         &right,
-        "POST",
-        &format!("/vault/conflicts/{conflict}/apply"),
-        Some(&apply),
+        "PUT",
+        "/vault/items/entry-a",
+        Some(&reviewed),
     );
     assert_eq!(applied.status, 200);
-    assert_eq!(applied.body["result"]["vault"]["version"], 3);
-    assert_eq!(applied.body["result"]["vault"]["data"], merged);
+    assert_eq!(applied.body["vault"]["data"], merged);
     assert_eq!(
         call(
             &f,
             &server,
             &right,
-            "POST",
-            &format!("/vault/conflicts/{conflict}/apply"),
-            Some(&apply)
+            "PUT",
+            "/vault/items/entry-a",
+            Some(&reviewed)
         )
         .body,
         applied.body
@@ -413,57 +343,11 @@ fn vault_http_bounded_ciphertext_independent_changes_and_dedicated_conflicts() {
         .body["error"],
         "vault_item_deleted"
     );
-    let deleted_conflict = conflict_for(&f, &server, &right, "after-delete");
-    let mut recreate = json!({"decision_id":"recreate-a","expected_version":4,"action":"recreate","confirm":true,"command":{"request_id":"recreate-a","vault_object_id":"entry-recreated","base_version":0,"operation":{"type":"put","data":recreate_local}}});
-    assert_eq!(
-        call(
-            &f,
-            &server,
-            &right,
-            "POST",
-            &format!("/vault/conflicts/{deleted_conflict}/decision"),
-            Some(&recreate)
-        )
-        .body["error"],
-        "vault_reencrypt_required"
-    );
-    recreate["command"]["operation"]["data"] = merged.clone();
-    assert_eq!(
-        call(
-            &f,
-            &server,
-            &right,
-            "POST",
-            &format!("/vault/conflicts/{deleted_conflict}/decision"),
-            Some(&recreate)
-        )
-        .body["error"],
-        "vault_reencrypt_required"
-    );
     let reencrypted = item_data("a-new-id", 12, 32);
-    recreate["command"]["operation"]["data"] = reencrypted.clone();
+    let new_item =
+        json!({"request_id":"recreate-a","id":"new-entry","base_version":0,"data":reencrypted});
     assert_eq!(
-        call(
-            &f,
-            &server,
-            &right,
-            "POST",
-            &format!("/vault/conflicts/{deleted_conflict}/decision"),
-            Some(&recreate)
-        )
-        .status,
-        200
-    );
-    assert_eq!(
-        call(
-            &f,
-            &server,
-            &right,
-            "POST",
-            &format!("/vault/conflicts/{deleted_conflict}/apply"),
-            Some(&json!({"decision_id":"recreate-a"}))
-        )
-        .body["result"]["vault"]["data"],
+        call(&f, &server, &right, "POST", "/vault/items", Some(&new_item)).body["vault"]["data"],
         reencrypted
     );
     assert_eq!(
@@ -497,8 +381,6 @@ fn vault_bytes(connection: &Connection) -> Vec<Vec<String>> {
             "SELECT json_array(id,kind,version,deleted,data) FROM vault_objects ORDER BY id",
             "SELECT json_array(sequence,device_id,vault_id,version,deleted,vault_data) FROM sync_changes WHERE entity_type='vault' ORDER BY sequence",
             "SELECT json_array(device_id,request_id,request_json,response_status,response_json,reference_sequence) FROM vault_requests ORDER BY device_id,request_id",
-            "SELECT json_array(id,client_id,entity_type,entity_id,request_id,generation,base_version,base_json,request_json,local_json,remote_json,reason,resolved) FROM sync_conflicts WHERE entity_type='vault' ORDER BY id",
-            "SELECT json_array(id,conflict_id,client_id,generation,decision_json,result_status,result_json) FROM sync_decisions WHERE conflict_id IN(SELECT id FROM sync_conflicts WHERE entity_type='vault') ORDER BY client_id,id",
         ],
     )
 }
@@ -570,38 +452,16 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
         .status,
         409
     );
-    let conflict_id: String = fixture
-        .connection()
-        .query_row(
-            "SELECT id FROM sync_conflicts WHERE request_id='vault-header-stale'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
     let final_header = crypto::header_data(NEW_PASSWORD, &key);
-    let decision = json!({"decision_id":"vault-header-decision","expected_version":2,"action":"submit","confirm":true,
-        "command":{"request_id":"vault-header-decision","vault_object_id":"vault-header","base_version":2,
-            "operation":{"type":"rewrap","data":final_header}}});
+    let rewrap = json!({"request_id":"vault-header-rewrap","base_version":2,"data":final_header});
     assert_eq!(
         call(
             &fixture,
             &server,
             &header,
-            "POST",
-            &format!("/vault/conflicts/{conflict_id}/decision"),
-            Some(&decision)
-        )
-        .status,
-        200
-    );
-    assert_eq!(
-        call(
-            &fixture,
-            &server,
-            &header,
-            "POST",
-            &format!("/vault/conflicts/{conflict_id}/apply"),
-            Some(&json!({"decision_id":"vault-header-decision"}))
+            "PUT",
+            "/vault/header",
+            Some(&rewrap)
         )
         .status,
         200

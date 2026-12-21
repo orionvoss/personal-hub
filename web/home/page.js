@@ -28,14 +28,17 @@ const access = createAccess("home"),
 const dashboard = createDashboard(io);
 function lock() {
   const busy = io.busy || io.accessing || io.session?.syncing;
-  for (const id of ["connect", "logout", "reconnect"]) $(id).disabled = busy;
+  for (const id of ["connect", "logout"]) $(id).disabled = busy;
   for (const id of ["refresh", "reconnect-online"]) $(id).disabled = !io.session || busy;
   $("zone-open").disabled = !io.session || io.session.offline || busy;
+  $("sessions-open").disabled = $("zone-open").disabled;
   for (const id of ["hub-zone", "zone-local", "zone-save"]) $(id).disabled = $("zone-open").disabled;
   $("baseline").hidden = !io.session?.baseline || !!io.session?.offline;
   $("baseline").disabled = busy;
 }
 function disconnect() {
+  $("sessions-dialog").close();
+  $("sessions-list").replaceChildren();
   $("zone-dialog").close();
   dashboard.clear();
   io.session?.controller.abort();
@@ -45,7 +48,7 @@ function disconnect() {
   $("login-form").hidden = false;
   $("logout").hidden = true;
   lock();
-  status("已退出，搜索结果已清除。各模块本机草稿仍保留。");
+  status("已退出，搜索结果已清除。");
 }
 async function activate(saved) {
   const own = await activateSync(io, access, saved, safe, failure, syncSchema);
@@ -153,3 +156,44 @@ on("baseline", "click", async () => {
 });
 window.addEventListener("personal-hub-offline-change", () => io.lock());
 io.lock();
+
+on("sessions-open", "click", async () => {
+  const own = io.session;
+  if (!own || own.offline) return;
+  const dialog = $("sessions-dialog"), list = $("sessions-list"), error = $("sessions-error");
+  list.textContent = "正在读取会话…";
+  error.textContent = "";
+  dialog.showModal();
+  try {
+    const { sessions } = await io.api("/auth/sessions");
+    if (own !== io.session || !dialog.open) return;
+    list.replaceChildren();
+    for (const session of sessions) {
+      const row = document.createElement("p");
+      const type = session.program ? "程序" : "浏览器";
+      const date = (seconds) => new Date(seconds * 1000).toLocaleString("zh-CN");
+      row.textContent = type + " · 登录于 " + date(session.created_at) + " · 最近活动 " + date(session.last_seen);
+      if (session.current) row.append("（当前会话）");
+      else {
+        const button = document.createElement("button");
+        button.textContent = "撤销";
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          error.textContent = "";
+          try {
+            await io.api("/auth/sessions/revoke", "POST", { id: session.id }, own);
+            row.remove();
+          } catch (cause) {
+            button.disabled = false;
+            error.textContent = cause.message;
+          }
+        });
+        row.append(" ", button);
+      }
+      list.append(row);
+    }
+  } catch (cause) {
+    list.replaceChildren();
+    error.textContent = cause.message;
+  }
+});

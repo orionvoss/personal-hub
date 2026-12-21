@@ -55,10 +55,10 @@ class FinanceUiTest {
     private fun hideKeyboard() { ui.runOnUiThread { (ui.activity.getSystemService(InputMethodManager::class.java)).hideSoftInputFromWindow(ui.activity.window.decorView.windowToken, 0) }; ui.waitForIdle() }
     private fun login() {
         val args = InstrumentationRegistry.getArguments()
-        if (args.getString("hubReattach") == "true") runBlocking {
+        if (args.getString("hubLogin") == "true") runBlocking {
             val origin = requireNotNull(args.getString("hubOrigin"))
             require(java.net.URI(origin).host == "127.0.0.1")
-            repo.login(origin, requireNotNull(args.getString("hubAccessKey")), reattach = true)
+            repo.login(origin, requireNotNull(args.getString("hubAccessKey")))
         }
         ui.waitUntil(30_000) { exists("登录并同步") || exists("记一笔") }
         if (exists("登录并同步")) {
@@ -119,10 +119,6 @@ class FinanceUiTest {
         ui.onNode(hasText("分类") and hasSetTextAction()).assertTextContains("未提交$suffix")
         click("返回"); waitText("记一笔")
         assertEquals("换汇$suffix", snapshots().single { it.s("id") == transfer.s("id") }.o("data").s("category"))
-        ui.onNode(hasText("本机草稿", substring = true) and hasClickAction()).performClick()
-        ui.onNodeWithText("转账 ${transfer.o("data").s("date")} 未提交$suffix").performClick()
-        ui.onNode(hasText("分类") and hasSetTextAction()).assertTextContains("未提交$suffix")
-        ui.onNodeWithText("丢弃本机草稿").performScrollTo().performClick()
         waitText("记一笔")
         click("汇总"); waitText("月份 YYYY-MM"); screenshot("finance-month-summary")
         click("账期"); waitText("新建计划"); screenshot("finance-bill-periods")

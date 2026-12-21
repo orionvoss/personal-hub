@@ -2,7 +2,7 @@ import { $ } from "/assets/shared/dom.js";
 import { revealPanel } from "/assets/shared/shell.js";
 import { showError } from "./ui.js";
 
-// Navigation only: use the existing feature handlers, locks and draft lifecycle.
+// Navigation only: use the existing feature handlers and locks.
 export function mountTimeWorkspace(io) {
   const url = new URL(location.href), day = url.searchParams.get("day"),
     create = url.searchParams.get("create");

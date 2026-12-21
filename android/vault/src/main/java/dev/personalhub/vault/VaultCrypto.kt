@@ -4,16 +4,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.nio.ByteBuffer
-import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
 import javax.crypto.Cipher
-import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /** Format 1 only. Plaintext and keys are never persistence models. */
@@ -160,27 +157,23 @@ object VaultCrypto {
         append('"')
     }
 
-    // Match TextEncoder's handling of unpaired UTF-16 surrogates, without Unicode normalization.
-    private fun scalarCharacters(input: CharArray): CharArray {
-        val result = input.copyOf(); var i = 0
-        while (i < result.size) {
-            if (Character.isHighSurrogate(result[i])) {
-                if (i + 1 < result.size && Character.isLowSurrogate(result[i + 1])) i++ else result[i] = '\uFFFD'
-            } else if (Character.isLowSurrogate(result[i])) result[i] = '\uFFFD'
-            i++
-        }
-        return result
-    }
+    // PBKDF2-HMAC-SHA256 with a single 32-byte output block. PBEKeySpec takes
+    // characters and would re-encode the binary HKDF result, unlike Web Crypto.
     private fun derive(password: CharArray, salt: String): ByteArray {
-        val chars = scalarCharacters(password)
-        val buffer = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars)); val size = buffer.remaining()
-        if (buffer.hasArray()) buffer.array().fill(0)
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        val material = dev.personalhub.shared.HubKey.vault(password)
+        try { mac.init(SecretKeySpec(material, mac.algorithm)) } finally { material.fill(0) }
+        mac.update(decode(salt, 16))
+        val u = mac.doFinal(byteArrayOf(0, 0, 0, 1))
+        val key = u.copyOf()
         try {
-            require(size in 1..1024) { "主密码需为 1–1024 个 UTF-8 字节" }
-            val spec = PBEKeySpec(chars, decode(salt, 16), 600000, 256)
-            return try { SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded }
-            finally { spec.clearPassword() }
-        } finally { chars.fill('\u0000') }
+            repeat(599999) {
+                mac.update(u)
+                mac.doFinal(u, 0)
+                for (i in key.indices) key[i] = (key[i].toInt() xor u[i].toInt()).toByte()
+            }
+            return key
+        } finally { u.fill(0) }
     }
     private fun wrapAad(header: JSONObject): ByteArray =
         ("[\"personal-hub-vault-wrap\",1,\"${header.getString("vault_id")}\",\"${header.getString("key_id")}\",\"PBKDF2\",\"SHA-256\",600000,\"${header.getJSONObject("kdf").getString("salt")}\"]").toByteArray(Charsets.UTF_8)
@@ -217,7 +210,7 @@ object VaultCrypto {
             val wrap = header.getJSONObject("wrap")
             val bytes = crypt(Cipher.DECRYPT_MODE, kek, wrap.getString("iv"), wrapAad(header), decode(wrap.getString("ciphertext"), 48))
             require(bytes.size == 32); return Key(bytes)
-        } catch (_: Exception) { throw IllegalArgumentException("主密码不正确或密码库数据已损坏") }
+        } catch (_: Exception) { throw IllegalArgumentException("Hub 访问密钥不正确或密码库数据已损坏") }
         finally { kek.fill(0) }
     }
     fun rewrap(currentPassword: CharArray, nextPassword: CharArray, current: JSONObject): JSONObject {

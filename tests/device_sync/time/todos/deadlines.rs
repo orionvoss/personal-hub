@@ -406,7 +406,6 @@ fn deadlines_inputs_gates_filters_ranges_and_limits() {
             ("GET", "/todos/one", None),
             ("PUT", "/todos/one/deadline", Some("{")),
             ("GET", "/events?start_date=bad", None),
-            ("POST", "/sync/ack", Some("{")),
         ],
     );
     assert_eq!(
@@ -747,17 +746,6 @@ fn deadlines_wal_backup_restore_and_corruption_rejection() {
     assert_eq!(
         call(&restored, &rs, &a, "GET", "/todos/live", None).status,
         401
-    );
-    assert_eq!(
-        set(
-            &restored,
-            &rs,
-            &ra,
-            "live",
-            &change("early", 2, Value::Null)
-        )
-        .body["error"],
-        "baseline_required"
     );
     let mut ta = Terminal::new(&restored, &rs, ra.clone());
     ta.sync(&restored, &rs);

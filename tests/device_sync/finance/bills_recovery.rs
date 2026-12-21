@@ -144,7 +144,7 @@ fn finance_bills_gates_paging_month_boundaries_limits_and_revocation() {
     terminal.sync(&f, &s);
     assert!(terminal.state.values().any(|s| s["id"] == "today"));
 
-    assert!(f.admin(&["device", "revoke", "A"]).status.success());
+    assert!(f.revoke_session("A"));
     assert_eq!(
         call(&f, &s, &a, "GET", "/finance/bill-periods", None).status,
         401
@@ -356,16 +356,6 @@ fn finance_bills_wal_restore_cross_page_links_all_kinds_and_complete_baseline() 
         401
     );
     let p = first(&restored, &rs, &ra, "one");
-    let denied = command(
-        &restored,
-        &rs,
-        &ra,
-        "blocked",
-        "new",
-        0,
-        json!({"type":"create_bill","start_month":"2024-01","terms":terms(1,"income","1"),"end_date":null}),
-    );
-    assert_eq!(denied.body["error"], "baseline_required");
     let mut x = Terminal::new(&restored, &rs, ra.clone());
     let mut y = Terminal::new(&restored, &rs, rb);
     x.sync(&restored, &rs);

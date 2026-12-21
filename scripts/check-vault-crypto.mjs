@@ -13,13 +13,12 @@ async function checkLateCipherPersistence(vault,header,material){
     setAttribute(){},showModal(){this.open=true;},close(){this.open=false;},focus(){}};}
   const $=(id)=>{if(!nodes.has(id))nodes.set(id,element(id));return nodes.get(id);};
   const on=(id,type,fn)=>handlers.set(id+":"+type,fn);
-  const own={clientId:"mock-client",state:new Map([["vault:vault-header",{id:"vault-header",kind:"header",version:1,deleted:false,data:header}]]),syncIncomplete:false,offline:true};
-  let saved={client:{id:own.clientId},drafts:[]},entries,epoch=0,key=await vault.unlockVault(material,header),ready,release;
+  const own={clientId:"mock-client",state:new Map([["vault:vault-header",{id:"vault-header",kind:"header",version:1,deleted:false,data:header}]]),syncIncomplete:false,offline:false};
+  let commits=[],entries,epoch=0,key=await vault.unlockVault(material,header),ready,release;
   const entered=new Promise((resolve)=>{ready=resolve;}),blocked=new Promise((resolve)=>{release=resolve;});
   const secrets={get unlocked(){return!!key;},get key(){return key;},header:{data:header},entries:new Map(),
     ticket(){return{epoch};},valid(token){return token.epoch===epoch&&!!key;},assert(token){if(!this.valid(token))throw new Error("locked");}};
-  const {createCipherDrafts}=await import(new URL("../web/vault/drafts.js",import.meta.url));
-  const io={session:own,access:{load:async()=>saved,updateState:async(change)=>{saved=structuredClone(change(saved));return saved;}},lock(){entries?.controls();}};
+  const io={session:own,commit(...args){commits.push(args);},lock(){entries?.controls();}};
   const scope=createContext({$,node:(tag,text,className)=>Object.assign(element(tag),{textContent:text,className:className||""}),on,notice(){},show(error){throw error;},
     structuredClone,crypto:webcrypto,setTimeout,clearTimeout,Date,URL,console,navigator:{},confirm:()=>true,...vault,
     encryptItem:async(...args)=>{const encrypted=await vault.encryptItem(...args);ready();await blocked;return encrypted;}});
@@ -30,11 +29,11 @@ async function checkLateCipherPersistence(vault,header,material){
     new Script(body,{filename:"vault/"+name+".js"}).runInContext(scope);
   }
   new Script("globalThis.create=createEntries;").runInContext(scope);
-  entries=scope.create({io,secrets,drafts:createCipherDrafts(io)});
+  entries=scope.create({io,secrets});
   await handlers.get("new-entry:click")({currentTarget:$("new-entry")});$("entry-title").value="尚未保存的模拟标题";$("entry-password").value="never-persist-plain";
-  $("entry-form").events.input();const saving=handlers.get("save-cipher-draft:click")();await entered;
+  const saving=handlers.get("entry-form:submit")({preventDefault(){}});await entered;
   epoch++;key=null;entries.reset();release();await saving;
-  assert.equal(saved.drafts.length,0);assert.equal($("entry-title").value,"");assert.equal($("entry-password").value,"");
+  assert.equal(commits.length,0);assert.equal($("entry-title").value,"");assert.equal($("entry-password").value,"");
   assert.equal($("entry-dialog").open,false);
 }
 export async function checkVaultCrypto(){

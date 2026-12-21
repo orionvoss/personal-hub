@@ -4,8 +4,7 @@ import { $ } from "/assets/shared/dom.js";
 import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
 import { bindAccessControls, createAccess } from "/assets/shared/access.js";
 import { createPendingWrites, createSyncApi } from "/assets/shared/requests.js";
-import { mountConflicts } from "/assets/shared/conflicts.js";
-import { syncSchema, conflictConfig } from "/assets/domains.js";
+import { syncSchema } from "/assets/domains.js";
 import { financeOffline, validFinanceReceipt } from "./snapshot.js";
 import { failure, readMessage, status, show, safe, on } from "./ui.js";
 
@@ -19,7 +18,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
     document.querySelectorAll("[data-write]").forEach((n) => {
       n.disabled = !io.session || io.session.baseline || busy || !!io.pending || !!io.completion;
     });
-    for (const id of ["logout", "reconnect"]) $(id).disabled = busy;
+    for (const id of ["logout"]) $(id).disabled = busy;
     for (const id of ["refresh", "connect"]) {
       $(id).disabled = busy || io.writeResultUnknown() || (!io.session && id !== "connect");
     }
@@ -28,7 +27,6 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
     $("baseline").hidden = !io.session?.baseline;
     $("baseline").disabled = busy || !!io.pending || !!io.completion;
     lockFeatures();
-    io.drafts?.refresh();
   }
 
   function disconnect() {
@@ -44,14 +42,13 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
     $("login-form").hidden = false;
     $("logout").hidden = true;
     reset();
-    conflicts.reset();
     lock();
     status("已退出登录。未确认操作仍保留，重新登录后可核对和原样重试。");
   }
 
   async function activate(saved) {
     const previous = io.session;
-    const own = await activateSync(io, access, saved, safe, failure, syncSchema);
+    const own = await activateSync(io, access, saved, safe, failure, syncSchema, show);
     const sameContext = previous?.clientId === own.clientId && previous?.generation === own.generation;
     const receipt = sameContext ? io.pending?.result : null;
     io.pending = saved.pending ? { ...saved.pending, own, durable: true, result: receipt } : null;
@@ -89,26 +86,16 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
     const editing = getEditor().current;
     const own = io.session;
     if (!own || !editing || io.busy || io.pending || io.completion || io.preparing || io.accessing || own.syncing) return;
-    if (own.offline) throw new Error("离线时请保存草稿；删除、结束与跳过须联网后明确操作。");
-    if (editing.needsReview) throw new Error("请先核对当前版本，再提交原基准草稿。");
-    io.preparing = true;
-    io.saveProgress = "正在保存";
+    if (own.offline) throw new Error("请联网后保存。");
     $("form-error").textContent = "";
     status("正在保存");
-    io.lock();
-    let draft;
-    try { draft = await io.drafts.saveCurrent("finance-editor", { announce: false }); }
-    finally {
-      if (own === io.session) { io.preparing = false; io.saveProgress = ""; io.lock(); }
-    }
-    if (own !== io.session || getEditor().current !== editing) return;
     const original = editing.mode === "bill-period" ? editing.period : editing.snapshot;
     return io.commit("/finance/commands", "POST", {
       request_id: crypto.randomUUID(),
       id: original?.id || editing.entityId,
       base_version: original?.version || 0,
       operation,
-    }, undefined, draft ? {draftId: draft.id, draftRevision: draft.revision} : undefined);
+    });
   }
 
   async function readView(action) {
@@ -206,7 +193,6 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
       disconnect: endSession,
     }),
   });
-  const conflicts = mountConflicts(io, conflictConfig);
   bindAccessControls(io, access, activate, on, show);
   on("baseline", "click", baseline);
   on("retry", "click", io.sendPending);

@@ -9,8 +9,7 @@ import {
   restoreChoice,
   checkedLinks,
   restoreLinks,
-  bindDraftForm,
-} from "../drafts.js";
+} from "../form-state.js";
 import { createTodoSchedule } from "./schedule.js";
 
 const uid = () => crypto.randomUUID();
@@ -22,11 +21,10 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     todoOriginal = null,
     todoChoice = null,
     todoDeleteArmed = false;
-  let draftId = null,
-    createId = null;
+  let createId = null;
   let dialogTrigger = null;
   const previousTasks = [];
-  const draftFields = [
+  const taskFields = [
     "todo-title",
     "todo-primary-project",
     "todo-parent",
@@ -54,13 +52,11 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     repeat.render();
   }
   function openTodoForm(todo = null, defaults = {}) {
-    io.drafts.autoSave("todo");
     const dialog = $("todo-dialog");
     if (!dialog.open && !dialogTrigger) dialogTrigger = document.activeElement;
     io.editSerial++;
     todoEdit = todo;
     createId = "t-" + uid();
-    draftId = "todo:" + uid();
     todoOriginal = null;
     todoChoice = null;
     todoDeleteArmed = false;
@@ -164,7 +160,6 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
     $("todo-title").focus();
-    io.drafts.begin("todo");
   }
   function previousTask(trigger) {
     return {
@@ -227,7 +222,6 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     e.preventDefault();
     if (!io.session || io.session.baseline || io.pending || io.busy || io.preparing || io.loading)
       return;
-    if (await io.saveOfflineDraft("todo", () => $("todo-dialog").close())) return;
     const own = io.session,
       ticket = io.editSerial;
     io.preparing = true;
@@ -247,9 +241,6 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
       if (!todoEdit) body.id = createId;
       if (own !== io.session || ticket !== io.editSerial || !$("todo-dialog").open)
         throw new ApiFailure("cancelled");
-      const draft = await io.drafts.saveCurrent("todo", { announce: false });
-      if (own !== io.session || ticket !== io.editSerial || !$("todo-dialog").open)
-        throw new ApiFailure("cancelled");
       io.preparing = false;
       await io.commit(
         rule ? "/todo-series" : todoEdit ? "/todos/" + todoEdit.id + "/scheduled-details" : "/todos",
@@ -259,7 +250,6 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
           $("todo-dialog").close();
           return refreshViews();
         },
-        { draftId: draft.id, draftRevision: draft.revision },
       );
     } catch (error) {
       showError(error);
@@ -307,12 +297,11 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
   function captureTodo() {
     if (!$("todo-dialog").open) return null;
     return {
-      id: draftId,
       entityId: todoEdit?.id || createId,
       createId,
       snapshot: todoEdit,
       form: {
-        values: fieldValues(draftFields),
+        values: fieldValues(taskFields),
         completed: $("todo-completed").checked,
         links: checkedLinks("todo-project-links"),
         todoOriginal,
@@ -325,18 +314,17 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
   }
   function restoreTodo(record) {
     openTodoForm(record.snapshot);
-    draftId = record.id;
     createId = record.createId;
     $("todo-tabs").hidden = true;
     const form = record.form;
-    restoreFields(draftFields, form.values);
+    restoreFields(taskFields, form.values);
     $("todo-completed").checked = form.completed;
     restoreLinks("todo-project-links", form.links);
     todoOriginal = form.todoOriginal;
     todoChoice = form.todoChoice;
     const zone = $("todo-plan-zone").value;
     $("todo-input-zone").hidden = zone === calendar.zone;
-    $("todo-input-zone").textContent = "此草稿使用 " + zone;
+    $("todo-input-zone").textContent = "当前表单使用 " + zone;
     restoreChoice($("todo-choice"), form.deadlineChoice);
     schedule.restore(form);
     repeat.reset(form.repeat);
@@ -355,17 +343,6 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     restoreScheduleFocus(from.trigger, $("todo-title"));
   }
   function mount() {
-    io.drafts.register("todo", {
-      label: (record) => "待办 · " + (record.form.values["todo-title"] || "未命名"),
-      capture: captureTodo,
-      restore: async (record) => {
-        const own = io.session;
-        await projects.load();
-        if (own !== io.session) return;
-        restoreTodo(record);
-      },
-    });
-    bindDraftForm(io, "todo-form", "todo");
     on("new-todo", "click", (event) => newTask({}, event.currentTarget));
     on("todo-parent", "change", relationNavigation);
     on("todo-primary-project", "change", relationNavigation);
@@ -386,7 +363,6 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
       const trigger = dialogTrigger;
       const panel = document.querySelector('[data-workspace-tab][aria-selected="true"]')?.dataset.workspaceTab;
       dialogTrigger = null;
-      io.drafts.autoSave("todo");
       $("todo-dialog").close();
       projects.select(project, () => {
         if (io.pending || io.busy || io.preparing || io.loading)
@@ -404,7 +380,6 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     on("open-todo-source", "click", () => {
       const id = todoEdit?.source?.series_id;
       if (!id) return;
-      io.drafts.autoSave("todo");
       dialogTrigger = null;
       $("todo-dialog").close();
       return getRepeats().open(id);
@@ -439,7 +414,6 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
       $("todo-date").value = date;
       todoKindChanged();
       $("todo-date").focus();
-      io.drafts.autoSave("todo");
     });
     on("todo-kind", "change", () => {
       if ($("todo-kind").value === "instant" && $("todo-date").value)
@@ -461,7 +435,6 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     on("reload-todo", "click", () => openTodo(todoEdit.id));
     for (const id of ["close-todo", "cancel-todo"])
       on(id, "click", () => {
-        io.drafts.autoSave("todo");
         io.editSerial++;
         $("todo-dialog").close();
       });
@@ -483,7 +456,6 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
       );
     });
     $("todo-dialog").addEventListener("cancel", () => {
-      io.drafts.autoSave("todo");
       io.editSerial++;
     });
     $("todo-dialog").addEventListener("close", () => {
@@ -529,16 +501,9 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
       if (own === io.session) { io.preparing = false; io.lock(); }
     }
   }
-  function shareable() {
-    return !repeat.rule() && $("todo-plan-kind").value === "all_day" && $("todo-kind").value === "none" &&
-      !$("todo-completed").checked && !readRelations() && !$("todo-extra-plans").childElementCount;
-  }
   return {
     newTask,
-    draftForSwitch: () => ({ id: draftId, simple: shareable() }),
-    fromEvent(title, date, trigger, sourceDraft) {
-      if (!sourceDraft.simple && sourceDraft.id === draftId) draftId = "todo:" + uid();
-      else if (sourceDraft.simple && shareable() && (title || date !== calendar.selected)) draftId = sourceDraft.id;
+    fromEvent(title, date, trigger) {
       if (!$("todo-dialog").open) $("todo-dialog").showModal();
       dialogTrigger = trigger;
       $("todo-title").value = title;
@@ -546,7 +511,6 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
         schedule.move(date);
         repeat.dateChanged();
       }
-      io.drafts.autoSave("todo");
       $("todo-title").focus();
     },
     open: openTodo,

@@ -322,7 +322,7 @@ function handleOpenServer(serverId) {
 
 function lock() {
   const busy = io.busy || io.accessing;
-  for (const id of ["connect", "logout", "reconnect"]) $(id).disabled = busy;
+  for (const id of ["connect", "logout"]) $(id).disabled = busy;
   for (const id of ["refresh", "reconnect-online", "probe-add-btn"]) $(id).disabled = !io.session || busy;
   setDetailActionButtons(getReadyDetailServer());
   $("baseline").hidden = true;

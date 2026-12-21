@@ -42,7 +42,7 @@ function clock(value, seconds) {
 }
 
 // Segmented native fields emit change for each digit. Only navigation fields
-// defer keyboard changes. Editor input/change and draft capture stay native.
+// defer keyboard changes. Editor input/change stay native.
 export function bindDateNavigation(field, on, apply, pending) {
   let typing = false, dirty = false;
   function finish() {

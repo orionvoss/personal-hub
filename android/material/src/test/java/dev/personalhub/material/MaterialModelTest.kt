@@ -21,15 +21,14 @@ class MaterialModelTest {
         assertEquals("精确原文\r\n", data.getString("content"))
         assertTrue(data.isNull("file"))
     }
-    @Test fun restoringDraftPreservesBaseAndDoesNotCreateAWrite() {
+    @Test fun editingPreservesBaseAndDoesNotCreateAWrite() {
         val old = json("id" to "entry-a", "kind" to "note", "version" to 9007199254740993L, "deleted" to false,
             "data" to json("title" to "旧标题", "collection" to "", "tags" to JSONArray(listOf("带,逗号")), "links" to JSONArray(), "content" to "旧正文", "url" to null, "file" to null))
         val value = MaterialEditor.from(old).copy(content = "本机内容")
-        val restored = MaterialEditor.restore(value.stored())
-        assertEquals(9007199254740993L, restored.version)
-        assertEquals(old.toString(), restored.original)
-        assertEquals("带,逗号", restored.data().getJSONArray("tags").getString(0))
-        assertEquals("replace", restored.command().getJSONObject("operation").getString("type"))
+        assertEquals(9007199254740993L, value.version)
+        assertEquals(old.toString(), value.original)
+        assertEquals("带,逗号", value.data().getJSONArray("tags").getString(0))
+        assertEquals("replace", value.command().getJSONObject("operation").getString("type"))
     }
     @Test fun filtersUseWholeReplicaAndBinaryIdentityOrdering() {
         fun row(id: String, title: String, deleted: Boolean = false) = json("id" to id, "kind" to "note", "version" to 1L, "deleted" to deleted,

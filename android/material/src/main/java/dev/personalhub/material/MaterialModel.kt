@@ -6,7 +6,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 
-internal const val MATERIAL_DRAFT = "material.editor"
 internal val materialKinds = linkedMapOf("note" to "笔记", "file" to "文件", "bookmark" to "书签")
 internal val linkKinds = setOf("todo", "project", "event", "finance", "mail", "material")
 internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
@@ -48,13 +47,9 @@ internal data class MaterialEditor(
         return json("title" to title.trim(), "collection" to collection.trim(), "tags" to JSONArray(tagList), "links" to JSONArray(refs), "content" to content,
             "url" to if (kind == "bookmark") url.trim() else null, "file" to if (kind == "file") f else null)
     }
-    fun stored(): JSONObject = json("id" to id, "kind" to kind, "version" to version, "title" to title, "collection" to collection,
-        "content" to content, "tags" to tags, "links" to links, "url" to url, "file" to file, "staged" to staged, "original" to original, "context_id" to contextId, "local_file" to localFile)
     fun command(): JSONObject = json("request_id" to newId(), "material_id" to id, "base_version" to version,
         "operation" to if (version == 0L) json("type" to "create", "kind" to kind, "data" to data()) else json("type" to "replace", "data" to data()))
     companion object {
-        fun restore(v: JSONObject) = MaterialEditor(v.getString("id"), v.getString("kind"), v.getLong("version"), v.getString("title"), v.getString("collection"),
-            v.getString("content"), v.getString("tags"), v.getString("links"), v.getString("url"), v.stringOrNull("file"), v.stringOrNull("staged"), v.stringOrNull("original"), v.optString("context_id"), v.stringOrNull("local_file"))
         fun from(s: JSONObject): MaterialEditor {
             val d = s.getJSONObject("data")
             return MaterialEditor(s.getString("id"), s.getString("kind"), s.getLong("version"), d.getString("title"), d.getString("collection"), d.getString("content"),

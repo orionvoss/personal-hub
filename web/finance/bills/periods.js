@@ -100,7 +100,7 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
               card.append(node("p", side + " " + leg.amount + " · " + accounts.text(leg.endpoint)));
         }
         card.append(button(["due", "overdue"].includes(p.status) ? "确认入账…" : "查看详情", () =>
-          editor.read((check) => openBillPeriod(p.plan_id, p.month, undefined, check))));
+          editor.read((check) => openBillPeriod(p.plan_id, p.month, check))));
         $("bill-periods").append(card);
       }
       const range = filter.start_date || filter.end_date
@@ -124,11 +124,11 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
       throw e;
     }
   }
-  async function openBillPeriod(id, month, restored, check) {
-    const r = restored ? {period: restored.form.context.period, reference: restored.form.reference} : await io.api("/finance/bills/" + id + "/periods/" + month),
+  async function openBillPeriod(id, month, check) {
+    const r = await io.api("/finance/bills/" + id + "/periods/" + month),
       p = r.period;
     check?.();
-    if (!restored && !io.session.offline && ["due", "overdue"].includes(p.status) && accounts.sequence !== r.reference_sequence) {
+    if (!io.session.offline && ["due", "overdue"].includes(p.status) && accounts.sequence !== r.reference_sequence) {
       await accounts.load(check, true);
       check();
     }
@@ -142,7 +142,6 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
       return;
     editor.current.period = p;
     editor.current.entityId = p.id;
-    editor.current.endpointContext = structuredClone(restored?.form.context.endpointContext || {});
     io.reference = r.reference;
     const f = $("fields");
     f.append(
@@ -188,7 +187,7 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
         const select = $(id),
           value = select.value;
         for (const o of [...select.options])
-          if (o.value && (editor.current.endpointContext[o.value] || accounts.endpoint(o.value))?.currency !== p.terms.currency) o.remove();
+          if (o.value && (accounts.endpoint(o.value))?.currency !== p.terms.currency) o.remove();
         select.value = value;
       }
       $("save").textContent = "手动确认并入账";
@@ -257,7 +256,7 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
     const p = editor.current.period;
     if (!["due", "overdue"].includes(p.status)) throw new Error("该账期不能再次或提前确认。");
     const data = transactions.operation().data,
-      e = editor.current.endpointContext[(data.from || data.to).endpoint] || accounts.endpoint((data.from || data.to).endpoint);
+      e = accounts.endpoint((data.from || data.to).endpoint);
     if (!e) throw new Error("请明确选择同币种的有效账户。");
     const { type, ...transaction } = data;
     return {
@@ -306,5 +305,5 @@ export function createBillPeriods({ io, editor, accounts, transactions }) {
       on(id, "click", () => io.readView(() => loadBillPeriods(delta)));
   }
   return { showProcessed, load: loadBillPeriods, open: openBillPeriod, operation, lock, reset, mount,
-    restore: (r) => openBillPeriod(r.form.context.period.plan_id, r.form.context.period.month, r) };
+  };
 }

@@ -5,7 +5,6 @@ pub(crate) use runtime::entry;
 
 use crate::core::{
     backup,
-    http::ApiError,
     identity::{self, Credential},
     storage::Database,
     sync,
@@ -113,9 +112,6 @@ async fn upload_admission(
     let admission = identity::authorized_read(db, credential, move |_, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(scope)?;
-        if !device.sync_scope.is_all() && device.baseline_required {
-            return Err(ApiError::conflict("baseline_required"));
-        }
         Ok(())
     })
     .await;

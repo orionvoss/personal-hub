@@ -1,13 +1,10 @@
-import { createDraftManager } from "/assets/shared/drafts.js";
 import { createMaterialSession, status } from "./session.js";
 import { createMaterialList } from "./list.js";
 import { createMaterialEditor } from "./editor.js";
-import { createMaterialConflicts } from "./conflicts.js";
 import { mountDeepLink } from "/assets/shared/references.js";
 const launchUrl = new URL(window.location.href);
 let list,
   editor,
-  conflicts,
   features = [];
 const io = createMaterialSession({
   controls: () => features.forEach((f) => f.controls()),
@@ -20,17 +17,13 @@ const io = createMaterialSession({
 });
 editor = createMaterialEditor({ io });
 list = createMaterialList({ io, edit: editor.open });
-conflicts = createMaterialConflicts({ io });
-features = [list, editor, conflicts];
-createDraftManager({ io, area: "material", show: status });
-editor.mountDrafts();
+features = [list, editor];
 mountDeepLink(io, {
   allowed: ["entry"],
   open: (_kind, id) => list.open(id),
   show: (error) => status(error.message, true),
 });
 // A workspace shortcut only opens an editor after this domain is ready.
-// It never creates a server object or submits an existing local draft.
 const createKind = launchUrl.searchParams.get("create");
 if (createKind && !launchUrl.searchParams.has("open")) {
   const valid = ["note", "file", "bookmark"].includes(createKind) &&

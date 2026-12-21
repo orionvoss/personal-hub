@@ -1,4 +1,4 @@
-// Optional presentation/input preferences only. Never store drafts, secrets or commands here.
+// Optional presentation/input preferences only. Never store secrets or commands here.
 const prefix = "personal-hub-preference-v1:";
 
 export function readPreference(key, fallback = null) {

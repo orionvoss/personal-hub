@@ -12,7 +12,7 @@ internal suspend fun HubRepository.sendFrozenUnsafe(row: FrozenRequest): JSONObj
     } catch (error: HubException) {
         // Only structured definitive rejections release the slot. All ambiguous outcomes remain frozen.
         val recoveryGate = error.code.startsWith("sync_") || error.code.startsWith("module_sync_") ||
-            error.code in setOf("baseline_required", "client_context_unavailable", "conflict_generation_mismatch")
+            error.code in setOf("client_context_unavailable", "conflict_generation_mismatch")
         if (!recoveryGate && error.status in 400..499 && error.status !in setOf(401,408,429) && error.detail?.optString("error")?.isNotBlank() == true) {
             dao.updateRequest(row.copy(state = "rejected", result = error.detail.toString()))
             publish { it.copy(pending = false) }

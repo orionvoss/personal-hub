@@ -17,11 +17,11 @@ class VaultCryptoTest {
         val plain = VaultCrypto.decrypt(key, webHeader, web.getString("id"), web.getJSONObject("cipher"))
         assertEquals(web.getJSONObject("plain").getString("note"), plain.getString("note"))
         assertEquals(web.getJSONObject("plain").getString("password"), plain.getString("password"))
-        reject { VaultCrypto.unlock(web.getString("password").trim().toCharArray(), webHeader) }
+        reject { VaultCrypto.unlock(("phubk2_" + "03".repeat(32)).toCharArray(), webHeader) }
         val edited = JSONObject(plain.toString()).put("note", "Android 修改的模拟备注 \uD800 / \uDC00 🔐")
         val editedCipher = VaultCrypto.encrypt(key, webHeader, web.getString("id"), edited)
-        val password = "Android 模拟主密码 🔐 e\u0301"
-        val nextPassword = "第二个模拟主密码 🔑"
+        val password = "phubk2_" + "01".repeat(32)
+        val nextPassword = "phubk2_" + "02".repeat(32)
         val header = VaultCrypto.initialize(password.toCharArray())
         val androidKey = VaultCrypto.unlock(password.toCharArray(), header)
         val id = "fixture-android-entry"

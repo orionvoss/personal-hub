@@ -57,7 +57,7 @@ export function createAccounts({ io, editor, openAdjust }) {
       const heading = node("div", undefined, "account-heading");
       heading.append(
         node("strong", a.data.name),
-        button("编辑账户", () => editor.read((check) => openAccount(a.id, undefined, check))),
+        button("编辑账户", () => editor.read((check) => openAccount(a.id, check))),
       );
       card.append(heading);
       for (const c of a.data.currencies) {
@@ -105,8 +105,8 @@ export function createAccounts({ io, editor, openAdjust }) {
     row.append(remove);
     $("currencies").append(row);
   }
-  async function openAccount(id, restored, check) {
-    const snapshot = restored ? restored.snapshot : id ? (await io.api("/finance/entries/" + id)).finance : null;
+  async function openAccount(id, check) {
+    const snapshot = id ? (await io.api("/finance/entries/" + id)).finance : null;
     check?.();
     if (snapshot?.deleted) throw failure("finance_deleted");
     if (!editor.begin("account", snapshot, id ? "编辑账户" : "新建账户")) return;
@@ -130,12 +130,6 @@ export function createAccounts({ io, editor, openAdjust }) {
     $("fields").append(add);
     io.lock();
     editor.ready();
-    if (restored) {
-      $("account-name").value = restored.form.values.name;
-      rows.replaceChildren();
-      for (const c of restored.form.values.currencies) currencyRow(c, c.locked);
-      io.lock();
-    }
   }
   function endpointField(parent, id, label, value) {
     const s = field(parent, id, label, "", "select");
@@ -181,7 +175,6 @@ export function createAccounts({ io, editor, openAdjust }) {
     text: endpointText,
     field: endpointField,
     operation,
-    restore: (record) => openAccount(record.snapshot?.id, record),
     lock,
     reset,
     mount,

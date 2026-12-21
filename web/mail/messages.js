@@ -518,7 +518,6 @@ export function createMessages({ io, accountLabel }) {
     leaveReading,
     content,
     download,
-    mountDrafts: local.mountDrafts,
     get accountId() {
       return selectedAccount;
     },

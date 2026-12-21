@@ -15,7 +15,6 @@ pub(crate) const BACKUP_DOMAIN: crate::core::backup::BackupDomain =
     crate::core::backup::BackupDomain {
         validate: validation::validate_backup,
         extra_receipt_sequences: |_| &[],
-        extra_client_activity: |_| &[],
     };
 
 use money::Money;
@@ -193,46 +192,10 @@ impl Snapshot {
 }
 
 // Finite reconciliation adapter to the formal typed domain commands.
-pub(crate) fn sync_canonical(
-    command: serde_json::Value,
-) -> Result<String, crate::core::http::ApiError> {
-    let mut command: Mutation = serde_json::from_value(command)
-        .map_err(|_| crate::core::http::ApiError::bad_request("invalid_decision_command"))?;
-    command
-        .normalize()
-        .map_err(crate::core::http::ApiError::bad_request)?;
-    serde_json::to_string(&command).map_err(|_| crate::core::http::ApiError::internal())
-}
-pub(crate) fn sync_command(
-    tx: &rusqlite::Transaction<'_>,
-    device: crate::core::identity::Device,
-    command: serde_json::Value,
-) -> Result<crate::core::http::Reply, crate::core::http::ApiError> {
-    http::mutate(
-        tx,
-        device,
-        serde_json::from_value(command)
-            .map_err(|_| crate::core::http::ApiError::bad_request("invalid_decision_command"))?,
-    )
-}
 
 fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Value> {
     let encoded: String = row.get("finance_data")?;
     serde_json::to_value(decode_snapshot(&encoded)?).map_err(|_| rusqlite::Error::InvalidQuery)
-}
-
-fn local_candidate(base: &serde_json::Value, command: &serde_json::Value) -> serde_json::Value {
-    let mut local = crate::core::sync::conflicts::base_candidate("id", base, command);
-    let op = &command["operation"];
-    match op["type"].as_str().unwrap_or("") {
-        "put" | "replace" => local["data"] = op["data"].clone(),
-        "delete" => {
-            local["deleted"] = serde_json::json!(true);
-            local["data"] = serde_json::Value::Null;
-        }
-        _ => return crate::core::sync::conflicts::explicit_candidate(base, op),
-    }
-    local
 }
 
 fn receipt_sequence_sql(schema: i32) -> &'static [&'static str] {
@@ -251,22 +214,9 @@ fn receipt_sequence_sql(schema: i32) -> &'static [&'static str] {
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "finance",
     scope: crate::core::identity::Scope::Finance,
-    min_schema: 11,
-    sync_id_column: "finance_id",
-    command_id_field: "id",
     request_table: "finance_requests",
-    sync_columns: &[(11, "finance_id"), (11, "finance_data")],
+    sync_columns: &["finance_id", "finance_data"],
     decode_sync_row,
-    sync_canonical,
-    sync_command,
-    local_candidate,
-    validate_decision: None,
-    validate_current: None,
-    recheck_decision_on_apply: false,
-    check_backup_decision_current: None,
-    dedicated_channel_reject: None,
-    redact_conflict_detail: None,
-    enrich_conflict_detail: None,
     receipt_sequence_sql: Some(receipt_sequence_sql),
 };
 

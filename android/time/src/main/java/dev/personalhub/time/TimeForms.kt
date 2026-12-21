@@ -23,7 +23,7 @@ import java.time.ZoneId
     var deleting by remember { mutableStateOf(false) }
     val title = when (mode) { "todo" -> if (snapshot == null) "新建待办" else "待办详情"; "project" -> "项目／时期"; "todo-series" -> "重复待办"; "event-series" -> "重复事件"; "event-instance" -> "仅修改这一次"; else -> "日历事件" }
     TimeEditorFrame(title, vm::closeForm, writable, vm.busy, vm::save) {
-        if (!writable) Text("当前仅保存本机草稿；联网并完成同步后，核对再保存。", color = MaterialTheme.colorScheme.primary)
+        if (!writable) Text("联网后可保存。关闭会放弃未保存的修改。", color = MaterialTheme.colorScheme.primary)
         when (mode) {
             "todo" -> TodoFields(vm, data, snapshot)
             "project" -> ProjectFields(vm, data)
@@ -46,7 +46,6 @@ import java.time.ZoneId
         vm.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (snapshot != null && mode != "event-instance") TextButton({ deleting = true }, enabled = writable && !vm.busy) { Text("删除", color = MaterialTheme.colorScheme.error) }
-        TextButton(vm::discard, enabled = !state.pending && !vm.busy) { Text("丢弃这份本机草稿") }
     }
     if (deleting && snapshot != null) AlertDialog(onDismissRequest = { deleting = false }, title = { Text("确认永久删除？") }, text = { Text("删除后不会复活原 ID。有子项或引用时服务端会拒绝；删除系列只移除未生成的发生项。") }, confirmButton = { TextButton({ deleting = false; vm.delete(mode, snapshot) }) { Text("确认删除") } }, dismissButton = { TextButton({ deleting = false }) { Text("取消") } })
 }

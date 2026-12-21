@@ -162,5 +162,5 @@ export function createBudgets({ io, editor }) {
     });
   }
   return { load: loadMonth, operation, reload, lock, reset, mount,
-    restore: (r) => openBudget({budget: r.snapshot, currency: r.form.context.currency}, r.form.context.month) };
+  };
 }

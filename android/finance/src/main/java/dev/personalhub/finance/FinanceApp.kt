@@ -23,7 +23,6 @@ import org.json.JSONObject
     val state by repo.state.collectAsState()
     LaunchedEffect(state.revision, state.connected, state.contextId) { vm.contextChanged(state.contextId); if (state.connected || state.offline) vm.refresh() }
     var filters by rememberSaveable { mutableStateOf(false) }
-    var showDrafts by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf("流水", "账户", "汇总", "账期").forEachIndexed { index, label ->
@@ -32,7 +31,6 @@ import org.json.JSONObject
         }
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         vm.error?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.error) }
-        if (vm.savedDrafts.isNotEmpty() && vm.form == null) TextButton({ showDrafts = true }, Modifier.padding(horizontal = 8.dp)) { Text("本机草稿 ${vm.savedDrafts.size} 份") }
         when (vm.tab) {
             0 -> HistoryPage(vm, { filters = true })
             1 -> AccountsPage(vm)
@@ -43,13 +41,6 @@ import org.json.JSONObject
     if (filters) FinanceFilters(vm.filter, vm, { filters = false }) { vm.applyFilter(it); filters = false }
     vm.form?.let { key(it.s("id")) { FinanceForm(vm) } }
     vm.periodDetail?.let { PeriodDialog(vm, it) }
-    if (showDrafts) AlertDialog(onDismissRequest = { showDrafts = false }, title = { Text("本机草稿") }, text = {
-        LazyColumn(Modifier.heightIn(max = 400.dp)) { items(vm.savedDrafts, key = { it.s("id") }) { draft ->
-            val data = draft.o("data")
-            val label = when (draft.s("mode")) { "account" -> "账户 ${data.s("name")}"; "bill" -> "计划 ${data.o("terms").s("name")}"; "budget" -> "预算 ${data.s("month")} ${data.s("currency")}"; "adjust" -> "核对余额 ${data.s("target_balance")}"; else -> "${kindLabel(data.s("kind"))} ${data.s("date")} ${data.s("category")}" }
-            TextButton({ showDrafts = false; vm.restoreForm(draft) }, Modifier.fillMaxWidth()) { Text(label) }
-        } }
-    }, confirmButton = { TextButton({ showDrafts = false }) { Text("关闭") } })
 }
 
 @Composable private fun HistoryPage(vm: FinanceViewModel, filters: () -> Unit) {

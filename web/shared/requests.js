@@ -11,13 +11,6 @@ export function validVersionReceipt(data, field, expectedId, baseVersion) {
     && Number.isSafeInteger(snapshot.version) && snapshot.version === baseVersion + 1;
 }
 
-export function validConflictReceipt(item, data, prefix = "sync") {
-  const [, area, target, conflictId, action] = item.path.split("/");
-  if (area !== prefix || target !== "conflicts"
-      || data.conflict_id !== conflictId || data.decision_id !== item.body?.decision_id) return false;
-  return action === "decision" ? data.saved === true : action === "apply" && isObject(data.result);
-}
-
 function checkEntry(response, failure) {
   if (response.status === 404 && response.headers.get("x-entry-state") === "denied") {
     window.location.replace("/");
@@ -56,13 +49,10 @@ export async function requestJSON(path, { method, headers, body, signal }, failu
 }
 
 async function syncFailure(io, access, own, disconnect, error) {
-  if (["unauthorized", "sync_generation_mismatch", "sync_protocol_upgrade_required", "module_sync_protocol_upgrade_required", "client_context_unavailable"].includes(error.code)) {
+  if (["unauthorized", "sync_generation_mismatch", "sync_protocol_upgrade_required", "module_sync_protocol_upgrade_required"].includes(error.code)) {
     io.beforeLogout?.();
     try { await access.invalidateLocal(error.code); }
     finally { if (own === io.session) disconnect(error); }
-  } else if (error.code === "baseline_required") {
-    own.baseline = true;
-    io.lock();
   }
 }
 
@@ -125,7 +115,6 @@ export function createBinaryApi(io, access, failure, disconnect, fallback) {
   return async (path, { method = "GET", body, progress } = {}) => {
     const own = io.session;
     if (!own || own.offline) throw failure("offline_unavailable");
-    if (own.baseline || own.syncIncomplete) throw failure("baseline_required");
     const url = new URL(path, location.origin), signal = own.controller.signal;
     if (url.origin !== location.origin || url.username || url.password) throw failure("invalid_binary_path");
     try {
@@ -164,10 +153,9 @@ export function createBinaryApi(io, access, failure, disconnect, fallback) {
 
 function knownRejection(error) {
   // A pre-dispatch recovery gate says nothing about an earlier lost result.
-  // Neither a proxy's non-JSON 4xx nor an upgrade/baseline gate may settle it.
+  // Neither a proxy's non-JSON 4xx nor an upgrade gate may settle it.
   const recoveryGate = typeof error.code === "string" &&
-    (error.code.startsWith("sync_") || error.code.startsWith("module_sync_") ||
-      ["baseline_required", "client_context_unavailable", "conflict_generation_mismatch"].includes(error.code));
+    (error.code.startsWith("sync_") || error.code.startsWith("module_sync_"));
   return !recoveryGate && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status)
     && typeof error.data?.error === "string" && error.data.error === error.code;
 }
@@ -177,15 +165,13 @@ export function writeResultUnknown(io) {
 }
 
 export function createPendingWrites(io, access, { failure, canCommit, confirmed, settle, rejected, show, disconnect, validReceipt }) {
-  function commit(path, method, body, success, draft = {}) {
+  function commit(path, method, body, success) {
     const own = io.session;
-    if (own?.offline) { show(failure("offline_save_draft")); return; }
+    if (own?.offline) { show(failure("offline_unavailable")); return; }
     if (!own || own.baseline || own.syncing || io.accessing || io.pending || io.busy || !canCommit()) return;
     io.pending = {
       path, method, body: structuredClone(body), generation: own.generation,
       own, success, durable: false,
-      ...(typeof draft?.draftId === "string" && Number.isSafeInteger(draft.draftRevision)
-        ? { draftId: draft.draftId, draftRevision: draft.draftRevision } : {}),
     };
     return sendPending();
   }
@@ -209,10 +195,9 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
         io.lock();
       }
     }
-    async function clear(confirmed = false) {
+    async function clear() {
       if (own !== io.session) return false;
       await access.updateState((saved) => ({ ...saved, pending: null,
-        drafts: confirmed && item.draftId ? saved.drafts.filter((draft) => draft.id !== item.draftId || draft.revision !== item.draftRevision) : saved.drafts,
       }), own.clientId);
       if (own !== io.session) return false;
       io.pending = null;
@@ -225,9 +210,8 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
         return;
       }
       if (!item.durable) {
-        const { path, method, body, generation, draftId, draftRevision } = item;
+        const { path, method, body, generation } = item;
         await access.save({ pending: { path, method, body, generation,
-          ...(draftId ? { draftId, draftRevision } : {}),
         } }, own.clientId);
         item.durable = true;
       }
@@ -235,10 +219,7 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
       if (!item.result) {
         try {
           const result = await io.api(item.path, item.method, item.body, own);
-          const [, area, target] = item.path.split("/");
-          const receiptOk = area === "sync" && target === "conflicts"
-            ? validConflictReceipt(item, result, "sync")
-            : typeof validReceipt === "function" && await validReceipt(item, result);
+          const receiptOk = typeof validReceipt === "function" && await validReceipt(item, result);
           if (!receiptOk) throw failure("invalid_write_receipt");
           item.result = result;
         } catch (error) {
@@ -247,7 +228,7 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
         }
       }
       const result = item.result;
-      if (!await clear(true)) return;
+      if (!await clear()) return;
       if (settle) {
         await settle(result, item);
         return result;
@@ -262,7 +243,6 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
       if (own !== io.session) return result;
       unlock();
       await confirmed(result, item, () => io.refresh({ sync: !synced }));
-      window.dispatchEvent(new CustomEvent("personal-hub-drafts-change"));
       return result;
     } catch (error) {
       if (own === io.session) {

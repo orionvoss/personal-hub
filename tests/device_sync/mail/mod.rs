@@ -64,10 +64,7 @@ fn start(f: &Fixture, peer: &MailProvider) -> Server {
 
 fn browser(f: &Fixture, s: &Server, key: &str) -> PathBuf {
     let login = key_login(f, s, key, None, false);
-    let cookie = cookie_header(f, &login, true, None);
-    let client = call(f, s, &cookie, "POST", "/auth/client", Some(&Value::Null));
-    assert_eq!(client.status, 200);
-    cookie_header(f, &login, true, Some(&client.body["client"]))
+    cookie_header(f, &login, true, None)
 }
 
 fn create_account(f: &Fixture, s: &Server, h: &Path, id: &str, provider: &str, config: &str) {
@@ -197,12 +194,12 @@ fn mail_preview_requires_a_current_browser_ticket_and_leaves_read_state_alone() 
         "preview-frame.headers",
         &format!("{cookie}\nSec-Fetch-Site: same-origin\nSec-Fetch-Dest: iframe\nSec-Fetch-Mode: navigate\n"),
     );
-    let without_proof = f.header(
-        "preview-without-proof.headers",
-        &headers.lines().take(2).collect::<Vec<_>>().join("\n"),
+    let without_csrf = f.header(
+        "preview-without-csrf.headers",
+        &headers.lines().take(1).collect::<Vec<_>>().join("\n"),
     );
     assert_eq!(
-        call(&f, &s, &without_proof, "POST", &route, Some(&body)).status,
+        call(&f, &s, &without_csrf, "POST", &route, Some(&body)).status,
         401
     );
     let fake = format!("/mail/preview?ticket={}", "c".repeat(64));

@@ -139,18 +139,10 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
     );
     let h = module_header(&f, &login);
     let bare = program_header(&f, &login);
-    let client = login.body["client"].clone();
-    rejected(
-        module_login(&f, &s, &key, "finance", Some(client.clone())),
-        "sync_scope_mismatch",
-    );
-    rejected(
-        key_login(&f, &s, &key, Some(client.clone()), true),
-        "sync_scope_mismatch",
-    );
-    let same = module_login(&f, &s, &key, "time", Some(client));
+    let same = module_login(&f, &s, &key, "finance", None);
     assert_eq!(same.status, 200);
-    assert_eq!(same.body["client"], login.body["client"]);
+    assert_eq!(same.body["namespace"], login.body["namespace"]);
+    assert_ne!(same.body["session_token"], login.body["session_token"]);
     for (i, suffix) in [
         "",
         "X-Personal-Hub-Module-Sync-Protocol: 2\n",
@@ -177,7 +169,6 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
     }
     for (method, path, body) in [
         ("GET", "/sync/changes?after=0&limit=2", None),
-        ("POST", "/sync/ack", Some(json!({"cursor": 0}))),
         (
             "POST",
             "/sync/push",
@@ -243,7 +234,7 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
 }
 
 #[test]
-fn module_sync_conflicts_history_search_and_references_respect_the_domain_boundary() {
+fn module_sync_stale_writes_search_and_references_respect_the_domain_boundary() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let mut s = Server::start(&f);
@@ -303,58 +294,10 @@ fn module_sync_conflicts_history_search_and_references_respect_the_domain_bounda
         );
         assert_eq!(response.status, 409);
     }
-    let all = call(&f, &s, &writer, "GET", "/sync/conflicts", None);
-    assert_eq!(all.body["conflicts"].as_array().unwrap().len(), 4);
-    let foreign = all.body["conflicts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["entity_type"] == "material")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    let own = app.request(&f, &s, "GET", "/sync/conflicts", None);
-    assert_eq!(own.status, 200);
-    assert_eq!(own.body["conflicts"].as_array().unwrap().len(), 1);
-    assert_eq!(own.body["conflicts"][0]["entity_type"], "todo");
     assert_eq!(
-        own.body["has_more"], false,
-        "foreign conflicts cannot consume this page"
+        app.request(&f, &s, "GET", "/sync/conflicts", None).status,
+        404
     );
-    let own_id = own.body["conflicts"][0]["id"].as_str().unwrap();
-    assert_eq!(
-        app.request(&f, &s, "GET", &format!("/sync/conflicts/{own_id}"), None)
-            .status,
-        200
-    );
-    for (method, path, body) in [
-        ("GET", format!("/sync/conflicts/{foreign}"), None),
-        (
-            "POST",
-            format!("/sync/conflicts/{foreign}/decision"),
-            Some(
-                json!({"decision_id":"foreign-decision","expected_version":2,"action":"keep_remote","confirm":true}),
-            ),
-        ),
-        (
-            "POST",
-            format!("/sync/conflicts/{foreign}/apply"),
-            Some(json!({"decision_id":"foreign-decision"})),
-        ),
-        (
-            "GET",
-            "/sync/history/material/material-private-title?version=1".into(),
-            None,
-        ),
-    ] {
-        rejected(
-            app.request(&f, &s, method, &path, body.as_ref()),
-            "sync_scope_mismatch",
-        );
-    }
-    let history = app.request(&f, &s, "GET", "/sync/history/todo/task?version=1", None);
-    assert_eq!(history.status, 200);
-    assert_eq!(history.body["snapshot"]["title"], "time-private-task");
     let search = app.request(&f, &s, "GET", "/search?q=private", None);
     assert_eq!(search.status, 200);
     assert!(!search.body["items"].as_array().unwrap().is_empty());
@@ -385,25 +328,6 @@ fn module_sync_conflicts_history_search_and_references_respect_the_domain_bounda
     assert!(detail.ends_with('…'));
     assert!(detail.chars().count() < 200);
     assert!(!reference.body.to_string().contains("material-private-tail"));
-    let decision = app.request(
-        &f,
-        &s,
-        "POST",
-        &format!("/sync/conflicts/{own_id}/decision"),
-        Some(&json!({"decision_id":"time-keep","expected_version":2,"action":"keep_remote","confirm":true})),
-    );
-    assert_eq!(decision.status, 200, "{}", decision.body);
-    assert_eq!(
-        app.request(
-            &f,
-            &s,
-            "POST",
-            &format!("/sync/conflicts/{own_id}/apply"),
-            Some(&json!({"decision_id":"time-keep"}))
-        )
-        .status,
-        200
-    );
     s.stop();
 }
 
@@ -424,8 +348,6 @@ fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
     for scope in ["time", "finance", "material", "mail", "vault"] {
         let login = module_login(&f, &s, &key, scope, None);
         let h = module_header(&f, &login);
-        let me = call(&f, &s, &h, "GET", "/devices/me", None);
-        assert_eq!(me.body["baseline_required"], true);
         let mut app = ModuleReplica::open(&f, &s, h, scope);
         app.sync(&f, &s, 1);
         assert_eq!(
@@ -459,11 +381,7 @@ fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
                 BTreeSet::from(["todo", "event", "series", "project", "todo_series"])
             );
         }
-        assert_eq!(
-            app.request(&f, &s, "GET", "/devices/me", None).body["baseline_required"],
-            false
-        );
-        logins.push(login.body["client"].clone());
+        logins.push(login.body["namespace"].clone());
         apps.push(app);
     }
     let cursors: Vec<_> = apps.iter().map(ModuleReplica::cursor).collect();
@@ -490,8 +408,8 @@ fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
         .into_iter()
         .zip(logins)
     {
-        let login = module_login(&f, &s, &key, scope, Some(client.clone()));
-        assert_eq!(login.body["client"], client);
+        let login = module_login(&f, &s, &key, scope, None);
+        assert_eq!(login.body["namespace"], client);
         let h = module_header(&f, &login);
         let mut app = ModuleReplica::open(&f, &s, h, scope);
         app.sync(&f, &s, 2);
@@ -520,86 +438,32 @@ fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
         .map(|c| c["entity_type"].as_str().unwrap())
         .collect();
     assert_eq!(kinds.len(), 9);
-    assert_eq!(
-        call(
-            &f,
-            &s,
-            &writer,
-            "POST",
-            "/sync/ack",
-            Some(&json!({"cursor":global.body["next_cursor"]}))
-        )
-        .status,
-        200
-    );
     peer.assert_clean();
     s.stop();
 }
 
 #[test]
-fn module_sync_empty_pages_require_delivery_and_freeze_until_ack() {
+fn module_sync_empty_pages_advance_without_registration() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let mut s = Server::start(&f);
     let writer = program_header(&f, &key_login(&f, &s, &key, None, true));
     let login = module_login(&f, &s, &key, "time", None);
     let mut app = ModuleReplica::open(&f, &s, module_header(&f, &login), "time");
-    assert_eq!(
-        app.ack(&f, &s).status,
-        200,
-        "replaying the original ack is harmless"
+    assert!(
+        app.page(&f, &s, 1).body["changes"]
+            .as_array()
+            .unwrap()
+            .is_empty()
     );
-    assert_eq!(
-        app.request(&f, &s, "GET", "/devices/me", None).body["baseline_required"],
-        true
-    );
-    let premature = app.request(
-        &f,
-        &s,
-        "POST",
-        "/todos",
-        Some(&json!({"request_id":"too-early","id":"too-early","base_version":0,"title":"not permitted yet"})),
-    );
-    assert_eq!(premature.status, 409);
-    assert_eq!(premature.body["error"], "baseline_required");
-    let empty = app.page(&f, &s, 200);
-    assert_eq!(empty.status, 200);
-    assert_eq!(empty.body["changes"], json!([]));
-    assert_eq!(empty.body["next_cursor"], 0);
-    todo(&f, &s, &writer, "arrived-after-empty");
-    let repeated = app.page(&f, &s, 1);
-    assert_eq!(repeated.body["changes"], json!([]));
-    assert_eq!(repeated.body["next_cursor"], 0);
-    assert_eq!(
-        repeated.body["high_watermark"], 0,
-        "initial baseline target is frozen"
-    );
-    app.accept(&empty);
-    assert_eq!(app.ack(&f, &s).status, 200);
-    assert_eq!(
-        app.request(&f, &s, "GET", "/devices/me", None).body["baseline_required"],
-        false
-    );
-    app.sync(&f, &s, 200);
-    assert!(app.records().contains_key("todo:arrived-after-empty"));
-    // No local-domain mutation: an empty page still advances past other data.
-    account(&f, &s, &writer, "only-finance");
-    let empty = app.page(&f, &s, 200);
-    assert_eq!(empty.body["changes"], json!([]));
-    assert_eq!(empty.body["next_cursor"], 2);
     todo(&f, &s, &writer, "arrived-during-empty");
-    let repeated = app.page(&f, &s, 1);
-    assert_eq!(repeated.body["changes"], json!([]));
-    assert_eq!(repeated.body["next_cursor"], 2);
-    app.accept(&empty);
-    assert_eq!(app.ack(&f, &s).status, 200);
-    app.sync(&f, &s, 200);
+    app.sync(&f, &s, 1);
     assert!(app.records().contains_key("todo:arrived-during-empty"));
     s.stop();
 }
 
 #[test]
-fn module_sync_byte_pages_survive_delivery_and_ack_loss_with_global_gaps() {
+fn module_sync_byte_pages_survive_restart_with_global_gaps() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let mut s = Server::start(&f);
@@ -627,64 +491,27 @@ fn module_sync_byte_pages_survive_delivery_and_ack_loss_with_global_gaps() {
         "late independent note",
     );
     let repeated = app.page(&f, &s, 1);
-    assert_eq!(
-        repeated.body, first.body,
-        "unacknowledged baseline page is unchanged"
-    );
-    assert_eq!(
-        app.request(
-            &f,
-            &s,
-            "POST",
-            "/sync/modules/material/ack",
-            Some(&json!({"cursor":2}))
-        )
-        .status,
-        409
-    );
-    assert_eq!(
-        app.request(
-            &f,
-            &s,
-            "GET",
-            &format!(
-                "/sync/modules/material/changes?after={}&limit=200",
-                first.body["next_cursor"]
-            ),
-            None
-        )
-        .status,
-        409
-    );
-    app.accept(&first); // Lose the ACK before it reaches the server.
+    assert_eq!(repeated.body["changes"][0], first.body["changes"][0]);
+    assert_eq!(repeated.body["high_watermark"], 11);
+    app.accept(&first);
     drop(app);
     s.stop();
     s = Server::start(&f);
     let mut app = ModuleReplica::open(&f, &s, h.clone(), "material");
-    assert_eq!(
-        app.request(&f, &s, "GET", "/devices/me", None).body["acknowledged_cursor"],
-        0
-    );
-    assert_eq!(app.ack(&f, &s).status, 200);
-    assert_eq!(
-        app.ack(&f, &s).status,
-        200,
-        "exact ACK replay remains valid"
-    );
     let second = app.page(&f, &s, 200);
     assert_eq!(second.body["changes"].as_array().unwrap().len(), 2);
     assert!(second.bytes.len() <= 1024 * 1024);
     app.accept(&second);
-    let lost_reply = app.ack(&f, &s); // Server commits, client loses the response.
-    assert_eq!(lost_reply.status, 200);
     drop(app);
     s.stop();
     s = Server::start(&f);
     let mut app = ModuleReplica::open(&f, &s, h, "material");
     app.sync(&f, &s, 200);
-    assert_eq!(app.cursor(), 10);
-    assert_eq!(app.records().len(), 5);
+    assert_eq!(app.records().len(), 6);
     for snapshot in app.records().values() {
+        if snapshot["id"] == "after-baseline-target" {
+            continue;
+        }
         assert_eq!(
             snapshot["data"]["content"], content,
             "escaped content is never truncated"
@@ -702,7 +529,7 @@ fn module_sync_byte_pages_survive_delivery_and_ack_loss_with_global_gaps() {
 }
 
 #[test]
-fn module_sync_restored_server_requires_new_identity_generation_and_local_baseline() {
+fn restored_session_writes_before_first_pull_and_replays_without_duplication() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let mut s = Server::start(&f);
@@ -721,18 +548,9 @@ fn module_sync_restored_server_requires_new_identity_generation_and_local_baseli
     let mut second = Server::start(&restored);
     assert_ne!(restored.generation(), old_generation);
     assert_eq!(original.page(&restored, &second, 200).status, 401);
-    let old_client = module_login(
-        &restored,
-        &second,
-        &key,
-        "time",
-        Some(login.body["client"].clone()),
-    );
-    assert_eq!(old_client.status, 409);
-    assert_eq!(old_client.body["error"], "client_context_unavailable");
     let new_login = module_login(&restored, &second, &key, "time", None);
     let new_header = module_header(&restored, &new_login);
-    assert_ne!(new_login.body["client"]["id"], login.body["client"]["id"]);
+    assert_ne!(new_login.body["namespace"], login.body["namespace"]);
     let stale = request_text_generation(
         &restored,
         &second.address,
@@ -746,11 +564,11 @@ fn module_sync_restored_server_requires_new_identity_generation_and_local_baseli
     assert_eq!(stale.body["error"], "sync_generation_mismatch");
     let mut current = ModuleReplica::open(&restored, &second, new_header, "time");
     let write = json!({"request_id":"after-restore","id":"after-restore","base_version":0,"title":"Explicit post-recovery write"});
-    let blocked = current.request(&restored, &second, "POST", "/todos", Some(&write));
-    assert_eq!(blocked.status, 409);
-    assert_eq!(blocked.body["error"], "baseline_required");
+    let direct = current.request(&restored, &second, "POST", "/todos", Some(&write));
+    assert_eq!(direct.status, 200);
     current.sync(&restored, &second, 1);
-    assert_eq!(current.records().len(), 1);
+    assert!(current.records().contains_key("todo:after-restore"));
+    assert_eq!(current.records().len(), 2);
     assert!(current.records().contains_key("todo:retained-task"));
     assert!(
         !fs::read_to_string(&current.path)

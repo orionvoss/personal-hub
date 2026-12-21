@@ -8,15 +8,14 @@ pub(crate) const BACKUP_DOMAIN: crate::core::backup::BackupDomain =
     crate::core::backup::BackupDomain {
         validate: validation::validate,
         extra_receipt_sequences: |_| &[],
-        extra_client_activity: |_| &[],
     };
 
 #[cfg(test)]
 pub(crate) use http::LIST_SQL;
 
 use crate::core::{
-    http::{ApiError, Reply},
-    identity::{Device, Scope, valid_id},
+    http::ApiError,
+    identity::{Scope, valid_id},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,25 +90,6 @@ pub(crate) enum Operation {
 pub(crate) const MAX_CONTENT_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 
-pub(crate) fn sync_canonical(value: serde_json::Value) -> Result<String, ApiError> {
-    let mut request: Mutation = serde_json::from_value(value)
-        .map_err(|_| ApiError::bad_request("invalid_decision_command"))?;
-    request.normalize().map_err(ApiError::bad_request)?;
-    serde_json::to_string(&request).map_err(|_| ApiError::internal())
-}
-pub(crate) fn sync_command(
-    tx: &rusqlite::Transaction<'_>,
-    device: Device,
-    value: serde_json::Value,
-) -> Result<Reply, ApiError> {
-    let canonical = sync_canonical(value)?;
-    http::mutate(
-        tx,
-        device,
-        serde_json::from_str(&canonical).map_err(|_| ApiError::internal())?,
-    )
-}
-
 fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Value> {
     let encoded: String = row.get("material_data")?;
     let snapshot: Snapshot =
@@ -124,36 +104,12 @@ fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Valu
     Ok(serde_json::json!(snapshot))
 }
 
-fn local_candidate(base: &serde_json::Value, command: &serde_json::Value) -> serde_json::Value {
-    let mut local = crate::core::sync::conflicts::base_candidate("material_id", base, command);
-    let op = &command["operation"];
-    if op["type"] == "create" {
-        local["kind"] = op["kind"].clone();
-    }
-    local["data"] = op.get("data").cloned().unwrap_or(serde_json::Value::Null);
-    local["deleted"] = serde_json::json!(op["type"] == "delete");
-    local
-}
-
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "material",
     scope: Scope::Material,
-    min_schema: 20,
-    sync_id_column: "material_id",
-    command_id_field: "material_id",
     request_table: "material_requests",
-    sync_columns: &[(20, "material_id"), (20, "material_data")],
+    sync_columns: &["material_id", "material_data"],
     decode_sync_row,
-    sync_canonical,
-    sync_command,
-    local_candidate,
-    validate_decision: None,
-    validate_current: None,
-    recheck_decision_on_apply: false,
-    check_backup_decision_current: None,
-    dedicated_channel_reject: None,
-    redact_conflict_detail: None,
-    enrich_conflict_detail: None,
     receipt_sequence_sql: None,
 };
 

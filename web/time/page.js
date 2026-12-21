@@ -82,8 +82,7 @@ export function startCalendarPage() {
       trigger ??= $("new-event");
       if (!paired) await todos.newTask({}, trigger);
       if (!$("event-dialog").open || !io.session || (!paired && !$("todo-dialog").open)) return;
-      io.drafts.autoSave("event");
-      todos.fromEvent($("event-title").value, $("event-start-date").value, trigger, events.draftForSwitch());
+      todos.fromEvent($("event-title").value, $("event-start-date").value, trigger);
       paired = true;
       $("event-dialog").close();
     } finally { switching = false; }
@@ -92,9 +91,8 @@ export function startCalendarPage() {
     if (switching || io.pending || io.busy || io.preparing) return;
     trigger ??= $("new-todo");
     if (!paired) events.openForm();
-    io.drafts.autoSave("todo");
     const day = $("todo-plan-kind").value === "none" ? "" : $("todo-plan-start-date").value;
-    events.fromTask($("todo-title").value, day, id === "todo-milestone", todos.draftForSwitch());
+    events.fromTask($("todo-title").value, day, id === "todo-milestone");
     paired = true;
     $("todo-dialog").close();
   });

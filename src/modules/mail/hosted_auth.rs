@@ -36,9 +36,6 @@ pub(crate) struct Authorize {
 fn gate(headers: &HeaderMap, device: &Device) -> Result<(), ApiError> {
     sync::check_generation(headers, device)?;
     device.sync_scope.check(Scope::Mail)?;
-    if device.baseline_required {
-        return Err(ApiError::conflict("baseline_required"));
-    }
     Ok(())
 }
 fn available(s: &Snapshot) -> Result<&AccountData, ApiError> {
@@ -164,7 +161,6 @@ pub(crate) async fn provision(
     storage::internal(db,move|tx|{
         let device=identity::authorize_oauth_session(tx,&binding,&actor)?;
         if device.sync_generation!=generation{return Err(ApiError::conflict("sync_generation_mismatch"));}
-        if device.baseline_required{return Err(ApiError::conflict("baseline_required"));}
         let (status,receipt)=tx.query_row("SELECT status,receipt_json FROM mail_hosted_provisions WHERE account_id=?1",[&id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?)))?;
         if status=="complete" {return Ok(Reply::ok(serde_json::from_str::<Value>(&receipt.ok_or_else(ApiError::internal)?).map_err(|_|ApiError::internal())?));}
         let result=publish(tx,&id,body.base_version,&actor,&credentials.address,&frozen)?;
@@ -218,9 +214,6 @@ pub(crate) async fn authorize(
         let device = identity::authorize_oauth_session(tx, &binding, &actor)?;
         if device.sync_generation != generation {
             return Err(ApiError::conflict("sync_generation_mismatch"));
-        }
-        if device.baseline_required {
-            return Err(ApiError::conflict("baseline_required"));
         }
         Ok(Reply::ok(publish(
             tx, &id, version, &actor, &c.address, &envelope,

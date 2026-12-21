@@ -42,9 +42,6 @@ struct Authorization {
 }
 fn check_client_scope(device: &Device) -> Result<(), ApiError> {
     device.sync_scope.check(Scope::Mail)?;
-    if device.sync_scope.as_str() != "all" && device.baseline_required {
-        return Err(ApiError::conflict("baseline_required"));
-    }
     Ok(())
 }
 async fn account(

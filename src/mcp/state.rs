@@ -36,8 +36,6 @@ pub(super) struct State {
     pub snapshots: BTreeMap<String, Value>,
     pub pending: Option<String>,
     pub operations: BTreeMap<String, Frozen>,
-    #[serde(default)]
-    pub drafts: BTreeMap<String, Value>,
 }
 impl State {
     fn compact_vault_snapshots(&mut self) -> Result<bool, String> {
@@ -76,20 +74,11 @@ impl State {
         if unconfirmed != self.pending.as_deref().into_iter().collect::<Vec<_>>() {
             return false;
         }
-        self.drafts.iter().all(|(key, d)| {
-            d["arguments"]["request_id"] == key.as_str()
-                && d["tool"].is_string()
-                && d["generation"].as_str() == self.generation.as_deref()
-        }) && self.operations.iter().all(|(key, op)| {
+        self.operations.iter().all(|(key, op)| {
             op.arguments["request_id"] == key.as_str()
                 && self.generation.as_deref() == Some(op.generation.as_str())
-                && serde_json::from_str::<Value>(&op.body).is_ok_and(|body| {
-                    match op.tool.as_str() {
-                        "conflict_decide" => body["decision_id"] == key.as_str(),
-                        "conflict_apply" => body["decision_id"] == op.arguments["decision_id"],
-                        _ => body["request_id"] == key.as_str(),
-                    }
-                })
+                && serde_json::from_str::<Value>(&op.body)
+                    .is_ok_and(|body| body["request_id"] == key.as_str())
         }) && self.snapshots.iter().all(|(key, snapshot)| {
             key.split_once(':').is_some_and(|(kind, id)| {
                 snapshot["id"] == id && super::baseline::valid_cached(kind, snapshot)
@@ -252,7 +241,7 @@ mod tests {
                     "pending".into(),
                     Frozen {
                         tool: "record_create".into(),
-                        arguments: json!({"request_id":"pending","content":"本机草稿"}),
+                        arguments: json!({"request_id":"pending","content":"未确认请求"}),
                         generation: "fixture-generation".into(),
                         method: "POST".into(),
                         path: "/records".into(),
@@ -273,10 +262,6 @@ mod tests {
                     },
                 ),
             ]),
-            drafts: BTreeMap::from([(
-                "draft".into(),
-                json!({"tool":"record_create","arguments":{"request_id":"draft","content":"待核对"}}),
-            )]),
         };
         for mut state in [State::default(), populated] {
             let before = serde_json::to_vec(&state).unwrap();

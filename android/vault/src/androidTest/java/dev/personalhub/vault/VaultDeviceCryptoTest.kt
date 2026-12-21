@@ -20,8 +20,8 @@ class VaultDeviceCryptoTest {
         assertEquals(fixture.getJSONObject("plain").getString("password"), plain.getString("password"))
         val edited = JSONObject(plain.toString()).put("note", "Android 设备修改的模拟备注 \uD800 / \uDC00 🔐")
         val editedCipher = VaultCrypto.encrypt(key, webHeader, fixture.getString("id"), edited)
-        val password = "Android 设备模拟主密码 🔐 e\u0301"
-        val next = "Android 设备第二个模拟主密码 🔑"
+        val password = "phubk2_" + "01".repeat(32)
+        val next = "phubk2_" + "02".repeat(32)
         val header = VaultCrypto.initialize(password.toCharArray())
         val androidKey = VaultCrypto.unlock(password.toCharArray(), header)
         val cipher = VaultCrypto.encrypt(androidKey, header, "fixture-android-entry", plain)

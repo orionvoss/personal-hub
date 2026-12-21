@@ -126,7 +126,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       io.lock();
       notice(
         io.session.offline
-          ? "离线视图 · 仅显示此浏览器已缓存的结果，筛选与分类沿用当时快照。草稿联网后打开核对再提交。"
+          ? "离线视图 · 仅显示此浏览器已缓存的结果，筛选与分类沿用当时快照。"
           : io.session.baseline
           ? "查看已就绪；保存前请明确重建恢复基线。"
           : panel === "todos-panel" ? "已更新 · " + todos.length + " 项已建待办 · " + listOccurrences.length + " 项未生成的重复待办"

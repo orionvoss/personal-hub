@@ -1,9 +1,5 @@
-//! HTTP login, session discovery, logout, client context registration and device inspection.
-use super::{
-    self as auth, Credential, Scope,
-    auth::{browser_cookie_name, proof_digest},
-    digest, now, random_hex, valid_id,
-};
+//! HTTP login, session discovery, logout, session management and discovery.
+use super::{self as auth, Credential, Scope, auth::browser_cookie_name, digest, now, random_hex};
 use crate::core::{
     config::{self, Origins},
     dates,
@@ -22,8 +18,8 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
@@ -33,70 +29,10 @@ static LOGIN_WORKERS: Semaphore = Semaphore::const_new(2);
 const BROWSER_MAX_AGE: i64 = 2_592_000;
 const PROGRAM_MAX_AGE: i64 = 7_776_000;
 
-/// A recovery proof selects a sync identity after owner authentication.
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct ClientContext {
-    pub id: String,
-    secret: String,
-}
-
-impl ClientContext {
-    fn resolve(input: Option<Self>) -> Result<Self, ApiError> {
-        let context = match input {
-            Some(context) => context,
-            None => Self {
-                id: random_hex().map_err(|_| ApiError::internal())?,
-                secret: random_hex().map_err(|_| ApiError::internal())?,
-            },
-        };
-        if !valid_id(&context.id) || !valid_generation(&context.secret) {
-            return Err(ApiError::bad_request("invalid_client_context"));
-        }
-        Ok(context)
-    }
-
-    fn register(&self, tx: &Transaction<'_>, scope: Scope) -> Result<(), ApiError> {
-        let proof = proof_digest(&self.id, &self.secret).ok_or_else(ApiError::internal)?;
-        let existing = tx
-            .query_row(
-                "SELECT token_hash, revoked, sync_scope FROM devices WHERE id=?1",
-                [&self.id],
-                |row| {
-                    Ok((
-                        row.get::<_, Vec<u8>>(0)?,
-                        row.get::<_, bool>(1)?,
-                        row.get::<_, Scope>(2)?,
-                    ))
-                },
-            )
-            .optional()?;
-        if let Some((stored, revoked, original_scope)) = existing {
-            if revoked || !bool::from(stored.as_slice().ct_eq(&proof)) {
-                return Err(ApiError::conflict("client_context_unavailable"));
-            }
-            if original_scope != scope {
-                return Err(ApiError::conflict("sync_scope_mismatch"));
-            }
-        } else {
-            tx.execute(
-                "INSERT INTO devices(id,token_hash,baseline_required,sync_scope,baseline_target)
-                 SELECT ?1,?2,(?3!='all' OR restored_from_generation IS NOT NULL),?3,
-                   CASE WHEN ?3='all' THEN 0 ELSE (SELECT coalesce(max(sequence),0) FROM sync_changes) END
-                 FROM sync_history WHERE singleton=1",
-                params![&self.id, proof.as_slice(), scope.as_str()],
-            )?;
-        }
-        Ok(())
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LoginRequest {
     auth_key: String,
-    #[serde(default)]
-    client: Option<ClientContext>,
     #[serde(default)]
     program: bool,
     #[serde(default)]
@@ -105,7 +41,7 @@ struct LoginRequest {
 
 struct LoginSession {
     time_zone: chrono_tz::Tz,
-    client: ClientContext,
+    namespace: String,
     token: String,
     csrf: String,
     sync_scope: Scope,
@@ -176,13 +112,11 @@ async fn exchange_login(
             let Some(epoch) = epoch else {
                 return Ok(Err(ApiError::unauthorized()));
             };
-            let client = match ClientContext::resolve(input.client) {
-                Ok(client) => client,
-                Err(error) => return Ok(Err(error)),
-            };
-            if let Err(error) = client.register(&tx, input.sync_scope) {
-                return Ok(Err(error));
-            }
+            // One receipt namespace across logins. The session controls module access.
+            let namespace: String = tx.query_row(
+                "SELECT 'hub-' || substr(generation,1,32) FROM sync_history WHERE singleton=1",
+                [], |row| row.get(0))?;
+            tx.execute("INSERT INTO receipt_namespaces(id) VALUES(?1) ON CONFLICT(id) DO NOTHING",[&namespace])?;
             let (entry_id, renewed_entry) = if let Some(hash) = entry_hash {
                 let row: Option<(i64, i64)> = tx
                     .query_row(
@@ -204,18 +138,18 @@ async fn exchange_login(
             };
             let session = LoginSession {
                 time_zone: dates::hub_zone(&tx)?,
-                token: format!("phub2.{}.{secret}", client.id),
+                token: format!("phub2.{namespace}.{secret}"),
                 csrf,
-                client,
+                namespace,
                 sync_scope: input.sync_scope,
                 renewed_entry,
             };
             let program = input.program;
             let expires = now + if program { PROGRAM_MAX_AGE } else { BROWSER_MAX_AGE };
             tx.execute(
-                "INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at,entry_id)
-                 VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8)",
-                params![digest(&session.token).as_slice(), session.client.id, epoch, program, session.csrf, now, expires, entry_id],
+                "INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at,entry_id,sync_scope)
+                 VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8,?9)",
+                params![digest(&session.token).as_slice(), session.namespace, epoch, program, session.csrf, now, expires, entry_id,input.sync_scope.as_str()],
             )?;
             tx.commit()?;
             Ok(Ok(session))
@@ -232,12 +166,16 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
             post(login).layer(DefaultBodyLimit::max(1024)),
         )
         .route("/auth/session", get(session))
+        .route("/auth/sessions", get(sessions))
+        .route(
+            "/auth/sessions/revoke",
+            post(revoke_session).layer(DefaultBodyLimit::max(256)),
+        )
         .route("/auth/logout", post(logout))
         .route(
             "/settings/time-zone",
             post(set_time_zone).layer(DefaultBodyLimit::max(512)),
         )
-        .route("/auth/client", post(client))
 }
 
 async fn login(
@@ -264,12 +202,14 @@ async fn login(
         (Some(token), Some(hash))
     };
     let session = exchange_login(db, body, entry_hash).await?;
-    let mut data = json!({"authenticated":true,"client":session.client,"csrf":session.csrf,"time_zone":session.time_zone.name()});
+    let mut data =
+        json!({"authenticated":true,"csrf":session.csrf,"time_zone":session.time_zone.name()});
     if !session.sync_scope.is_all() {
         data["sync_scope"] = json!(session.sync_scope);
         data["module_sync_protocol"] = json!(sync::MODULE_PROTOCOL);
     }
     if program {
+        data["namespace"] = json!(session.namespace);
         data["session_token"] = json!(session.token);
         Ok(response(data, None))
     } else {
@@ -354,24 +294,6 @@ async fn logout(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<R
     .await
 }
 
-async fn client(
-    State(db): State<Arc<Database>>,
-    headers: HeaderMap,
-    body: Result<Json<Option<ClientContext>>, JsonRejection>,
-) -> Result<Response, ApiError> {
-    let Json(input) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
-    let credential = Credential::from_headers(&headers)?;
-    if credential.program {
-        return Err(ApiError::bad_request("browser_session_required"));
-    }
-    let context = ClientContext::resolve(input)?;
-    auth::authorized(db, credential, move |tx, _| {
-        context.register(tx, super::Scope::All)?;
-        Ok(response(json!({"client":context}), None))
-    })
-    .await
-}
-
 async fn device(
     State(database): State<Arc<Database>>,
     headers: HeaderMap,
@@ -447,4 +369,52 @@ fn response(body: Value, session_cookie: Option<String>) -> Response {
             .insert(SET_COOKIE, cookie.parse().expect("generated cookie"));
     }
     response
+}
+
+async fn sessions(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    let digest = credential.digest;
+    auth::authorized_read(db,credential,move |tx,_|{
+        let mut query=tx.prepare(
+            "SELECT s.session_id,s.program,s.created_at,s.last_seen,
+                    min(s.expires_at,s.last_seen+CASE s.program WHEN 1 THEN 2592000 ELSE 604800 END) AS deadline,
+                    s.token_hash=?1
+             FROM owner_sessions s JOIN owner_access o ON s.epoch=o.epoch
+             LEFT JOIN browser_entries e ON s.entry_id=e.id
+             WHERE NOT s.revoked AND deadline>?2
+               AND (s.program OR (e.agent IS NOT NULL AND e.expires_at>?2))
+             ORDER BY s.last_seen DESC,s.session_id")?;
+        let rows=query.query_map(params![digest.as_slice(),now()],|row|Ok(json!({
+            "id":row.get::<_,String>(0)?, "program":row.get::<_,bool>(1)?,
+            "created_at":row.get::<_,i64>(2)?, "last_seen":row.get::<_,i64>(3)?,
+            "expires_at":row.get::<_,i64>(4)?, "current":row.get::<_,bool>(5)?
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(response(json!({"sessions":rows}),None))
+    }).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RevokeSession {
+    id: String,
+}
+
+async fn revoke_session(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    body: Result<Json<RevokeSession>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    let digest = credential.digest;
+    auth::authorized(db,credential,move |tx,_|{
+        let Json(input)=body.map_err(|_|ApiError::bad_request("invalid_json"))?;
+        if input.id.len()!=32 || !input.id.bytes().all(|b| b.is_ascii_hexdigit()){
+            return Err(ApiError::bad_request("invalid_session_id"));
+        }
+        let revoked=tx.execute("UPDATE owner_sessions SET revoked=1 WHERE session_id=?1 AND token_hash<>?2 AND revoked=0",params![input.id,digest.as_slice()])?;
+        Ok(response(json!({"revoked":revoked==1}),None))
+    }).await
 }

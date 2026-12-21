@@ -100,9 +100,6 @@ async fn trigger_owned(
     let (reply, start) = identity::authorized(db.clone(), credential, move |tx, device| {
         core_sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Mail)?;
-        if device.baseline_required {
-            return Err(ApiError::conflict("baseline_required"));
-        }
         if !valid_id(&account_id) || !valid_id(&request_id) {
             return Err(ApiError::bad_request("invalid_mail_sync_request"));
         }

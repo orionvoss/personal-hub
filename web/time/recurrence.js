@@ -18,7 +18,7 @@ export function setIntervalOptions(select, frequency, savedInterval, value = sel
     options.push(new Option(intervalLabel(frequency, savedInterval) + "（历史间隔）", savedInterval));
   const selected = String(value);
   if (selected && !options.some((option) => option.value === selected))
-    options.push(new Option(intervalLabel(frequency, selected) + "（原草稿值）", selected));
+    options.push(new Option(intervalLabel(frequency, selected) + "（原值）", selected));
   select.replaceChildren(...options);
   select.value = selected;
 }

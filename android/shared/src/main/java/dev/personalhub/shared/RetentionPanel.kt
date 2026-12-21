@@ -67,7 +67,6 @@ internal fun RetentionPanel(repo: HubRepository) {
     suspend fun load() {
         busy = true
         try {
-            val drafts = repo.retainedDrafts().map { RetainedEntry("draft:${it.contextId}:${it.key}", it.key, "本机草稿", it.contextId, "尚未提交或仍需核对", it.updatedAt, it.payload) }
             val requests = repo.requestHistory().map {
                 val status = when (it.state) {
                     "pending" -> "尚待核对 · 原请求已冻结"
@@ -79,8 +78,8 @@ internal fun RetentionPanel(repo: HubRepository) {
                 RetainedEntry("request:${it.id}", "${it.method} ${it.path}", "原请求", "${it.clientId}:${it.generation}", status, it.createdAt, it.body, it.result)
             }
             val archives = repo.retainedArchives().map { RetainedEntry("archive:${it.id}", "历史接入归档", "归档", "", "旧副本与原游标 · 仅供人工核对", it.createdAt, it.payload) }
-            rows = (drafts + requests + archives).sortedByDescending { it.at }
-            message = "${drafts.size} 条草稿 · ${requests.size} 个原请求 · ${archives.size} 份归档"
+            rows = (requests + archives).sortedByDescending { it.at }
+            message = "${requests.size} 个原请求 · ${archives.size} 份归档"
         } catch (_: Exception) { message = "本机保留记录读取失败，原内容仍保留。" }
         finally { busy = false }
     }
@@ -93,7 +92,7 @@ internal fun RetentionPanel(repo: HubRepository) {
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("保留内容核对", style = MaterialTheme.typography.titleLarge)
-        Text("在这里查看本机草稿、冻结原请求、服务器回执和历史副本。旧身份或旧世代的内容需人工核对。", style = MaterialTheme.typography.bodyMedium)
+        Text("在这里查看冻结原请求、服务器回执和历史副本。旧身份或旧世代的内容需人工核对。", style = MaterialTheme.typography.bodyMedium)
         Text("登录凭据不在此页面展示。")
         if (repo.scope == "vault") Text("密码库记录仅显示密文；解密比较请使用密码库专用冲突页面。")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -101,7 +100,7 @@ internal fun RetentionPanel(repo: HubRepository) {
             if (busy) CircularProgressIndicator()
         }
         Text(message, style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(query, { query = it }, label = { Text("筛选类型、路径、草稿键或身份") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(query, { query = it }, label = { Text("筛选类型、路径或身份") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         val filtered = rows.filter { query.isBlank() || listOf(it.title, it.kind, it.context, it.status).any { field -> field.contains(query.trim(), true) } }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (filtered.isEmpty()) item { Text("没有符合条件的保留记录") }
@@ -140,7 +139,7 @@ private fun RetainedDetails(item: RetainedEntry, scope: String, currentContext: 
         Text(if (item.context.isNotEmpty() && item.context == currentContext) "此记录属于当前安装身份与数据世代。" else "此记录来自旧接入。仅供人工核对，不能在当前上下文自动重放。", color = MaterialTheme.colorScheme.error)
         if (item.context.isNotEmpty()) SelectionContainer { Text("身份与世代：${item.context}", style = MaterialTheme.typography.bodySmall) }
         Text("保存时间：${Instant.ofEpochMilli(item.at)}", style = MaterialTheme.typography.bodySmall)
-        Text("以下字段只读，查看不会修改草稿、创建新请求或提交业务。")
+        Text("以下字段只读，查看不会修改创建新请求或提交业务。")
         if (scope == "vault") Text("密文保持原样；这里不输入主密码，也不解密。")
         HorizontalDivider()
         if (failed) Text("记录无法按 JSON 解析。为避免意外显示认证材料，此处保留原记录并只展示元数据。")

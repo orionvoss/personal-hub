@@ -28,10 +28,6 @@ pub(crate) const ASSETS: &[StaticAsset] = &[
         include_str!("../../../web/vault/session.js"),
     ),
     (
-        "/assets/vault/drafts.js",
-        include_str!("../../../web/vault/drafts.js"),
-    ),
-    (
         "/assets/vault/entries.js",
         include_str!("../../../web/vault/entries.js"),
     ),
@@ -42,9 +38,5 @@ pub(crate) const ASSETS: &[StaticAsset] = &[
     (
         "/assets/vault/entry-lists.js",
         include_str!("../../../web/vault/entry-lists.js"),
-    ),
-    (
-        "/assets/vault/conflicts.js",
-        include_str!("../../../web/vault/conflicts.js"),
     ),
 ];

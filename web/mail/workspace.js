@@ -16,7 +16,7 @@ export function mailTimestamp(value) {
   return date && Number.isFinite(date.getTime()) ? mailTime.format(date) : "时间未知";
 }
 
-// Presentation state only. Authoritative filters, message content and drafts stay
+// Presentation state only. Authoritative filters and message content stay
 // with their existing domain owners; switching panes never submits an operation.
 const singlePane = matchMedia("(max-width: 980px)");
 export function showMailPane(pane, target = null) {

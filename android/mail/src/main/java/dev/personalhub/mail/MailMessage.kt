@@ -124,7 +124,6 @@ private fun MailOrganization(vm: MailViewModel, snapshot: JSONObject, canWrite: 
     var summaries by remember(id) { mutableStateOf<List<String>>(emptyList()) }
     val key = "mail.organize.$id"
     LaunchedEffect(id) {
-        if (!loaded) vm.repo.draft(key)?.let { stored -> base = stored.getString("base"); tags = stored.getString("tags"); links = stored.getString("links"); archived = stored.getBoolean("archived"); status = "已恢复本机整理草稿，尚未提交。" }
         loaded = true
     }
     TextButton(onClick = { open = !open }) { Text("Hub 标签、归档与关联") }
@@ -135,14 +134,11 @@ private fun MailOrganization(vm: MailViewModel, snapshot: JSONObject, canWrite: 
         Row { Checkbox(checked = archived, onCheckedChange = { archived = it }, enabled = !vm.busy); Text("Hub 归档") }
         if (status.isNotEmpty()) Text(status)
         MailActions {
-            OutlinedButton(onClick = { scope.launch { try { vm.repo.saveDraft(key, json("base" to base, "tags" to tags, "links" to links, "archived" to archived), originalContext); status = "已保存到本机，尚未提交。" } catch (_: Exception) { status = "本机保存失败，请保留编辑并重试。" } } }, enabled = loaded && !vm.busy) { Text("保存整理到本机") }
             Button(onClick = { vm.work {
-                val value = json("base" to base, "tags" to tags, "links" to links, "archived" to archived)
-                vm.repo.saveDraft(key, value, originalContext)
                 val b = JSONObject(base)
                 val fields = MailEditor(account = b.getJSONObject("data").getString("account_id"), tags = tags, links = links).data()
                 vm.repo.command("/mail/messages/$id/local", "PUT", json("request_id" to dev.personalhub.shared.newId(), "base_version" to b.getLong("version"), "local" to json("tags" to fields.getJSONArray("tags"), "links" to fields.getJSONArray("links"), "archived" to archived)), originalContext)
-                vm.repo.deleteDraft(key, originalContext); status = "已保存到服务器。"; vm.load(); vm.page = "home"
+                status = "已保存到服务器。"; vm.load(); vm.page = "home"
             } }, enabled = loaded && canWrite) { Text("保存整理到服务器") }
             TextButton(onClick = { vm.work {
                 summaries = initial.getJSONArray("links").objects().map { ref ->

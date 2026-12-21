@@ -6,11 +6,9 @@ import { initializeVault } from "./crypto.js";
 import { vaultState } from "./snapshot.js";
 import { createVaultSession, notice, show, on } from "./session.js";
 import { createSecrets } from "./secrets.js";
-import { createCipherDrafts } from "./drafts.js";
 import { createEntries } from "./entries.js";
-import { createVaultConflicts } from "./conflicts.js";
 import { readPreference, writePreference } from "/assets/shared/preferences.js";
-let secrets, entries, conflicts;
+let secrets, entries;
 let material = null, setupTimer, setupExpires = 0;
 
 function normalizeHiddenGrace(value) {
@@ -48,7 +46,6 @@ const io = createVaultSession({
   snapshotsChanged: (own) => secrets?.snapshotsChanged(own),
   reset: () => {
     entries?.reset();
-    conflicts?.reset();
     $("vault-count").textContent = "";
     $("lock-status").textContent = "登录后读取密文状态。";
   },
@@ -93,7 +90,6 @@ const io = createVaultSession({
       ? "离线副本，缓存截至 " + (own.cachedAt ? localTimestamp(own.cachedAt) : "未知") + "，登录未验证"
       : "";
     $("vault-count").textContent = [count, offline].filter(Boolean).join(" · ");
-    await entries.renderDrafts();
     controls();
   },
   async confirmed(result, item) {
@@ -103,7 +99,7 @@ const io = createVaultSession({
     entries.rejected(error, item);
     notice(
       error.code === "version_conflict"
-        ? "并发修改已保留密文候选。请打开密码库冲突后手动比较。"
+        ? "条目已有新版本，请重新打开核对。"
         : error.message,
       true,
     );
@@ -124,14 +120,12 @@ secrets = createSecrets(io, {
     clearTimeout(setupTimer);
     setupExpires = 0;
     feedback("");
-    conflicts?.clearSecrets();
     $("unlock-key").value = "";
     $("vault-unlocked").hidden = true;
     $("lock-status").textContent = reason;
     controls();
     if (moveFocus && !$("unlock-panel").hidden)
       ($("unlock-key").disabled ? $("unlock-heading") : $("unlock-key")).focus();
-    entries?.renderDrafts().catch(show);
   },
   changed() {
     entries?.render();
@@ -140,9 +134,7 @@ secrets = createSecrets(io, {
   },
 });
 io.access.onVaultLock(() => secrets.lock("密码库已在其他标签页锁定。"));
-const drafts = createCipherDrafts(io);
-entries = createEntries({ io, secrets, drafts });
-conflicts = createVaultConflicts({ io, secrets });
+entries = createEntries({ io, secrets });
 function controls() {
   const own = io.session,
     header = own?.state.get("vault:vault-header"),
@@ -171,7 +163,6 @@ function controls() {
   $("lock-now").textContent = unlocked ? "立即锁定" : "清除本次验证";
   $("reconnect-online").disabled = !own || transient;
   entries?.controls();
-  conflicts?.controls();
 }
 function feedback(text, error = false) {
   $("unlock-feedback").textContent = text;

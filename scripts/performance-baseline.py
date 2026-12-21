@@ -331,7 +331,7 @@ def profile(binary, plan_helper, name, args):
             raise RuntimeError("isolated access key initialization failed")
         token = "phub2.perf." + os.urandom(32).hex()
         with sqlite3.connect(db) as access:
-            access.execute("INSERT INTO devices(id,token_hash) VALUES('perf',?)", (hashlib.sha256(os.urandom(32)).digest(),))
+            access.execute("INSERT INTO receipt_namespaces(id) VALUES('perf')")
             now = int(time.time())
             access.execute("INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at) VALUES(?,'perf',1,1,?,?,?,?)",
                            (hashlib.sha256(token.encode()).digest(), os.urandom(32).hex(), now, now, now + 86400))

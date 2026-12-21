@@ -26,7 +26,7 @@ fn web_change(f: &Fixture, s: &Server, h: &Path, key: &str, base: i64, operation
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_material_large_note_bookmark_schema_and_manual_candidates() {
+async fn mcp_material_large_note_bookmark_schema_and_version_checks() {
     let f = Fixture::new();
     let header = f.add("material-mcp");
     let web = f.add("material-web");
@@ -49,7 +49,7 @@ async fn mcp_material_large_note_bookmark_schema_and_manual_candidates() {
     m.baseline().await;
 
     // A valid 64 KiB note with sixfold JSON escaping exceeds the old 256 KiB
-    // frozen-command limit, including when wrapped inside a conflict decision.
+    // frozen-command limit.
     let content = format!("zircon{}", "\u{1}".repeat(65_536 - 6));
     let note = data("Large private-body-marker note", &content);
     let create =
@@ -108,21 +108,9 @@ async fn mcp_material_large_note_bookmark_schema_and_manual_candidates() {
         .await;
     assert_eq!(conflict["error"], "version_conflict");
     assert_eq!(conflict["data"]["reread_tool"], "material_get");
-    let candidates = m.ok("conflict_list", json!({})).await;
-    let id = candidates["conflicts"][0]["id"].clone();
-    let reviewed = m.ok("conflict_get", json!({"id":id})).await;
-    assert!(
-        reviewed["conflict"]["base"]["data"]["content"] == content,
-        "conflict common-base content changed"
-    );
-    assert!(
-        reviewed["conflict"]["local"]["data"] == local,
-        "conflict lost the full local candidate"
-    );
-    m.ok("conflict_decide", json!({"request_id":"choose-local","id":id,"expected_version":2,"choice":"use_local","confirm":true})).await;
     m.ok(
-        "conflict_apply",
-        json!({"request_id":"apply-local","id":id,"decision_id":"choose-local","confirm":true}),
+        "material_update",
+        json!({"request_id":"choose-local","id":"note","base_version":2,"data":local}),
     )
     .await;
     let chosen = m.ok("material_get", json!({"id":"note"})).await;
@@ -142,11 +130,7 @@ async fn mcp_material_large_note_bookmark_schema_and_manual_candidates() {
         .await["error"],
         "material_deleted"
     );
-    let candidates = m.ok("conflict_list", json!({})).await;
-    assert_eq!(candidates["conflicts"].as_array().unwrap().len(), 1);
-    let id = candidates["conflicts"][0]["id"].clone();
-    m.ok("conflict_decide", json!({"request_id":"recreate-local","id":id,"expected_version":4,"choice":"recreate_local","new_id":"note-copy","confirm":true})).await;
-    m.ok("conflict_apply", json!({"request_id":"apply-recreate","id":id,"decision_id":"recreate-local","confirm":true})).await;
+    m.ok("material_create",json!({"request_id":"recreate-local","id":"note-copy","base_version":0,"kind":"note","data":local})).await;
     let copied = m.ok("material_get", json!({"id":"note-copy"})).await;
     assert_eq!(copied["material"]["version"], 1);
     assert_eq!(copied["material"]["kind"], "note");
@@ -297,7 +281,7 @@ fn metadata_only(value: &Value) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_vault_metadata_only_and_generic_decisions_cannot_operate_on_secrets() {
+async fn mcp_vault_metadata_only_and_no_generic_access_to_secrets() {
     let f = Fixture::new();
     let header = f.add("vault-mcp");
     let web = f.add("vault-web");
@@ -374,49 +358,14 @@ async fn mcp_vault_metadata_only_and_generic_decisions_cannot_operate_on_secrets
     let status = m.ok("vault_status", json!({})).await;
     assert_eq!(status["initialized"], true);
     assert_eq!(status["item_count"], 1);
-    assert_eq!(status["unresolved_conflict_count"], 1);
     assert_eq!(status["lock_state"], "unknown");
     metadata_only(&status);
-    let list = m.ok("conflict_list", json!({})).await;
-    metadata_only(&list);
-    let id = list["conflicts"][0]["id"].clone();
-    let details = m.ok("conflict_get", json!({"id":id})).await;
-    assert_eq!(details["conflict"]["browser_required"], true);
-    assert_eq!(details["conflict"]["current"]["version"], 2);
-    assert_eq!(details["conflict"]["command"], json!({}));
-    metadata_only(&details);
-    let denied=m.call("conflict_decide",json!({"request_id":"generic-keep","id":id,"expected_version":2,"choice":"keep_remote","confirm":true})).await;
-    assert_eq!(denied["error"], "vault_browser_required");
-    metadata_only(&denied);
-    assert_eq!(f.count("SELECT count(*) FROM sync_decisions"), 0);
-    let id = id.as_str().unwrap();
-    assert_eq!(call(&f,&server,&header,"POST",&format!("/vault/conflicts/{id}/decision"),Some(&json!({"decision_id":"browser-keep","expected_version":2,"action":"keep_remote","confirm":true}))).status,200);
-    let denied=m.call("conflict_apply",json!({"request_id":"generic-apply","id":id,"decision_id":"browser-keep","confirm":true})).await;
-    assert_eq!(denied["error"], "vault_browser_required");
-    metadata_only(&denied);
-    assert_eq!(
-        f.count("SELECT count(*) FROM sync_decisions WHERE result_status IS NULL"),
-        1
+    assert!(
+        !status
+            .as_object()
+            .unwrap()
+            .contains_key("unresolved_conflict_count")
     );
-    assert_eq!(
-        f.count("SELECT count(*) FROM sync_conflicts WHERE resolved=0"),
-        1
-    );
-    assert_eq!(
-        call(
-            &f,
-            &server,
-            &header,
-            "POST",
-            &format!("/vault/conflicts/{id}/apply"),
-            Some(&json!({"decision_id":"browser-keep"}))
-        )
-        .status,
-        200
-    );
-    let resolved = m.ok("conflict_get", json!({"id":id})).await;
-    assert_eq!(resolved["conflict"]["resolved"], true);
-    metadata_only(&resolved);
     m.close().await;
     let state_path = f.directory.path().join("vault-metadata-state/state.json");
     let state_text = fs::read_to_string(&state_path).unwrap();

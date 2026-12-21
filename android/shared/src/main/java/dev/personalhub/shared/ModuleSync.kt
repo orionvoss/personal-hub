@@ -22,18 +22,8 @@ internal suspend fun HubRepository.synchronizeUnsafe() {
             }
             return me
         }
-        var me = device()
+        device()
         var cursor = (dao.meta("cursor") ?: "0").toLong()
-        if (me.exactLong("acknowledged_cursor") > cursor) throw HubException("cursor_ahead")
-        suspend fun ack() {
-            val result = http.jsonRequest(own, "/sync/modules/$scope/ack", "POST", json("cursor" to cursor).toString())
-            check(result.exactLong("acknowledged_cursor") == cursor)
-            dao.putMeta(LocalMeta("ackPending", "false"))
-        }
-        if (dao.meta("ackPending") == "true") {
-            // Equality still needs an ACK for an empty page at cursor zero.
-            ack()
-        } else if (me.exactLong("acknowledged_cursor") < cursor) throw HubException("cursor_ahead")
         while (true) {
             val page = http.jsonRequest(own, "/sync/modules/$scope/changes?after=$cursor&limit=100")
             HubProtocol.requireModule(page)
@@ -50,18 +40,12 @@ internal suspend fun HubRepository.synchronizeUnsafe() {
                     StoredSnapshot(key.substringBefore(':'), snapshot.getString("id"), snapshot.exactLong("version"), snapshot.toString())
                 })
                 dao.putMeta(LocalMeta("cursor", next.toString()))
-                dao.putMeta(LocalMeta("ackPending", "true"))
-                dao.putMeta(LocalMeta("baselineReady", "false"))
+                dao.putMeta(LocalMeta("baselineReady", (!page.getBoolean("has_more")).toString()))
             }
             cursor = next
             publish { it.copy(baselineReady = false) }
-            ack()
             if (!page.getBoolean("has_more")) break
         }
-        me = device()
-        check(me.exactLong("acknowledged_cursor") == cursor)
-        if (me.getBoolean("baseline_required")) throw HubException("baseline_required")
-        dao.putMeta(LocalMeta("baselineReady", "true"))
         val hasPending = dao.pending() != null
         publish { it.copy(connected = true, baselineReady = true, offline = false, revision = it.revision + 1,
             pending = hasPending, status = if (hasPending) "尚待核对；原请求已保留" else "已同步到服务器") }

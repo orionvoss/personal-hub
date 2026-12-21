@@ -349,7 +349,6 @@ fn planning_inputs_gates_overlap_filters_and_limits() {
         &[
             ("PUT", "/todos/one/plan", Some("{")),
             ("PUT", "/todos/one/details", Some("{")),
-            ("POST", "/sync/ack", Some(r#"{"cursor":1}"#)),
         ],
     );
     assert_eq!(
@@ -718,17 +717,6 @@ fn plans_wal_backup_restore_and_corruption_rejection() {
     assert_eq!(
         call(&restored, &rs, &a, "GET", "/todos/live", None).status,
         401
-    );
-    assert_eq!(
-        set(
-            &restored,
-            &rs,
-            &ra,
-            "live",
-            &change("early", 2, Value::Null)
-        )
-        .body["error"],
-        "baseline_required"
     );
     let mut ta = Terminal::new(&restored, &rs, ra.clone());
     ta.sync(&restored, &rs);

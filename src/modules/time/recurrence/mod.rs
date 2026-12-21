@@ -8,10 +8,7 @@ pub(crate) use super::dates::{Ending, Frequency, Rule};
 pub(super) use queries::instances;
 
 use crate::{
-    core::{
-        http::{ApiError, Reply},
-        identity::{Device, Scope, valid_id},
-    },
+    core::identity::{Scope, valid_id},
     modules::time::{
         dates,
         events::{EventData, EventTime},
@@ -82,25 +79,6 @@ struct List {
     pub q: Option<String>,
 }
 
-pub(crate) fn sync_canonical(command: serde_json::Value) -> Result<String, ApiError> {
-    let mut command: Mutation = serde_json::from_value(command)
-        .map_err(|_| ApiError::bad_request("invalid_decision_command"))?;
-    command.normalize().map_err(ApiError::bad_request)?;
-    serde_json::to_string(&command).map_err(|_| ApiError::internal())
-}
-pub(crate) fn sync_command(
-    tx: &rusqlite::Transaction<'_>,
-    device: Device,
-    command: serde_json::Value,
-) -> Result<Reply, ApiError> {
-    http::mutate(
-        tx,
-        device,
-        serde_json::from_value(command)
-            .map_err(|_| ApiError::bad_request("invalid_decision_command"))?,
-    )
-}
-
 fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Value> {
     let encoded: Option<String> = row.get("series_data")?;
     let data = encoded
@@ -114,45 +92,12 @@ fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Valu
     }))
 }
 
-fn local_candidate(base: &serde_json::Value, command: &serde_json::Value) -> serde_json::Value {
-    let mut local = crate::core::sync::conflicts::base_candidate("series_id", base, command);
-    let op = &command["operation"];
-    match op["type"].as_str().unwrap_or("") {
-        "create" | "replace" => {
-            if local["data"].is_null() {
-                local["data"] = serde_json::json!({"exceptions": []});
-            }
-            local["data"]["event"] = op["event"].clone();
-            local["data"]["rule"] = op["rule"].clone();
-        }
-        "delete" => {
-            local["deleted"] = serde_json::json!(true);
-            local["data"] = serde_json::Value::Null;
-        }
-        _ => return crate::core::sync::conflicts::explicit_candidate(base, op),
-    }
-    local
-}
-
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "series",
     scope: Scope::Time,
-    min_schema: 7,
-    sync_id_column: "series_id",
-    command_id_field: "series_id",
     request_table: "series_requests",
-    sync_columns: &[(7, "series_id"), (7, "series_data")],
+    sync_columns: &["series_id", "series_data"],
     decode_sync_row,
-    sync_canonical,
-    sync_command,
-    local_candidate,
-    validate_decision: None,
-    validate_current: None,
-    recheck_decision_on_apply: false,
-    check_backup_decision_current: None,
-    dedicated_channel_reject: None,
-    redact_conflict_detail: None,
-    enrich_conflict_detail: None,
     receipt_sequence_sql: None,
 };
 

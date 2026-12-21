@@ -1,12 +1,10 @@
-//! SQLite workers, atomic embedded migrations and schema inspection.
+//! SQLite workers, atomic initialization and schema inspection.
 mod migrations;
 mod schema;
 mod worker;
 
 pub(crate) use migrations::upgrade;
-pub(crate) use schema::{
-    APPLICATION_ID, SCHEMA_VERSION, expected_schema, schema_objects, validate_schema,
-};
+pub(crate) use schema::{APPLICATION_ID, SCHEMA_VERSION, validate_schema};
 pub(crate) use worker::SqliteWorker;
 
 use rusqlite::{Connection, OpenFlags};
@@ -114,7 +112,7 @@ fn reject_previous_generation(path: &Path) -> Result<(), String> {
     if file.read_exact(&mut header).is_ok() && &header[..16] == b"SQLite format 3\0" {
         let version = i32::from_be_bytes(header[60..64].try_into().unwrap());
         let application = i32::from_be_bytes(header[68..72].try_into().unwrap());
-        if application == schema::APPLICATION_ID && (1..24).contains(&version) {
+        if application == schema::APPLICATION_ID && version != 0 && version != SCHEMA_VERSION {
             return Err(migrations::old_schema_error(version));
         }
     }

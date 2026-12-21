@@ -37,11 +37,10 @@ class MailModelTest {
         val original = MailEditor(account = "account-a", to = "A, B <a@example.test>", subject = "主题", tags = "标签,含逗号").data()
         val snapshot = json("id" to "draft-a", "version" to 9007199254740993L, "kind" to "draft", "deleted" to false, "data" to original)
         val edited = MailEditor.from(snapshot).copy(body = "新正文")
-        val restored = MailEditor.restore(edited.stored())
-        assertEquals(original.getJSONArray("to").toString(), restored.data().getJSONArray("to").toString())
-        assertEquals("A, B", restored.data().getJSONArray("to").getJSONObject(0).getString("name"))
-        assertEquals("标签,含逗号", restored.data().getJSONArray("tags").getString(0))
-        assertEquals(9007199254740993L, restored.version)
+        assertEquals(original.getJSONArray("to").toString(), edited.data().getJSONArray("to").toString())
+        assertEquals("A, B", edited.data().getJSONArray("to").getJSONObject(0).getString("name"))
+        assertEquals("标签,含逗号", edited.data().getJSONArray("tags").getString(0))
+        assertEquals(9007199254740993L, edited.version)
     }
     @Test fun stagedAttachmentsAndInvalidRecipientsCannotBecomeServerDraft() {
         val file = json("hash" to "a".repeat(64), "bytes" to 10L, "name" to "文件", "content_type" to "text/plain", "local_file" to "pending")

@@ -214,7 +214,7 @@ async fn mail_chronological_pages_and_mcp_cursor_reject_new_mail() {
 /// Native clients use their own authenticated program session, without cookies
 /// or a client-supplied callback URL. Only the isolated provider is contacted.
 #[test]
-fn module_sync_mail_client_requires_local_baseline_before_provider_authorization() {
+fn mail_client_can_authorize_before_pulling_changes() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let peer = MailProvider::start();
@@ -222,20 +222,7 @@ fn module_sync_mail_client_requires_local_baseline_before_provider_authorization
     let writer = program_header(&f, &key_login(&f, &s, &key, None, true));
     create_account(&f, &s, &writer, "native-graph", "graph", "graph");
     let login = module_login(&f, &s, &key, "mail", None);
-    let h = module_header(&f, &login);
-    let response = call(
-        &f,
-        &s,
-        &h,
-        "POST",
-        "/mail/accounts/native-graph/oauth/start",
-        Some(&json!({})),
-    );
-    assert_eq!(response.status, 409, "{}", response.body);
-    assert_eq!(response.body["error"], "baseline_required");
-    assert_eq!(f.count("SELECT count(*) FROM mail_authorizations"), 0);
-    let mut app = ModuleReplica::open(&f, &s, h, "mail");
-    app.sync(&f, &s, 1);
+    let mut app = ModuleReplica::open(&f, &s, module_header(&f, &login), "mail");
     let state = graph_authorization(&f, &s, &app.header, &peer, "native-graph");
     callback(&f, &s, &state, "complete");
     assert_eq!(
@@ -359,7 +346,7 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
     let orig_epoch = f.count("SELECT epoch FROM owner_access");
     for (i, reason) in [
         "session",
-        "device",
+        "revoked-session",
         "absolute-expiry",
         "idle-expiry",
         "state-expiry",
@@ -382,22 +369,21 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
                     200
                 );
             }
-            "device" => {
-                assert!(
-                    f.admin(&[
-                        "device",
-                        "revoke",
-                        login.body["client"]["id"].as_str().unwrap()
-                    ])
-                    .status
-                    .success()
-                );
+            "revoked-session" => {
+                let changed = f
+                    .connection()
+                    .execute(
+                        "UPDATE owner_sessions SET revoked=1 WHERE csrf=?1",
+                        [login.body["csrf"].as_str().unwrap()],
+                    )
+                    .unwrap();
+                assert_eq!(changed, 1);
             }
             "absolute-expiry" => {
                 f.connection()
                     .execute(
                         "UPDATE owner_sessions SET created_at=unixepoch()-100,last_seen=unixepoch()-100,expires_at=unixepoch()-1 WHERE client_id=?1",
-                        [login.body["client"]["id"].as_str().unwrap()],
+                        [login.body["namespace"].as_str().unwrap()],
                     )
                     .unwrap();
             }
@@ -405,7 +391,7 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
                 f.connection()
                     .execute(
                         "UPDATE owner_sessions SET created_at=unixepoch()-2764800,last_seen=unixepoch()-2678400 WHERE client_id=?1",
-                        [login.body["client"]["id"].as_str().unwrap()],
+                        [login.body["namespace"].as_str().unwrap()],
                     )
                     .unwrap();
             }
@@ -443,7 +429,7 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
         );
         if matches!(
             reason,
-            "session" | "device" | "absolute-expiry" | "idle-expiry" | "epoch"
+            "session" | "revoked-session" | "absolute-expiry" | "idle-expiry" | "epoch"
         ) {
             assert_eq!(
                 call(

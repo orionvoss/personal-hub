@@ -1,7 +1,6 @@
 import { $, node } from "/assets/shared/dom.js";
 import { on, showError, safeInteger, ApiFailure, restoreScheduleFocus } from "./ui.js";
 import { validateProject, validateTodo } from "./snapshot.js";
-import { fieldValues, restoreFields, bindDraftForm } from "./drafts.js";
 import { readPreference, writePreference } from "/assets/shared/preferences.js";
 import { revealPanel } from "/assets/shared/shell.js";
 const uid = () => crypto.randomUUID();
@@ -11,22 +10,13 @@ export function createProjects({ io, getTodos }) {
     selected = null,
     editing = null,
     armed = false;
-  let draftId = null,
-    createId = null;
+  let createId = null;
   let projectById = new Map(),
     taskById = new Map();
   let restoreSelection = true;
   let loading = null;
   let dialogTrigger = null;
   let returnToTask = null;
-  const draftFields = [
-    "project-title",
-    "project-kind",
-    "project-description",
-    "project-start",
-    "project-end",
-    "project-parent",
-  ];
   function latest(kind, id, loaded) {
     const synced = io.session?.state.get(kind + ":" + id);
     return (synced?.version ?? 0) > (loaded?.version ?? 0) ? synced : loaded;
@@ -243,10 +233,8 @@ export function createProjects({ io, getTodos }) {
     if (focused) restoreScheduleFocus(focused, selectedRow());
   }
   function form(p = null, parent = null) {
-    io.drafts.autoSave("project");
     if (!$("project-dialog").open && !dialogTrigger) dialogTrigger = document.activeElement;
     createId = "p-" + uid();
-    draftId = "project:" + uid();
     io.editSerial++;
     editing = p;
     armed = false;
@@ -266,7 +254,6 @@ export function createProjects({ io, getTodos }) {
     io.lock();
     if (!$("project-dialog").open) $("project-dialog").showModal();
     $("project-title").focus();
-    io.drafts.begin("project");
   }
   async function open(id, trigger = document.activeElement) {
     if (busy()) return;
@@ -307,7 +294,6 @@ export function createProjects({ io, getTodos }) {
   async function save(e) {
     e.preventDefault();
     if (busy()) return;
-    if (await io.saveOfflineDraft("project", () => $("project-dialog").close())) return;
     const data = {
       kind: $("project-kind").value,
       title: $("project-title").value,
@@ -325,7 +311,6 @@ export function createProjects({ io, getTodos }) {
     io.preparing = true;
     io.lock();
     try {
-      const draft = await io.drafts.saveCurrent("project", { announce: false });
       if (own !== io.session || ticket !== io.editSerial || !$("project-dialog").open)
         throw new ApiFailure("cancelled");
       io.preparing = false;
@@ -339,7 +324,6 @@ export function createProjects({ io, getTodos }) {
           $("project-dialog").close();
           return refreshViews();
         },
-        { draftId: draft.id, draftRevision: draft.revision },
       );
     } finally {
       if (own === io.session) {
@@ -359,40 +343,14 @@ export function createProjects({ io, getTodos }) {
     document.addEventListener("personal-hub-panel-change", (event) => {
       if (event.detail.id === "projects-panel") loadVisible();
     });
-    io.drafts.register("project", {
-      label: (record) => "项目／时期 · " + (record.form.values["project-title"] || "未命名"),
-      capture: () =>
-        !$("project-dialog").open
-          ? null
-          : {
-              id: draftId,
-              entityId: editing?.id || createId,
-              createId,
-              snapshot: editing,
-              form: { values: fieldValues(draftFields) },
-            },
-      restore: async (record) => {
-        const own = io.session;
-        await load();
-        if (own !== io.session) return;
-        form(record.snapshot);
-        draftId = record.id;
-        createId = record.createId;
-        restoreFields(draftFields, record.form.values);
-        io.lock();
-      },
-    });
-    bindDraftForm(io, "project-form", "project");
     on("new-project", "click", (event) => newProject(null, event.currentTarget));
     on("project-form", "submit", save);
     for (const id of ["close-project", "cancel-project"])
       on(id, "click", () => {
-        io.drafts.autoSave("project");
         io.editSerial++;
         $("project-dialog").close();
       });
     $("project-dialog").addEventListener("cancel", () => {
-      io.drafts.autoSave("project");
       io.editSerial++;
     });
     $("project-dialog").addEventListener("close", () => {

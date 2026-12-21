@@ -2,7 +2,6 @@ import { $ } from "/assets/shared/dom.js";
 import { ApiFailure, safeInteger, showError, on } from "./ui.js";
 import { addDays, timeRange } from "./dates.js";
 import { canSaveInterval, ruleSummary, setIntervalOptions, weeklySelection, readRule } from "./recurrence.js";
-import { fieldValues, restoreFields, choiceState, restoreChoice, bindDraftForm } from "./drafts.js";
 const uid = () => crypto.randomUUID();
 const encoder = new TextEncoder();
 const byteFields = [
@@ -22,11 +21,8 @@ export function createEvents({ io, time, getCalendar }) {
   let editing = null,
     originalLocal = null,
     deleteArmed = false;
-  let draftId = null, createId = null;
+  let createId = null;
   let activityAllDay = false, milestoneAllDay = true;
-  const draftFields = ["event-title", "event-location", "event-description", "event-kind", "event-zone",
-    "event-start-date", "event-last-date", "event-start", "event-end", "event-repeat", "repeat-interval",
-    "repeat-ending", "repeat-count", "repeat-until"];
   const choices = new Map();
   const range = timeRange("event", (which) => {
     choices.delete(which);
@@ -150,7 +146,7 @@ export function createEvents({ io, time, getCalendar }) {
     $("event-start-clock").setAttribute("aria-label", milestone ? "发生时间" : "开始时间");
     const zone = $("event-zone").value;
     $("event-anchor-zone").hidden = !timed || zone === calendar.zone;
-    $("event-anchor-zone").textContent = (editing?.scope === "series" ? "系列按原时区重复 · " : "此草稿使用 ") + zone;
+    $("event-anchor-zone").textContent = (editing?.scope === "series" ? "系列按原时区重复 · " : "当前表单使用 ") + zone;
   }
   function chooseKind(milestone) {
     if ($("event-kind").value === "milestone") milestoneAllDay = $("event-all-day").checked;
@@ -158,14 +154,11 @@ export function createEvents({ io, time, getCalendar }) {
     $("event-kind").value = milestone ? "milestone" : "timed";
     $("event-all-day").checked = milestone ? milestoneAllDay : activityAllDay;
     kindChanged();
-    io.drafts.autoSave("event");
   }
   function openForm(event = null) {
-    io.drafts.autoSave("event");
     io.editSerial++;
     editing = event;
     createId = "event-" + uid();
-    draftId = "event:" + uid();
     deleteArmed = false;
     choices.clear();
     originalLocal = null;
@@ -251,7 +244,6 @@ export function createEvents({ io, time, getCalendar }) {
     if (!$("event-dialog").open) $("event-dialog").showModal();
     $("event-dialog").scrollTop = 0;
     $("event-title").focus();
-    io.drafts.begin("event");
   }
   async function openEvent(target) {
     if (io.pending) throw new Error("请先重试上次保存，再打开其他事件。");
@@ -301,7 +293,6 @@ export function createEvents({ io, time, getCalendar }) {
   async function saveEvent(e) {
     e.preventDefault();
     if (io.pending || io.busy || io.preparing || !io.session || io.session.baseline) return;
-    if (await io.saveOfflineDraft("event", () => $("event-dialog").close())) return;
     const repeated = $("event-repeat").value !== "none";
     const writesRule = editing ? editing.scope === "series" : repeated;
     const interval = $("repeat-interval");
@@ -356,14 +347,11 @@ export function createEvents({ io, time, getCalendar }) {
       if (writesRule) body.rule = currentRule();
       if (io.session !== own || ticket !== io.editSerial || !$("event-dialog").open)
         throw new ApiFailure("cancelled");
-      const draft = await io.drafts.saveCurrent("event", { announce: false });
-      if (io.session !== own || ticket !== io.editSerial || !$("event-dialog").open)
-        throw new ApiFailure("cancelled");
       io.preparing = false;
       await io.commit(path, method, body, async (_result, refreshViews) => {
         $("event-dialog").close();
         return refreshViews();
-      }, { draftId: draft.id, draftRevision: draft.revision });
+      });
     } catch (error) {
       showError(error);
     } finally {
@@ -371,8 +359,7 @@ export function createEvents({ io, time, getCalendar }) {
     }
   }
   function lock() {
-    $("save-event").textContent = io.session?.offline ? "保存离线草稿"
-      : editing?.series_id ? editing.scope === "series" ? "保存整个系列" : "保存这一次" : "保存事件";
+    $("save-event").textContent = editing?.series_id ? editing.scope === "series" ? "保存整个系列" : "保存这一次" : "保存事件";
     $("event-form")
       .querySelectorAll("input,select,textarea")
       .forEach((n) => {
@@ -426,34 +413,6 @@ export function createEvents({ io, time, getCalendar }) {
       $("reload-event").hidden = false;
   }
   function mount() {
-    io.drafts.register("event", {
-      label: (record) => "事件 · " + (record.form.values["event-title"] || "未命名"),
-      capture: () => !$("event-dialog").open ? null : ({ id: draftId,
-        entityId: editing?.series_id || editing?.id || createId, createId, snapshot: editing,
-        form: { values: fieldValues(draftFields), allDay: $("event-all-day").checked, originalLocal, choices: [...choices],
-          anchor: weekly.anchor, suggested: weekly.suggested,
-          startChoice: choiceState($("start-choice")), endChoice: choiceState($("end-choice")),
-          weekdays: [...document.querySelectorAll('[name="repeat-weekday"]:checked')].map((input) => input.value) } }),
-      restore: (record) => {
-        openForm(record.snapshot); draftId = record.id; createId = record.createId;
-        $("event-task").hidden = true;
-        const values = record.form.values;
-        const legacyAllDay = values["event-kind"] === "all_day";
-        restoreFields(draftFields, legacyAllDay ? { ...values, "event-kind": "timed" } : values);
-        const allDay = record.form.allDay ?? (legacyAllDay || (values["event-kind"] === "milestone" && !record.form.milestoneClock));
-        $("event-all-day").checked = allDay;
-        range.load(allDay ? values["event-start-date"] : undefined, allDay ? values["event-last-date"] : undefined);
-        syncIntervalOptions();
-        originalLocal = record.form.originalLocal;
-        updateByteFeedback();
-        choices.clear(); for (const [key, value] of record.form.choices) choices.set(key, value);
-        restoreChoice($("start-choice"), record.form.startChoice); restoreChoice($("end-choice"), record.form.endChoice);
-        weekly.select(record.form.suggested ? [] : record.form.weekdays, record.form.anchor);
-        $("repeat-options").open = $("repeat-ending").value !== "never" || $("repeat-interval").value !== "1";
-        kindChanged(); recurrenceChanged(); io.lock();
-      },
-    });
-    bindDraftForm(io, "event-form", "event");
     for (const { name } of byteFields) on("event-" + name, "input", updateByteFeedback);
     on("retry-event", "click", io.sendPending);
     on("new-event", "click", () => openForm());
@@ -468,7 +427,6 @@ export function createEvents({ io, time, getCalendar }) {
     on("event-form", "submit", saveEvent);
     for (const id of ["close-dialog", "cancel-event"])
       on(id, "click", () => {
-        io.drafts.autoSave("event");
         io.editSerial++;
         $("event-dialog").close();
       });
@@ -514,13 +472,10 @@ export function createEvents({ io, time, getCalendar }) {
     });
 
     $("event-dialog").addEventListener("cancel", () => {
-      io.drafts.autoSave("event");
       io.editSerial++;
     });
   }
-  function fromTask(title, day, milestone, sourceDraft) {
-    if (!sourceDraft.simple && sourceDraft.id === draftId) draftId = "event:" + uid();
-    else if (sourceDraft.simple && shareable() && (title || day !== calendar.selected)) draftId = sourceDraft.id;
+  function fromTask(title, day, milestone) {
     if (!$("event-dialog").open) $("event-dialog").showModal();
     $("event-title").value = title;
     if (day && day !== $("event-start-date").value) {
@@ -531,13 +486,5 @@ export function createEvents({ io, time, getCalendar }) {
     chooseKind(milestone);
     $("event-title").focus();
   }
-  // Only the common fields may move to a different kind of draft. A separate
-  // event draft protects a rule, notes or a custom range when switching types.
-  function shareable() {
-    return !$("event-location").value && !$("event-description").value &&
-      $("event-repeat").value === "none" && $("event-start-date").value === $("event-last-date").value &&
-      $("event-start-clock").value === "09:00" && $("event-end-clock").value === "10:00";
-  }
-  return { open: openEvent, openForm, fromTask, lock, reset, conflict, mount,
-    draftForSwitch: () => ({ id: draftId, simple: shareable() }) };
+  return { open: openEvent, openForm, fromTask, lock, reset, conflict, mount };
 }

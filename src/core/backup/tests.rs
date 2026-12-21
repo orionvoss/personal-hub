@@ -438,8 +438,7 @@ fn pending_directories_are_never_accepted_as_published_backups() {
 }
 
 #[test]
-fn inconsistent_records_changes_receipts_and_progress_are_rejected_even_with_recomputed_checksums()
-{
+fn inconsistent_records_changes_receipts_are_rejected_even_with_recomputed_checksums() {
     for case in [
         "record",
         "change",
@@ -447,12 +446,11 @@ fn inconsistent_records_changes_receipts_and_progress_are_rejected_even_with_rec
         "duplicate-receipt",
         "request",
         "response",
-        "cursor",
     ] {
         let (_directory, _source, artifact) = fixture();
         let connection = Connection::open(artifact.join(SNAPSHOT)).unwrap();
         connection.execute_batch(
-            "INSERT INTO devices(id,token_hash,acknowledged_cursor) VALUES('A',zeroblob(32),1);
+            "INSERT INTO receipt_namespaces(id) VALUES('A');
              INSERT INTO sync_records VALUES('one',1,0,'fixture');
              INSERT INTO sync_changes(record_id,version,deleted,content,device_id) VALUES('one',1,0,'fixture','A');",
         ).unwrap();
@@ -513,11 +511,6 @@ fn inconsistent_records_changes_receipts_and_progress_are_rejected_even_with_rec
                         "UPDATE sync_requests SET response_json=?1",
                         [response.to_string()],
                     )
-                    .unwrap();
-            }
-            "cursor" => {
-                connection
-                    .execute("UPDATE devices SET acknowledged_cursor=2", [])
                     .unwrap();
             }
             _ => unreachable!(),

@@ -122,9 +122,6 @@ async fn issue(
     let ticket = identity::authorized_read(db, credential, move |conn, device| {
         sync::check_generation(&headers, &device)?;
         device.sync_scope.check(Scope::Mail)?;
-        if device.baseline_required {
-            return Err(ApiError::conflict("baseline_required"));
-        }
         message(conn, &id, request.version)?;
         Ok(Ticket {
             browser,
@@ -213,7 +210,7 @@ async fn render(
     let external_images = ticket.external_images;
     let source = identity::authorized_read(db, credential, move |conn, device| {
         device.sync_scope.check(Scope::Mail)?;
-        if device.sync_generation != ticket.generation || device.baseline_required {
+        if device.sync_generation != ticket.generation {
             return Err(ApiError::unauthorized());
         }
         let message = message(conn, &ticket.message, ticket.version)?;

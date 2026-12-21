@@ -178,7 +178,7 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
         post(&f, &s, &c, &create("c-seed", "c-todo", "kept")).status,
         200
     );
-    assert!(f.admin(&["device", "revoke", "C"]).status.success());
+    assert!(f.revoke_session("C"));
 
     let sc = f.count("SELECT count(*) FROM sync_changes");
     let rc = f.count("SELECT count(*) FROM todo_requests");
@@ -311,10 +311,6 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
     assert_eq!(
         drop_todo(&f, &next, &b, "one", &remove("delete", 5)).body,
         gone.body
-    );
-    assert_eq!(
-        call(&f, &next, &a, "GET", "/devices/me", None).body["acknowledged_cursor"],
-        ca.cursor
     );
     next.stop();
     f.assert_no_credentials_in_logs(&next.log, &[&a, &b, &c]);
@@ -506,7 +502,6 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
     // Old clients cannot read partial streams, push records, or acknowledge mixed history.
     for (method, path, body) in [
         ("GET", "/sync/changes", None),
-        ("POST", "/sync/ack", Some(json!({"cursor":0}))),
         (
             "POST",
             "/sync/push",
@@ -564,7 +559,7 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
         f.snapshot() == before,
         "invalid requests changed persisted state"
     );
-    assert!(f.admin(&["device", "revoke", "A"]).status.success());
+    assert!(f.revoke_session("A"));
     for path in ["/todos", "/todos/one"] {
         assert_eq!(call(&f, &s, &a, "GET", path, None).status, 401);
     }

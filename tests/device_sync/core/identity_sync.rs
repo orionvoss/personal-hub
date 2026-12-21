@@ -5,13 +5,12 @@ use super::*;
 fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exists() {
     let fixture = Fixture::new();
     let mut server = Server::start(&fixture);
-    assert_eq!(fixture.count("SELECT count(*) FROM devices"), 0);
+    assert_eq!(fixture.count("SELECT count(*) FROM owner_sessions"), 0);
     assert_eq!(fixture.count("SELECT count(*) FROM sync_records"), 0);
     for (method, path) in [
         ("GET", "/devices/me"),
         ("GET", "/sync/changes"),
         ("POST", "/sync/push"),
-        ("POST", "/sync/ack"),
     ] {
         assert_eq!(
             request(&fixture, &server.address, None, method, path, None).status,
@@ -45,7 +44,7 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
     assert_eq!(me.status, 200);
     assert_eq!(
         me.body,
-        json!({"device_id": "A", "acknowledged_cursor": 0, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": SYNC_PROTOCOL.parse::<i64>().unwrap()})
+        json!({"device_id": "A", "sync_generation": fixture.generation(), "sync_protocol": SYNC_PROTOCOL.parse::<i64>().unwrap()})
     );
     assert!(
         fs::read(&a).unwrap() != fs::read(&b).unwrap(),
@@ -91,7 +90,7 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
             .status
             .success()
     );
-    assert_eq!(fixture.count("SELECT count(*) FROM devices"), 2);
+    assert_eq!(fixture.count("SELECT count(*) FROM owner_sessions"), 2);
 
     let header = fs::read_to_string(&a).unwrap();
     let forged = fixture.header("forged.header", &header.replace(".A.", ".B."));
@@ -122,19 +121,13 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
     let cached = put("cached", "one", 0, "test");
     assert_eq!(push(&fixture, &server, &a, &cached).status, 200);
     let snapshot = fixture.snapshot();
-    assert!(fixture.admin(&["device", "revoke", "A"]).status.success());
-    assert!(fixture.admin(&["device", "revoke", "A"]).status.success());
-    assert!(
-        !fixture
-            .admin(&["device", "revoke", "unknown"])
-            .status
-            .success()
-    );
+    assert!(fixture.revoke_session("A"));
+    assert!(fixture.revoke_session("A"));
+    assert!(!fixture.revoke_session("unknown"));
     for (method, path, body) in [
         ("GET", "/devices/me", None),
         ("GET", "/sync/changes", None),
         ("POST", "/sync/push", Some(&cached)),
-        ("POST", "/sync/ack", Some(&json!({"cursor": 1}))),
     ] {
         assert_eq!(
             request(&fixture, &server.address, Some(&a), method, path, body).status,
@@ -176,18 +169,6 @@ fn real_failure_rollback_and_concurrent_atomic_winner() {
     ] {
         assert_eq!(push(&fixture, &server, &a, &body).status, 400);
     }
-    assert_eq!(
-        request(
-            &fixture,
-            &server.address,
-            Some(&a),
-            "POST",
-            "/sync/ack",
-            Some(&json!({"cursor": 1}))
-        )
-        .status,
-        400
-    );
     assert_eq!(fixture.count("SELECT count(*) FROM sync_records"), 0);
     assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), 0);
     assert_eq!(fixture.count("SELECT count(*) FROM sync_requests"), 0);
@@ -478,7 +459,7 @@ fn two_terminals_sync_exact_content_conflicts_idempotency_and_tombstones() {
 }
 
 #[test]
-fn pagination_boundaries_acknowledgements_and_client_clock_independence() {
+fn pagination_boundaries_client_clock_independence() {
     let fixture = Fixture::new();
     let a = fixture.add("A");
     let b = fixture.add("B");
@@ -542,58 +523,6 @@ fn pagination_boundaries_acknowledgements_and_client_clock_independence() {
     );
     // Exactly one full page at the boundary must not advertise another page.
     assert_eq!(pull(&fixture, &server, &b, 5, 2).body["has_more"], false);
-    assert_eq!(
-        request(
-            &fixture,
-            &server.address,
-            Some(&b),
-            "GET",
-            "/devices/me",
-            None
-        )
-        .body["acknowledged_cursor"],
-        0
-    );
-    for _ in 0..2 {
-        assert_eq!(
-            request(
-                &fixture,
-                &server.address,
-                Some(&b),
-                "POST",
-                "/sync/ack",
-                Some(&json!({"cursor": 7}))
-            )
-            .status,
-            200
-        );
-    }
-    assert_eq!(
-        request(
-            &fixture,
-            &server.address,
-            Some(&b),
-            "POST",
-            "/sync/ack",
-            Some(&json!({"cursor": 6}))
-        )
-        .status,
-        409
-    );
-    for cursor in [-1, 8] {
-        assert_eq!(
-            request(
-                &fixture,
-                &server.address,
-                Some(&b),
-                "POST",
-                "/sync/ack",
-                Some(&json!({"cursor": cursor}))
-            )
-            .status,
-            400
-        );
-    }
     for query in [
         "after=-1",
         "after=8",
@@ -618,30 +547,10 @@ fn pagination_boundaries_acknowledgements_and_client_clock_independence() {
             400
         );
     }
-    assert_eq!(
-        fixture.count("SELECT acknowledged_cursor FROM devices WHERE id='B'"),
-        7
-    );
-    assert_eq!(
-        fixture.count("SELECT acknowledged_cursor FROM devices WHERE id='A'"),
-        0
-    );
     let pid = server.pid;
     server.stop();
     let mut restarted = Server::start(&fixture);
     assert_ne!(pid, restarted.pid);
-    assert_eq!(
-        request(
-            &fixture,
-            &restarted.address,
-            Some(&b),
-            "GET",
-            "/devices/me",
-            None
-        )
-        .body["acknowledged_cursor"],
-        7
-    );
     assert_eq!(
         pull(&fixture, &restarted, &b, 7, 2).body["changes"],
         json!([])
@@ -672,19 +581,7 @@ fn actual_new_server_process_retains_credentials_revocations_tombstones_cache_an
     let conflict_request = put("b-old", "one", 1, "offline");
     let conflict = push(&fixture, &first, &b, &conflict_request);
     assert_eq!(conflict.status, 409);
-    assert!(fixture.admin(&["device", "revoke", "C"]).status.success());
-    assert_eq!(
-        request(
-            &fixture,
-            &first.address,
-            Some(&a),
-            "POST",
-            "/sync/ack",
-            Some(&json!({"cursor": 4}))
-        )
-        .status,
-        200
-    );
+    assert!(fixture.revoke_session("C"));
     let before = fixture.snapshot();
     first.stop();
     let mut second = Server::start(&fixture);
@@ -705,7 +602,7 @@ fn actual_new_server_process_retains_credentials_revocations_tombstones_cache_an
     );
     assert_eq!(
         me.body,
-        json!({"device_id": "A", "acknowledged_cursor": 4, "sync_generation": fixture.generation(), "baseline_required": false, "sync_protocol": SYNC_PROTOCOL.parse::<i64>().unwrap()})
+        json!({"device_id": "A", "sync_generation": fixture.generation(), "sync_protocol": SYNC_PROTOCOL.parse::<i64>().unwrap()})
     );
     assert_eq!(
         request(
@@ -769,7 +666,7 @@ fn actual_new_server_process_retains_credentials_revocations_tombstones_cache_an
     assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), 4);
     second.stop();
     println!(
-        "PASS cross-process sync: server PID {} -> {}; device verifiers, revocation, version=3 tombstone, 4 changes, cached success/conflict and acknowledged cursor=4 retained",
+        "PASS cross-process sync: server PID {} -> {}; device verifiers, revocation, version=3 tombstone, 4 changes, cached success/conflict retained",
         first.pid, second.pid
     );
     fixture.assert_no_credentials_in_logs(&first.log, &[&a, &b, &c]);

@@ -54,10 +54,10 @@ class TimeUiTest {
     private fun hideKeyboard() { ui.runOnUiThread { ui.activity.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(ui.activity.window.decorView.windowToken, 0) }; ui.waitForIdle() }
     private fun login() {
         val args = InstrumentationRegistry.getArguments()
-        if (args.getString("hubReattach") == "true") runBlocking {
+        if (args.getString("hubLogin") == "true") runBlocking {
             val origin = requireNotNull(args.getString("hubOrigin"))
             require(java.net.URI(origin).host == "127.0.0.1")
-            repo.login(origin, requireNotNull(args.getString("hubAccessKey")), reattach = true)
+            repo.login(origin, requireNotNull(args.getString("hubAccessKey")))
         }
         ui.waitUntil(30_000) { exists("登录并同步") || exists("新建待办") }
         if (exists("登录并同步")) {
@@ -119,7 +119,7 @@ class TimeUiTest {
         ui.activityRule.scenario.recreate(); waitText("日历事件")
         ui.onNode(hasText("描述") and hasSetTextAction()).assertTextContains("界面重建保留$suffix")
         screenshot("time-event-editor")
-        ui.onNodeWithText("丢弃这份本机草稿").performScrollTo().performClick()
+        ui.onNodeWithText("返回").performScrollTo().performClick()
         listText("新建事件")
     }
     @Test fun calendarMultiplePlansAndPreciseCompletion() {

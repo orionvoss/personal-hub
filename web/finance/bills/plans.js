@@ -46,7 +46,7 @@ export function createBillPlans({ io, editor, accounts, showProcessed }) {
                 " · " +
                 labels[latest.terms.kind],
             ),
-            button("查看 / 编辑计划", () => editor.read((check) => openBill(s.id, undefined, check))),
+            button("查看 / 编辑计划", () => editor.read((check) => openBill(s.id, check))),
           );
         }
         card.append(
@@ -68,8 +68,8 @@ export function createBillPlans({ io, editor, accounts, showProcessed }) {
       throw e;
     }
   }
-  async function openBill(id, restored, check) {
-    const s = restored ? restored.snapshot : id ? (await io.api("/finance/entries/" + id)).finance : null;
+  async function openBill(id, check) {
+    const s = id ? (await io.api("/finance/entries/" + id)).finance : null;
     check?.();
     if (s?.deleted) throw new Error("计划已删除。");
     if (!editor.begin("bill", s, id ? "周期计划详情与编辑" : "新建周期计划")) return;
@@ -145,7 +145,7 @@ export function createBillPlans({ io, editor, accounts, showProcessed }) {
   }
   function operation() {
     const selected = $("bill-endpoint").value;
-    const e = editor.current.endpointContext[selected] || accounts.endpoint(selected);
+    const e = accounts.endpoint(selected);
     if (!e) throw new Error("请选择有效的账户币种。");
     const terms = {
       name: $("bill-name").value,
@@ -194,5 +194,5 @@ export function createBillPlans({ io, editor, accounts, showProcessed }) {
       });
   }
   return { load: loadBillPlans, open: openBill, operation, lock, reset, mount,
-    restore: (r) => openBill(r.snapshot?.id, r) };
+  };
 }

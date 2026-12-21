@@ -100,8 +100,7 @@ dialog .section-title {
 .vault-filters label {
   margin: 0;
 }
-.entries,
-.drafts {
+.entries {
   list-style: none;
   padding: 0;
   margin: 1rem 0 0;
@@ -182,22 +181,6 @@ dialog .section-title {
   font-size: 0.85rem;
   color: var(--muted-foreground);
   line-height: 1.75;
-}
-#draft-count {
-  margin-left: 0.4rem;
-}
-.drafts li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  padding: 0.8rem 0;
-  border-top: 1px solid var(--border);
-}
-.drafts li > span {
-  flex: 1 1 100%;
-  font-size: 0.8rem;
-  color: var(--muted-foreground);
-  overflow-wrap: anywhere;
 }
 .vault-settings-row {
   display: flex;

@@ -14,9 +14,8 @@ const words = {
   invalid_response: "服务器响应异常，请稍后重试。",
   network: "连接失败，Hub 未确认请求仍保留。同步结果请查看同步记录。",
   unauthorized: "请重新登录。",
-  sync_generation_mismatch: "服务器已切换数据库世代。请重新接入后再下载。",
-  baseline_required: "请重建同步基线后再下载。",
-  version_conflict: "保存有并发修改，请查看邮件冲突，候选均已保留。",
+  sync_generation_mismatch: "服务器已切换数据库世代，请重新登录后下载。",
+  version_conflict: "服务器上的内容已变更，请核对最新版本后再保存。",
   mail_account_not_ready: "邮箱尚未授权或已停用。",
   mail_source_changed: "原邮箱副本已变化，请刷新后重新核对。",
   mail_capability_unavailable: "此来源邮箱不支持该操作。",
@@ -34,7 +33,7 @@ export function createMailSession(callbacks) {
     io = { access, session: null, pending: null, busy: false, accessing: false, preparing: false };
   function lock() {
     const busy = io.busy || io.accessing || io.preparing || io.session?.syncing;
-    for (const id of ["connect", "logout", "reconnect"]) $(id).disabled = busy;
+    for (const id of ["connect", "logout"]) $(id).disabled = busy;
     $("refresh").disabled = !io.session || busy || !!io.pending;
     $("reconnect-online").disabled = !io.session || busy;
     $("pending").hidden = !io.writeResultUnknown();
@@ -42,10 +41,8 @@ export function createMailSession(callbacks) {
     $("baseline").hidden = !io.session?.baseline || !!io.session?.offline;
     $("baseline").disabled = busy || !!io.pending;
     callbacks.controls();
-    io.drafts?.refresh();
   }
   function disconnect() {
-    io.drafts?.autoSave();
     io.session?.controller.abort();
     io.session = null;
     io.pending = null;
@@ -78,7 +75,7 @@ export function createMailSession(callbacks) {
   }
   async function activate(saved) {
     callbacks.reset();
-    const own = await activateSync(io, access, saved, safe, failure, syncSchema);
+    const own = await activateSync(io, access, saved, safe, failure, syncSchema, show);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("login-form").hidden = true;
     $("logout").hidden = false;
@@ -123,13 +120,12 @@ export function createMailSession(callbacks) {
     !io.session.syncing &&
     !io.session.syncIncomplete;
   io.online = () => io.available() && !io.session.offline && !io.session.baseline;
-  io.command = (id, version, operation, draft) =>
+  io.command = (id, version, operation) =>
     io.commit(
       "/mail/commands",
       "POST",
       { request_id: crypto.randomUUID(), mail_object_id: id, base_version: version, operation },
       undefined,
-      draft,
     );
   io.binary = createBinaryApi(io, access, failure, disconnect, "mail_file_unavailable");
   on("refresh", "click", refresh);

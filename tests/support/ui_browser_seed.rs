@@ -284,26 +284,6 @@ pub(super) fn seed_conflict(f: &Fixture, s: &Server, h: &Path) {
     );
     assert_eq!(local.status, 409, "{}", local.body);
     assert_eq!(local.body["error"], "version_conflict");
-    let list = call(f, s, h, "GET", "/sync/conflicts", None);
-    assert_eq!(list.status, 200, "{}", list.body);
-    let id = list.body["conflicts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["request_id"] == "ui-review-local-conflict")
-        .expect("captured UI conflict")["id"]
-        .as_str()
-        .unwrap();
-    let result = call(f, s, h, "GET", &format!("/sync/conflicts/{id}"), None);
-    assert_eq!(result.status, 200, "{}", result.body);
-    let detail = &result.body["conflict"];
-    assert_eq!(detail["base"], before.body["todo"]);
-    assert_eq!(detail["local"]["title"], local_title);
-    assert_eq!(detail["remote"]["title"], remote_title);
-    assert_eq!(detail["current"], remote.body["todo"]);
-    assert_eq!(detail["resolved"], false);
-    assert_eq!(detail["decisions"], json!([]));
-    println!("UI_BROWSER_CONFLICT={id}; retained base and both candidates, unresolved");
 }
 
 pub(crate) fn seed(f: &Fixture, s: &Server, h: &Path) {

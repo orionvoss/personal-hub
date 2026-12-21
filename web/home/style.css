@@ -78,7 +78,7 @@
 
 .home-title { min-width: 0; }
 .home-date, #zone-open, .zone-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
-#zone-open, #zone-local {
+#sessions-open, #zone-open, #zone-local {
   color: var(--primary);
   background: transparent;
   border: 0;
@@ -90,7 +90,7 @@
   gap: .35rem;
   overflow-wrap: anywhere;
 }
-#zone-open:hover, #zone-local:hover { background: var(--muted); }
+#sessions-open:hover, #zone-open:hover, #zone-local:hover { background: var(--muted); }
 #zone-open .hub-icon { --hub-icon-size: 15px; }
 #zone-dialog { width: min(26rem, 94vw); padding: 1.25rem; }
 #zone-dialog h2 { margin: 0; }

@@ -48,20 +48,15 @@ internal class TimeViewModel(val repo: HubRepository) : ViewModel() {
     var occurrenceStart by mutableStateOf(anchor.toString())
     var occurrenceEnd by mutableStateOf(anchor.plusDays(31).toString())
     var form by mutableStateOf<JSONObject?>(null)
-    var drafts by mutableStateOf<List<JSONObject>>(emptyList())
     var busy by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var notice by mutableStateOf<String?>(null)
-    private val draftMutex = Mutex()
-    private var draftPool = JSONObject()
-    private val draftKey = "time.editors.v1"
     private var preferencesLoaded = false
     private var contextId = repo.state.value.contextId
     private var work: Job? = null
     private var workSerial = 0L
     private var refreshAfterWork = false
     private var filterPreferenceDirty = false
-    private var draftSerial = 0L
     private var lastToday = LocalDate.now(ZoneId.of(zone))
     val today get() = LocalDate.now(ZoneId.of(zone))
     val project get() = projects.firstOrNull { it.s("id") == selectedProject }
@@ -77,9 +72,9 @@ internal class TimeViewModel(val repo: HubRepository) : ViewModel() {
     fun contextChanged(next: String) {
         if (next == contextId) return
         workSerial++; work?.cancel(); contextId = next; busy = false; refreshAfterWork = false; filterPreferenceDirty = false; preferencesLoaded = false
-        form = null; drafts = emptyList(); draftPool = JSONObject(); todos = emptyList(); projects = emptyList()
+        form = null; todos = emptyList(); projects = emptyList()
         eventSeries = emptyList(); todoSeries = emptyList(); todoList = null; calendar = null; exceptions = null; seriesAction = null
-        selectedProject = ""; error = null; notice = "接入上下文已改变，旧草稿保留在原上下文中"
+        selectedProject = ""; error = null; notice = "接入上下文已改变"
     }
     fun refresh() { if (busy) refreshAfterWork = true else run { refreshData() } }
     private suspend fun refreshData() {
@@ -96,7 +91,6 @@ internal class TimeViewModel(val repo: HubRepository) : ViewModel() {
             selectedProject = repo.preference("time.project") ?: ""
             categories = repo.preference("time.categories") ?: categories
             anchor = today; selectedDate = today; lastToday = today; occurrenceStart = today.toString(); occurrenceEnd = today.plusDays(31).toString()
-            draftMutex.withLock { draftPool = repo.draft(draftKey) ?: JSONObject(); updateDraftList() }
             preferencesLoaded = true
         }
         if (selectedProject.isNotBlank() && projects.none { it.s("id") == selectedProject }) { selectedProject = ""; repo.setPreference("time.project", "") }
@@ -147,24 +141,12 @@ internal class TimeViewModel(val repo: HubRepository) : ViewModel() {
         catch (e: Exception) { calendar = null; throw e }
     }
     fun begin(mode: String, data: JSONObject, snapshot: JSONObject? = null, id: String = snapshot?.s("id") ?: uuid(), extra: JSONObject? = null) {
-        form = draftPool.optJSONObject("$mode:$id")?.copyJson() ?: obj("mode" to mode, "id" to id, "data" to data, "snapshot" to snapshot, "extra" to extra, "context_id" to contextId)
-        error = null; if (snapshot == null || draftPool.has("$mode:$id")) persist()
+        form = obj("mode" to mode, "id" to id, "data" to data, "snapshot" to snapshot, "extra" to extra, "context_id" to contextId)
+        error = null
     }
-    fun change(key: String, value: Any?) { if (busy) return; form = form?.copyJson()?.apply { o("data").put(key, value ?: JSONObject.NULL) }; persist() }
-    fun replaceData(data: JSONObject) { if (busy) return; form = form?.copyJson()?.apply { put("data", data) }; persist() }
-    private fun updateDraftList() { drafts = draftPool.keys().asSequence().mapNotNull { draftPool.optJSONObject(it) }.toList() }
-    private fun persist() {
-        val frozen = form?.copyJson() ?: return
-        val serial = ++draftSerial; notice = "正在保存草稿…"
-        viewModelScope.launch { draftMutex.withLock {
-            try { val updated = draftPool.copyJson().put("${frozen.s("mode")}:${frozen.s("id")}", frozen); repo.saveDraft(draftKey, updated, frozen.s("context_id")); if (frozen.s("context_id") != contextId) return@withLock; draftPool = updated; updateDraftList(); if (serial == draftSerial) notice = "已保存到本机，尚未提交" }
-            catch (e: Exception) { error = "草稿保存失败：${e.message}" }
-        } }
-    }
-    fun restore(row: JSONObject) { form = row.copyJson(); error = null }
-    fun closeForm() { form = null; notice = "本机草稿已保留" }
-    private suspend fun removeDraft(id: String, expectedContext: String = contextId, mode: String? = form?.s("mode")) { draftMutex.withLock { val updated = draftPool.copyJson().apply { remove("$mode:$id") }; repo.saveDraft(draftKey, updated, expectedContext); draftPool = updated; updateDraftList() } }
-    fun discard() = run { form?.let { removeDraft(it.s("id")) }; form = null }
+    fun change(key: String, value: Any?) { if (busy) return; form = form?.copyJson()?.apply { o("data").put(key, value ?: JSONObject.NULL) } }
+    fun replaceData(data: JSONObject) { if (busy) return; form = form?.copyJson()?.apply { put("data", data) } }
+    fun closeForm() { form = null }
     fun todoFields(snapshot: JSONObject): JSONObject = obj("title" to snapshot.s("title"), "completed" to snapshot.optBoolean("completed"), "completed_at" to snapshot.opt("completed_at"), "deadline" to snapshot.opt("deadline"), "plan" to snapshot.opt("plan"), "extra_plans" to (snapshot.optJSONArray("extra_plans") ?: JSONArray()), "relations" to snapshot.opt("relations"), "skipped" to snapshot.optBoolean("skipped"))
     fun openTodo(snapshot: JSONObject? = null, parent: String? = null, projectId: String? = null) {
         val data = snapshot?.let(::todoFields) ?: obj("title" to "", "completed" to false, "completed_at" to null, "deadline" to null, "plan" to null, "extra_plans" to JSONArray(), "relations" to if (parent != null || projectId != null) obj("parent_id" to parent, "primary_project_id" to projectId, "project_ids" to JSONArray()) else null, "skipped" to false)
@@ -213,7 +195,7 @@ internal class TimeViewModel(val repo: HubRepository) : ViewModel() {
     fun delete(mode: String, snapshot: JSONObject) = run {
         val path = when (mode) { "todo" -> "/todos"; "project" -> "/projects"; "event" -> "/events"; "todo-series" -> "/todo-series"; "event-series" -> "/event-series"; else -> error("请从发生项菜单取消") }
         mutate("$path/${enc(snapshot.s("id"))}", "DELETE", obj("request_id" to uuid(), "base_version" to snapshot.getLong("version")))
-        removeDraft(snapshot.s("id"), mode = mode); form = null; refreshData()
+        form = null; refreshData()
     }
     private suspend fun mutate(path: String, method: String, body: JSONObject, expectedContext: String = contextId) = repo.command(path, method, body, expectedContext)
     fun save() = run {
@@ -252,8 +234,8 @@ internal class TimeViewModel(val repo: HubRepository) : ViewModel() {
             else -> error("未知表单")
         }
         mutate(path, method, body, f.s("context_id"))
-        require(f.s("context_id") == repo.state.value.contextId) { "接入上下文已改变，原草稿留在原上下文供核对" }
-        removeDraft(f.s("id"), f.s("context_id"), f.s("mode")); if (form?.s("id") == f.s("id") && form?.s("mode") == f.s("mode")) form = null; notice = "已保存到服务器"; refreshData()
+        require(f.s("context_id") == repo.state.value.contextId) { "接入上下文已改变" }
+        if (form?.s("id") == f.s("id") && form?.s("mode") == f.s("mode")) form = null; notice = "已保存到服务器"; refreshData()
     }
     private fun validateTodo(data: JSONObject) {
         require(data.s("title").isNotBlank()) { "请输入标题" }

@@ -44,11 +44,6 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
                 .put(replace_handler)
                 .delete(delete_handler),
         )
-        .merge(sync::http::dedicated_conflict_routes(
-            "/vault/conflicts",
-            &[&super::SYNC_ENTITY],
-            "vault_conflict_required",
-        ))
         .layer(DefaultBodyLimit::max(128 * 1024))
 }
 #[derive(Deserialize)]
@@ -272,9 +267,6 @@ pub(super) fn mutate(
     mut request: Mutation,
 ) -> Result<Reply, ApiError> {
     device.sync_scope.check(Scope::Vault)?;
-    if device.baseline_required {
-        return Err(ApiError::conflict("baseline_required"));
-    }
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
     let prior=tx.query_row("SELECT request_json,response_status,response_json FROM vault_requests WHERE device_id=?1 AND request_id=?2",(&device.device_id,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
@@ -304,13 +296,6 @@ pub(super) fn mutate(
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error":code,"current":current})),
     };
-    crate::core::sync::conflicts::capture(
-        tx,
-        &device.device_id,
-        &super::SYNC_ENTITY,
-        &canonical,
-        &reply,
-    )?;
     tx.execute("INSERT INTO vault_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence) VALUES(?1,?2,?3,?4,?5,?6)",(&device.device_id,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference))?;
     Ok(reply)
 }
@@ -326,13 +311,8 @@ fn status(c: &Connection) -> Result<Reply, ApiError> {
         [],
         |r| r.get(0),
     )?;
-    let conflicts: i64 = c.query_row(
-        "SELECT count(*) FROM sync_conflicts WHERE entity_type='vault' AND resolved=0",
-        [],
-        |r| r.get(0),
-    )?;
     Ok(Reply::ok(
-        json!({"initialized":initialized,"item_count":items,"unresolved_conflict_count":conflicts,"lock_state":"unknown","sequence":sequence(c)?}),
+        json!({"initialized":initialized,"item_count":items,"lock_state":"unknown","sequence":sequence(c)?}),
     ))
 }
 

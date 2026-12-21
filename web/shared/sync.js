@@ -42,12 +42,8 @@ function checkedDevice(me, own, safe, failure) {
   if (me.sync_protocol !== 16) throw failure("sync_protocol_upgrade_required");
   if (me.device_id !== own.clientId || typeof me.sync_generation !== "string"
       || !/^[0-9a-f]{64}$/.test(me.sync_generation)
-      || typeof me.baseline_required !== "boolean" || me.sync_scope !== undefined) throw failure("invalid_device_response");
+      || me.sync_scope !== undefined) throw failure("invalid_device_response");
   if (own.generation && own.generation !== me.sync_generation) throw failure("sync_generation_mismatch");
-  safe(me.acknowledged_cursor);
-  if (me.acknowledged_cursor > own.cursor) {
-    throw new Error("服务端进度领先本地状态。请恢复原状态或明确重新接入。");
-  }
   if (me.time_zone) saveDisplayZone(me.time_zone);
   return me;
 }
@@ -56,7 +52,7 @@ async function device(io, own, safe, failure) {
   return checkedDevice(await io.api("/devices/me", "GET", undefined, own, true), own, safe, failure);
 }
 
-export async function activateSync(io, access, saved, safe, failure, schema = {}) {
+export async function activateSync(io, access, saved, safe, failure, schema = {}, onCacheError) {
   const previous = io.session;
   const previousSync = io.sync;
   const own = {
@@ -74,7 +70,11 @@ export async function activateSync(io, access, saved, safe, failure, schema = {}
   io.session = own;
   io.sync = async () => {
     if (own !== io.session || own.offline) return;
-    try { await rebuildBaseline(io, access, own, safe, failure, schema); }
+    try {
+      // An in-flight cache page can predate a new write. Recheck after it finishes.
+      if (own.warmup) await own.warmup;
+      await rebuildBaseline(io, access, own, safe, failure, schema);
+    }
     catch (error) {
       if (isNetworkFailure(error) && own === io.session) offlineChanged(own, true);
       throw error;
@@ -89,11 +89,25 @@ export async function activateSync(io, access, saved, safe, failure, schema = {}
       await access.save({ generation: own.generation }, own.clientId);
     }
     if (saved.checkedDevice && me.high_watermark === own.cursor &&
-        confirmed(saved, own, io, me.baseline_required, me.acknowledged_cursor)) {
+        confirmed(saved, own, io)) {
       // Only live discovery can certify an unchanged context. Never persist this hint.
       own.baseline = false;
     } else {
-      await rebuildBaseline(io, access, own, safe, failure, schema, me);
+      if (onCacheError) {
+        // These views read their objects directly. Cache refresh must not gate editing.
+        own.baseline = false;
+        own.syncIncomplete = true;
+        own.warmup = rebuildBaseline(io, access, own, safe, failure, schema, me, true)
+          .catch((error) => {
+            if (own !== io.session) return;
+            own.syncIncomplete = true;
+            if (isNetworkFailure(error)) offlineChanged(own, true);
+            else onCacheError(error);
+          })
+          .finally(() => { own.warmup = null; });
+      } else {
+        await rebuildBaseline(io, access, own, safe, failure, schema, me);
+      }
     }
     if (own !== io.session) throw failure("cancelled");
     previous?.controller.abort(); offlineChanged(own, false); return own;
@@ -113,11 +127,11 @@ export async function activateSync(io, access, saved, safe, failure, schema = {}
   }
 }
 
-export function rebuildBaseline(io, access, own, safe, failure, schema = {}, checkedDevice) {
+export function rebuildBaseline(io, access, own, safe, failure, schema = {}, checkedDevice, background = false) {
   if (own !== io.session) return Promise.reject(failure("cancelled"));
   if (own.offline) return Promise.resolve();
   if (own.syncPromise) return own.syncPromise;
-  own.syncing = true;
+  own.syncing = !background;
   io.lock();
   own.syncPromise = pullBaseline(io, access, own, safe, failure, schema, checkedDevice).catch(async (error) => {
     if (error.status === 401 || ["sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(error.code)) {
@@ -133,33 +147,21 @@ export function rebuildBaseline(io, access, own, safe, failure, schema = {}, che
   return own.syncPromise;
 }
 
-function confirmed(saved, own, io, baselineRequired, acknowledged) {
+function confirmed(saved, own, io) {
   return own.syncIncomplete === false
     && saved.baselinePending === false && saved.localAccess === true && saved.invalidReason === null
     && saved.client?.id === own.clientId && saved.generation === own.generation
-    && saved.cursor === own.cursor && saved.pending === null && io.pending === null
-    && !baselineRequired && acknowledged === own.cursor;
+    && saved.cursor === own.cursor && saved.pending === null && io.pending === null;
 }
 
 async function pullBaseline(io, access, own, safe, failure, schema, checkedDevice) {
-  const me = checkedDevice ?? await device(io, own, safe, failure);
-  let acknowledged = me.acknowledged_cursor, baselineRequired = me.baseline_required;
-  async function ack() {
-    const result = await io.api("/sync/ack", "POST", { cursor: own.cursor }, own);
-    if (result.acknowledged_cursor !== own.cursor) throw failure("invalid_baseline_ack");
-    acknowledged = own.cursor;
-  }
-  // A previous attempt may have committed the page to IndexedDB but lost the ACK.
-  if (acknowledged < own.cursor) {
-    await ack();
-    if (baselineRequired) baselineRequired = (await device(io, own, safe, failure)).baseline_required;
-  }
+  if (!checkedDevice) await device(io, own, safe, failure);
   while (true) {
     const page = await io.api("/sync/changes?after=" + own.cursor + "&limit=200", "GET", undefined, own);
     const saved = await access.load();
     try {
       applyChanges(page, own.state, safe, failure, own.cursor, schema);
-      if (!page.changes.length && confirmed(saved, own, io, baselineRequired, acknowledged)) {
+      if (!page.changes.length && confirmed(saved, own, io)) {
         // The pull already rechecked session, scope and generation after the live cursor check.
         own.baseline = false;
         return;
@@ -180,11 +182,8 @@ async function pullBaseline(io, access, own, safe, failure, schema, checkedDevic
     }
     own.cursor = page.next_cursor;
     if (page.changes.length && own === io.session) io.changesApplied?.(page.changes);
-    if (acknowledged < own.cursor || baselineRequired) await ack();
     if (!page.has_more) break;
   }
-  const after = await device(io, own, safe, failure);
-  if (after.baseline_required || after.acknowledged_cursor !== own.cursor) throw failure("baseline_required");
   let saved = await access.load();
   if (saved.localAccess !== true || saved.invalidReason !== null)
     saved = await access.save({ localAccess: true, invalidReason: null }, own.clientId);

@@ -55,10 +55,6 @@ fn android_empty_restore_fixture() {
             let generation = fixture.generation();
             assert_ne!(old_generation, generation);
             assert_eq!(
-                fixture.count("SELECT count(*) FROM devices WHERE revoked=0"),
-                0
-            );
-            assert_eq!(
                 fixture.count("SELECT count(*) FROM owner_sessions WHERE revoked=0"),
                 0
             );

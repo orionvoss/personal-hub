@@ -203,16 +203,12 @@ fn validate_provisions(c: &Connection, objects: &BTreeMap<String, Snapshot>) -> 
         {
             return Err("invalid hosted provisioning binding".into());
         }
-        let scope: String = c
-            .query_row(
-                "SELECT sync_scope FROM devices WHERE id=?1",
-                [&actor],
-                |r| r.get(0),
-            )
-            .context("missing hosted provisioning client")?;
-        if !matches!(scope.as_str(), "all" | "mail") {
-            return Err("hosted provisioning client has wrong scope".into());
-        }
+        c.query_row(
+            "SELECT 1 FROM receipt_namespaces WHERE id=?1",
+            [&actor],
+            |_| Ok(()),
+        )
+        .context("missing hosted provisioning receipt namespace")?;
         let base_json:String=c.query_row("SELECT mail_data FROM sync_changes WHERE entity_type='mail' AND mail_id=?1 AND version=?2",(&id,base),|r|r.get(0)).context("missing hosted provisioning base history")?;
         let base_snapshot: Snapshot =
             serde_json::from_str(&base_json).context("invalid hosted provisioning base")?;
