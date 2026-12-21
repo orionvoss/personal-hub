@@ -51,7 +51,7 @@ fn recurrence_wal_snapshot_restore_and_corruption_rejection() {
         200
     );
     assert_eq!(
-        push(&f, &s, &a, &put("shared", "shared", 0, "legacy fixture")).status,
+        push(&f, &s, &a, &put("shared", "shared", 0, "project fixture")).status,
         200
     );
     assert_eq!(
@@ -141,7 +141,7 @@ fn recurrence_wal_snapshot_restore_and_corruption_rejection() {
     ca.sync(&restored, &rs);
     cb.sync(&restored, &rs);
     assert!(ca.state == cb.state);
-    for kind in ["record", "todo", "event"] {
+    for kind in ["project", "todo", "event"] {
         assert!(ca.state.contains_key(&(kind.into(), "shared".into())));
     }
     assert_eq!(ca.item("series", "gone")["deleted"], true);

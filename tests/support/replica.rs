@@ -129,7 +129,7 @@ impl Replica {
                 let kind = change["entity_type"].as_str().unwrap();
                 assert!(matches!(
                     kind,
-                    "record" | "todo" | "event" | "series" | "finance" | "project"
+                    "todo" | "event" | "series" | "finance" | "project"
                 ));
                 let snapshot = &change[kind];
                 if kind == "finance" {

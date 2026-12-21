@@ -481,7 +481,7 @@ fn recurrence_lifecycle_edits_concurrency_and_sql_rollback() {
     );
     // Same raw ID and request key in every authority namespace must remain distinct.
     assert_eq!(
-        push(&f, &s, &a, &put("shared", "shared", 0, "legacy fixture")).status,
+        push(&f, &s, &a, &put("shared", "shared", 0, "project fixture")).status,
         200
     );
     assert_eq!(
@@ -512,7 +512,7 @@ fn recurrence_lifecycle_edits_concurrency_and_sql_rollback() {
     cb.sync(&f, &s);
     assert!(ca.state == cb.state);
     assert_eq!(ca.item("series", "shared")["deleted"], true);
-    for kind in ["record", "todo", "event"] {
+    for kind in ["project", "todo", "event"] {
         assert_eq!(ca.item(kind, "shared")["deleted"], false);
     }
     let backup = f.directory.path().join("all");

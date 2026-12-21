@@ -24,7 +24,7 @@ fn identity(connection: &Connection) -> i32 {
 
 fn rows(connection: &Connection) -> rusqlite::Result<Vec<(i64, String, i64)>> {
     connection
-        .prepare("SELECT id, value, revision FROM _storage_probe ORDER BY id")?
+        .prepare("SELECT id, agent, expires_at FROM browser_entries ORDER BY id")?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect()
 }
@@ -150,7 +150,7 @@ fn rejects_current_version_with_missing_sync_schema_without_repairing_it() {
     let (_directory, path) = fixture();
     let connection = open_file(&path).unwrap();
     connection
-        .execute_batch("DROP TABLE sync_requests;")
+        .execute_batch("DROP TABLE project_requests;")
         .unwrap();
     connection.close().unwrap();
     let before = fs::read(&path).unwrap();

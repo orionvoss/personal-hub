@@ -264,7 +264,7 @@ fn finance_bills_wal_restore_cross_page_links_all_kinds_and_complete_baseline() 
     seed_bills(&f, &s, &a);
     create(&f, &s, &a, "one", "2024-01", terms(31, "expense", "1"));
     assert_eq!(
-        push(&f, &s, &a, &put("record", "record", 0, "baseline")).status,
+        push(&f, &s, &a, &put("project", "project", 0, "baseline")).status,
         200
     );
     assert_eq!(
@@ -361,7 +361,7 @@ fn finance_bills_wal_restore_cross_page_links_all_kinds_and_complete_baseline() 
     x.sync(&restored, &rs);
     y.sync(&restored, &rs);
     assert_eq!(x.state, y.state);
-    for kind in ["record", "todo", "event", "series", "finance"] {
+    for kind in ["project", "todo", "event", "series", "finance"] {
         assert!(x.state.keys().any(|(k, _)| k == kind));
     }
     let id = p["period"]["id"].as_str().unwrap();

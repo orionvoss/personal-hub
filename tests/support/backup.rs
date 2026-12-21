@@ -146,10 +146,10 @@ pub(crate) fn historical_state(connection: &Connection) -> Vec<Vec<String>> {
     sql_snapshot(
         connection,
         &[
-            "SELECT json_array(id,value,revision) FROM _storage_probe ORDER BY id",
-            "SELECT json_array(id,version,deleted,content) FROM sync_records ORDER BY id",
-            "SELECT json_array(sequence,record_id,version,deleted,content,device_id) FROM sync_changes ORDER BY sequence",
-            "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM sync_requests ORDER BY device_id,request_id",
+            "SELECT json_array(singleton,time_zone) FROM hub_settings",
+            "SELECT json_array(id,version,deleted,data) FROM time_projects ORDER BY id",
+            "SELECT json_array(sequence,project_id,version,deleted,project_data,device_id) FROM sync_changes ORDER BY sequence",
+            "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM project_requests ORDER BY device_id,request_id",
             "SELECT json_array(name,seq) FROM sqlite_sequence ORDER BY name",
         ],
     )

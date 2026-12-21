@@ -44,7 +44,7 @@ pub(super) fn seeded() -> (Fixture, Server, [PathBuf; 4]) {
     fixture
         .connection()
         .execute(
-            "INSERT INTO _storage_probe(id,value,revision) VALUES(?1,?2,?3)",
+            "INSERT INTO browser_entries(id,agent,created_at,expires_at,token_hash) VALUES(?1,?2,?3,8,randomblob(32))",
             (9_007_199_254_740_993_i64, "无敏感验收记录", 7),
         )
         .unwrap();
@@ -72,7 +72,7 @@ pub(super) fn bootstrap(
         let page = pull(fixture, server, header, cursor, 2);
         assert_eq!(page.status, 200);
         for change in page.body["changes"].as_array().unwrap() {
-            let record = &change["record"];
+            let record = &change["project"];
             records.insert(record["id"].as_str().unwrap().to_owned(), record.clone());
         }
         cursor = page.body["next_cursor"].as_i64().unwrap();
@@ -197,7 +197,7 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
         0
     );
     assert_eq!(
-        restored.count("SELECT count(*) FROM sync_records WHERE id='outside-backup'"),
+        restored.count("SELECT count(*) FROM time_projects WHERE id='outside-backup'"),
         0
     );
     assert_eq!(
@@ -224,7 +224,7 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
         ("GET", "/sync/changes?after=3", None),
         (
             "POST",
-            "/sync/push",
+            "/projects",
             Some(put(
                 "cached-before-revoke",
                 "revoked-owned",
@@ -293,7 +293,7 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
             ("GET", "/sync/changes?after=3", None),
             (
                 "POST",
-                "/sync/push",
+                "/projects",
                 Some(put("old-base-coincides", "live", 2, "must not overwrite")),
             ),
         ],
@@ -341,7 +341,7 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
     );
     assert_eq!(a_records["live"]["version"], 2);
     assert_eq!(a_records["gone"]["deleted"], true);
-    assert!(a_records["live"]["content"] == "version two");
+    assert!(a_records["live"]["data"]["description"] == "version two");
 
     let new_request = put("new-history-create", "new-after-restore", 0, "new fixture");
     let success = push(&restored, &server, &a, &new_request);
@@ -353,7 +353,7 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
         &server.address,
         Some(&a),
         "POST",
-        "/sync/push",
+        "/projects",
         Some(&new_request.to_string()),
         Some(&old_generation),
     );
@@ -390,12 +390,12 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
             &put("cannot-revive", "gone", 2, "blocked")
         )
         .body["error"],
-        "record_deleted"
+        "project_deleted"
     );
     let changes = pull(&restored, &server, &a, 5, 100);
     assert_eq!(changes.status, 200);
     assert_eq!(changes.body["changes"].as_array().unwrap().len(), 3);
-    assert_eq!(changes.body["changes"][2]["record"]["deleted"], true);
+    assert_eq!(changes.body["changes"][2]["project"]["deleted"], true);
     let committed = restored.snapshot();
     let first_pid = server.pid;
     server.stop();

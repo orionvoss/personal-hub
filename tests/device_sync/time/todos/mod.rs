@@ -69,9 +69,9 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
         post(&f, &s, &a, &create("other", "aaa", "independent")).status,
         200
     );
-    // Same record ID and same request key belong to a separate legacy namespace.
+    // Same record ID and same request key belong to a separate project namespace.
     assert_eq!(
-        push(&f, &s, &a, &put("shared", "one", 0, "legacy fixture")).status,
+        push(&f, &s, &a, &put("shared", "one", 0, "project fixture")).status,
         200
     );
     assert_eq!(call(&f, &s, &b, "GET", "/todos/one", None).status, 200);
@@ -88,7 +88,7 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
     ca.sync(&f, &s);
     assert_eq!(ca.item("todo", "one")["completed"], true);
     assert_eq!(ca.item("todo", "one")["version"], 3);
-    assert_eq!(ca.item("record", "one")["version"], 1);
+    assert_eq!(ca.item("project", "one")["version"], 1);
     let all = call(&f, &s, &a, "GET", "/todos?status=all", None);
     let ids: Vec<_> = all.body["todos"]
         .as_array()
@@ -222,7 +222,7 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
             &f,
             &s,
             &a,
-            &put("conc-same", "conc-one", 0, "separate legacy namespace")
+            &put("conc-same", "conc-one", 0, "separate project namespace")
         )
         .status,
         200
@@ -504,8 +504,8 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
         ("GET", "/sync/changes", None),
         (
             "POST",
-            "/sync/push",
-            Some(put("old", "record", 0, "legacy")),
+            "/projects",
+            Some(put("old", "project", 0, "legacy")),
         ),
     ] {
         let body = body.map(|v| v.to_string());

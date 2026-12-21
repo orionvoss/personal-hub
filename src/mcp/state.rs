@@ -240,11 +240,11 @@ mod tests {
                 (
                     "pending".into(),
                     Frozen {
-                        tool: "record_create".into(),
+                        tool: "project_create".into(),
                         arguments: json!({"request_id":"pending","content":"未确认请求"}),
                         generation: "fixture-generation".into(),
                         method: "POST".into(),
-                        path: "/records".into(),
+                        path: "/projects".into(),
                         body: "{\"request_id\":\"pending\"}".into(),
                         outcome: None,
                     },
@@ -252,13 +252,13 @@ mod tests {
                 (
                     "complete".into(),
                     Frozen {
-                        tool: "record_create".into(),
+                        tool: "project_create".into(),
                         arguments: json!({"request_id":"complete"}),
                         generation: "fixture-generation".into(),
                         method: "POST".into(),
-                        path: "/records".into(),
+                        path: "/projects".into(),
                         body: "{\"request_id\":\"complete\"}".into(),
-                        outcome: Some(json!({"sequence":42,"record":{"id":"first"}})),
+                        outcome: Some(json!({"sequence":42,"project":{"id":"first"}})),
                     },
                 ),
             ]),
@@ -287,8 +287,8 @@ mod tests {
         .unwrap();
         journal.state.integrity = original.integrity;
         journal.state.snapshots.insert(
-            "record:ordinary".into(),
-            json!({"id":"ordinary","version":1,"deleted":false,"content":"本机内容"}),
+            "project:ordinary".into(),
+            json!({"id":"ordinary","version":1,"deleted":false,"data":{"kind":"project","title":"本机内容"}}),
         );
         let memory_before = serde_json::to_vec(&journal.state).unwrap();
         let mut expected = journal.state.clone();
@@ -330,13 +330,12 @@ mod tests {
         let item = json!({"id":"fixture-item","kind":"item","version":1,"deleted":false,"data":{
             "format":1,"vault_id":"fixture-vault","key_id":"fixture-key","revision_id":"fixture-revision",
             "iv":STANDARD.encode([3;12]),"ciphertext":STANDARD.encode(vec![4;65_552])}});
-        let record =
-            json!({"id":"ordinary","version":1,"deleted":false,"content":"ordinary domain"});
+        let record = json!({"id":"ordinary","version":1,"deleted":false,"data":{"kind":"project","title":"ordinary domain"}});
         let mut state = State {
             snapshots: BTreeMap::from([
                 ("vault:vault-header".into(), header.clone()),
                 ("vault:fixture-item".into(), item.clone()),
-                ("record:ordinary".into(), record.clone()),
+                ("project:ordinary".into(), record.clone()),
             ]),
             ..State::default()
         };
@@ -344,7 +343,7 @@ mod tests {
         assert!(state.compact_vault_snapshots().unwrap());
         assert!(state.valid());
         assert_ne!(state.digest().unwrap(), old_digest);
-        assert_eq!(state.snapshots["record:ordinary"], record);
+        assert_eq!(state.snapshots["project:ordinary"], record);
         assert!(!state.compact_vault_snapshots().unwrap());
         for id in ["vault:vault-header", "vault:fixture-item"] {
             let metadata = &state.snapshots[id];

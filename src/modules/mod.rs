@@ -10,7 +10,6 @@ pub(crate) mod time;
 pub(crate) mod vault;
 
 pub(crate) const SYNC_ENTITIES: &[&crate::core::sync::EntityAdapter] = &[
-    &crate::core::sync::RECORD_ENTITY,
     &time::todos::SYNC_ENTITY,
     &time::events::SYNC_ENTITY,
     &time::recurrence::SYNC_ENTITY,
@@ -71,7 +70,6 @@ mod tests {
         let c = fixture();
         // A rejected request still needs an idempotency receipt.
         for (table, _kind, extra) in [
-            ("sync_requests", "all", ""),
             ("todo_requests", "time", ",reference_sequence"),
             ("event_requests", "time", ""),
             ("series_requests", "time", ""),

@@ -172,7 +172,7 @@ fn live_http_writes_and_uncheckpointed_wal_are_captured_as_one_committed_state()
     fixture
         .connection()
         .execute(
-            "INSERT INTO _storage_probe(id,value) VALUES(1,?1)",
+            "INSERT INTO browser_entries(token_hash,created_at,expires_at,agent) VALUES(randomblob(32),1,2,?1)",
             ["p".repeat(4 * 1024 * 1024)],
         )
         .unwrap();
@@ -204,7 +204,7 @@ fn live_http_writes_and_uncheckpointed_wal_are_captured_as_one_committed_state()
     assert_eq!(
         read_snapshot(&raw_copy)
             .query_row(
-                "SELECT count(*) FROM sync_records WHERE id='wal-only'",
+                "SELECT count(*) FROM time_projects WHERE id='wal-only'",
                 [],
                 |row| row.get::<_, i64>(0)
             )
@@ -246,7 +246,7 @@ fn live_http_writes_and_uncheckpointed_wal_are_captured_as_one_committed_state()
     assert_eq!(
         snapshot
             .query_row(
-                "SELECT count(*) FROM sync_records WHERE id='wal-only'",
+                "SELECT count(*) FROM time_projects WHERE id='wal-only'",
                 [],
                 |row| row.get::<_, i64>(0)
             )
@@ -262,8 +262,8 @@ fn live_http_writes_and_uncheckpointed_wal_are_captured_as_one_committed_state()
     assert_eq!(
         snapshot
             .query_row(
-                "SELECT count(*) FROM sync_records r JOIN sync_changes c ON c.record_id=r.id AND c.version=r.version
-                 WHERE r.content IS NOT c.content OR r.deleted IS NOT c.deleted",
+                "SELECT count(*) FROM time_projects r JOIN sync_changes c ON c.project_id=r.id AND c.version=r.version
+                 WHERE r.data IS NOT c.project_data OR r.deleted IS NOT c.deleted",
                 [],
                 |row| row.get::<_, i64>(0)
             )
@@ -271,25 +271,25 @@ fn live_http_writes_and_uncheckpointed_wal_are_captured_as_one_committed_state()
         0
     );
     let mut changes = snapshot
-        .prepare("SELECT sequence,record_id,version,deleted,content,device_id FROM sync_changes ORDER BY sequence")
+        .prepare("SELECT sequence,project_id,version,deleted,project_data,device_id FROM sync_changes ORDER BY sequence")
         .unwrap();
     let mut rows = changes.query([]).unwrap();
     let mut change_count = 0;
     while let Some(row) = rows.next().unwrap() {
         let sequence: i64 = row.get(0).unwrap();
         let record = json!({"id": row.get::<_, String>(1).unwrap(), "version": row.get::<_, i64>(2).unwrap(),
-            "deleted": row.get::<_, bool>(3).unwrap(), "content": row.get::<_, Option<String>>(4).unwrap()});
+            "deleted": row.get::<_, bool>(3).unwrap(), "data": row.get::<_, Option<String>>(4).unwrap().map(|v|serde_json::from_str::<Value>(&v).unwrap())});
         let device: String = row.get(5).unwrap();
         let success: String = snapshot
             .query_row(
-                "SELECT response_json FROM sync_requests WHERE device_id=?1 AND response_status=200 AND json_extract(response_json,'$.sequence')=?2",
+                "SELECT response_json FROM project_requests WHERE device_id=?1 AND response_status=200 AND json_extract(response_json,'$.sequence')=?2",
                 (&device, sequence),
                 |row| row.get(0),
             )
             .unwrap();
         assert!(
             serde_json::from_str::<Value>(&success).unwrap()
-                == json!({"record": record, "sequence": sequence}),
+                == json!({"project": record, "sequence": sequence}),
             "transaction receipt and change snapshot differ"
         );
         change_count += 1;
@@ -313,7 +313,7 @@ fn live_http_writes_and_uncheckpointed_wal_are_captured_as_one_committed_state()
     assert_eq!(
         snapshot
             .query_row(
-                "SELECT count(*) FROM sync_records WHERE id='after'",
+                "SELECT count(*) FROM time_projects WHERE id='after'",
                 [],
                 |row| row.get::<_, i64>(0)
             )

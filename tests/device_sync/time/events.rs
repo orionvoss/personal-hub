@@ -135,7 +135,7 @@ fn calendar_two_terminals_crud_moves_conversions_conflicts_and_three_type_isolat
         200
     );
     assert_eq!(
-        push(&f, &s, &a, &put("shared", "shared", 0, "legacy fixture")).status,
+        push(&f, &s, &a, &put("shared", "shared", 0, "project fixture")).status,
         200
     );
     let moved = data(timed(
@@ -199,7 +199,7 @@ fn calendar_two_terminals_crud_moves_conversions_conflicts_and_three_type_isolat
     assert!(ca.state == cb.state);
     assert_eq!(ca.item("event", "shared")["version"], 5);
     assert_eq!(ca.item("todo", "shared")["version"], 1);
-    assert_eq!(ca.item("record", "shared")["version"], 1);
+    assert_eq!(ca.item("project", "shared")["version"], 1);
     assert_eq!(call(&f, &s, &a, "GET", "/events/shared", None).status, 404);
     for (method, path, body) in [
         ("POST", "/events", create("recreate", "shared", standard())),
@@ -448,8 +448,8 @@ fn calendar_strict_inputs_gates_and_range_queries() {
             ("GET", "/sync/changes", None),
             (
                 "POST",
-                "/sync/push",
-                Some(&put("blocked", "record", 0, "fixture").to_string()),
+                "/projects",
+                Some(&put("blocked", "project", 0, "fixture").to_string()),
             ),
             ("GET", "/todos", None),
         ],
@@ -629,7 +629,7 @@ fn calendar_backup_restore_wal_and_corruption_rejection() {
             &f,
             &original,
             &a,
-            &put("shared", "shared", 0, "legacy fixture")
+            &put("shared", "shared", 0, "project fixture")
         )
         .status,
         200

@@ -6,18 +6,24 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
     let fixture = Fixture::new();
     let mut server = Server::start(&fixture);
     assert_eq!(fixture.count("SELECT count(*) FROM owner_sessions"), 0);
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_records"), 0);
+    assert_eq!(fixture.count("SELECT count(*) FROM time_projects"), 0);
     for (method, path) in [
         ("GET", "/devices/me"),
         ("GET", "/sync/changes"),
-        ("POST", "/sync/push"),
+        ("POST", "/projects"),
     ] {
         assert_eq!(
             request(&fixture, &server.address, None, method, path, None).status,
             401
         );
     }
-    for path in ["/devices", "/devices/register", "/owner", "/init"] {
+    for path in [
+        "/devices",
+        "/devices/register",
+        "/sync/push",
+        "/owner",
+        "/init",
+    ] {
         assert_eq!(
             request(
                 &fixture,
@@ -117,7 +123,7 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
     let mut forged_body = put("forged", "one", 0, "test");
     forged_body["device_id"] = json!("B");
     assert_eq!(push(&fixture, &server, &a, &forged_body).status, 400);
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_records"), 0);
+    assert_eq!(fixture.count("SELECT count(*) FROM time_projects"), 0);
     let cached = put("cached", "one", 0, "test");
     assert_eq!(push(&fixture, &server, &a, &cached).status, 200);
     let snapshot = fixture.snapshot();
@@ -127,7 +133,7 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
     for (method, path, body) in [
         ("GET", "/devices/me", None),
         ("GET", "/sync/changes", None),
-        ("POST", "/sync/push", Some(&cached)),
+        ("POST", "/projects", Some(&cached)),
     ] {
         assert_eq!(
             request(&fixture, &server.address, Some(&a), method, path, body).status,
@@ -162,16 +168,16 @@ fn real_failure_rollback_and_concurrent_atomic_winner() {
         put("key", "../one", 0, "bad id"),
         put("key", "one", -1, "bad version"),
         put("key", "one", 0, &"a".repeat(8193)),
-        json!({"request_id": "key", "record_id": "one", "base_version": 0,
+        json!({"request_id": "key", "id": "one", "base_version": 0,
             "operation": {"type": "delete", "content": "unknown field"}}),
-        json!({"request_id": "key", "record_id": "one", "base_version": 0,
+        json!({"request_id": "key", "id": "one", "base_version": 0,
             "operation": {"type": "put", "content": "ok"}, "client_timestamp": 0}),
     ] {
         assert_eq!(push(&fixture, &server, &a, &body).status, 400);
     }
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_records"), 0);
+    assert_eq!(fixture.count("SELECT count(*) FROM time_projects"), 0);
     assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), 0);
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_requests"), 0);
+    assert_eq!(fixture.count("SELECT count(*) FROM project_requests"), 0);
     assert_eq!(
         push(
             &fixture,
@@ -185,7 +191,7 @@ fn real_failure_rollback_and_concurrent_atomic_winner() {
     fixture
         .connection()
         .execute_batch(
-            "CREATE TRIGGER acceptance_fail BEFORE INSERT ON sync_requests
+            "CREATE TRIGGER acceptance_fail BEFORE INSERT ON project_requests
          WHEN NEW.request_id LIKE 'fail-%'
          BEGIN SELECT RAISE(ABORT, 'deliberate acceptance failure after record and change'); END;",
         )
@@ -216,11 +222,11 @@ fn real_failure_rollback_and_concurrent_atomic_winner() {
     let conflict = push(&fixture, &server, &a, &requests[2]);
     assert_eq!(conflict.status, 409); // The successful update advanced version to 2.
     assert_eq!(
-        fixture.count("SELECT version FROM sync_records WHERE id='existing'"),
+        fixture.count("SELECT version FROM time_projects WHERE id='existing'"),
         2
     );
     assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), 3);
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_requests"), 4);
+    assert_eq!(fixture.count("SELECT count(*) FROM project_requests"), 4);
     let committed = fixture.snapshot();
     assert_eq!(push(&fixture, &server, &a, &requests[0]).status, 200);
     assert_eq!(push(&fixture, &server, &a, &requests[1]).status, 200);
@@ -229,9 +235,9 @@ fn real_failure_rollback_and_concurrent_atomic_winner() {
         conflict.body
     );
     assert_eq!(fixture.snapshot(), committed);
-    let sr = fixture.count("SELECT count(*) FROM sync_records");
+    let sr = fixture.count("SELECT count(*) FROM time_projects");
     let sc = fixture.count("SELECT count(*) FROM sync_changes");
-    let sq = fixture.count("SELECT count(*) FROM sync_requests");
+    let sq = fixture.count("SELECT count(*) FROM project_requests");
     let race_body = put("race-retry", "race-one", 0, "once");
     let (left, right) = thread::scope(|scope| {
         let left = scope.spawn(|| push(&fixture, &server, &a, &race_body));
@@ -241,9 +247,12 @@ fn real_failure_rollback_and_concurrent_atomic_winner() {
     assert_eq!(left.status, 200);
     assert_eq!(right.status, 200);
     assert_eq!(left.body, right.body);
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_records"), sr + 1);
+    assert_eq!(fixture.count("SELECT count(*) FROM time_projects"), sr + 1);
     assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), sc + 1);
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_requests"), sq + 1);
+    assert_eq!(
+        fixture.count("SELECT count(*) FROM project_requests"),
+        sq + 1
+    );
     let (left, right) = thread::scope(|scope| {
         let left = scope.spawn(|| {
             push(
@@ -268,15 +277,24 @@ fn real_failure_rollback_and_concurrent_atomic_winner() {
     );
     let winner = if left.status == 200 { left } else { right };
     assert_eq!(
-        fixture.count("SELECT version FROM sync_records WHERE id='race-one'"),
+        fixture.count("SELECT version FROM time_projects WHERE id='race-one'"),
         2
     );
     assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), sc + 2);
     assert_eq!(
-        fixture.rows("SELECT content FROM sync_records WHERE id='race-one'"),
-        vec![winner.body["record"]["content"].as_str().unwrap()]
+        fixture.rows(
+            "SELECT json_extract(data,'$.description') FROM time_projects WHERE id='race-one'"
+        ),
+        vec![
+            winner.body["project"]["data"]["description"]
+                .as_str()
+                .unwrap()
+        ]
     );
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_requests"), sq + 3);
+    assert_eq!(
+        fixture.count("SELECT count(*) FROM project_requests"),
+        sq + 3
+    );
     let committed = fixture.snapshot();
     server.stop();
     let mut restarted = Server::start(&fixture);
@@ -296,13 +314,13 @@ fn two_terminals_sync_exact_content_conflicts_idempotency_and_tombstones() {
     assert_eq!(created.status, 200);
     assert_eq!(
         created.body,
-        json!({"record": {"id": "one", "version": 1, "deleted": false, "content": text}, "sequence": 1})
+        json!({"project": {"id": "one", "version": 1, "deleted": false, "data": create["data"]}, "sequence": 1})
     );
     let received = pull(&fixture, &server, &b, 0, 100);
     assert_eq!(received.status, 200);
     assert_eq!(
-        received.body["changes"][0]["record"],
-        created.body["record"]
+        received.body["changes"][0]["project"],
+        created.body["project"]
     );
     assert_eq!(received.body["changes"][0]["device_id"], "A");
     assert_eq!(
@@ -316,9 +334,9 @@ fn two_terminals_sync_exact_content_conflicts_idempotency_and_tombstones() {
         200
     );
     let received = pull(&fixture, &server, &a, 1, 100);
-    assert_eq!(received.body["changes"][0]["record"]["version"], 2);
+    assert_eq!(received.body["changes"][0]["project"]["version"], 2);
     assert_eq!(
-        received.body["changes"][0]["record"]["content"],
+        received.body["changes"][0]["project"]["data"]["description"],
         "B version 2"
     );
 
@@ -335,12 +353,12 @@ fn two_terminals_sync_exact_content_conflicts_idempotency_and_tombstones() {
     assert_eq!(conflict.body["error"], "version_conflict");
     assert_eq!(conflict.body["current"]["version"], 3);
     assert_eq!(
-        fixture.count("SELECT version FROM sync_records WHERE id='one'"),
+        fixture.count("SELECT version FROM time_projects WHERE id='one'"),
         3
     );
     assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), 3);
     assert_eq!(
-        fixture.rows("SELECT content FROM sync_records WHERE id='one'"),
+        fixture.rows("SELECT json_extract(data,'$.description') FROM time_projects WHERE id='one'"),
         vec!["A version 3"]
     );
 
@@ -349,15 +367,15 @@ fn two_terminals_sync_exact_content_conflicts_idempotency_and_tombstones() {
     assert_eq!(replay.status, 200);
     assert_eq!(replay.body, created.body);
     let reordered = format!(
-        "  {{\"operation\":{{\"content\":{},\"type\":\"put\"}},\"base_version\":0,\"record_id\":\"one\",\"request_id\":\"same-key\"}}  ",
-        json!(text)
+        r#"  {{"data":{},"base_version":0,"id":"one","request_id":"same-key"}}  "#,
+        create["data"]
     );
     let reordered = request_text(
         &fixture,
         &server.address,
         Some(&a),
         "POST",
-        "/sync/push",
+        "/projects",
         Some(&reordered),
     );
     assert_eq!(reordered.status, 200);
@@ -388,13 +406,13 @@ fn two_terminals_sync_exact_content_conflicts_idempotency_and_tombstones() {
     let removed = push(&fixture, &server, &a, &delete("delete-one", "one", 3));
     assert_eq!(removed.status, 200);
     assert_eq!(
-        removed.body["record"],
-        json!({"id": "one", "version": 4, "deleted": true, "content": null})
+        removed.body["project"],
+        json!({"id": "one", "version": 4, "deleted": true, "data": null})
     );
     let received = pull(&fixture, &server, &b, 4, 100);
     assert_eq!(
-        received.body["changes"][0]["record"],
-        removed.body["record"]
+        received.body["changes"][0]["project"],
+        removed.body["project"]
     );
     let replayed_conflict = push(&fixture, &server, &b, &losing_request);
     assert_eq!(replayed_conflict.status, 409);
@@ -414,23 +432,23 @@ fn two_terminals_sync_exact_content_conflicts_idempotency_and_tombstones() {
             &put(key, "one", version, "cannot revive"),
         );
         assert_eq!(response.status, 409);
-        assert_eq!(response.body["error"], "record_deleted");
+        assert_eq!(response.body["error"], "project_deleted");
         assert_eq!(response.body["current"]["version"], 4);
     }
     assert_eq!(
-        fixture.count("SELECT version FROM sync_records WHERE id='one'"),
+        fixture.count("SELECT version FROM time_projects WHERE id='one'"),
         4
     );
     assert_eq!(
-        fixture.count("SELECT deleted FROM sync_records WHERE id='one'"),
+        fixture.count("SELECT deleted FROM time_projects WHERE id='one'"),
         1
     );
     assert_eq!(
-        fixture.count("SELECT count(*) FROM sync_changes WHERE record_id='one'"),
+        fixture.count("SELECT count(*) FROM sync_changes WHERE project_id='one'"),
         4
     );
     assert_eq!(
-        fixture.rows("SELECT content FROM sync_records WHERE id='two'"),
+        fixture.rows("SELECT json_extract(data,'$.description') FROM time_projects WHERE id='two'"),
         vec!["independent"]
     );
     assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), 5);
@@ -454,7 +472,7 @@ fn two_terminals_sync_exact_content_conflicts_idempotency_and_tombstones() {
         .status,
         409
     );
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_records"), 2);
+    assert_eq!(fixture.count("SELECT count(*) FROM time_projects"), 2);
     server.stop();
 }
 
@@ -646,8 +664,8 @@ fn actual_new_server_process_retains_credentials_revocations_tombstones_cache_an
     assert_eq!(changes.body["next_cursor"], 2);
     let tail = pull(&fixture, &second, &b, 2, 2);
     assert_eq!(
-        tail.body["changes"][0]["record"],
-        json!({"id": "one", "version": 3, "deleted": true, "content": null})
+        tail.body["changes"][0]["project"],
+        json!({"id": "one", "version": 3, "deleted": true, "data": null})
     );
     assert_eq!(tail.body["next_cursor"], 4);
     let stale = push(
@@ -662,7 +680,7 @@ fn actual_new_server_process_retains_credentials_revocations_tombstones_cache_an
         ),
     );
     assert_eq!(stale.status, 409);
-    assert_eq!(stale.body["error"], "record_deleted");
+    assert_eq!(stale.body["error"], "project_deleted");
     assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), 4);
     second.stop();
     println!(

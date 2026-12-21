@@ -80,7 +80,7 @@ async fn full_sync(api: &Api, fixture: &Fixture, run: usize, objects: usize) -> 
         {
             return Err("sync_cursor_mismatch");
         }
-        // The measured full-sync path includes a private, durable page before ACK.
+        // The measured full-sync path includes a private, durable page per response.
         let path = fixture.path().join(format!("sync-{run}-{pages}.json"));
         let mut file = OpenOptions::new()
             .create_new(true)
@@ -94,13 +94,6 @@ async fn full_sync(api: &Api, fixture: &Fixture, run: usize, objects: usize) -> 
         std::fs::File::open(fixture.path())
             .and_then(|directory| directory.sync_all())
             .map_err(|_| "checkpoint_directory_sync_failed")?;
-        let ack = api.post("/sync/ack", &json!({"cursor":cursor})).await?;
-        if ack.body["acknowledged_cursor"] != cursor {
-            return Err("sync_ack_mismatch");
-        }
-        sample.max_bytes = sample.max_bytes.max(ack.bytes.len());
-        sample.total_bytes += ack.bytes.len();
-        sample.requests += 1;
         pages += 1;
         if !more {
             break;
@@ -156,13 +149,13 @@ pub async fn run(options: &Options, fixture: &Fixture, client: &reqwest::Client)
     metrics.insert("four_concurrent_reads".into(), summary(concurrent));
     let after_reads = fixture.resources()?;
     let mut sync = Vec::new();
-    // Fresh formal clients keep ACK monotonic. Three complete traversals suffice
+    // Use independent sessions. Three complete traversals suffice
     // for a small repeatable sample without multiplying setup or storage load.
     for run in 0..options.samples.min(3) {
         let replica = Api::login(client, &fixture.origin, &fixture.key).await?;
         sync.push(full_sync(&replica, fixture, run, options.objects).await?);
     }
-    metrics.insert("full_sync_with_durable_pages_and_ack".into(), summary(sync));
+    metrics.insert("full_sync_with_durable_pages".into(), summary(sync));
     let max_response = metrics
         .values()
         .filter_map(|v| v["max_response_bytes"].as_u64())
@@ -178,7 +171,7 @@ pub async fn run(options: &Options, fixture: &Fixture, client: &reqwest::Client)
             "after_reads":after_reads,"after_sync":fixture.resources()?},
         "method":{"clock":"client elapsed, response body read and JSON parsed","percentiles":"median and nearest-rank p95",
             "startup":"spawn to first successful health response; initialized empty database",
-            "full_sync":"includes private page file and directory fsync then ACK; fresh login excluded",
+            "full_sync":"includes private page file and directory fsync; fresh login excluded",
             "resources":"/proc server PID only; KiB; Threads are point samples, VmHWM is kernel high-water mark",
             "isolation":"fresh private temporary database, loopback HTTP, child-only CPU affinity; no real accounts or external network",
             "scope":"single sample workload, not a capacity or production latency guarantee"}}),

@@ -126,9 +126,9 @@ impl Fixture {
         sql_snapshot(
             &self.connection(),
             &[
-                "SELECT json_array(id, version, deleted, content) FROM sync_records ORDER BY id",
-                "SELECT json_array(sequence, record_id, version, deleted, content, device_id, entity_type, todo_id, title, completed, event_id, event_data, series_id, series_data, deadline, plan) FROM sync_changes ORDER BY sequence",
-                "SELECT json_array(device_id, request_id, request_json, response_status, response_json) FROM sync_requests ORDER BY device_id, request_id",
+                "SELECT json_array(id, version, deleted, data) FROM time_projects ORDER BY id",
+                "SELECT json_array(sequence, project_id, version, deleted, project_data, device_id, entity_type, todo_id, title, completed, event_id, event_data, series_id, series_data, deadline, plan) FROM sync_changes ORDER BY sequence",
+                "SELECT json_array(device_id, request_id, request_json, response_status, response_json) FROM project_requests ORDER BY device_id, request_id",
                 "SELECT json_array(client_id, revoked, length(token_hash)) FROM owner_sessions ORDER BY client_id,session_id",
                 "SELECT json_array(name, seq) FROM sqlite_sequence ORDER BY name",
                 "SELECT json_array(generation, restored_from_generation, restored_from_backup, restored_at_utc, baseline_sequence) FROM sync_history",

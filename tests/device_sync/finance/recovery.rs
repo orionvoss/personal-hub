@@ -227,7 +227,7 @@ fn finance_versions_currencies_boundaries_restart_and_wal_restore() {
     assert_eq!(balance(&f, &s, &a, "CNY"), "0");
 
     assert_eq!(
-        push(&f, &s, &a, &put("record", "record", 0, "retained")).status,
+        push(&f, &s, &a, &put("project", "project", 0, "retained")).status,
         200
     );
     assert_eq!(

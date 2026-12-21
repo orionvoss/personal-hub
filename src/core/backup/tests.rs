@@ -22,17 +22,15 @@ fn fixture() -> (TempDir, PathBuf, PathBuf) {
     let mut connection = Connection::open(&source).unwrap();
     crate::core::storage::upgrade(&mut connection).unwrap();
     connection
-        .execute_batch(
-            "INSERT INTO _storage_probe (id,value,revision) VALUES (42,'non-sensitive fixture',7);",
-        )
+        .execute_batch("UPDATE owner_login_limit SET attempts=7;")
         .unwrap();
     connection.close().unwrap();
     let artifact = directory.path().join("snapshot");
     create(
         &source,
         &artifact,
-        &[&crate::core::sync::RECORD_ENTITY],
-        &[],
+        crate::modules::SYNC_ENTITIES,
+        crate::modules::BACKUP_DOMAINS,
     )
     .unwrap();
     (directory, source, artifact)
@@ -73,7 +71,12 @@ fn valid_backup_is_read_only_private_and_restorable_with_special_path_characters
     let (directory, source, artifact) = fixture();
     let before_source = fs::read(&source).unwrap();
     let before = files(&artifact);
-    check(&artifact, &[&crate::core::sync::RECORD_ENTITY], &[]).unwrap();
+    check(
+        &artifact,
+        crate::modules::SYNC_ENTITIES,
+        crate::modules::BACKUP_DOMAINS,
+    )
+    .unwrap();
     assert_eq!(files(&artifact), before);
     assert_eq!(fs::read(&source).unwrap(), before_source);
     assert_eq!(
@@ -94,25 +97,26 @@ fn valid_backup_is_read_only_private_and_restorable_with_special_path_characters
     restore(
         &artifact,
         &special,
-        &[&crate::core::sync::RECORD_ENTITY],
-        &[],
+        crate::modules::SYNC_ENTITIES,
+        crate::modules::BACKUP_DOMAINS,
     )
     .unwrap();
     let connection = immutable(&special.join(SNAPSHOT)).unwrap();
     assert_eq!(
         connection
-            .query_row(
-                "SELECT revision FROM _storage_probe WHERE id=42",
-                [],
-                |row| row.get::<_, i64>(0)
-            )
+            .query_row("SELECT attempts FROM owner_login_limit", [], |row| row
+                .get::<_, i64>(0))
             .unwrap(),
         7
     );
     assert_eq!(
-        validation::database(&connection, &[&crate::core::sync::RECORD_ENTITY], &[])
-            .unwrap()
-            .high,
+        validation::database(
+            &connection,
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
+        )
+        .unwrap()
+        .high,
         0
     );
     assert_eq!(files(&artifact), before);
@@ -123,10 +127,12 @@ fn backup_creation_rejects_inconsistent_source_before_publication() {
     let (directory, source, original) = fixture();
     let old_backup = files(&original);
     let connection = Connection::open(&source).unwrap();
-    connection.execute(
-        "INSERT INTO sync_records(id,version,deleted,content) VALUES('unlogged',1,0,'missing history')",
-        [],
-    ).unwrap();
+    connection
+        .execute(
+            "INSERT INTO time_projects(id,version,deleted,data) VALUES('unlogged',1,0,'{}')",
+            [],
+        )
+        .unwrap();
     connection.close().unwrap();
     let original_source = fs::read(&source).unwrap();
     let candidate = directory.path().join("must-not-publish");
@@ -134,8 +140,8 @@ fn backup_creation_rejects_inconsistent_source_before_publication() {
         create(
             &source,
             &candidate,
-            &[&crate::core::sync::RECORD_ENTITY],
-            &[]
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
         )
         .is_err()
     );
@@ -247,9 +253,9 @@ fn malformed_and_incompatible_artifacts_are_rejected_without_changes() {
                     "foreign-database" => "PRAGMA application_id=7;",
                     "future-database" => "PRAGMA user_version=99;",
                     "old-schema" => "PRAGMA user_version=3;",
-                    "missing-table" => "DROP TABLE sync_requests;",
-                    "extra-trigger" => "CREATE TRIGGER unknown_change AFTER INSERT ON _storage_probe BEGIN SELECT 1; END;",
-                    "foreign-key" => "PRAGMA foreign_keys=OFF; INSERT INTO sync_changes(record_id,version,deleted,content,device_id) VALUES('missing',1,0,'fixture','missing');",
+                    "missing-table" => "DROP TABLE project_requests;",
+                    "extra-trigger" => "CREATE TRIGGER unknown_change AFTER INSERT ON todos BEGIN SELECT 1; END;",
+                    "foreign-key" => "PRAGMA foreign_keys=OFF; INSERT INTO sync_changes(entity_type,project_id,version,deleted,project_data,device_id) VALUES('project','missing',1,0,'{}','missing');",
                     "broken-sequence" => "INSERT INTO sqlite_sequence(name,seq) VALUES('sync_changes',7);",
                     _ => panic!("unhandled validation case"),
                 }).unwrap();
@@ -260,7 +266,12 @@ fn malformed_and_incompatible_artifacts_are_rejected_without_changes() {
         let before = files(&artifact);
         let source_before = fs::read(&source).unwrap();
         assert!(
-            check(&artifact, &[&crate::core::sync::RECORD_ENTITY], &[]).is_err(),
+            check(
+                &artifact,
+                crate::modules::SYNC_ENTITIES,
+                crate::modules::BACKUP_DOMAINS
+            )
+            .is_err(),
             "accepted case: {case}"
         );
         let target = directory.path().join("rejected-restore");
@@ -268,8 +279,8 @@ fn malformed_and_incompatible_artifacts_are_rejected_without_changes() {
             restore(
                 &artifact,
                 &target,
-                &[&crate::core::sync::RECORD_ENTITY],
-                &[]
+                crate::modules::SYNC_ENTITIES,
+                crate::modules::BACKUP_DOMAINS
             )
             .is_err(),
             "restored case: {case}"
@@ -297,8 +308,8 @@ fn conflicts_aliases_and_nonexistent_sources_preserve_existing_paths() {
         create(
             &source,
             &artifact,
-            &[&crate::core::sync::RECORD_ENTITY],
-            &[]
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
         )
         .is_err()
     );
@@ -306,8 +317,8 @@ fn conflicts_aliases_and_nonexistent_sources_preserve_existing_paths() {
         restore(
             &artifact,
             &artifact,
-            &[&crate::core::sync::RECORD_ENTITY],
-            &[]
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
         )
         .is_err()
     );
@@ -315,8 +326,8 @@ fn conflicts_aliases_and_nonexistent_sources_preserve_existing_paths() {
         restore(
             &artifact,
             &artifact.join("new"),
-            &[&crate::core::sync::RECORD_ENTITY],
-            &[]
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
         )
         .is_err()
     );
@@ -324,23 +335,38 @@ fn conflicts_aliases_and_nonexistent_sources_preserve_existing_paths() {
         restore(
             &artifact,
             &source,
-            &[&crate::core::sync::RECORD_ENTITY],
-            &[]
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
         )
         .is_err()
     );
     let alias = directory.path().join("alias");
     symlink(&artifact, &alias).unwrap();
-    assert!(restore(&artifact, &alias, &[&crate::core::sync::RECORD_ENTITY], &[]).is_err());
-    assert!(check(&alias, &[&crate::core::sync::RECORD_ENTITY], &[]).is_err());
+    assert!(
+        restore(
+            &artifact,
+            &alias,
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
+        )
+        .is_err()
+    );
+    assert!(
+        check(
+            &alias,
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
+        )
+        .is_err()
+    );
     let dangling = directory.path().join("dangling");
     symlink(directory.path().join("absent"), &dangling).unwrap();
     assert!(
         create(
             &source,
             &dangling,
-            &[&crate::core::sync::RECORD_ENTITY],
-            &[]
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
         )
         .is_err()
     );
@@ -348,8 +374,8 @@ fn conflicts_aliases_and_nonexistent_sources_preserve_existing_paths() {
         restore(
             &artifact,
             &dangling,
-            &[&crate::core::sync::RECORD_ENTITY],
-            &[]
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
         )
         .is_err()
     );
@@ -358,8 +384,8 @@ fn conflicts_aliases_and_nonexistent_sources_preserve_existing_paths() {
         create(
             &directory.path().join("missing.sqlite3"),
             &new,
-            &[&crate::core::sync::RECORD_ENTITY],
-            &[]
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
         )
         .is_err()
     );
@@ -371,8 +397,8 @@ fn conflicts_aliases_and_nonexistent_sources_preserve_existing_paths() {
         create(
             &source,
             &blocker.join("new"),
-            &[&crate::core::sync::RECORD_ENTITY],
-            &[]
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
         )
         .is_err()
     );
@@ -380,8 +406,8 @@ fn conflicts_aliases_and_nonexistent_sources_preserve_existing_paths() {
         restore(
             &artifact,
             &blocker.join("new"),
-            &[&crate::core::sync::RECORD_ENTITY],
-            &[]
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
         )
         .is_err()
     );
@@ -392,8 +418,8 @@ fn conflicts_aliases_and_nonexistent_sources_preserve_existing_paths() {
         restore(
             &artifact,
             &existing_directory,
-            &[&crate::core::sync::RECORD_ENTITY],
-            &[]
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
         )
         .is_err()
     );
@@ -425,13 +451,20 @@ fn pending_directories_are_never_accepted_as_published_backups() {
     let (directory, _source, artifact) = fixture();
     let pending = directory.path().join(format!("{PENDING}interrupted"));
     fs::rename(&artifact, &pending).unwrap();
-    assert!(check(&pending, &[&crate::core::sync::RECORD_ENTITY], &[]).is_err());
+    assert!(
+        check(
+            &pending,
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
+        )
+        .is_err()
+    );
     assert!(
         restore(
             &pending,
             &directory.path().join("new"),
-            &[&crate::core::sync::RECORD_ENTITY],
-            &[]
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS
         )
         .is_err()
     );
@@ -449,17 +482,23 @@ fn inconsistent_records_changes_receipts_are_rejected_even_with_recomputed_check
     ] {
         let (_directory, _source, artifact) = fixture();
         let connection = Connection::open(artifact.join(SNAPSHOT)).unwrap();
-        connection.execute_batch(
-            "INSERT INTO receipt_namespaces(id) VALUES('A');
-             INSERT INTO sync_records VALUES('one',1,0,'fixture');
-             INSERT INTO sync_changes(record_id,version,deleted,content,device_id) VALUES('one',1,0,'fixture','A');",
-        ).unwrap();
-        let request = serde_json::json!({"request_id":"first","record_id":"one","base_version":0,"operation":{"type":"put","content":"fixture"}});
-        let response = serde_json::json!({"record":{"id":"one","version":1,"deleted":false,"content":"fixture"},"sequence":1});
+        let encoded = r#"{"kind":"project","title":"fixture","description":null,"start_date":null,"end_date":null,"parent_id":null}"#;
+        let data: serde_json::Value = serde_json::from_str(encoded).unwrap();
+        connection
+            .execute_batch("INSERT INTO receipt_namespaces(id) VALUES('A');")
+            .unwrap();
+        connection
+            .execute("INSERT INTO time_projects VALUES('one',1,0,?1)", [encoded])
+            .unwrap();
+        connection.execute("INSERT INTO sync_changes(entity_type,project_id,version,deleted,project_data,device_id) VALUES('project','one',1,0,?1,'A')",[encoded]).unwrap();
+        let request = format!(
+            r#"{{"request_id":"first","project_id":"one","base_version":0,"operation":{{"type":"create","data":{encoded}}}}}"#
+        );
+        let response = serde_json::json!({"project":{"id":"one","version":1,"deleted":false,"data":data},"sequence":1});
         connection
             .execute(
-                "INSERT INTO sync_requests VALUES('A','first',?1,200,?2)",
-                (request.to_string(), response.to_string()),
+                "INSERT INTO project_requests VALUES('A','first',?1,200,?2,0)",
+                (&request, response.to_string()),
             )
             .unwrap();
         connection.close().unwrap();
@@ -467,48 +506,61 @@ fn inconsistent_records_changes_receipts_are_rejected_even_with_recomputed_check
             value["high_watermark"] = serde_json::json!(1)
         });
         rehash(&artifact);
-        check(&artifact, &[&crate::core::sync::RECORD_ENTITY], &[]).unwrap();
+        check(
+            &artifact,
+            crate::modules::SYNC_ENTITIES,
+            crate::modules::BACKUP_DOMAINS,
+        )
+        .unwrap();
         let connection = Connection::open(artifact.join(SNAPSHOT)).unwrap();
         match case {
             "record" => {
                 connection
-                    .execute("UPDATE sync_records SET content=?1", ["inconsistent"])
+                    .execute(
+                        "UPDATE time_projects SET data=json_set(data,'$.title',?1)",
+                        ["inconsistent"],
+                    )
                     .unwrap();
             }
             "change" => {
                 connection
-                    .execute("UPDATE sync_changes SET content=?1", ["inconsistent"])
+                    .execute(
+                        "UPDATE sync_changes SET project_data=json_set(project_data,'$.title',?1)",
+                        ["inconsistent"],
+                    )
                     .unwrap();
             }
             "missing-receipt" => {
-                connection.execute("DELETE FROM sync_requests", []).unwrap();
+                connection
+                    .execute("DELETE FROM project_requests", [])
+                    .unwrap();
             }
             "duplicate-receipt" => {
-                let mut request = request.clone();
+                let mut request: serde_json::Value = serde_json::from_str(&request).unwrap();
                 request["request_id"] = serde_json::json!("second");
                 connection
                     .execute(
-                        "INSERT INTO sync_requests VALUES('A','second',?1,200,?2)",
+                        "INSERT INTO project_requests VALUES('A','second',?1,200,?2,0)",
                         (request.to_string(), response.to_string()),
                     )
                     .unwrap();
             }
             "request" => {
-                let mut request = request.clone();
+                let mut request: serde_json::Value = serde_json::from_str(&request).unwrap();
                 request["base_version"] = serde_json::json!(3);
                 connection
                     .execute(
-                        "UPDATE sync_requests SET request_json=?1",
+                        "UPDATE project_requests SET request_json=?1",
                         [request.to_string()],
                     )
                     .unwrap();
             }
             "response" => {
                 let mut response = response.clone();
-                response["record"]["content"] = serde_json::json!("inconsistent");
+                response["project"]["data"]["title"] = serde_json::json!("inconsistent");
                 connection
                     .execute(
-                        "UPDATE sync_requests SET response_json=?1",
+                        "UPDATE project_requests SET response_json=?1",
                         [response.to_string()],
                     )
                     .unwrap();
@@ -519,7 +571,12 @@ fn inconsistent_records_changes_receipts_are_rejected_even_with_recomputed_check
         rehash(&artifact);
         let before = files(&artifact);
         assert!(
-            check(&artifact, &[&crate::core::sync::RECORD_ENTITY], &[]).is_err(),
+            check(
+                &artifact,
+                crate::modules::SYNC_ENTITIES,
+                crate::modules::BACKUP_DOMAINS
+            )
+            .is_err(),
             "accepted inconsistent transaction: {case}"
         );
         assert!(

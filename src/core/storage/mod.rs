@@ -133,6 +133,12 @@ mod concurrency {
         let database = Database::open(directory.path().join("concurrency.sqlite3"))
             .await
             .unwrap();
+        database
+            .call("prepare test table", |c| {
+                c.execute_batch("CREATE TABLE worker_test(id INTEGER PRIMARY KEY,value TEXT)")
+            })
+            .await
+            .unwrap();
         (directory, Arc::new(database))
     }
 
@@ -148,7 +154,7 @@ mod concurrency {
                 .call("held transaction", move |connection| {
                     let tx = connection.transaction()?;
                     tx.execute(
-                        "INSERT INTO _storage_probe(id,value) VALUES(1,'committed once')",
+                        "INSERT INTO worker_test(id,value) VALUES(1,'committed once')",
                         [],
                     )?;
                     started.send(()).unwrap();
@@ -191,7 +197,7 @@ mod concurrency {
                     database
                         .call("cancelled queue entry", move |connection| {
                             executed.fetch_add(1, Ordering::SeqCst);
-                            connection.execute("DELETE FROM _storage_probe", [])
+                            connection.execute("DELETE FROM worker_test", [])
                         })
                         .await
                 }));
@@ -213,7 +219,7 @@ mod concurrency {
             active.await.unwrap().unwrap();
             let count = database
                 .call("read completed transaction", |connection| {
-                    connection.query_row("SELECT count(*) FROM _storage_probe", [], |row| {
+                    connection.query_row("SELECT count(*) FROM worker_test", [], |row| {
                         row.get::<_, i64>(0)
                     })
                 })
@@ -259,7 +265,7 @@ mod concurrency {
         .unwrap();
         assert_eq!(
             connection
-                .query_row("SELECT count(*) FROM _storage_probe WHERE id=1", [], |r| {
+                .query_row("SELECT count(*) FROM worker_test WHERE id=1", [], |r| {
                     r.get::<_, i64>(0)
                 })
                 .unwrap(),

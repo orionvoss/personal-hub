@@ -115,7 +115,7 @@ async fn mcp_restore_full_five_type_five_finance_baseline_persists_every_page_be
             &f,
             &server,
             &web,
-            &put("record", "record", 0, "ordinary data")
+            &put("project", "project", 0, "ordinary data")
         )
         .status,
         200
@@ -186,7 +186,7 @@ async fn mcp_restore_full_five_type_five_finance_baseline_persists_every_page_be
     let state_path = restored.directory.path().join("baseline-state/state.json");
     let partial_state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
     assert_eq!(
-        partial_state["snapshots"]["record:record"]["content"],
+        partial_state["snapshots"]["project:project"]["data"]["description"],
         "ordinary data"
     );
     assert_eq!(partial_state["baseline_complete"], false);
@@ -212,7 +212,7 @@ async fn mcp_restore_full_five_type_five_finance_baseline_persists_every_page_be
     let state: Value = serde_json::from_slice(&fs::read(state_path).unwrap()).unwrap();
     let snapshots = state["snapshots"].as_object().unwrap();
     for key in [
-        "record:record",
+        "project:project",
         "todo:todo",
         "event:event",
         "series:series",

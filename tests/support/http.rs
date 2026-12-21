@@ -381,24 +381,36 @@ pub(crate) fn cookie_header(
     f.header(&format!("cookie-{}.headers", process::random_hex()), &text)
 }
 
-pub(crate) fn put(request_id: &str, record_id: &str, version: i64, content: &str) -> Value {
-    json!({"request_id": request_id, "record_id": record_id, "base_version": version,
-        "operation": {"type": "put", "content": content}})
+pub(crate) fn put(request_id: &str, id: &str, version: i64, description: &str) -> Value {
+    json!({"request_id":request_id,"id":id,"base_version":version,"data":{"kind":"project","title":"fixture","description":description,"start_date":null,"end_date":null,"parent_id":null}})
 }
 
-pub(crate) fn delete(request_id: &str, record_id: &str, version: i64) -> Value {
-    json!({"request_id": request_id, "record_id": record_id, "base_version": version,
-        "operation": {"type": "delete"}})
+pub(crate) fn delete(request_id: &str, id: &str, version: i64) -> Value {
+    json!({"request_id":request_id,"id":id,"base_version":version})
+}
+
+pub(crate) fn project_request(mut body: Value) -> (&'static str, String, Value) {
+    if body["base_version"] == 0 && body.get("data").is_some() {
+        return ("POST", "/projects".into(), body);
+    }
+    let id = body.as_object_mut().unwrap().remove("id").unwrap();
+    let method = if body.get("data").is_some() {
+        "PUT"
+    } else {
+        "DELETE"
+    };
+    (method, format!("/projects/{}", id.as_str().unwrap()), body)
 }
 
 pub(crate) fn push(fixture: &Fixture, server: &Server, header: &Path, body: &Value) -> Response {
+    let (method, path, body) = project_request(body.clone());
     request(
         fixture,
         &server.address,
         Some(header),
-        "POST",
-        "/sync/push",
-        Some(body),
+        method,
+        &path,
+        Some(&body),
     )
 }
 
@@ -453,7 +465,6 @@ impl Terminal {
                     matches!(
                         kind,
                         "todo"
-                            | "record"
                             | "event"
                             | "series"
                             | "finance"

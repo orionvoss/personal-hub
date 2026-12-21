@@ -88,14 +88,6 @@ pub(in crate::mcp) fn valid(kind: &str, snapshot: &Value) -> bool {
         return false;
     }
     match kind {
-        "record" => {
-            snapshot.as_object().is_some_and(|m| m.len() == 4)
-                && if snapshot["deleted"] == true {
-                    snapshot["content"].is_null()
-                } else {
-                    snapshot["content"].is_string()
-                }
-        }
         "todo" => serde_json::from_value::<Todo>(snapshot.clone()).is_ok_and(|todo| {
             if !todo.valid_recurrence() {
                 return false;
@@ -406,25 +398,25 @@ mod tests {
         let mut state = State {
             cursor: 1,
             snapshots: BTreeMap::from([(
-                "record:old".into(),
-                json!({"id":"old","version":1,"deleted":false,"content":"retained"}),
+                "project:old".into(),
+                json!({"id":"old","version":1,"deleted":false,"data":{"kind":"project","title":"retained"}}),
             )]),
             ..State::default()
         };
         let mut page = json!({"changes":[
-            {"sequence":2,"entity_type":"record","record":{"id":"new","version":1,"deleted":false,"content":"first"}},
-            {"sequence":3,"entity_type":"record","record":{"id":"new","version":2,"deleted":false,"content":"latest"}},
-            {"sequence":4,"entity_type":"record","record":{"id":"old","version":2,"deleted":true,"content":null}}
+            {"sequence":2,"entity_type":"project","project":{"id":"new","version":1,"deleted":false,"data":{"kind":"project","title":"first"}}},
+            {"sequence":3,"entity_type":"project","project":{"id":"new","version":2,"deleted":false,"data":{"kind":"project","title":"latest"}}},
+            {"sequence":4,"entity_type":"project","project":{"id":"old","version":2,"deleted":true,"data":null}}
         ],"next_cursor":4,"has_more":false,"high_watermark":4});
-        page["changes"][1]["record"]["version"] = json!(3);
+        page["changes"][1]["project"]["version"] = json!(3);
         assert_eq!(
             stage(&state, &page).err().unwrap().code,
             "invalid_baseline_version"
         );
         assert_eq!(state.cursor, 1);
         assert_eq!(state.snapshots.len(), 1);
-        assert_eq!(state.snapshots["record:old"]["content"], "retained");
-        page["changes"][1]["record"]["version"] = json!(2);
+        assert_eq!(state.snapshots["project:old"]["data"]["title"], "retained");
+        page["changes"][1]["project"]["version"] = json!(2);
         let staged = stage(&state, &page).unwrap_or_else(|fault| panic!("{}", fault.code));
         assert_eq!(staged.applied, 3);
         assert_eq!(staged.snapshots.len(), 2);
@@ -433,8 +425,8 @@ mod tests {
         state.snapshots.extend(staged.snapshots);
         state.cursor = staged.cursor;
         assert_eq!(state.cursor, 4);
-        assert_eq!(state.snapshots["record:new"]["content"], "latest");
-        assert_eq!(state.snapshots["record:old"]["deleted"], true);
+        assert_eq!(state.snapshots["project:new"]["data"]["title"], "latest");
+        assert_eq!(state.snapshots["project:old"]["deleted"], true);
         let empty = json!({"changes":[],"next_cursor":4,"has_more":false,"high_watermark":4});
         assert!(
             stage(&state, &empty)

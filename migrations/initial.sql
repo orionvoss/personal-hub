@@ -1,27 +1,5 @@
-CREATE TABLE _storage_probe (
-    id INTEGER PRIMARY KEY,
-    value TEXT NOT NULL
-, revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0)) STRICT;
-
 CREATE TABLE receipt_namespaces (
     id TEXT PRIMARY KEY NOT NULL CHECK(length(id) BETWEEN 1 AND 64 AND id NOT GLOB '*[^A-Za-z0-9_-]*')
-) STRICT;
-
-CREATE TABLE sync_records (
-    id TEXT PRIMARY KEY NOT NULL,
-    version INTEGER NOT NULL CHECK (version > 0),
-    deleted INTEGER NOT NULL CHECK (deleted IN (0, 1)),
-    content TEXT,
-    CHECK ((deleted = 0 AND content IS NOT NULL) OR (deleted = 1 AND content IS NULL))
-) STRICT;
-
-CREATE TABLE sync_requests (
-    device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),
-    request_id TEXT NOT NULL,
-    request_json TEXT NOT NULL,
-    response_status INTEGER NOT NULL CHECK (response_status IN (200, 409)),
-    response_json TEXT NOT NULL,
-    PRIMARY KEY (device_id, request_id)
 ) STRICT;
 
 CREATE TABLE sync_history (
@@ -191,10 +169,10 @@ CREATE TABLE material_requests(device_id TEXT NOT NULL REFERENCES receipt_namesp
 CREATE TABLE material_blobs(hash TEXT PRIMARY KEY NOT NULL CHECK(length(hash)=64),byte_length INTEGER NOT NULL CHECK(byte_length BETWEEN 0 AND 33554432),bytes BLOB NOT NULL,CHECK(length(bytes)=byte_length)) STRICT;
 
 CREATE TABLE "sync_changes"(
- sequence INTEGER PRIMARY KEY AUTOINCREMENT,record_id TEXT REFERENCES sync_records(id),
+ sequence INTEGER PRIMARY KEY AUTOINCREMENT,
  version INTEGER NOT NULL CHECK(version>0),deleted INTEGER NOT NULL CHECK(deleted IN(0,1)),
- content TEXT,device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),
- entity_type TEXT NOT NULL DEFAULT 'record' CHECK(entity_type IN('record','todo','event','series','finance','project','todo_series','vault','mail','material')),
+ device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),
+ entity_type TEXT NOT NULL CHECK(entity_type IN('todo','event','series','finance','project','todo_series','vault','mail','material')),
  todo_id TEXT REFERENCES todos(id),title TEXT,completed INTEGER,event_id TEXT REFERENCES events(id),event_data TEXT,
  series_id TEXT REFERENCES calendar_series(id),series_data TEXT,
  deadline TEXT CHECK(deadline IS NULL OR(entity_type='todo' AND deleted=0 AND json_valid(deadline) AND json_type(deadline)='object')),
@@ -214,29 +192,26 @@ CREATE TABLE "sync_changes"(
  UNIQUE(mail_id,version),
  UNIQUE(vault_id,version),
  UNIQUE(todo_series_id,version),
- UNIQUE(record_id,version),UNIQUE(todo_id,version),UNIQUE(event_id,version),UNIQUE(series_id,version),UNIQUE(finance_id,version),UNIQUE(project_id,version),
+ UNIQUE(todo_id,version),UNIQUE(event_id,version),UNIQUE(series_id,version),UNIQUE(finance_id,version),UNIQUE(project_id,version),
  CHECK(
- (entity_type='record' AND record_id IS NOT NULL AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL
- AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL
- AND((deleted=0 AND content IS NOT NULL)OR(deleted=1 AND content IS NULL)))
- OR(entity_type='todo' AND todo_id IS NOT NULL AND record_id IS NULL AND event_id IS NULL AND series_id IS NULL
- AND content IS NULL AND event_data IS NULL AND series_data IS NULL
+ (entity_type='todo' AND todo_id IS NOT NULL AND event_id IS NULL AND series_id IS NULL
+ AND event_data IS NULL AND series_data IS NULL
  AND((deleted=0 AND title IS NOT NULL AND completed IS NOT NULL AND completed IN(0,1) AND length(CAST(title AS BLOB)) BETWEEN 1 AND 1024 AND instr(title,char(0))=0)OR(deleted=1 AND title IS NULL AND completed IS NULL)))
- OR(entity_type='event' AND event_id IS NOT NULL AND record_id IS NULL AND todo_id IS NULL AND series_id IS NULL
- AND content IS NULL AND title IS NULL AND completed IS NULL AND series_data IS NULL
+ OR(entity_type='event' AND event_id IS NOT NULL AND todo_id IS NULL AND series_id IS NULL
+ AND title IS NULL AND completed IS NULL AND series_data IS NULL
  AND((deleted=0 AND event_data IS NOT NULL AND json_valid(event_data) AND json_type(event_data)='object')OR(deleted=1 AND event_data IS NULL)))
- OR(entity_type='series' AND series_id IS NOT NULL AND record_id IS NULL AND todo_id IS NULL AND event_id IS NULL
- AND content IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL
+ OR(entity_type='series' AND series_id IS NOT NULL AND todo_id IS NULL AND event_id IS NULL
+ AND title IS NULL AND completed IS NULL AND event_data IS NULL
  AND((deleted=0 AND series_data IS NOT NULL AND json_valid(series_data) AND json_type(series_data)='object')OR(deleted=1 AND series_data IS NULL)))
- OR(entity_type='finance' AND finance_id IS NOT NULL AND record_id IS NULL AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL
- AND content IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL
+ OR(entity_type='finance' AND finance_id IS NOT NULL AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL
+ AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL
  AND finance_data IS NOT NULL AND json_valid(finance_data) AND json_type(finance_data)='object')
- OR(entity_type='todo_series' AND todo_series_id IS NOT NULL AND record_id IS NULL AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL AND content IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL AND ((deleted=0 AND todo_series_data IS NOT NULL AND json_valid(todo_series_data) AND json_type(todo_series_data)='object')OR(deleted=1 AND todo_series_data IS NULL)))
- OR(entity_type='mail' AND mail_id IS NOT NULL AND mail_data IS NOT NULL AND json_valid(mail_data) AND json_type(mail_data)='object' AND record_id IS NULL AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL AND content IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL)
- OR(entity_type='material' AND material_id IS NOT NULL AND material_data IS NOT NULL AND json_valid(material_data) AND json_type(material_data)='object' AND record_id IS NULL AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL AND content IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL)
- OR(entity_type='vault' AND vault_id IS NOT NULL AND vault_data IS NOT NULL AND json_valid(vault_data) AND json_type(vault_data)='object' AND record_id IS NULL AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL AND content IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL)
- OR(entity_type='project' AND project_id IS NOT NULL AND record_id IS NULL AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL
- AND content IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL
+ OR(entity_type='todo_series' AND todo_series_id IS NOT NULL AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL AND ((deleted=0 AND todo_series_data IS NOT NULL AND json_valid(todo_series_data) AND json_type(todo_series_data)='object')OR(deleted=1 AND todo_series_data IS NULL)))
+ OR(entity_type='mail' AND mail_id IS NOT NULL AND mail_data IS NOT NULL AND json_valid(mail_data) AND json_type(mail_data)='object' AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL)
+ OR(entity_type='material' AND material_id IS NOT NULL AND material_data IS NOT NULL AND json_valid(material_data) AND json_type(material_data)='object' AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL)
+ OR(entity_type='vault' AND vault_id IS NOT NULL AND vault_data IS NOT NULL AND json_valid(vault_data) AND json_type(vault_data)='object' AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL)
+ OR(entity_type='project' AND project_id IS NOT NULL AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL
+ AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL
  AND((deleted=0 AND project_data IS NOT NULL AND json_valid(project_data) AND json_type(project_data)='object')OR(deleted=1 AND project_data IS NULL)))),
  CHECK((entity_type='mail' AND mail_id IS NOT NULL AND mail_data IS NOT NULL)OR(entity_type!='mail' AND mail_id IS NULL AND mail_data IS NULL)),
  CHECK((entity_type='material' AND material_id IS NOT NULL AND material_data IS NOT NULL)OR(entity_type!='material' AND material_id IS NULL AND material_data IS NULL)),

@@ -5,19 +5,18 @@ use crate::core::{
     storage::Database,
 };
 use axum::{
-    Json, Router,
+    Router,
     extract::{
         Path, Query, State,
-        rejection::{JsonRejection, PathRejection, QueryRejection},
+        rejection::{PathRejection, QueryRejection},
     },
     http::HeaderMap,
-    routing::{get, post},
+    routing::get,
 };
 use std::sync::Arc;
 
 pub(crate) fn routes(entities: &'static [&'static EntityAdapter]) -> Router<Arc<Database>> {
     Router::new()
-        .route("/sync/push", post(push))
         .route(
             "/sync/changes",
             get(move |state, headers, query| pull(state, headers, query, entities)),
@@ -28,20 +27,6 @@ pub(crate) fn routes(entities: &'static [&'static EntityAdapter]) -> Router<Arc<
                 module_pull(state, headers, scope, query, entities)
             }),
         )
-}
-
-async fn push(
-    State(database): State<Arc<Database>>,
-    headers: HeaderMap,
-    body: Result<Json<super::Push>, JsonRejection>,
-) -> Result<Reply, ApiError> {
-    let credential = Credential::from_headers(&headers)?;
-    auth::authorized(database, credential, move |transaction, device| {
-        super::check_generation(&headers, &device)?;
-        let Json(request) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
-        super::push(transaction, device, request)
-    })
-    .await
 }
 
 async fn pull(

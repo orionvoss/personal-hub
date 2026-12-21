@@ -11,7 +11,7 @@ fn terms(name: &str) -> Value {
 fn spec(kind: &str, id: &str, key: &str, version: i64, text: &str) -> (String, String, Value) {
     let create = version == 0;
     let (method, path, body) = match kind {
-        "record" => ("POST", "/sync/push".into(), put(key, id, version, text)),
+        "project" => project_request(put(key, id, version, text)),
         "todo" => {
             if create {
                 (
@@ -119,7 +119,7 @@ fn reconciliation_two_durable_offline_online_replicas_keep_all_independent_delta
         200
     );
     let kinds = [
-        "record",
+        "project",
         "todo",
         "event",
         "series",
@@ -253,11 +253,11 @@ fn reconciliation_text_appends_true_conflict_delete_edit_and_missing_base_never_
         409
     );
     assert_eq!(
-        pull(&f, &s, &a, 1, 1).body["changes"][0]["record"]["content"],
+        pull(&f, &s, &a, 1, 1).body["changes"][0]["project"]["data"]["description"],
         "共同文本\n远端追加\n"
     );
     assert_eq!(
-        f.count("SELECT version FROM sync_records WHERE id='note'"),
+        f.count("SELECT version FROM time_projects WHERE id='note'"),
         2
     );
     assert_eq!(push(&f, &s, &b, &delete("delete", "note", 2)).status, 200);
@@ -282,11 +282,11 @@ fn reconciliation_text_appends_true_conflict_delete_edit_and_missing_base_never_
         200
     );
     assert_eq!(
-        f.count("SELECT deleted FROM sync_records WHERE id='note'"),
+        f.count("SELECT deleted FROM time_projects WHERE id='note'"),
         1
     );
     assert_eq!(
-        f.count("SELECT count(*) FROM sync_records WHERE id='retained-note' AND deleted=0"),
+        f.count("SELECT count(*) FROM time_projects WHERE id='retained-note' AND deleted=0"),
         1
     );
     assert_eq!(
@@ -448,7 +448,7 @@ fn rejected_receipts_roll_back_and_replay_without_overwriting_authority() {
         push(&f, &s, &b, &put("remote", "note", 1, "remote")).status,
         200
     );
-    f.connection().execute_batch("CREATE TRIGGER reject_conflict_receipt BEFORE INSERT ON sync_requests WHEN NEW.request_id='local' BEGIN SELECT RAISE(ABORT,'fixture-only'); END;").unwrap();
+    f.connection().execute_batch("CREATE TRIGGER reject_conflict_receipt BEFORE INSERT ON project_requests WHEN NEW.request_id='local' BEGIN SELECT RAISE(ABORT,'fixture-only'); END;").unwrap();
     let body = put("local", "note", 1, "local");
     let before = f.snapshot();
     assert_eq!(push(&f, &s, &a, &body).status, 500);
@@ -460,7 +460,7 @@ fn rejected_receipts_roll_back_and_replay_without_overwriting_authority() {
     let before = f.snapshot();
     let replay = push(&f, &s, &a, &body);
     assert_eq!(replay.status, 409);
-    assert_eq!(replay.body["current"]["content"], "remote");
+    assert_eq!(replay.body["current"]["data"]["description"], "remote");
     assert_eq!(before, f.snapshot());
     let artifact = f.directory.path().join("with-receipts");
     backup_ok(&f, "create", &f.db, Some(&artifact));
@@ -470,7 +470,7 @@ fn rejected_receipts_roll_back_and_replay_without_overwriting_authority() {
         &artifact,
         &[(
             "changed-current",
-            "UPDATE sync_requests SET response_json=json_set(response_json,'$.current.content','tampered') WHERE request_id='local'",
+            "UPDATE project_requests SET response_json=json_set(response_json,'$.current.data.description','tampered') WHERE request_id='local'",
         )],
     );
     s.stop();

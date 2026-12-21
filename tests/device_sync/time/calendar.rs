@@ -514,7 +514,7 @@ fn calendar_restore_wal_backup_recovery_full_baselines_and_strict_damage_rejecti
             &json!({"request_id":"event","id":"event","base_version":0,"data":data("single","2026-10-26")}),
         ),
     );
-    push(&f, &s, &a, &put("record", "record", 0, "fixture"));
+    push(&f, &s, &a, &put("project", "project", 0, "fixture"));
     let wal = f.connection();
     wal.pragma_update(None, "journal_mode", "WAL").unwrap();
     wal.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
@@ -567,7 +567,7 @@ fn calendar_restore_wal_backup_recovery_full_baselines_and_strict_damage_rejecti
             "2026-10-26T01:00:00.123456789Z"
         );
         assert_eq!(t.item("event", "event")["version"], 1);
-        assert_eq!(t.item("record", "record")["version"], 1);
+        assert_eq!(t.item("project", "project")["version"], 1);
     }
     let after = op("after", 4);
     let result = restore(&r, &rs, &ra, "one", 1, &after);

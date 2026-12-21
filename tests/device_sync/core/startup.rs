@@ -58,7 +58,7 @@ fn startup_defaults_restart_occupied_port_and_relative_paths_use_owned_processes
     assert_eq!(s.address, "127.0.0.1:3000");
     assert!(f.db.is_file());
     assert_eq!(f.count("PRAGMA user_version"), SCHEMA_VERSION);
-    for table in ["_storage_probe", "todos", "events", "calendar_series"] {
+    for table in ["time_projects", "todos", "events", "calendar_series"] {
         assert_eq!(f.count(&format!("SELECT count(*) FROM {table}")), 0);
     }
     let log = fs::read_to_string(&s.log).unwrap();
@@ -89,7 +89,7 @@ fn startup_defaults_restart_occupied_port_and_relative_paths_use_owned_processes
     healthy(&f, &s);
     f.connection()
         .execute(
-            "INSERT INTO _storage_probe(id,value,revision) VALUES(42,'cross-process fixture',7)",
+            "INSERT INTO browser_entries(token_hash,created_at,id,agent,expires_at) VALUES(randomblob(32),1,42,'cross-process fixture',7)",
             [],
         )
         .unwrap();
@@ -98,7 +98,7 @@ fn startup_defaults_restart_occupied_port_and_relative_paths_use_owned_processes
     let mut s = Server::start(&f);
     assert_ne!(old_pid, s.pid);
     assert_eq!(
-        f.rows("SELECT id||'|'||value||'|'||revision FROM _storage_probe"),
+        f.rows("SELECT id||'|'||agent||'|'||expires_at FROM browser_entries"),
         ["42|cross-process fixture|7"]
     );
     assert!(
@@ -121,7 +121,7 @@ fn startup_defaults_restart_occupied_port_and_relative_paths_use_owned_processes
         "path={} schema_version={SCHEMA_VERSION}",
         f.db.display()
     )));
-    assert_eq!(f.count("SELECT count(*) FROM _storage_probe"), 0);
+    assert_eq!(f.count("SELECT count(*) FROM browser_entries"), 0);
     healthy(&f, &s);
     s.stop();
 }
@@ -194,9 +194,9 @@ fn startup_configuration_and_unusable_databases_fail_without_fallback_or_file_ch
 fn startup_refuses_legacy_db_without_opening_a_service_or_changing_bytes() {
     let f = Fixture::new();
     let c = f.connection();
-    c.execute_batch("CREATE TABLE _storage_probe(id INTEGER,value TEXT)")
+    c.execute_batch("CREATE TABLE old_fixture(id INTEGER,value TEXT)")
         .unwrap();
-    c.execute_batch("PRAGMA application_id=1346917698; PRAGMA user_version=1; INSERT INTO _storage_probe(id,value) VALUES(17,'old fixture');").unwrap();
+    c.execute_batch("PRAGMA application_id=1346917698; PRAGMA user_version=1; INSERT INTO old_fixture(id,value) VALUES(17,'old fixture');").unwrap();
     drop(c);
     let original = fs::read(&f.db).unwrap();
     failure(f.command(), "unsupported database version");
@@ -279,7 +279,7 @@ fn sigterm_drains_service_closes_database_and_preserves_committed_data() {
     assert_eq!(receipt.status, 200);
     f.connection()
         .execute(
-            "INSERT INTO _storage_probe(id,value,revision) VALUES(41,'SIGTERM fixture',7)",
+            "INSERT INTO browser_entries(token_hash,created_at,id,agent,expires_at) VALUES(randomblob(32),1,41,'SIGTERM fixture',7)",
             [],
         )
         .unwrap();
@@ -317,18 +317,18 @@ fn sigterm_drains_service_closes_database_and_preserves_committed_data() {
     assert!(log.contains("SIGTERM received; shutting down"));
     assert!(log.contains("Personal Hub stopped"));
     assert_eq!(
-        f.rows("SELECT value||'|'||revision FROM _storage_probe WHERE id=41"),
+        f.rows("SELECT agent||'|'||expires_at FROM browser_entries WHERE id=41"),
         ["SIGTERM fixture|7"]
     );
     let mut restarted = Server::start(&f);
     assert_ne!(restarted.pid, server.pid);
     assert_eq!(
-        f.count("SELECT revision FROM _storage_probe WHERE id=41"),
+        f.count("SELECT expires_at FROM browser_entries WHERE id=41"),
         7
     );
     assert_eq!(push(&f, &restarted, &actor, &mutation).body, receipt.body);
-    assert_eq!(f.count("SELECT count(*) FROM sync_records"), 1);
-    assert_eq!(f.count("SELECT count(*) FROM sync_requests"), 1);
+    assert_eq!(f.count("SELECT count(*) FROM time_projects"), 1);
+    assert_eq!(f.count("SELECT count(*) FROM project_requests"), 1);
     restarted.stop();
 }
 

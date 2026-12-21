@@ -90,7 +90,7 @@ fn owner_key_initialization_cookie_csrf_shared_session_logout_and_expiry() {
         200
     );
     assert_eq!(
-        pull(&f, &s, &b, 0, 1).body["changes"][0]["record"]["content"],
+        pull(&f, &s, &b, 0, 1).body["changes"][0]["project"]["data"]["description"],
         "shared owner data"
     );
     assert_eq!(
@@ -105,7 +105,7 @@ fn owner_key_initialization_cookie_csrf_shared_session_logout_and_expiry() {
         push(&f, &s, &a2, &put("one", "one", 0, "shared owner data")).status,
         200
     );
-    assert_eq!(f.count("SELECT count(*) FROM sync_records"), 1);
+    assert_eq!(f.count("SELECT count(*) FROM time_projects"), 1);
     f.connection()
         .execute_batch("UPDATE owner_sessions SET created_at=1,last_seen=2,expires_at=3")
         .unwrap();
@@ -222,7 +222,7 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
         .unwrap();
     f.connection()
         .execute_batch(
-            "CREATE TRIGGER auth_rollback_probe BEFORE INSERT ON sync_requests
+            "CREATE TRIGGER auth_rollback_probe BEFORE INSERT ON project_requests
          WHEN NEW.request_id='retry-after-auth-error'
          BEGIN SELECT RAISE(ABORT,'isolated auth rollback probe'); END;",
         )
@@ -244,9 +244,9 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
         "authentication update must roll back too"
     );
     assert_eq!(last_seen(b_id), prior);
-    assert_eq!(f.count("SELECT count(*) FROM sync_records"), 0);
+    assert_eq!(f.count("SELECT count(*) FROM time_projects"), 0);
     assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 0);
-    assert_eq!(f.count("SELECT count(*) FROM sync_requests"), 0);
+    assert_eq!(f.count("SELECT count(*) FROM project_requests"), 0);
     assert_eq!(call(&f, &s, &b, "GET", "/devices/me", None).status, 200);
     assert!(last_seen(b_id) > prior);
     assert_eq!(
@@ -261,9 +261,9 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
     assert_eq!(committed.status, 200);
     assert!(last_seen(a_id) > prior);
     assert_eq!(push(&f, &s, &a, &mutation).body, committed.body);
-    assert_eq!(f.count("SELECT count(*) FROM sync_records"), 1);
+    assert_eq!(f.count("SELECT count(*) FROM time_projects"), 1);
     assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 1);
-    assert_eq!(f.count("SELECT count(*) FROM sync_requests"), 1);
+    assert_eq!(f.count("SELECT count(*) FROM project_requests"), 1);
 
     let browser = key_login(&f, &s, &key, None, false);
     let ca = cookie_header(&f, &browser, true, None);
@@ -272,7 +272,7 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
     let program = key_login(&f, &s, &key, None, true);
     let bearer = program_header(&f, &program);
     assert_eq!(
-        push(&f, &s, &bearer, &put("seed", "record", 0, "one")).status,
+        push(&f, &s, &bearer, &put("seed", "project", 0, "one")).status,
         200
     );
     assert_eq!(
@@ -369,7 +369,7 @@ fn read_requests_throttle_last_seen_refresh_and_honor_revocation() {
         .unwrap();
     f.connection()
         .execute_batch(
-            "CREATE TRIGGER read_throttle_rollback_probe BEFORE INSERT ON sync_requests
+            "CREATE TRIGGER read_throttle_rollback_probe BEFORE INSERT ON project_requests
          WHEN NEW.request_id='rollback-after-305'
          BEGIN SELECT RAISE(ABORT,'isolated rollback probe'); END;",
         )

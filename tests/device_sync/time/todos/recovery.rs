@@ -68,7 +68,7 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
             &f,
             &original,
             &a,
-            &put("original-create", "live", 0, "legacy fixture")
+            &put("original-create", "live", 0, "project fixture")
         )
         .status,
         200
@@ -156,7 +156,7 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
     assert!(ca.state == cb.state && ca.state == before_a.state);
     assert_eq!(ca.item("todo", "live")["completed"], true);
     assert_eq!(ca.item("todo", "gone")["deleted"], true);
-    assert_eq!(ca.item("record", "live")["version"], 1);
+    assert_eq!(ca.item("project", "live")["version"], 1);
 
     let fresh = create("new-create", "new", "new generation");
     let success = post(&restored, &s, &ra, &fresh);

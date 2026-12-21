@@ -143,19 +143,10 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
     assert_eq!(same.status, 200);
     assert_eq!(same.body["namespace"], login.body["namespace"]);
     assert_ne!(same.body["session_token"], login.body["session_token"]);
-    for (method, path, body) in [
-        ("GET", "/sync/changes?after=0&limit=2", None),
-        (
-            "POST",
-            "/sync/push",
-            Some(put("not-global", "record", 0, "forbidden")),
-        ),
-    ] {
-        rejected(
-            call(&f, &s, &h, method, path, body.as_ref()),
-            "module_sync_required",
-        );
-    }
+    rejected(
+        call(&f, &s, &h, "GET", "/sync/changes", None),
+        "module_sync_required",
+    );
     rejected(
         call(
             &f,
