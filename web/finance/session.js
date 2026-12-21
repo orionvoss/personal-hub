@@ -154,7 +154,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
       async settle(result, item) {
         io.completion = { result, item };
         onReceipt(result, item);
-        void io.sync().catch(show);
+        io.refreshCache();
         await completeWrite();
       },
       rejected: () => {},

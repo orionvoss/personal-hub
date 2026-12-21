@@ -175,12 +175,8 @@ export function startFinancePage() {
     io.busy = true;
     io.lock();
     try {
-      try {
-        if (invalidate) invalidateViews();
-        if (sync) await io.sync?.();
-      } catch (error) {
-        if (own !== io.session || !io.session.offline || error.code !== "network") throw error;
-      }
+      if (invalidate) invalidateViews();
+      if (sync) io.refreshCache();
       await loadViews(own, false);
     } finally {
       if (own === io.session) {

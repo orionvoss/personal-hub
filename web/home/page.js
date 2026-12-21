@@ -67,10 +67,9 @@ async function refresh() {
   io.busy = true;
   io.lock();
   try {
-    await io.sync?.();
     if (own === io.session) await dashboard.load();
     if (own === io.session)
-      status(own.offline ? "当前为离线首页，可导航到已缓存模块。" : "工作台同步状态已更新。");
+      status(own.offline ? "当前为离线首页，可导航到已缓存模块。" : "工作台已刷新。");
   } finally {
     if (own === io.session) {
       io.busy = false;

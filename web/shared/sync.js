@@ -59,6 +59,7 @@ export async function activateModule(io, access, saved, scope, schema, failure) 
       own.cacheWarning = "本机副本未能保存，在线数据仍可用。";
     }
   }
+  const required = scope === "vault" || scope === "mail";
   let reading;
   io.sync = async () => {
     if (own !== io.session || own.offline) return;
@@ -67,17 +68,18 @@ export async function activateModule(io, access, saved, scope, schema, failure) 
     reading = read();
     try { await reading; }
     catch (error) {
-      if (own === io.session && isNetworkFailure(error) && own.cachedAt) offlineChanged(own, true);
+      if (required && own === io.session && isNetworkFailure(error) && own.cachedAt) offlineChanged(own, true);
       throw error;
     } finally { reading = null; }
   };
-  if (!own.offline) {
-    if (scope === "vault" || scope === "mail") {
+  if (required) {
+    if (!own.offline) {
       try { await io.sync(); }
       catch (error) { if (!own.offline) throw error; }
-    } else {
-      void io.sync().catch(() => { own.cacheWarning = "本机副本未能更新。"; });
     }
+  } else {
+    io.refreshCache = () => { void io.sync().catch(() => { own.cacheWarning = "本机副本未能更新。"; }); };
+    io.refreshCache();
   }
   return own;
 }

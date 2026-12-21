@@ -56,11 +56,7 @@ export function createMaterialSession(callbacks) {
     io.busy = true;
     lock();
     try {
-      try {
-        if (sync) await io.sync?.();
-      } catch (e) {
-        if (own !== io.session || !own.offline || e.code !== "network") throw e;
-      }
+      if (sync) io.refreshCache();
       if (own === io.session) await callbacks.refreshed();
     } finally {
       if (own === io.session) {
@@ -80,7 +76,7 @@ export function createMaterialSession(callbacks) {
     lock();
     status(
       own.offline
-        ? "离线本机副本，登录尚未验证。可编辑文字和文件元数据，文件字节需联网。"
+        ? "离线本机副本，登录尚未验证。仅可查看已缓存的文字和文件元数据，文件字节需联网。"
         : io.pending
           ? "上次资料请求结果未知，请原样重试。"
           : "已接入。笔记、文件与书签可在这里整理。",

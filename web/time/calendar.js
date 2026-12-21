@@ -113,8 +113,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       todosLoaded = true;
     }
     try {
-      try { if (sync) await io.sync?.(); }
-      catch (error) { if (!io.session?.offline || error.code !== "network") throw error; }
+      if (sync) io.refreshCache();
       if (ticket !== io.loadSerial) return false;
       if (!loaded && ["calendar-panel", "reminders-panel"].includes(panel)) await loadCalendar();
       else if (!loaded && reminders.enabled) void loadCalendar().catch(() => {

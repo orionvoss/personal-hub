@@ -59,6 +59,7 @@ export function createMailLocalEditor({ io }) {
       $("local-dialog").close();
     }
   }
+  on("local-form", "submit", saveLocal);
   on("local-close", "click", async () => {
     localEditor = null;
     $("local-dialog").close();

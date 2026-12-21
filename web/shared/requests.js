@@ -49,7 +49,7 @@ export async function requestJSON(path, { method, headers, body, signal }, failu
 }
 
 async function syncFailure(io, access, own, disconnect, error) {
-  if (["unauthorized", "sync_generation_mismatch", "sync_protocol_upgrade_required", "module_sync_protocol_upgrade_required"].includes(error.code)) {
+  if (["unauthorized", "sync_generation_mismatch", "sync_protocol_upgrade_required"].includes(error.code)) {
     io.beforeLogout?.();
     try { await access.invalidateLocal(error.code); }
     finally { if (own === io.session) disconnect(error); }
@@ -231,6 +231,12 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
       if (!await clear()) return;
       if (settle) {
         await settle(result, item);
+        return result;
+      }
+      if (io.refreshCache) {
+        io.refreshCache();
+        unlock();
+        await confirmed(result, item, () => io.refresh({ sync: false }));
         return result;
       }
       let synced = false;
