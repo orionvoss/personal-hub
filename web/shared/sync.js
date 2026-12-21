@@ -53,6 +53,21 @@ async function device(io, own, safe, failure) {
 }
 
 export async function activateSync(io, access, saved, safe, failure, schema = {}, onCacheError) {
+  // Web pages read their module through ordinary online endpoints. The shared
+  // historical stream remains available to native clients and MCP only.
+  const previous = io.session;
+  const own = {
+    clientId: saved.client?.id || null, generation: saved.generation || null,
+    cursor: saved.cursor || 0, baseline: false, syncIncomplete: false, syncing: false,
+    controller: new AbortController(), state: new Map(saved.snapshots || []),
+    offline: !!saved.offline, cachedAt: saved.syncedAt || null, cacheAsOf: saved.syncedAt || null,
+  };
+  io.session = own;
+  io.sync = async () => {};
+  offlineChanged(own, own.offline);
+  previous?.controller.abort();
+  return own;
+/*
   const previous = io.session;
   const previousSync = io.sync;
   const own = {
@@ -125,9 +140,11 @@ export async function activateSync(io, access, saved, safe, failure, schema = {}
     }
     throw error;
   }
-}
+}*/
 
 export function rebuildBaseline(io, access, own, safe, failure, schema = {}, checkedDevice, background = false) {
+  return Promise.resolve();
+/*
   if (own !== io.session) return Promise.reject(failure("cancelled"));
   if (own.offline) return Promise.resolve();
   if (own.syncPromise) return own.syncPromise;
@@ -145,7 +162,7 @@ export function rebuildBaseline(io, access, own, safe, failure, schema = {}, che
     if (own === io.session) io.lock();
   });
   return own.syncPromise;
-}
+}*/
 
 function confirmed(saved, own, io) {
   return own.syncIncomplete === false
