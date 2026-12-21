@@ -79,9 +79,6 @@ Thumbs.db
 .personal-hub-pending-*/
 manifest.json
 
-*.apk
-*.aab
-
 # Python bytecode from isolated SMTP verification tools.
 __pycache__/
 *.py[cod]

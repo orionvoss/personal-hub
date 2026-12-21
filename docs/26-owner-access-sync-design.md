@@ -4,9 +4,15 @@
 
 一个 Hub 只有一个所有者。用 `owner init` 生成随机访问密钥，客户端分开派生认证材料与密码库材料。只将认证材料通过 HTTPS 交给 `POST /auth/login`。服务端验证摘要和登录频率，随机生成会话秘密，数据库只存令牌摘要。登录密钥轮换会使所有旧会话失效，不能替代密码库密钥重包。
 
-浏览器通过私人邀请入口取得访问资格。五个页面共享 HttpOnly Cookie，写操作检查 Origin 和 CSRF。用 `GET /auth/session` 发现会话，`GET /auth/sessions` 列出有效会话。撤销其他会话使用 `POST /auth/sessions/revoke` 和公开会话 ID，当前会话使用 `POST /auth/logout`。程序登录设置 `program: true`，后续用独立 Bearer 会话。Android 通过 `sync_scope` 限定所需业务范围。探针使用独立机器凭据。
+浏览器通过私人邀请入口取得访问资格。五个页面共享 HttpOnly Cookie，写操作检查 Origin 和 CSRF。用 `GET /auth/session` 发现会话，`GET /auth/sessions` 列出有效会话。撤销其他会话使用 `POST /auth/sessions/revoke` 和公开会话 ID，当前会话使用 `POST /auth/logout`。程序登录设置 `program: true`，后续用独立 Bearer 会话。程序可通过 `access_scope` 限定所需业务范围。探针使用独立机器凭据。
 
-新登录不提交客户标识、恢复证明或进度。请求回执共用当前数据库世代的命名空间，重新登录不会创建另一份业务数据。实现中 `devices`、`device_id` 和 `/devices/me` 等旧名称仍用于回执、历史来源、世代发现和校验，后续可继续归并。它们不决定业务归属。
+同一数据库世代的会话共享回执命名空间。退出再登录仍能按原请求取回结果。恢复备份会更换世代，旧请求不得跨世代自动重放。
+
+## 认证材料与会话
+
+完整访问密钥由 phubk2_ 和 64 个小写十六进制字符组成。以整个字符串的 ASCII 字节作为 HKDF-SHA256 输入，盐为空，输出长度各为 32 字节。登录用途的 info 为 personal-hub/auth/v1，将派生结果编码为小写十六进制并加 phuba1_ 前缀作为 auth_key。密码库用途的 info 为 personal-hub/vault/v1，原始派生字节只在客户端用于[密钥包装](vault.md)。
+
+登录请求带 X-Personal-Hub-Login 请求头，值为 1。程序登录可指定 time、finance、material、mail 或 vault 范围，返回 session_token。通过 GET /auth/context 获取当前数据库世代和变化协议。浏览器使用 GET /auth/session 同时读取 context、时区和 CSRF 令牌。浏览器会话最长 30 天、闲置 7 天失效，程序会话最长 90 天、闲置 30 天失效。
 
 ## 写入与竞争
 
@@ -17,4 +23,4 @@
 
 ## 离线边界
 
-网页和 MCP 以在线业务接口为准。缓存、未确认请求和未提交表单分别处理。表单留在内存，未确认请求保留原始请求以避免重复执行。当前 Android 支持缓存读取和未确认写入保护。完整离线增删改及联网自动同步尚未实现，见[原生客户端](native-clients.md)。
+网页和 MCP 直接访问在线业务接口。网页按模块缓存只读数据，表单只在页面内存中保留。已发出但结果不明的写入单独保存，重试复用原键和原文。未来客户端见[架构](02-architecture.md)。

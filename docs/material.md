@@ -42,7 +42,7 @@
 
 ## 事务、同步与文件保留
 
-命令为 `{request_id,material_id,base_version,operation}`，operation 使用 type 标签：`create{kind,data}`、`replace{data}`、`delete`。create 的 base_version 为 0，其他为正整数。请求先认证并核对同步世代，使用现有事务、共同基准、版本冲突及设备/request_id 幂等机制。
+命令为 `{request_id,material_id,base_version,operation}`，operation 使用 type 标签：`create{kind,data}`、`replace{data}`、`delete`。create 的 base_version 为 0，其他为正整数。请求先认证并核对同步世代，使用现有事务、版本冲突及回执命名空间内的 request_id 幂等机制。
 
 成功响应为 `{material,sequence}`，冲突响应为 `{error,current}`。相同请求重试返回原收据，不重复增加版本或同步序列；同幂等键的不同请求被拒绝。
 

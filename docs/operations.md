@@ -1,6 +1,6 @@
 # 运行、页面与备份
 
-当前合同为 schema 27，协议 16、模块分页协议 3、备份格式 1。只对空目录初始化。
+当前合同为 schema 28，协议 16、备份格式 1。只对空目录初始化。
 
 本文件维护当前操作与 API 入口。产品取舍见[产品范围](01-product-scope.md)，数据权威和持久合同见[架构](02-architecture.md)，开发与隔离验证见[开发指南](development.md)。历史报告中的命令与版本代表当时状态。
 
@@ -114,13 +114,13 @@ GET /health 保持 200、application/json、精确 15 字节 {"status":"ok"}，�
 
 Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设置 PERSONAL_HUB_PUBLIC_ORIGIN=https://hub.example.invalid（用实际域名替换）。DNS 指向服务器 IP，TLS 反向代理使用该域名的可信证书并保留原 Host 和 Origin。代理限制请求大小并对会话接口禁用缓存，明文后端仅在服务器回环监听。网页登录与 MCP 登录的 Host 和 Origin 必须与配置的 HTTPS 入口匹配。生产域名和代理由部署时配置。
 
-Gmail 使用 `PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID`、`_CLIENT_SECRET`、`_REDIRECT_URI`，服务器完成 Google Web OAuth；Outlook/Gmail 的 scope、Testing 限制和最少配置步骤见[OAuth 配置](mail.md#gmail-与-outlook-oauth-只读授权)。App 只接受固定 `return_to:"android_mail"`，回跳不包含 token/state/code，并从正式接口重新核对账户状态。断开仅删除 Hub 连接凭据和授权状态，不撤销提供方账户里整个应用的授权。
+Gmail 使用 `PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID`、`_CLIENT_SECRET`、`_REDIRECT_URI`，服务器完成 Google Web OAuth；Outlook/Gmail 的 scope、Testing 限制和最少配置步骤见[OAuth 配置](mail.md#gmail-与-outlook-oauth-只读授权)。断开仅删除 Hub 连接凭据和授权状态，不撤销提供方账户里整个应用的授权。
 
 自建 Mox 连接使用管理员配置的回环 IMAP 与 CLI。入站、开户、重连、DNS、TLS 和独立备份见[自建邮箱运行](selfhost-mail.md)。
 
 ## 正式业务与同步
 
-登录后使用 `GET /devices/me` 获取世代和协议。普通请求带以下请求头。
+登录后使用 `GET /auth/context` 获取世代和协议。普通请求带以下请求头。
 
 ~~~text
 X-Personal-Hub-Generation: <已固定世代>
@@ -173,9 +173,9 @@ categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重�
 
 `GET /sync/changes` 的 `limit` 默认 100、范围 1–200，只限制最多条数，不保证固定页长。每页以包含响应外壳和 JSON 转义的 1 MiB 为字节预算；首个历史项单独超过预算时仍完整返回，保证游标可前进。短页仍可能 `has_more:true`，须按返回的 `next_cursor` 继续，直到 `has_more:false`。密码库 `GET /vault/items` 也使用包含外壳的 1 MiB 预算，须按 `has_more`／`next_after` 翻页，密文不截断。
 
-Android 应用只拉取自己模块的变化页。数据与游标在本机事务中一起保存。并发冲突时重新读取对象，核对后以新的请求 ID 和最新版本提交。
+按模块访问 GET /sync/modules/{scope}/changes?current=true&after=0&limit=200，每个对象只取最后一次变化。当前版本模式以本模块的最后变化序号为上限。省略 current 则按全局序号返回本模块各版本，两种读取方式分别维护本地游标。按 next_cursor 继续，落盘时将数据与游标放在同一事务内。遇到 409 后先核对再用新键提交。
 
-页面源码按 web/time、web/finance、web/vault、web/mail 组织，由正常二进制内置；需要支持 ES modules、BigInt、IndexedDB 和 Web Locks 的浏览器，无额外前端服务或构建系统。静态壳和领域本机草稿支持有限离线使用，重连不自动提交；具体见[离线合同](web.md#网页本地草稿与离线使用)。密码库需要安全上下文的原生 Web Crypto，入口为 `/vault`，使用、API 和访问密钥边界见[密码库](vault.md)。
+正常二进制内置网页资源。浏览器需要 ES modules、BigInt、IndexedDB 和 Web Locks。详见[网页会话和缓存](web.md)。
 项目／时期与子任务从日程页“项目／时期”和任务详情进入。日期不推移任务；完成各自独立，删除前须明确移动或解除引用，不级联丢失任务。完整日期、层次、归属／关联、API 与限制只在[日程关系合同](time.md#项目时期与子任务)维护。
 
 ## 本机备份、校验和恢复
@@ -188,7 +188,7 @@ personal-hub backup restore <backup-directory> <new-restore-directory>
 
 | 格式 1 来源 | create / check | restore |
 |---|---|---|
-| schema 27 | 业务数据、BLOB 与引用、变化记录、请求及效果回执、收信状态和开户记录 | 恢复到新目录，分配新世代并撤销旧会话 |
+| schema 28 | 业务数据、BLOB 与引用、变化记录、请求及效果回执、收信状态和开户记录 | 恢复到新目录，分配新世代并撤销旧会话 |
 
 
 SQLite Backup API 包含已提交 WAL 状态；快照时点是首笔成功读取。固定快照之后的写入不在备份内。目录 0700、快照/清单 0600；私有准备、拒绝覆盖的安全发布。check 不迁移或修改原件，restore 使用实际校验的同一份私有内容。

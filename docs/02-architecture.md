@@ -68,15 +68,14 @@ web/
   vault/                   # Web Crypto、内存密钥与密文提交
   material/                # 三类资料编辑及文件上传下载
   home/                    # 实际工作台、五模块入口与有限全局搜索
-    dashboard.js           # 现有待办查询与记账同步快照的只读展示
+    dashboard.js           # 现有待办查询与最近五笔记账查询的只读展示
   mail/                    # 连接、收信记录、阅读、本地整理和正文缓存
   probe/                   # 探针面板：page.js、tasks.js、detail.js、detail-checks.js、settings.js 等
-  shared/                  # DOM、全站访问门、持久上下文、冻结请求、基线与静态壳（无领域硬编码）
+  shared/                  # DOM、全站访问门、持久上下文、未确认请求、模块缓存与静态壳（无领域硬编码）
     basecoat-1.1.0.min.css # 锁定版本的预编译组件样式，本地内置；许可在 licenses/
     workspace.css          # 共享深色设计变量、控件、侧栏和顶栏
     shell.js               # 公共导航、状态详情、标签页与可见区域展开；不拥有领域写入
     preferences.js         # 可选本机界面/录入偏好；不保存业务正文、凭据或写请求
-tests/android_recovery_fixture.rs # 独立 Android 空恢复夹具
 tests/device_sync.rs       # 单一进程/HTTP 测试二进制的模块入口
 tests/device_sync/
   mcp/                     # mod、account、domains、finance、recovery、time
@@ -99,7 +98,7 @@ deploy/dual-vps/           # 双机（A 中转 + B 主控）WireGuard、nftables
 
 从 `src/app/mod.rs` 看服务组装，再进入对应 `src/modules/<领域>/` 的入口、HTTP、规则和存储；网页在同名 `web/<领域>/`，真实进程场景在同名 `tests/device_sync/`。日程的时期、项目、子任务和重复待办均留在 `time` 内；MCP 是薄适配层，不保存第二份领域权威，其工具合同和请求准备同样按五领域归类。
 
-依赖严格单向：通用认证、存储、HTTP、日期解析、同步、搜索、备份协调放在 `src/core/`（不导入具体业务领域，通过编译期静态适配描述介入各领域）；共享网页访问状态、请求和 DOM 工具放在 `web/shared/`（不导入业务目录或硬编码领域路由），由 `web/domains.js` 静态组装五领域前端适配；测试夹具放在 `tests/support/`。同级领域间不直接横向导入，跨模块的固定查询／一致性适配由 `core` 中明确命名的静态适配接口协调。网页公共冲突面板只负责比较、显式选择和决定协议，由领域会话传入适配与跳转配置；邮件、资料和密码库仍跳转各自专用页面。
+依赖严格单向：通用认证、存储、HTTP、日期解析、同步、搜索、备份协调放在 `src/core/`（不导入具体业务领域，通过编译期静态适配描述介入各领域）；共享网页访问状态、请求和 DOM 工具放在 `web/shared/`（不导入业务目录或硬编码领域路由），由 `web/domains.js` 静态组装五领域前端适配；测试夹具放在 `tests/support/`。同级领域间不直接横向导入，跨模块的固定查询／一致性适配由 `core` 中明确命名的静态适配接口协调。
 
 单个文件尽量承担所属模块的一项完整职责或完整业务流，避免过碎子目录跳转或将整个模块塞进单个大文件。入口文件负责组装和导出，领域特有规则留在领域内部，不为了缩短文件放入公共工具。测试按行为分类，共用夹具只保留一份，完整业务场景不拆碎断言。网页 HTML/CSS 片段可在 Rust 编译期拼接，保持原 URL、内容顺序和请求数；JavaScript 使用原生 ES 模块，无前端构建服务或运行时依赖。
 
@@ -153,12 +152,20 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 ## 密码库架构边界
 
-密码库保存加密头、独立版本的密文条目和幂等回执。浏览器与 Android 在客户端加密，服务端检查密文外壳和版本。
+密码库保存加密头、独立版本的密文条目和幂等回执。浏览器在客户端加密，服务端检查密文外壳和版本。
 
 ## 邮件架构边界
 
-`mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。Graph 按无失败文件夹即时落盘游标并隔离单封非致命错误，任务结束时在同一事务提交账户状态与任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，Mox 用回环 IMAP 拉取。Hub 使用独立本地已读、标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件。网页正文缓存使用绑定客户端和世代的独立 IndexedDB 记录。[邮件合同](mail.md) · [OAuth 说明](mail.md#gmail-与-outlook-oauth-只读授权) · [自建邮箱](selfhost-mail.md)
+`mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。Graph 按无失败文件夹即时落盘游标并隔离单封非致命错误，任务结束时在同一事务提交账户状态与任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，Mox 用回环 IMAP 拉取。Hub 使用独立本地已读、标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件。网页正文缓存使用绑定回执命名空间和世代的独立 IndexedDB 记录。[邮件合同](mail.md) · [OAuth 说明](mail.md#gmail-与-outlook-oauth-只读授权) · [自建邮箱](selfhost-mail.md)
 
-- `personal-hub`（主服务）与 `personal-hub-agent`（轻量远程采集）在同一 Cargo workspace 内共享 `probe-core/`（`/proc`/`/sys`/`statvfs`、协议、三网 TCPing、16 项服务检测与手动测速）。探针模块在 `src/modules/probe/`、`web/probe/` 与 `deploy/agent/`，数据独立保存于 `probe.sqlite3`，不进入现有业务设备同步流与主库备份合同（详见[探针](probe.md)）。
+- `personal-hub`（主服务）与 `personal-hub-agent`（轻量远程采集）在同一 Cargo workspace 内共享 `probe-core/`（`/proc`/`/sys`/`statvfs`、协议、三网 TCPing、16 项服务检测与手动测速）。探针模块在 `src/modules/probe/`、`web/probe/` 与 `deploy/agent/`，数据独立保存于 `probe.sqlite3`，不进入现有业务变化流与主库备份合同（详见[探针](probe.md)）。
+
+## 数据库与读取
+
+database_state 只有一行，记录世代、恢复来源和恢复时的序号。owner_sessions 管理会话。receipt_namespaces 给当前和已恢复世代的回执提供外键，重新登录沿用同一命名空间。各领域在同一个事务内修改权威对象、追加 object_changes 并记录请求及其结果。保留版本快照用于验证历史关系、账单与交易的一致性、文件历史和备份完整性。
+
+网页通过业务查询读取当前视图。模块变化页带 current=true 时只返回每个对象的最新版本，含删除标记。完整变化页用于显式增量读取和 MCP 可选副本。详见[读写约定](26-owner-access-sync-design.md)。
+
+## 未来原生客户端
 
 未来五个独立 Android 应用各自登录，使用通用 HTTP 业务接口和模块变化分页。各应用自行保存本地数据、待提交操作与游标，原子更新副本与游标，恢复后按世代重新读取。

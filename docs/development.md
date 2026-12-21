@@ -1,14 +1,14 @@
 # 开发与验证
 
-当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、同步和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)，资源测量口径见[性能与资源](performance.md)。历史各阶段交付报告和早期验收成绩已归档在 Git 标签 `archive/milestone-reports-2026-11`。
+当前源码和持久边界见[架构](02-architecture.md)，启动及 API 见[运行指南](operations.md)，交付流程见[Git 工作流](10-git-workflow.md)。认证、数据访问和 MCP 合同分别维护在[认证与冲突](26-owner-access-sync-design.md)和[MCP 使用](mcp.md)，资源测量口径见[性能与资源](performance.md)。历史各阶段交付报告和早期验收成绩已归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
-当前运行合同为 **schema 26、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1**。MCP 有 81 个工具，只读配置发现 36 个。开发验收使用隔离协议对端、临时库、模拟身份和自建内容。
+使用全新隔离库、模拟身份与本地协议对端。当前合同见[运行指南](operations.md)。
 
 正式模块名称为 **日程、记账、资料、邮件、密码库**，技术目录及测试前缀沿用 `time`、`finance`。项目／时期与子任务属于日程的既定内置范围；日程模块整体尚未完成，当前需求与边界见[产品范围](01-product-scope.md)。
 
 ## 正式验收
 
-最新完整门禁（2026-11-11 服务端稳定性审计后）通过 `scripts/check-server.sh`：Shell 语法检查、`cargo fmt --check`、全目标严格 Clippy（`-D warnings`）、**110 项单元测试**、**185 项集成／进程测试**及正常构建；6 项需外部夹具或资源隔离的手动测试按设计忽略。真实账号 OAuth、外部 SMTP 投递、最低 API 29 设备验证与正式生产部署尚未执行。
+完整服务端验收入口为 scripts/check-server.sh，涵盖 Shell 语法、格式、严格 Clippy、构建和工作区测试。
 
 构建注意：当前锁定的 `imap-proto 0.10.2` 在 Rust 1.99.1 下编译与测试通过，但 Cargo 会提示其代码将在未来 Rust 版本不兼容；后续升级工具链时须复核上游修复或替代版本。
 
@@ -33,28 +33,28 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync mcp:: -- --nocapture
 ~~~
 
-`tests/device_sync.rs` 只登记模块；`tests/device_sync/{time,finance,mail}/` 及 `material.rs`、`vault.rs` 与五个业务领域对应，`core/` 放公共能力，`mcp/` 放适配集成。`tests/support/` 管理私有目录与模拟设备、受控进程、curl 请求、完整分页终端、SQL 快照、备份及显式旧 schema 夹具；测试支持不依赖生产内部私有模块，也不向生产添加故障或改时入口。
+`tests/device_sync.rs` 只登记模块；`tests/device_sync/{time,finance,mail}/` 及 `material.rs`、`vault.rs` 与五个业务领域对应，`core/` 放公共能力，`mcp/` 放适配集成。`tests/support/` 管理私有目录与模拟会话、受控进程、curl 请求、完整分页终端、SQL 快照、备份及显式旧 schema 夹具；测试支持不依赖生产内部私有模块，也不向生产添加故障或改时入口。
 
 | 场景位置（tests/device_sync/） | 覆盖 |
 |---|---|
 | mcp/{mod,account,domains,finance,recovery,time}.rs | 官方 rmcp 真实 stdio、两版生命周期、当前工具发现及实际 outputSchema、首次登录互斥、旧配置拒绝与有效新身份无法套用旧日志、四个冲突工具、未知结果撤销及重登恢复、原业务与字节分页/故障/基线、真实 TLS 登录及写入、证书和主机名失败 |
-| core/identity_sync.rs | 模拟会话/撤销、record 门禁、幂等、分页/确认、竞争、SQL 回滚与新进程重放 |
-| core/module_sync.rs | 五模块独立接入、模块范围分页/ACK、跨页基线与恢复隔离 |
-| material.rs | 三类资料 CRUD、实际文件、组合搜索、字节预算分页、版本冲突、schema 19 升级及历史文件备份／损坏拒绝 |
+| core/identity_sync.rs | 会话与撤销、项目写入、幂等、分页、竞争、SQL 回滚与进程重启 |
+| core/module_sync.rs | 模块访问边界、分页、独立游标和恢复 |
+| material.rs | 三类资料 CRUD、实际文件、组合搜索、字节预算分页、版本冲突、历史文件备份／损坏拒绝 |
 | core/install.rs | 私有前缀全新安装、初始化／启动／登录、实际备份恢复、停机升级与配置密钥保留 |
 | core/search.rs、mcp/domains.rs | 六类原权威只读搜索／引用；资料/邮件/密码库真实 SDK 输出 Schema、长正文、手动候选与收据 |
-| core/owner_access.rs | 真实 CLI 生成密钥、Cookie/CSRF/同源、独立上下文、退出/到期、持久限速/轮换/撤销、schema 13 转换及原收据、严格旧备份与恢复 |
-| core/reconciliation.rs | 两个持久模拟端离线和在线独立增量、五类型/五记账 kind、同对象手动候选、文本及删除竞争、决定重启与第三次修改、SQL 整体回滚、备份中的候选及决定损坏拒绝 |
-| core/backup_{baselines,io}.rs | 恢复身份/完整基线、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
+| core/owner_access.rs | CLI 密钥、Cookie、CSRF、同源、退出、到期、限速、轮换和撤销 |
+| core/reconciliation.rs | 版本冲突、业务约束、回执回放和事务回滚 |
+| core/backup_{baselines,io}.rs | 恢复身份/完整副本、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
 | core/{startup,assets}.rs | 默认/显式配置、路径与退出、真实迁移、停机排空及上传准入；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
 | mail/{mod,providers,gmail,hosted,hosted_resources}.rs | Graph/Gmail 只读协议、OAuth/PKCE、分页、退役入口拒绝和隔离 Mox 收件及恢复 |
 | vault.rs | 密文头/条目、AES-GCM 密文与加密头重包历史和密文备份恢复；仅模拟秘密 |
-| time/projects.rs、time/todo_series.rs | 项目/时期与子任务日期/归属/循环/冲突/schema 15 与备份恢复；重复待办生命周期、物化/跳过/结束及历史恢复 |
-| time/todos/{mod,recovery,execution,deadlines,planning}.rs | 待办权威、严格门禁、版本/幂等/删除、多执行时段、截止/计划筛选与冲突、SQL 回滚、10×8 keep-alive 排空、新进程、schema 4 与恢复 |
+| time/projects.rs、time/todo_series.rs | 项目/时期与子任务日期/归属/循环/冲突 与备份恢复；重复待办生命周期、物化/跳过/结束及历史恢复 |
+| time/todos/{mod,recovery,execution,deadlines,planning}.rs | 待办权威、严格门禁、版本/幂等/删除、多执行时段、截止/计划筛选与冲突、SQL 回滚、10×8 keep-alive 排空、新进程、恢复 |
 | time/events.rs、time/{recurrence,recurrence_recovery}.rs | 单次/重复的生命周期、时间边界、查询、门禁/限额、并发回滚、WAL 快照与严格损坏拒绝 |
-| time/calendar.rs | 类别/关键词与有效实例、先过滤后限额、系列 seek 与例外、显式恢复竞争/回滚、WAL/完整基线 |
-| finance/{entries,recovery}.rs | 八位金额、八币种、交易/调整/预算、引用/日期/日末溢出、筛选/完整汇总/读取基准、竞争/重放/回滚、旧 schema 与严格损坏拒绝 |
-| finance/{bills,bills_recovery}.rs | 月末/身份/下月编辑/生命周期、精确确认、版本/重放、三处回滚、长期待处理/分页、schema 11、WAL/跨页关联基线和损坏拒绝 |
+| time/calendar.rs | 类别/关键词与有效实例、先过滤后限额、系列 seek 与例外、显式恢复竞争/回滚、WAL/完整副本 |
+| finance/{entries,recovery}.rs | 八位金额、八币种、交易/调整/预算、引用/日期/日末溢出、筛选/完整汇总/读取基准、竞争/重放/回滚严格损坏拒绝 |
+| finance/{bills,bills_recovery}.rs | 月末/身份/下月编辑/生命周期、精确确认、版本/重放、三处回滚、长期待处理/分页、WAL/跨页关联校验和损坏拒绝 |
 
 ## 测试责任与删减依据
 
@@ -70,7 +70,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 | scripts/dev-env.sh | 所有 WSL 开发入口使用，仅向子进程补现有 PATH/代理默认值 |
 | scripts/calendar-browser-fixture.sh | 正常二进制、私有库和模拟访问密钥。使用 util-linux 的 script 在伪终端生成模拟密钥。退出前核对可执行 inode 和精确 DB 路径 |
 | scripts/ui-browser-fixture.sh | UI 工作区隔离浏览器入口；复用正常服务、私有数据库及现有 Rust 邮件协议对端，提供模拟邮件和独立访问密钥；退出由自有停止文件协调清理 |
-| examples/resource-baseline/ | 当前可选 Rust 资源测量：私有库、单 CPU、正式 HTTP、逐页落盘及 ACK；包含未计时的响应真实性核对，方法和实测见 performance.md |
+| examples/resource-baseline/ | 当前可选 Rust 资源测量：私有库、单 CPU、正式 HTTP、逐页落盘；包含未计时的响应真实性核对，方法和实测见 performance.md |
 | scripts/performance-baseline.sh | 可选 release 构建/运行入口；必要时用现有 uv 准备临时 Python |
 | scripts/performance-baseline.py | 上一入口的实际数据生成、HTTP/CLI/并发计时及清理；Python 标准库 |
 | scripts/performance-query-plan.rs | Python 用 rustc 链接同版本 bundled SQLite，取得真实查询计划；非第二套性能入口 |
@@ -99,9 +99,9 @@ UI 工作区改动可使用下列入口同时启动正常服务和本机模拟�
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PHUB_UI_PORT=3391 /root/Project/scripts/ui-browser-fixture.sh
 ~~~
 
-该入口调用 `mail_workspace_browser_fixture`，预置 Graph/Gmail 模拟邮件、Hub 草稿及 `tests/support/ui_browser_seed.rs` 构造的日程、记账、资料与冲突样例；密码库由验收者使用夹具的同一把模拟访问密钥初始化。严禁使用真实邮箱、密码、数据库或已有用户浏览器状态；终止后脚本通过停止文件回收进程、对端和临时目录。**重编译正常二进制前须先停止夹具**，避免替换运行中的可执行文件而触发退出身份保护。
+该入口调用 `mail_workspace_browser_fixture`，预置 Graph/Gmail 模拟邮件及 `tests/support/ui_browser_seed.rs` 构造的日程、记账、资料与冲突样例；密码库由验收者使用夹具的同一把模拟访问密钥初始化。严禁使用真实邮箱、密码、数据库或已有用户浏览器状态；终止后脚本通过停止文件回收进程、对端和临时目录。**重编译正常二进制前须先停止夹具**，避免替换运行中的可执行文件而触发退出身份保护。
 
-按改动范围在代表性桌面尺寸与约 390px 手机尺寸验证真实页面：共享交互核对模块导航、页签键盘切换、深链跳转、编辑关闭、离线草稿恢复、手动冲突、退出与密码库锁定清除；邮件另核对手机返回、独立写信、显式发送、unknown 核对和完整时间分页。
+桌面与手机宽度分别核对共享登录、导航、编辑、离线只读、原请求重试、版本冲突、退出和密码库锁定。邮件使用隔离模拟服务验证正文、附件、整理及分页。
 
 真实 Hosted 的功能回归需要私有 Mox 与回环 DNS/SMTP 接收端（默认 `cargo test` 忽略，仅使用 `/tmp/personal-hub-hosted.*` 与 `mailbox-fixture.test`）：
 
@@ -119,23 +119,15 @@ scripts/mail-hosted-hub-fixture.sh /tmp/personal-hub-hosted.XXXXXX/mox.conf
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PHUB_BROWSER_PORT=3307 /root/Project/scripts/calendar-browser-fixture.sh
 ~~~
 
-该入口（3307）同样配合模拟访问密钥在独立浏览器上下文核对刷新、页面切换、周期账单确认、DevTools 拦截制造未知结果与 ack 截断、原请求重试及 390px `scrollWidth`。
+用隔离浏览器核对刷新、页面切换、周期账单确认、网络中断后的原请求重试及窄屏布局。
 
-低资源测量优先使用[性能与资源](performance.md#单-cpu-的实际-http-样本)中的 Rust `examples/resource-baseline/`。若需针对大数据规模对比记账／日程／周期账单分页与 SQLite 查询计划，可按需运行旧 Python 性能入口（支持 `--profiles daily large` 与 `--serve-browser large`）：
+低资源测量优先使用[性能与资源](performance.md#单-cpu-的实际-http-样本)中的 Rust `examples/resource-baseline/`。若需针对大数据规模对比记账／日程／周期账单分页与 SQLite 查询计划，可按需运行Python 性能入口（支持 `--profiles daily large` 与 `--serve-browser large`）：
 
 ~~~powershell
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-baseline.sh
 ~~~
 
 不为纯文档或路径整理机械重跑完整浏览器/性能矩阵；仅在变更影响查询、展开、校验或渲染时使用相同数据与方法对照。日志和截图仅保存在本地忽略目录。MCP 自动化登记在 `tests/device_sync.rs`（`mcp/` 子目录），Windows 适配器的构建和本机启动配置见[MCP 合同](mcp.md)。
-
-## Android 开发与验收
-
-五应用工程、独立 Windows 工具链、构建副本与 AVD 使用 [android/README.md](../android/README.md) 的 PowerShell 脚本；不在 UNC 上直接执行 Windows Gradle，不在副本改源码。Rust 服务继续沿用本页原有入口。
-
-常用定向任务为 `assembleDebug`、`testDebugUnitTest`、`assembleDebugAndroidTest` 和 `lintDebug`，可通过 `build.ps1 -Tasks` 传入模块限定任务。设备脚本只接受隔离 loopback 服务和模拟密钥文件，先核对独立 AVD 后才安装测试包，不能用构建通过代替真实界面验收。
-
-同步故障注入在 `shared/src/androidTest` 的进程内 `RecoveryProxy` 中，转发到真实 Rust 并分别截断 ACK/成功回执、注入 Room 事务失败、验证旧身份重登和原请求去重（仅编入测试 APK）。截图及日志保留在被忽略的 `android/verification/`，APK 输出至 `android/artifacts/`。
 
 ## 安全边界与数据保护
 

@@ -1,6 +1,6 @@
 # 邮件合同与只读接入
 
-服务端与网页从 Gmail API v1、Microsoft Graph v1.0 与自建 Mox 纯只读收信。当前合同：**schema 26、全量同步协议 16、模块同步合同 3、冲突 API 1、备份格式 1**。自建 Mox 运维、开户与一次性 `cloud-mail` 迁移见[自建邮箱](selfhost-mail.md)；历史交付与早期记录归档在 Git 标签 `archive/milestone-reports-2026-11`。
+只读接入来源，整理操作仅修改 Hub 数据。存储约束见[运行指南](operations.md)。
 
 ## 邮件收信合同
 
@@ -15,7 +15,7 @@
 
 ### HTTP 与 MCP
 
-一次性 OAuth 回调校验绑定的授权状态。其余邮件数据 API 校验会话、客户端、世代及协议。浏览器写请求还校验 CSRF。请求键在同一设备内幂等，按对象版本执行更新。
+一次性 OAuth 回调校验绑定的授权状态。其余邮件数据 API 校验会话、世代及协议。浏览器写请求还校验 CSRF。请求键在同一世代的回执命名空间内幂等，按对象版本执行更新。
 
 | 功能 | 路由 |
 |---|---|
@@ -28,7 +28,7 @@
 | 收信 | `POST /mail/accounts/{id}/sync` 需要 `request_id` 和 `confirm:true`。原键重试返回原受理结果。`GET /mail/accounts/{id}/sync` 或 `GET /mail/syncs` 读取各账户最近一次状态 |
 | 快照 | `GET /mail/objects/{id}`，读取当前账户、文件夹或邮件快照 |
 
-邮件查询和本地整理工具见 [MCP](mcp.md#邮件工具)。MCP 收信会写入 Hub 邮件和游标，须取得用户明确授权。任务中断保留原游标，下一次明确触发可继续读取。网页离线可读取同步摘要、查找已缓存字段和打开缓存且与当前正文散列相符的内容。标签、归档和关联可保存为本机整理草稿，联网后由用户确认提交。附件下载需要联网。
+邮件查询和本地整理工具见 [MCP](mcp.md#邮件工具)。MCP 收信会写入 Hub 邮件和游标，须取得用户明确授权。任务中断保留原游标，下一次明确触发可继续读取。网页离线可读取同步摘要、查找已缓存字段和打开缓存且与当前正文散列相符的内容。标签、归档和关联需要联网提交，未提交的编辑只保留在当前页面。附件下载需要联网。
 
 #### 网页 HTML 和纯文本
 
@@ -69,11 +69,11 @@ Google Gmail API v1 与 Microsoft Graph v1.0 邮箱仍由原提供方托管，�
 3. 在两个应用中登记同一个精确服务器回调：`https://hub.example.com/mail/oauth/callback`。
 4. 本人在官方 Google／Microsoft 登录页完成只读授权，再按明确触发同步验证收信与正文。
 
-应用 secret 只写入服务器的受限环境文件，不粘贴聊天，不放 Android APK／浏览器脚本／Git。已有 `PERSONAL_HUB_MAIL_KEY_FILE` 是独立 32 字节服务器加密密钥，保留原文件及私密备份，不因新增提供方重建。环境文件权限应限制为服务管理员可读；Hub 凭据密钥文件遵循服务用户所有者和 `0600` 检查。
+应用 secret 只写入服务器的受限环境文件，不粘贴聊天，不放入浏览器脚本／Git。已有 `PERSONAL_HUB_MAIL_KEY_FILE` 是独立 32 字节服务器加密密钥，保留原文件及私密备份，不因新增提供方重建。环境文件权限应限制为服务管理员可读；Hub 凭据密钥文件遵循服务用户所有者和 `0600` 检查。
 
 ### Gmail 设置
 
-在 Google Cloud 项目启用 Gmail API，设置 OAuth consent screen 的受众、品牌和数据访问；创建 **Web application** 类型的 OAuth client。此实现由 Hub 服务器交换授权码、保存和刷新 token，Android 只打开系统浏览器，因此这里不是把 client secret 嵌入 Android 的原生 OAuth client。回调登记为上面的服务器 HTTPS URL。[官方 Web 服务器授权说明](https://developers.google.com/identity/protocols/oauth2/web-server)
+在 Google Cloud 项目启用 Gmail API，设置 OAuth consent screen 的受众、品牌和数据访问；创建 **Web application** 类型的 OAuth client。此实现由 Hub 服务器交换授权码、保存和刷新 token。回调登记为上面的服务器 HTTPS URL。[官方 Web 服务器授权说明](https://developers.google.com/identity/protocols/oauth2/web-server)
 
 申请 `https://www.googleapis.com/auth/gmail.readonly`，用于读取 Gmail 邮件及其实际内容。该权限属于 restricted scope；对外分发和服务器保存受限数据时须按实际用途处理 Google 验证/安全评估要求，本仓库实现不等于应用已获审核。[Gmail 权限定义](https://developers.google.com/workspace/gmail/api/auth/scopes)
 
@@ -87,7 +87,7 @@ PERSONAL_HUB_MAIL_GMAIL_REDIRECT_URI=https://hub.example.com/mail/oauth/callback
 
 生产保持内置 `https://gmail.googleapis.com/gmail/v1`、`https://accounts.google.com`、`https://oauth2.googleapis.com`，不需要设置覆盖变量。开发协议夹具才设置 `PERSONAL_HUB_MAIL_ALLOW_LOOPBACK_HTTP=1` 和三个 `GMAIL_BASE/GMAIL_AUTH_ORIGIN/GMAIL_TOKEN_ORIGIN` 字面回环 HTTP 源，生产不可沿用这些测试地址。
 
-网页或 App 创建 `provider=gmail,config_id=gmail` 的连接，点击授权。Google 同意后回到 Hub 完成一次性 state、PKCE、会话、安装身份、同步世代与账户版本核对；新 token 不可把既有连接悄悄换成另一邮箱。首次启用后明确同步，查看实际邮箱地址和连接状态。
+网页 创建 `provider=gmail,config_id=gmail` 的连接，点击授权。Google 同意后回到 Hub 完成一次性 state、PKCE、会话、数据世代与账户版本核对；新 token 不可把既有连接悄悄换成另一邮箱。首次启用后明确同步，查看实际邮箱地址和连接状态。
 
 ### Outlook 设置
 
@@ -104,11 +104,11 @@ PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI=https://hub.example.com/mail/oauth/callback
 
 保留正式 Graph 和 Microsoft 登录源的默认值。client secret 到期需在 Entra 建立新 secret 后更新服务器受限配置；不要为便利把 secret 写入连接 URL。创建 `provider=graph,config_id=graph` 连接后完成官方授权，明确信任的组织可能要求管理员同意。
 
-### Android 往返、断开与重新授权
+### 授权、断开与重新授权
 
-App 用自己的 Bearer 会话发起 `POST /mail/accounts/{id}/oauth/start`，正文 `{"return_to":"android_mail"}`；网页正文保持 `{}`。固定服务器回调完成交换后返回 `dev.personalhub.mail://oauth/complete?authorization=complete|failed`。此 URL 只含结果提示，不传会话、授权码、state、邮箱 token 或秘密。App 回到前台后从正式账户接口重读状态，不能仅信任 URI 中的成功字样。浏览器若未自动唤回，可手动返回 App 再核对。
+网页用空对象 {} 调用 POST /mail/accounts/{id}/oauth/start。服务器接收回调，在 /mail 核对授权结果。
 
-授权 state 10 分钟有效、仅一次；会话退出/撤销、世代改变、账户修改和错误提供方均不能复用旧 state。模块初始基线未完成前禁止授权。到期前刷新 token，原子更新加密凭据。同步分页、正文或附件读取中途返回 401 时，重新交换 refresh token 后，最多重试对应只读读取一次；刷新失败直接终止该轮，不把失败页当作空结果，也不推进其游标。来源拒绝或撤权后显示需要重新授权，并保留 Hub 已取得的内容和历史记录。
+授权 state 10 分钟有效、仅一次；会话退出/撤销、世代改变、账户修改和错误提供方均不能复用旧 state。到期前刷新 token，原子更新加密凭据。同步分页、正文或附件读取中途返回 401 时，重新交换 refresh token 后，最多重试对应只读读取一次；刷新失败直接终止该轮，不把失败页当作空结果，也不推进其游标。来源拒绝或撤权后显示需要重新授权，并保留 Hub 已取得的内容和历史记录。
 
 “断开连接”删除该 Hub 连接的凭据并使旧授权状态失效，保留已同步邮件副本、本地整理记录与操作历史。它不宣称替本人撤销 Google／Microsoft 账户里整个应用的外部授权。需要完全撤权时，本人在提供方账户的已连接应用/应用权限页面撤销；随后 Hub 同步会反映失效。重新连接使用同一 Hub 账户和同一原邮箱。此前若已授权写入，先在提供方撤销旧授权，再从 Hub 申请只读权限。
 

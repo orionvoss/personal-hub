@@ -1,6 +1,6 @@
 # MCP 使用与工具合同
 
-MCP 以 stdio 运行，在线调用同一服务的业务接口。schema 27，变化协议 16。共 77 个工具，只读配置发现 34 个。
+MCP 以 stdio 运行，在线调用同一服务的业务接口。schema 28，变化协议 16。共 77 个工具，只读配置发现 34 个。
 
 ## 已支持与已验证的组合
 
@@ -13,7 +13,7 @@ MCP 以 stdio 运行，在线调用同一服务的业务接口。schema 27，变
 | Windows 启动 | AI 客户端直接启动 personal-hub.exe mcp |
 | 领域 HTTP 客户端 | reqwest 0.13.5，固定 HTTPS origin，使用系统信任证书与 TLS 1.2 或更高版本。开发回环 HTTP 仍可用。禁代理、重定向和自动重试 |
 | Schema | JSON Schema 2020-12，jsonschema 0.60.2 执行验证，关闭 HTTP/文件 schema 获取；不只是说明文字 |
-| Personal Hub 同步 | 全量协议 **16**，与 MCP 日期版本独立。schema **24**，备份格式 **1** 仅接纳 schema **24** |
+| Personal Hub 同步 | 全量协议 **16**，与 MCP 日期版本独立。schema **28**，备份格式 **1** 仅接纳 schema **28** |
 
 SDK 当前也支持更新的规范，但本适配器仅声明上述实际验收的两种日期版本，不据此宣称支持 2026 规范的无会话发现等新行为。未声明 prompts/resources/sampling/tasks，未开放通用调用器。来源：[MCP 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[工具与结构化结果](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[取消](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)、[官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。
 
@@ -112,7 +112,7 @@ outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 AP
 
 | 工具 | 输入及作用 | 正式 API / data 主要内容 |
 |---|---|---|
-| connection_status | 无参数，固定连接上下文与参考日期 | /devices/me + /finance/accounts?limit=1；device/reference/写状态 |
+| connection_status | 无参数，固定连接上下文与参考日期 | /auth/context + /finance/accounts?limit=1；device/reference/写状态 |
 | baseline_sync | 可选 max_pages、page_size | /sync/changes 分页更新本机缓存 |
 | operation_status | request_id，查询原冻结操作 | 先认证再读本地日志；原结果或 unknown |
 | retry_operation | request_id，原请求单次重试 | 原固定方法/路径/正文；原完整结果 |
@@ -170,7 +170,7 @@ outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 AP
 记账查询分页、完整每日合计、at_sequence/at_today 刷新要求、100000 候选限额和显式超限都直接保留。账户摘要没有服务端 at_sequence 参数，每页给出参考序号，调用方必须核对一致性并在变化时重读；不能把本页当完整清单。MCP 不暗中吞页或把页内数量伪装为全部总量。
 
 
-不暴露所有者／设备管理、真实备份恢复、任意文件读取、SQL／Shell 或任意 HTTP；邮件不提供 OAuth 登录、密码／令牌／密钥读取或二进制附件工具。撤销使用明确实例本机 CLI。没有远程 MCP/OAuth 服务；生产客户端连接尚未配置。
+不暴露所有者会话管理、真实备份恢复、任意文件读取、SQL／Shell 或任意 HTTP；邮件不提供 OAuth 登录、密码／令牌／密钥读取或二进制附件工具。撤销使用明确实例本机 CLI。没有远程 MCP/OAuth 服务；生产客户端连接尚未配置。
 
 ## 验证入口
 
@@ -182,7 +182,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。完整验收包含官方 SDK 的真实 stdio、工具发现、业务读写、四个冲突工具、首次登录互斥以及丢响应后撤销重登与原请求恢复。SDK 调用按发现的 outputSchema 校验。故障在测试代理或临时库模拟。历史各阶段 MCP 验收报告归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
 
-## 重复待办工具（从 schema 17／协议 11 引入）
+## 重复待办工具
 
 `series_create` 和 `todo_series_create` 的 `rule.interval` 为 1–11。修改间隔时同样使用 1–11。若当前系列已保存 12–1000 的历史间隔，更新时可省略整个 `rule`，或在完整规则中传回相同的间隔值。读取、快照和已确认请求的回执仍支持历史值。
 
@@ -197,7 +197,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | todo_skip | 以实例版本跳过或恢复，要求 confirm |
 
 写工具统一使用 W；三个查询工具不写库。物化的工具 id/base_version 指系列，返回 todo 的身份来自稳定发生日期；existing=true 时 sequence=null，实例来源版本可能早于目前系列版本。详情和后续编辑继续使用 todo_get/todo_update。手动采用完整重复实例候选会同时提交 skipped，不能暗中保留另一端状态；物化冲突另返回拟建立、冲突时实际、当前实际三份任务快照供核对。
-## 密码库边界（从 schema 18／协议 12 引入）
+## 密码库边界
 
 `vault_status` 只读初始化状态、条目数、锁定状态 unknown 与序号。缓存只保留关联和版本元数据，禁止返回密码库密文和秘密。
 
@@ -221,7 +221,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 
 邮件变化仅提供元数据及 BLOB 引用，正文和附件通过专用只读接口读取。
 
-## 资料工具（从 schema 20／协议 14 引入）
+## 资料工具
 
 | 工具 | 正式服务与边界 |
 |---|---|

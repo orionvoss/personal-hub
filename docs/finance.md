@@ -4,7 +4,7 @@
 
 本文件集中维护当前记账规则与 API；早期记账与周期账单阶段交付证据归档在 Git 标签 `archive/milestone-reports-2026-11`。记账是独立内置模块，日程没有交易写权限或第二份账本。`finance` 路径及持久标识保持；正式模块名称为“记账”，见[产品范围](01-product-scope.md)。
 
-AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通交易、预算、专用调整和周期计划/账期均可经本地 MCP 操作；明确确认、局部字段保留、跨工具禁写、原请求重试和专用设备边界见 [MCP 工具合同](mcp.md)。每笔动账由用户自己操作，或由 AI 按用户明确指令操作；周期账单须明确要求确认后入账。
+AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通交易、预算、专用调整和周期计划/账期均可经本地 MCP 操作；明确确认、局部字段保留、跨工具禁写、原请求重试和独立会话边界见 [MCP 工具合同](mcp.md)。每笔动账由用户自己操作，或由 AI 按用户明确指令操作；周期账单须明确要求确认后入账。
 
 ## 金额、日期和账户
 
@@ -35,7 +35,7 @@ AI 接入复用本文件的正式 API，不直接访问 SQLite。账户、普通
 
 ## HTTP
 
-记账请求使用所有者会话，声明当前世代与全量协议 16。正文上限为 32 KiB，写入使用 `POST /finance/commands`。[运行指南](operations.md)
+记账请求使用所有者会话，声明当前世代与变化协议 16。正文上限为 32 KiB，写入使用 `POST /finance/commands`。[运行指南](operations.md)
 
 ~~~json
 {"request_id":"unique-key","id":"stable-id","base_version":0,"operation":{"type":"put","data":{"type":"account","name":"示例账户","currencies":[{"id":"cny-endpoint","currency":"CNY","initial":"0","start_date":"2026-10-01"}]}}}
@@ -122,11 +122,13 @@ terms 严格包含 name、day（整数 1–31）、kind（expense/income）、cu
 
 新账单命令成功响应保留 finance（目标快照）、sequence（最后序号）、reference_sequence，并增加 changes=[{sequence,finance},...]。确认顺序固定为真实交易、账期事实，两个连续全局序号；其他账单写命令为一个快照。再次结束没有新快照/序号：finance=null、sequence=null、unchanged=true、changes=[]，仍保存参考序号及时间。普通记账旧命令和旧收据形状不改；删除计划沿用原单快照收据。
 
-全部规则判断、两个权威、分录投影、关联、版本、历史、finance_requests 收据及 sqlite_sequence 在同一认证事务内提交或回滚。不同请求键/设备竞争同一期仍只能首次处理；同键同规范内容重放首次响应，同键异义拒绝。业务冲突持久保存 current、error、reference_sequence；SQL/500 不保存失败收据，原请求可重试。
+全部规则判断、两个权威、分录投影、关联、版本、历史、finance_requests 收据及 sqlite_sequence 在同一认证事务内提交或回滚。不同请求键或会话竞争同一期仍只能首次处理；同键同规范内容重放首次响应，同键异义拒绝。业务冲突持久保存 current、error、reference_sequence；SQL/500 不保存失败收据，原请求可重试。
 
-周期账单使用既有 `finance` 类型。客户端按 `changes.sequence` 顺序应用完整快照，单期事实可能在下一同步页，关联在完整分页结束时核对。五种记账 kind 同时用于全量协议 16 与模块协议 3。
+查询的 reference_sequence 取记账模块的最后变化序号，其他模块写入不使记账分页过期。写请求回执中的 reference_sequence 记录业务事务开始时的全局序号，用于核对历史回放。
 
-周期账单在 schema 12 引入。当前备份校验重放命令的完整效果，比较连续历史、来源设备、快照、权威、关联交易及成功、冲突、无变更收据。按全局序号核对收据覆盖，拒绝遗漏或重复。
+周期账单使用既有 `finance` 类型。客户端按 `changes.sequence` 顺序应用完整快照，单期事实可能在下一同步页，关联在完整分页结束时核对。
+
+当前备份校验重放命令的完整效果，比较连续历史、回执命名空间、快照、权威、关联交易及成功、冲突、无变更收据。按全局序号核对收据覆盖，拒绝遗漏或重复。
 
 ## 周期查询与页面
 

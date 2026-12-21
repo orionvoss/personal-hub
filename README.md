@@ -13,7 +13,7 @@ Rust 模块化单体的个人自托管管理系统（Cargo workspace：`personal
 - **密码库**：浏览器通过 Web Crypto 在本机加解密，服务端仅存密文外壳，见[密码库与安全模型](docs/vault.md)。
 - **探针**：独立 `probe.sqlite3` 与 `.probe.key` 存储多 VPS 指标、三网质量、服务检测与 IP 质量，不进入五业务模块同步流，见[探针](docs/probe.md)。
 
-当前使用 **SQLite schema 27、变化协议 16、模块分页协议 3、备份格式 1**。不升级历史数据库或备份。
+当前使用 **SQLite schema 28、变化协议 16、备份格式 1**。不升级历史数据库或备份。
 
 ## 使用与开发
 
@@ -66,7 +66,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | [运行指南](docs/operations.md) | 使用、配置、HTTP 与备份恢复 |
 | [安装与部署](docs/deployment.md) | 发布包、安装、升级、systemd／HTTPS 模板、恢复和上线验收 |
 | [开发指南与安全边界](docs/development.md) | 验收入口、测试责任、脚本审计及安全边界与数据保护 |
-| [性能与资源](docs/performance.md) | 资源边界、局部测量与网页日常操作 P0 性能对照 |
+| [性能与资源](docs/performance.md) | 资源边界和隔离性能测量方法 |
 | [Git 工作流](docs/10-git-workflow.md) | 分支协作、本地环境约束与源码交付核对 |
 
 历史各阶段交付与验收报告已统一归档在 Git 标签 `archive/milestone-reports-2026-11`。
