@@ -70,7 +70,7 @@ fn search_and_weak_references_read_six_authorities_without_changing_sequence() {
         "/materials/commands",
         json!({"request_id":"material-create","material_id":"search-material","base_version":0,"operation":{"type":"create","kind":"note","data":material}}),
     );
-    let before = f.count("SELECT max(sequence) FROM sync_changes");
+    let before = f.count("SELECT max(sequence) FROM object_changes");
     assert_eq!(
         request(&f, &s.address, None, "GET", "/search?q=zircon", None).status,
         401
@@ -136,7 +136,7 @@ fn search_and_weak_references_read_six_authorities_without_changing_sequence() {
     assert_eq!(picker.status, 200);
     assert_eq!(picker.body["items"].as_array().unwrap().len(), 1);
     assert_eq!(call(&f, &s, &h, "GET", "/search", None).status, 400);
-    assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), before);
+    assert_eq!(f.count("SELECT max(sequence) FROM object_changes"), before);
     let removed = call(
         &f,
         &s,
@@ -146,7 +146,7 @@ fn search_and_weak_references_read_six_authorities_without_changing_sequence() {
         Some(&json!({"request_id":"todo-delete","base_version":1})),
     );
     assert_eq!(removed.status, 200, "{}", removed.body);
-    let after = f.count("SELECT max(sequence) FROM sync_changes");
+    let after = f.count("SELECT max(sequence) FROM object_changes");
     assert_eq!(after, before + 1);
     let reference = call(
         &f,
@@ -174,7 +174,7 @@ fn search_and_weak_references_read_six_authorities_without_changing_sequence() {
         retained.body["material"]["data"]["links"],
         json!([{"kind":"todo","id":"search-todo"}])
     );
-    assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), after);
+    assert_eq!(f.count("SELECT max(sequence) FROM object_changes"), after);
     s.stop();
     peer.assert_clean();
 }

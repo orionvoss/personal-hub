@@ -34,7 +34,7 @@ pub(crate) struct Replica {
 
 impl Replica {
     pub(crate) fn open(f: &Fixture, s: &Server, header: PathBuf, name: &str) -> Self {
-        let me = call(f, s, &header, "GET", "/devices/me", None);
+        let me = call(f, s, &header, "GET", "/auth/context", None);
         assert_eq!(me.status, 200);
         let file = f.directory.path().join(format!("{name}.replica.json"));
         let disk = if file.exists() {
@@ -43,7 +43,7 @@ impl Replica {
             DiskReplica {
                 format: 1,
                 generation: me.body["sync_generation"].as_str().unwrap().into(),
-                client_id: me.body["device_id"].as_str().unwrap().into(),
+                client_id: me.body["receipt_namespace"].as_str().unwrap().into(),
                 cursor: 0,
                 remote: BTreeMap::new(),
                 operations: BTreeMap::new(),
@@ -51,7 +51,7 @@ impl Replica {
         };
         assert_eq!(disk.format, 1);
         assert_eq!(disk.generation, me.body["sync_generation"]);
-        assert_eq!(disk.client_id, me.body["device_id"]);
+        assert_eq!(disk.client_id, me.body["receipt_namespace"]);
         let replica = Self { file, header, disk };
         replica.save();
         replica
@@ -189,7 +189,7 @@ pub(crate) fn module_login(
         &format!("module-login-{}.headers", process::random_hex()),
         &format!("X-Personal-Hub-Login: 1\nOrigin: http://{}\n", s.address),
     );
-    let mut body = json!({"auth_key":auth_key(key),"program":true,"sync_scope":scope});
+    let mut body = json!({"auth_key":auth_key(key),"program":true,"access_scope":scope});
     if let Some(client) = client {
         body["client"] = client;
     }
@@ -226,9 +226,9 @@ pub(crate) struct ModuleReplica {
 
 impl ModuleReplica {
     pub(crate) fn open(f: &Fixture, s: &Server, header: PathBuf, scope: &str) -> Self {
-        let me = call(f, s, &header, "GET", "/devices/me", None);
+        let me = call(f, s, &header, "GET", "/auth/context", None);
         assert_eq!(me.status, 200);
-        assert_eq!(me.body["sync_scope"], scope);
+        assert_eq!(me.body["access_scope"], scope);
 
         let path = f
             .directory
@@ -240,7 +240,7 @@ impl ModuleReplica {
             ModuleDisk {
                 format: 1,
                 scope: scope.into(),
-                client_id: me.body["device_id"].as_str().unwrap().into(),
+                client_id: me.body["receipt_namespace"].as_str().unwrap().into(),
                 generation: me.body["sync_generation"].as_str().unwrap().into(),
                 cursor: 0,
                 records: BTreeMap::new(),
@@ -248,7 +248,7 @@ impl ModuleReplica {
         };
         assert_eq!(disk.format, 1);
         assert_eq!(disk.scope, scope);
-        assert_eq!(disk.client_id, me.body["device_id"]);
+        assert_eq!(disk.client_id, me.body["receipt_namespace"]);
         assert_eq!(disk.generation, me.body["sync_generation"]);
         let replica = Self { header, path, disk };
         replica.persist();

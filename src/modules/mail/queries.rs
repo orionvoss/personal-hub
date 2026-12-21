@@ -144,7 +144,7 @@ fn instant(value: Option<&str>) -> Result<Option<(i64, u32)>, ApiError> {
 
 fn scope(c: &Connection, q: &List, query: &str) -> Result<String, ApiError> {
     let generation: String = c.query_row(
-        "SELECT generation FROM sync_history WHERE singleton=1",
+        "SELECT generation FROM database_state WHERE singleton=1",
         [],
         |r| r.get(0),
     )?;
@@ -212,7 +212,7 @@ fn list_messages(c: &Connection, q: List) -> Result<Reply, ApiError> {
         // may change whether its sender is recognized as the owner. Never append
         // pages from different views. Unrelated domain and draft writes are safe.
         let changed: bool = c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sync_changes WHERE sequence>?1 AND entity_type='mail' AND json_extract(mail_data,'$.kind') IN ('message','account'))",
+            "SELECT EXISTS(SELECT 1 FROM object_changes WHERE sequence>?1 AND entity_type='mail' AND json_extract(mail_data,'$.kind') IN ('message','account'))",
             [cursor.sequence],
             |r| r.get(0),
         )?;
@@ -566,7 +566,7 @@ mod tests {
             .unwrap();
         let added = message("arrived-later", Some("2026-11-02T00:00:00Z"), None, false);
         save(&c, &added);
-        c.execute("INSERT INTO sync_changes(entity_type,mail_id,version,deleted,mail_data,device_id) VALUES('mail',?1,1,0,?2,'synthetic')", ("arrived-later",added.to_string())).unwrap();
+        c.execute("INSERT INTO object_changes(entity_type,mail_id,version,deleted,mail_data,receipt_namespace) VALUES('mail',?1,1,0,?2,'synthetic')", ("arrived-later",added.to_string())).unwrap();
         assert!(
             list(
                 &c,

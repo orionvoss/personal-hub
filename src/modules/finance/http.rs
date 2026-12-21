@@ -6,7 +6,7 @@ use super::{
 };
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{self as auth, Credential, Device, Scope},
+    identity::{self as auth, Credential, OwnerContext, Scope},
     storage::Database,
     sync,
 };
@@ -42,7 +42,7 @@ async fn mutate_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Finance)?;
+        device.access_scope.check(Scope::Finance)?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(tx, device, r)
     })
@@ -56,7 +56,7 @@ async fn read_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Finance)?;
+        device.access_scope.check(Scope::Finance)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_finance_id"))?;
         queries::read(tx, &id)
     })
@@ -73,7 +73,7 @@ macro_rules! query_handler {
             let credential = Credential::from_headers(&headers)?;
             auth::authorized_read(db, credential, move |tx, device| {
                 sync::check_generation(&headers, &device)?;
-                device.sync_scope.check(Scope::Finance)?;
+                device.access_scope.check(Scope::Finance)?;
                 crate::core::http::validate_query(raw.as_deref()).map_err(ApiError::bad_request)?;
                 let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_finance_query"))?;
                 $action(tx, q)
@@ -92,7 +92,7 @@ async fn recent_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Finance)?;
+        device.access_scope.check(Scope::Finance)?;
         queries::recent(tx)
     })
     .await
@@ -105,7 +105,7 @@ async fn categories_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Finance)?;
+        device.access_scope.check(Scope::Finance)?;
         queries::categories(tx)
     })
     .await
@@ -113,14 +113,14 @@ async fn categories_handler(
 
 pub(super) fn mutate(
     tx: &Transaction<'_>,
-    device: Device,
+    device: OwnerContext,
     mut r: Mutation,
 ) -> Result<Reply, ApiError> {
-    device.sync_scope.check(Scope::Finance)?;
+    device.access_scope.check(Scope::Finance)?;
     r.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&r).map_err(|_| ApiError::internal())?;
-    let cached=tx.query_row("SELECT request_json,response_status,response_json FROM finance_requests WHERE device_id=?1 AND request_id=?2",
-  (&device.device_id,&r.request_id),|row|Ok((row.get::<_,String>(0)?,row.get::<_,u16>(1)?,row.get::<_,String>(2)?))).optional()?;
+    let cached=tx.query_row("SELECT request_json,response_status,response_json FROM finance_requests WHERE receipt_namespace=?1 AND request_id=?2",
+  (&device.receipt_namespace,&r.request_id),|row|Ok((row.get::<_,String>(0)?,row.get::<_,u16>(1)?,row.get::<_,String>(2)?))).optional()?;
     if let Some((prior, status, body)) = cached {
         if prior != canonical {
             return Err(ApiError::conflict("idempotency_key_reused"));
@@ -129,7 +129,7 @@ pub(super) fn mutate(
     }
     let at = crate::core::dates::utc(std::time::SystemTime::now().into());
     let reference: i64 = tx.query_row(
-        "SELECT coalesce(max(sequence),0) FROM sync_changes",
+        "SELECT coalesce(max(sequence),0) FROM object_changes",
         [],
         |r| r.get(0),
     )?;
@@ -141,8 +141,8 @@ pub(super) fn mutate(
             for s in snapshots {
                 persist(tx, &s)?;
                 let encoded = encode_snapshot(&s)?;
-                tx.execute("INSERT INTO sync_changes(entity_type,finance_id,version,deleted,finance_data,device_id) VALUES('finance',?1,?2,?3,?4,?5)",
-    (&s.id,s.version,s.deleted,encoded,&device.device_id))?;
+                tx.execute("INSERT INTO object_changes(entity_type,finance_id,version,deleted,finance_data,receipt_namespace) VALUES('finance',?1,?2,?3,?4,?5)",
+    (&s.id,s.version,s.deleted,encoded,&device.receipt_namespace))?;
                 changes.push((tx.last_insert_rowid(), s));
             }
             Reply::ok(success_body(&r, &changes, reference))
@@ -152,8 +152,8 @@ pub(super) fn mutate(
             json!({"error":code,"current":SqlBook(tx).get(&r.id).map_err(|_|ApiError::internal())?,"reference_sequence":reference}),
         ),
     };
-    tx.execute("INSERT INTO finance_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence,as_of,time_zone) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-  (&device.device_id,&r.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference,at,zone.name()))?;
+    tx.execute("INSERT INTO finance_requests(receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence,as_of,time_zone) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+  (&device.receipt_namespace,&r.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference,at,zone.name()))?;
     Ok(reply)
 }
 pub(super) fn success_body(

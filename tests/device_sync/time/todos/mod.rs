@@ -180,7 +180,7 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
     );
     assert!(f.revoke_session("C"));
 
-    let sc = f.count("SELECT count(*) FROM sync_changes");
+    let sc = f.count("SELECT count(*) FROM object_changes");
     let rc = f.count("SELECT count(*) FROM todo_requests");
     let c_body = create("conc-same", "conc-one", "once");
     let (l, r) = thread::scope(|scope| {
@@ -191,7 +191,7 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
     assert_eq!(l.status, 200);
     assert_eq!(r.status, 200);
     assert!(l.body == r.body);
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), sc + 1);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), sc + 1);
     assert_eq!(f.count("SELECT count(*) FROM todo_requests"), rc + 1);
     let reordered =
         r#" { "title":"once","base_version":0,"id":"conc-one","request_id":"conc-same" } "#;
@@ -237,7 +237,7 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
     assert!((rl.status == 200 && rr.status == 409) || (rl.status == 409 && rr.status == 200));
     assert_eq!(f.count("SELECT version FROM todos WHERE id='conc-one'"), 2);
     assert_eq!(
-        f.count("SELECT count(*) FROM sync_changes WHERE todo_id='conc-one'"),
+        f.count("SELECT count(*) FROM object_changes WHERE todo_id='conc-one'"),
         2
     );
     let conc_snap = f.snapshot();
@@ -356,7 +356,7 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
         create("id", &"a".repeat(65), "title"),
         json!({"request_id":"i","id":"i","base_version":1,"title":"valid"}),
         json!({"request_id":"i","id":"i","base_version":0,"title":3}),
-        json!({"request_id":"i","id":"i","base_version":0,"title":"valid","device_id":"B"}),
+        json!({"request_id":"i","id":"i","base_version":0,"title":"valid","receipt_namespace":"B"}),
         json!({"request_id":"i","id":"i","base_version":0,"title":"valid","completed":"true"}),
         json!({"request_id":"i","id":"i","base_version":0.5,"title":"valid"}),
     ] {

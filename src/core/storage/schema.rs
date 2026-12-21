@@ -16,7 +16,7 @@ pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(
         return Err(format!("schema does not match database version {version}"));
     }
     let valid: bool = connection.query_row(
-        "SELECT count(*)=1 FROM sync_history WHERE singleton=1 AND length(generation)=64 AND generation NOT GLOB '*[^0-9a-f]*'",
+        "SELECT count(*)=1 FROM database_state WHERE singleton=1 AND length(generation)=64 AND generation NOT GLOB '*[^0-9a-f]*'",
         [], |r|r.get(0)).map_err(|_|"cannot read sync history")?;
     if !valid {
         return Err("invalid sync history identity".into());

@@ -2,7 +2,7 @@
 use super::{EntityAdapter, Pull, find_entity};
 use crate::core::{
     http::{ApiError, Reply, json_bytes},
-    identity::{Device, Scope},
+    identity::{OwnerContext, Scope},
 };
 use rusqlite::{Row, Transaction, params};
 use serde_json::{Value, json};
@@ -16,7 +16,13 @@ const MODULE_PAGE_BYTES: usize = 1024 * 1024;
 const MODULE_ENVELOPE_BYTES: usize = 384;
 
 fn select_columns<'a>(entities: impl Iterator<Item = &'a &'a EntityAdapter>) -> String {
-    let mut columns = vec!["sequence", "version", "deleted", "device_id", "entity_type"];
+    let mut columns = vec![
+        "sequence",
+        "version",
+        "deleted",
+        "receipt_namespace",
+        "entity_type",
+    ];
     let mut seen = BTreeSet::new();
     for entity in entities {
         for &column in entity.sync_columns {
@@ -62,20 +68,20 @@ pub(crate) fn module_select_sql(
     let latest = if current {
         let checks = entities.iter().filter(|e| e.scope == scope).map(|entity| {
             let id = entity.sync_columns[0];
-            format!("(c.{id} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sync_changes n WHERE n.{id}=c.{id} AND n.version>c.version))")
+            format!("(c.{id} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM object_changes n WHERE n.{id}=c.{id} AND n.version>c.version))")
         }).collect::<Vec<_>>();
         format!(" AND ({})", checks.join(" OR "))
     } else {
         String::new()
     };
     format!(
-        "SELECT {columns} FROM sync_changes c WHERE sequence>?1 AND sequence<=?2 AND ({expr})=?3{latest} ORDER BY sequence ASC LIMIT ?4"
+        "SELECT {columns} FROM object_changes c WHERE sequence>?1 AND sequence<=?2 AND ({expr})=?3{latest} ORDER BY sequence ASC LIMIT ?4"
     )
 }
 
 pub(crate) fn high_watermark(transaction: &Transaction<'_>) -> Result<i64, ApiError> {
     Ok(transaction.query_row(
-        "SELECT coalesce(max(sequence), 0) FROM sync_changes",
+        "SELECT coalesce(max(sequence), 0) FROM object_changes",
         [],
         |row| row.get(0),
     )?)
@@ -84,10 +90,10 @@ pub(crate) fn high_watermark(transaction: &Transaction<'_>) -> Result<i64, ApiEr
 pub(super) fn pull(
     transaction: &Transaction<'_>,
     entities: &'static [&'static EntityAdapter],
-    device: Device,
+    device: OwnerContext,
     query: Pull,
 ) -> Result<Reply, ApiError> {
-    if !device.sync_scope.is_all() {
+    if !device.access_scope.is_all() {
         return Err(ApiError::conflict("module_sync_required"));
     }
     let high = high_watermark(transaction)?;
@@ -99,7 +105,7 @@ pub(super) fn pull(
     }
     let columns = select_columns(entities.iter());
     let sql = format!(
-        "SELECT {columns} FROM sync_changes WHERE sequence>?1 ORDER BY sequence ASC LIMIT ?2"
+        "SELECT {columns} FROM object_changes WHERE sequence>?1 ORDER BY sequence ASC LIMIT ?2"
     );
     let mut statement = transaction.prepare(&sql)?;
     let mut rows = statement.query((query.after, query.limit as i64 + 1))?;
@@ -114,7 +120,7 @@ pub(super) fn pull(
         let change = from_row(entities, row)?;
         let item_bytes = json_bytes(&change)? + usize::from(!changes.is_empty());
         // A whole oversized historical change must still advance the cursor.
-        // Later rows remain unacknowledged and are read again on the next page.
+        // The next page starts after the last returned row.
         if !changes.is_empty() && response_bytes + item_bytes > PAGE_RESPONSE_BYTES {
             has_more = true;
             break;
@@ -142,7 +148,17 @@ pub(super) fn module_pull(
     if !(1..=200).contains(&query.limit) {
         return Err(ApiError::bad_request("invalid_page_limit"));
     }
-    let upper = high_watermark(tx)?;
+    // Current-object readers only invalidate cached views for their own module.
+    let upper = if query.current {
+        let expr = module_scope_expr(entities);
+        tx.query_row(
+            &format!("SELECT coalesce(max(sequence),0) FROM object_changes WHERE ({expr})=?1"),
+            [scope.as_str()],
+            |row| row.get(0),
+        )?
+    } else {
+        high_watermark(tx)?
+    };
     if query.after < 0 || query.after > upper {
         return Err(ApiError::bad_request("invalid_cursor"));
     }
@@ -191,7 +207,7 @@ fn from_row(entities: &'static [&'static EntityAdapter], row: &Row<'_>) -> rusql
     let mut change = json!({
         "sequence": row.get::<_, i64>("sequence")?,
         "entity_type": kind,
-        "device_id": row.get::<_, String>("device_id")?,
+        "receipt_namespace": row.get::<_, String>("receipt_namespace")?,
     });
     change[entity.entity_type] = snapshot;
     Ok(change)

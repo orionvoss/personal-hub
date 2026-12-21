@@ -297,7 +297,7 @@ fn projects_relations_conflict_sync_and_restore_preserve_links() {
     assert_eq!(replica.item("todo", "task")["relations"], local);
     assert_eq!(replica.item("project", "q")["data"]["title"], "q");
     // Relation writes are atomic with history and receipts.
-    f.connection().execute_batch("CREATE TRIGGER fail_project_change BEFORE INSERT ON sync_changes WHEN NEW.entity_type='project' BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+    f.connection().execute_batch("CREATE TRIGGER fail_project_change BEFORE INSERT ON object_changes WHEN NEW.entity_type='project' BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
     let change =
         json!({"request_id":"rollback","base_version":1,"data":data("must rollback",None)});
     assert_eq!(

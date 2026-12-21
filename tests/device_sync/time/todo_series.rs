@@ -61,7 +61,7 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
         "/todo-series",
         json!({"request_id":"series","id":"series","base_version":0,"data":data("original template")}),
     );
-    let before = f.count("SELECT count(*) FROM sync_changes");
+    let before = f.count("SELECT count(*) FROM object_changes");
     let preview = call(
         &f,
         &s,
@@ -72,20 +72,20 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
     );
     assert_eq!(preview.status, 200, "{}", preview.body);
     assert_eq!(preview.body["occurrences"].as_array().unwrap().len(), 4);
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), before);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), before);
     assert_eq!(f.count("SELECT count(*) FROM todos"), 1);
     for path in ["/projects/project", "/todos/parent"] {
         assert_eq!(call(&f,&s,&a,"DELETE",path,Some(&json!({"request_id":format!("blocked-{}",if path.starts_with("/projects") {"project"}else{"parent"}),"base_version":1}))).status,409);
     }
     let opened = materialize(&f, &s, &a, "open", 1, "2026-11-10", "open");
     let open_id = opened["todo"]["id"].as_str().unwrap();
-    let high = f.count("SELECT max(sequence) FROM sync_changes");
+    let high = f.count("SELECT max(sequence) FROM object_changes");
     let again = materialize(&f, &s, &b, "open-again", 1, "2026-11-10", "open");
     assert_eq!(
         again,
         json!({"todo":opened["todo"],"sequence":null,"existing":true})
     );
-    assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), high);
+    assert_eq!(f.count("SELECT max(sequence) FROM object_changes"), high);
     let already = call(
         &f,
         &s,
@@ -303,8 +303,8 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
         &format!("/todos/{cid}/skip"),
         json!({"request_id":"c-remote-skip","base_version":3,"skipped":true}),
     );
-    let c_high = f.count("SELECT max(sequence) FROM sync_changes");
-    assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), c_high);
+    let c_high = f.count("SELECT max(sequence) FROM object_changes");
+    assert_eq!(f.count("SELECT max(sequence) FROM object_changes"), c_high);
     let actual_id = current["todo"]["id"].as_str().unwrap();
     let actual = call(&f, &s, &a, "GET", &format!("/todos/{actual_id}"), None);
     assert_eq!(actual.body["todo"], current["todo"]);
@@ -341,7 +341,7 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
             (
                 "wrong-source-version",
                 "UPDATE todos SET source=replace(source,'\"series_version\":1','\"series_version\":2') WHERE source IS NOT NULL;
-                 UPDATE sync_changes SET todo_source=replace(todo_source,'\"series_version\":1','\"series_version\":2') WHERE todo_source IS NOT NULL;
+                 UPDATE object_changes SET todo_source=replace(todo_source,'\"series_version\":1','\"series_version\":2') WHERE todo_source IS NOT NULL;
                  UPDATE todo_series_requests SET response_json=replace(response_json,'\"series_version\":1','\"series_version\":2');
                  UPDATE todo_requests SET response_json=replace(response_json,'\"series_version\":1','\"series_version\":2');",
             ),

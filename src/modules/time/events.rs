@@ -2,7 +2,7 @@
 use crate::{
     core::{
         http::{ApiError, Reply, validate_query},
-        identity::{self as auth, Credential, Device, Scope, valid_id},
+        identity::{self as auth, Credential, OwnerContext, Scope, valid_id},
         storage::Database,
         sync,
     },
@@ -264,12 +264,16 @@ impl Mutation {
     }
 }
 
-fn mutate(tx: &Transaction<'_>, device: Device, mut request: Mutation) -> Result<Reply, ApiError> {
-    device.sync_scope.check(Scope::Time)?;
+fn mutate(
+    tx: &Transaction<'_>,
+    device: OwnerContext,
+    mut request: Mutation,
+) -> Result<Reply, ApiError> {
+    device.access_scope.check(Scope::Time)?;
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
-    let cached=tx.query_row("SELECT request_json,response_status,response_json FROM event_requests WHERE device_id=?1 AND request_id=?2",
-        (&device.device_id,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
+    let cached=tx.query_row("SELECT request_json,response_status,response_json FROM event_requests WHERE receipt_namespace=?1 AND request_id=?2",
+        (&device.receipt_namespace,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
     if let Some((prior, status, body)) = cached {
         if prior != canonical {
             return Err(ApiError::conflict("idempotency_key_reused"));
@@ -293,15 +297,15 @@ fn mutate(tx: &Transaction<'_>, device: Device, mut request: Mutation) -> Result
                 .map_err(|_| ApiError::internal())?;
             tx.execute("INSERT INTO events(id,version,deleted,data) VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET version=excluded.version,deleted=excluded.deleted,data=excluded.data",
                 (&event.id,event.version,event.deleted,&data))?;
-            tx.execute("INSERT INTO sync_changes(entity_type,event_id,version,deleted,event_data,device_id) VALUES('event',?1,?2,?3,?4,?5)",
-                (&event.id,event.version,event.deleted,&data,&device.device_id))?;
+            tx.execute("INSERT INTO object_changes(entity_type,event_id,version,deleted,event_data,receipt_namespace) VALUES('event',?1,?2,?3,?4,?5)",
+                (&event.id,event.version,event.deleted,&data,&device.receipt_namespace))?;
             Reply::ok(json!({"event":event,"sequence":tx.last_insert_rowid()}))
         }
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error":code,"current":current})),
     };
-    tx.execute("INSERT INTO event_requests(device_id,request_id,request_json,response_status,response_json) VALUES(?1,?2,?3,?4,?5)",
-        (&device.device_id,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string()))?;
+    tx.execute("INSERT INTO event_requests(receipt_namespace,request_id,request_json,response_status,response_json) VALUES(?1,?2,?3,?4,?5)",
+        (&device.receipt_namespace,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string()))?;
     Ok(reply)
 }
 
@@ -360,7 +364,7 @@ async fn create_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
             tx,
@@ -384,7 +388,7 @@ async fn replace_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_event_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -409,7 +413,7 @@ async fn delete_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_event_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -433,7 +437,7 @@ async fn read_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_event_id"))?;
         read(tx, &id)
     })
@@ -448,7 +452,7 @@ async fn list_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         validate_query(raw.as_deref()).map_err(ApiError::bad_request)?;
         let Query(r) = query.map_err(|_| ApiError::bad_request("invalid_query"))?;
         calendar::list(tx, r)
@@ -463,7 +467,7 @@ async fn resolve_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |_, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         let candidates = dates::resolve(&r).map_err(ApiError::bad_request)?;
         Ok(Reply::ok(json!({"candidates":candidates})))

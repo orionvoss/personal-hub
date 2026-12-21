@@ -197,7 +197,7 @@ fn reconciliation_two_durable_offline_online_replicas_keep_all_independent_delta
             assert_eq!(a.item(domain(kind), &id)["deleted"], false);
         }
     }
-    let high = f.count("SELECT max(sequence) FROM sync_changes");
+    let high = f.count("SELECT max(sequence) FROM object_changes");
     let original = a.operation("alpha-transaction-c").clone();
     assert_eq!(
         request_text_generation(
@@ -212,7 +212,7 @@ fn reconciliation_two_durable_offline_online_replicas_keep_all_independent_delta
         .status,
         200
     );
-    assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), high);
+    assert_eq!(f.count("SELECT max(sequence) FROM object_changes"), high);
     assert_eq!(
         f.count(
             "SELECT count(*) FROM sqlite_schema WHERE name IN ('sync_conflicts','sync_decisions')"
@@ -425,12 +425,12 @@ fn stale_writes_preserve_each_domain_and_immutable_bill_facts() {
         call(&f, &s, &a, "POST", "/finance/commands", Some(&confirm)).status,
         409
     );
-    let high = f.count("SELECT max(sequence) FROM sync_changes");
+    let high = f.count("SELECT max(sequence) FROM object_changes");
     assert_eq!(
         call(&f, &s, &a, "POST", "/finance/commands", Some(&confirm)).status,
         409
     );
-    assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), high);
+    assert_eq!(f.count("SELECT max(sequence) FROM object_changes"), high);
     s.stop();
 }
 

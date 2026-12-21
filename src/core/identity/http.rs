@@ -36,7 +36,7 @@ struct LoginRequest {
     #[serde(default)]
     program: bool,
     #[serde(default)]
-    sync_scope: Scope,
+    access_scope: Scope,
 }
 
 struct LoginSession {
@@ -44,7 +44,7 @@ struct LoginSession {
     namespace: String,
     token: String,
     csrf: String,
-    sync_scope: Scope,
+    access_scope: Scope,
     renewed_entry: bool,
 }
 
@@ -54,7 +54,7 @@ async fn exchange_login(
     input: LoginRequest,
     entry_hash: Option<[u8; 32]>,
 ) -> Result<LoginSession, ApiError> {
-    if !input.sync_scope.is_all() && !input.program {
+    if !input.access_scope.is_all() && !input.program {
         return Err(ApiError::bad_request(
             "module_sync_requires_program_session",
         ));
@@ -114,7 +114,7 @@ async fn exchange_login(
             };
             // One receipt namespace across logins. The session controls module access.
             let namespace: String = tx.query_row(
-                "SELECT 'hub-' || substr(generation,1,32) FROM sync_history WHERE singleton=1",
+                "SELECT 'hub-' || substr(generation,1,32) FROM database_state WHERE singleton=1",
                 [], |row| row.get(0))?;
             tx.execute("INSERT INTO receipt_namespaces(id) VALUES(?1) ON CONFLICT(id) DO NOTHING",[&namespace])?;
             let (entry_id, renewed_entry) = if let Some(hash) = entry_hash {
@@ -141,15 +141,15 @@ async fn exchange_login(
                 token: format!("phub2.{namespace}.{secret}"),
                 csrf,
                 namespace,
-                sync_scope: input.sync_scope,
+                access_scope: input.access_scope,
                 renewed_entry,
             };
             let program = input.program;
             let expires = now + if program { PROGRAM_MAX_AGE } else { BROWSER_MAX_AGE };
             tx.execute(
-                "INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at,entry_id,sync_scope)
+                "INSERT INTO owner_sessions(token_hash,receipt_namespace,epoch,program,csrf,created_at,last_seen,expires_at,entry_id,access_scope)
                  VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8,?9)",
-                params![digest(&session.token).as_slice(), session.namespace, epoch, program, session.csrf, now, expires, entry_id,input.sync_scope.as_str()],
+                params![digest(&session.token).as_slice(), session.namespace, epoch, program, session.csrf, now, expires, entry_id,input.access_scope.as_str()],
             )?;
             tx.commit()?;
             Ok(Ok(session))
@@ -160,7 +160,7 @@ async fn exchange_login(
 
 pub(crate) fn routes() -> Router<Arc<Database>> {
     Router::new()
-        .route("/devices/me", get(device))
+        .route("/auth/context", get(context))
         .route(
             "/auth/login",
             post(login).layer(DefaultBodyLimit::max(1024)),
@@ -204,8 +204,8 @@ async fn login(
     let session = exchange_login(db, body, entry_hash).await?;
     let mut data =
         json!({"authenticated":true,"csrf":session.csrf,"time_zone":session.time_zone.name()});
-    if !session.sync_scope.is_all() {
-        data["sync_scope"] = json!(session.sync_scope);
+    if !session.access_scope.is_all() {
+        data["access_scope"] = json!(session.access_scope);
     }
     if program {
         data["namespace"] = json!(session.namespace);
@@ -228,14 +228,9 @@ async fn session(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let credential = Credential::discovery(&headers)?;
-    let digest = credential.digest;
     auth::authorized_read(db, credential, move |tx, device| {
-        let csrf: String = tx.query_row(
-            "SELECT csrf FROM owner_sessions WHERE token_hash=?1",
-            [digest.as_slice()],
-            |row| row.get(0),
-        )?;
-        let body = json!({"authenticated":true,"csrf":csrf,"device":device,"time_zone":dates::hub_zone(tx)?.name()});
+        let csrf = &device.csrf;
+        let body = json!({"authenticated":true,"csrf":csrf,"context":device,"time_zone":dates::hub_zone(tx)?.name()});
         Ok(response(body, None))
     }).await
 }
@@ -256,7 +251,7 @@ async fn set_time_zone(
         return Err(ApiError::bad_request("browser_session_required"));
     }
     auth::authorized(db, credential, move |tx, device| {
-        device.sync_scope.check(Scope::All)?;
+        device.access_scope.check(Scope::All)?;
         let Json(input) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         let name = dates::zone(&input.time_zone)
             .map_err(ApiError::bad_request)?
@@ -286,7 +281,7 @@ async fn logout(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<R
     .await
 }
 
-async fn device(
+async fn context(
     State(database): State<Arc<Database>>,
     headers: HeaderMap,
 ) -> Result<Reply, ApiError> {
@@ -295,7 +290,7 @@ async fn device(
     auth::authorized_read(database, credential, move |tx, device| {
         let mut body = json!(device);
         // Only web pages consume the Hub preference during their normal refresh.
-        // Program clients have a strict device-status response schema.
+        // Program clients have a strict session context response schema.
         if browser {
             body["time_zone"] = json!(dates::hub_zone(tx)?.name());
         }

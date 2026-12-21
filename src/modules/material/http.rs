@@ -2,7 +2,7 @@
 use super::{Kind, MAX_FILE_BYTES, Mutation, Operation, Snapshot, valid_hash};
 use crate::core::{
     http::{ApiError, Reply, json_bytes},
-    identity::{self, Credential, Device, Scope, valid_id},
+    identity::{self, Credential, OwnerContext, Scope, valid_id},
     storage::Database,
     sync,
 };
@@ -63,7 +63,7 @@ async fn list_handler(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Material)?;
+        device.access_scope.check(Scope::Material)?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
         list(tx, q)
     })
@@ -77,7 +77,7 @@ async fn read_handler(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Material)?;
+        device.access_scope.check(Scope::Material)?;
         read(tx, &id)
     })
     .await
@@ -90,7 +90,7 @@ async fn command_handler(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Material)?;
+        device.access_scope.check(Scope::Material)?;
         let Json(body) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(tx, device, body)
     })
@@ -104,7 +104,7 @@ async fn upload_handler(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Material)?;
+        device.access_scope.check(Scope::Material)?;
         if headers
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
@@ -124,7 +124,7 @@ async fn download_handler(
     let credential = Credential::from_headers(&headers)?;
     let bytes = identity::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Material)?;
+        device.access_scope.check(Scope::Material)?;
         blob(tx, &hash)
     })
     .await?;
@@ -142,13 +142,13 @@ async fn download_handler(
 
 pub(super) fn mutate(
     tx: &Transaction<'_>,
-    device: Device,
+    device: OwnerContext,
     mut request: Mutation,
 ) -> Result<Reply, ApiError> {
-    device.sync_scope.check(Scope::Material)?;
+    device.access_scope.check(Scope::Material)?;
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
-    let cached=tx.query_row("SELECT request_json,response_status,response_json FROM material_requests WHERE device_id=?1 AND request_id=?2",(&device.device_id,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
+    let cached=tx.query_row("SELECT request_json,response_status,response_json FROM material_requests WHERE receipt_namespace=?1 AND request_id=?2",(&device.receipt_namespace,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
     if let Some((old, status, body)) = cached {
         if old != canonical {
             return Err(ApiError::conflict("idempotency_key_reused"));
@@ -160,7 +160,7 @@ pub(super) fn mutate(
     let reference = sequence(tx)?;
     let reply = match request.apply(current.as_ref(), &blobs) {
         Ok(next) => {
-            let sequence = store(tx, &device.device_id, &next)?;
+            let sequence = store(tx, &device.receipt_namespace, &next)?;
             Reply::ok(json!({"material":next,"sequence":sequence}))
         }
         Err("material_blob_unavailable") => {
@@ -169,7 +169,7 @@ pub(super) fn mutate(
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error":code,"current":current})),
     };
-    tx.execute("INSERT INTO material_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence) VALUES(?1,?2,?3,?4,?5,?6)",(&device.device_id,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference))?;
+    tx.execute("INSERT INTO material_requests(receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence) VALUES(?1,?2,?3,?4,?5,?6)",(&device.receipt_namespace,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference))?;
     Ok(reply)
 }
 
@@ -270,7 +270,7 @@ fn load(c: &Connection, id: &str) -> Result<Option<Snapshot>, ApiError> {
 }
 fn sequence(c: &Connection) -> Result<i64, ApiError> {
     Ok(c.query_row(
-        "SELECT coalesce(max(sequence),0) FROM sync_changes",
+        "SELECT coalesce(max(sequence),0) FROM object_changes",
         [],
         |r| r.get(0),
     )?)
@@ -283,7 +283,7 @@ fn store(tx: &Transaction<'_>, device: &str, s: &Snapshot) -> Result<i64, ApiErr
         .transpose()
         .map_err(|_| ApiError::internal())?;
     tx.execute("INSERT INTO material_entries(id,kind,version,deleted,data) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,version=excluded.version,deleted=excluded.deleted,data=excluded.data",(&s.id,s.kind.as_str(),s.version,s.deleted,data))?;
-    tx.execute("INSERT INTO sync_changes(entity_type,material_id,version,deleted,material_data,device_id) VALUES('material',?1,?2,?3,?4,?5)",(&s.id,s.version,s.deleted,serde_json::to_string(s).map_err(|_|ApiError::internal())?,device))?;
+    tx.execute("INSERT INTO object_changes(entity_type,material_id,version,deleted,material_data,receipt_namespace) VALUES('material',?1,?2,?3,?4,?5)",(&s.id,s.version,s.deleted,serde_json::to_string(s).map_err(|_|ApiError::internal())?,device))?;
     Ok(tx.last_insert_rowid())
 }
 fn blobs_for(c: &Connection, r: &Mutation) -> Result<BTreeMap<String, u64>, ApiError> {

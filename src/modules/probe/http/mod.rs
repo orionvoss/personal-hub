@@ -105,8 +105,8 @@ pub(crate) fn routes(probe: Arc<ProbeState>) -> Router<Arc<crate::core::storage:
 pub(super) async fn verify_owner(probe: &ProbeState, headers: &HeaderMap) -> Result<(), ApiError> {
     let credential = Credential::from_headers(headers)?;
     identity::authorized_read(Arc::clone(&probe.main_db), credential, |_, device| {
-        if !device.sync_scope.is_all() {
-            return Err(ApiError::conflict("sync_scope_mismatch"));
+        if !device.access_scope.is_all() {
+            return Err(ApiError::conflict("access_scope_mismatch"));
         }
         Ok(())
     })
@@ -120,8 +120,8 @@ pub(super) async fn verify_owner_with_tz(
 ) -> Result<Tz, ApiError> {
     let credential = Credential::from_headers(headers)?;
     identity::authorized_read(Arc::clone(&probe.main_db), credential, |tx, device| {
-        if !device.sync_scope.is_all() {
-            return Err(ApiError::conflict("sync_scope_mismatch"));
+        if !device.access_scope.is_all() {
+            return Err(ApiError::conflict("access_scope_mismatch"));
         }
         Ok(dates::hub_zone(tx)?)
     })

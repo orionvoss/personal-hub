@@ -36,27 +36,31 @@ def event(day, title="synthetic"):
 
 def seed(db, profile):
     """Typed canonical requests/receipts plus full transitions, verified by backup."""
-    events, series, todos, records = PROFILES[profile]
+    events, series, todos, projects = PROFILES[profile]
     c = sqlite3.connect(db)
     c.execute("PRAGMA foreign_keys=ON")
 
     def receipt(table, key, mutation, kind, snapshot, columns):
-        names = ["entity_type", "version", "deleted", "device_id"] + list(columns)
+        names = ["entity_type", "version", "deleted", "receipt_namespace"] + list(columns)
         values = [kind, snapshot["version"], snapshot["deleted"], "perf"] + list(columns.values())
-        sequence = c.execute("INSERT INTO sync_changes(" + ",".join(names) + ") VALUES(" +
+        sequence = c.execute("INSERT INTO object_changes(" + ",".join(names) + ") VALUES(" +
                              ",".join("?" for _ in names) + ")", values).lastrowid
-        c.execute("INSERT INTO " + table + " VALUES(?,?,?,?,?)",
-                  ("perf", key, encode(mutation), 200,
-                   encode({kind: snapshot, "sequence": sequence})))
+        params = ("perf", key, encode(mutation), 200, encode({kind: snapshot, "sequence": sequence}))
+        if kind in ("todo", "project"):
+            params += (sequence - 1,)
+        placeholders = ",".join("?" for _ in params)
+        c.execute(f"INSERT INTO {table} VALUES({placeholders})", params)
 
-    for i in range(records):
+    for i in range(projects):
         id_ = f"r-{i:06}"
-        snapshot = {"id": id_, "version": 1, "deleted": False, "content": "synthetic"}
-        c.execute("INSERT INTO sync_records VALUES(?,1,0,'synthetic')", (id_,))
-        mutation = {"request_id": id_, "record_id": id_, "base_version": 0,
-                    "operation": {"type": "put", "content": "synthetic"}}
-        receipt("sync_requests", id_, mutation, "record", snapshot,
-                {"record_id": id_, "content": "synthetic"})
+        data = {"kind": "project", "title": "synthetic", "description": None,
+                "start_date": None, "end_date": None, "parent_id": None}
+        snapshot = {"id": id_, "version": 1, "deleted": False, "data": data}
+        c.execute("INSERT INTO time_projects VALUES(?,1,0,?)", (id_, encode(data)))
+        mutation = {"request_id": id_, "project_id": id_, "base_version": 0,
+                    "operation": {"type": "create", "data": data}}
+        receipt("project_requests", id_, mutation, "project", snapshot,
+                {"project_id": id_, "project_data": encode(data)})
     for i in range(events):
         id_ = f"e-{i:06}"
         data = event(DAY + dt.timedelta(days=i % 31))
@@ -128,7 +132,7 @@ def seed(db, profile):
                 snapshot["deadline"] = current
             if planned is not None:
                 snapshot["plan"] = planned
-            c.execute("INSERT INTO todos VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,deleted=excluded.deleted,title=excluded.title,completed=excluded.completed,deadline=excluded.deadline,plan=excluded.plan",
+            c.execute("INSERT INTO todos(id,version,deleted,title,completed,deadline,plan) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,deleted=excluded.deleted,title=excluded.title,completed=excluded.completed,deadline=excluded.deadline,plan=excluded.plan",
                       (id_, version, deleted, title, done, None if current is None else encode(current),
                        None if planned is None else encode(planned)))
             mutation = {"request_id": key, "todo_id": id_, "base_version": version - 1, "operation": operation}
@@ -189,9 +193,9 @@ def seed_finance(c, profile):
                     c.execute("INSERT INTO finance_postings VALUES(?,?,?,?)",
                               (id_, leg["endpoint"], data["date"], sign * units))
                     balances[leg["endpoint"]] += sign * units
-        reference = c.execute("SELECT coalesce(max(sequence),0) FROM sync_changes").fetchone()[0]
+        reference = c.execute("SELECT coalesce(max(sequence),0) FROM object_changes").fetchone()[0]
         encoded_snapshot = json.dumps(storage(snapshot), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        sequence = c.execute("INSERT INTO sync_changes(entity_type,finance_id,version,deleted,finance_data,device_id) VALUES('finance',?,1,0,?,'perf')",
+        sequence = c.execute("INSERT INTO object_changes(entity_type,finance_id,version,deleted,finance_data,receipt_namespace) VALUES('finance',?,1,0,?,'perf')",
                              (id_, encoded_snapshot)).lastrowid
         request = {"request_id": id_, "id": id_, "base_version": 0, "operation": operation}
         response = {"finance": snapshot, "sequence": sequence, "reference_sequence": reference}
@@ -199,7 +203,7 @@ def seed_finance(c, profile):
             response["changes"] = [{"sequence": sequence, "finance": snapshot}]
         if not record_receipt:
             return sequence, snapshot, reference
-        c.execute("INSERT INTO finance_requests VALUES(?,?,?,200,?,?,?)",
+        c.execute("INSERT INTO finance_requests(receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence,as_of) VALUES(?,?,?,200,?,?,?)",
                   ("perf", id_, encode(request), encode(response), reference, stamp))
         return sequence, snapshot, reference
 
@@ -265,14 +269,14 @@ def seed_finance(c, profile):
                 request = {"request_id": id_, "id": id_, "base_version": 0, "operation": operation}
                 response = {"finance": snapshot, "sequence": seq, "reference_sequence": reference,
                             "changes": [{"sequence": txseq, "finance": txsnapshot}, {"sequence": seq, "finance": snapshot}]}
-                c.execute("INSERT INTO finance_requests VALUES(?,?,?,200,?,?,?)",
+                c.execute("INSERT INTO finance_requests(receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence,as_of) VALUES(?,?,?,200,?,?,?)",
                           ("perf", id_, encode(request), encode(response), reference, stamp))
 
 
 def counts(db):
     c = sqlite3.connect(db)
     result = {table: c.execute("SELECT count(*) FROM " + table).fetchone()[0] for table in
-              ("events", "calendar_series", "todos", "sync_records", "sync_changes", "finance_entries", "finance_postings", "finance_requests")}
+              ("events", "calendar_series", "todos", "time_projects", "object_changes", "finance_entries", "finance_postings", "finance_requests")}
     result["live_todos"] = c.execute("SELECT count(*) FROM todos WHERE deleted=0").fetchone()[0]
     result["bill_plans"] = c.execute("SELECT count(*) FROM finance_entries WHERE kind='bill_plan'").fetchone()[0]
     result["bill_periods"] = c.execute("SELECT count(*) FROM finance_entries WHERE kind='bill_period'").fetchone()[0]
@@ -333,38 +337,38 @@ def profile(binary, plan_helper, name, args):
         with sqlite3.connect(db) as access:
             access.execute("INSERT INTO receipt_namespaces(id) VALUES('perf')")
             now = int(time.time())
-            access.execute("INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at) VALUES(?,'perf',1,1,?,?,?,?)",
+            access.execute("INSERT INTO owner_sessions(token_hash,receipt_namespace,epoch,program,csrf,created_at,last_seen,expires_at) VALUES(?,'perf',1,1,?,?,?,?)",
                            (hashlib.sha256(token.encode()).digest(), os.urandom(32).hex(), now, now, now + 86400))
         header.write_text("Authorization: Bearer " + token + "\n")
         header.chmod(0o600)
         seed(db, name)
         before = counts(db)
         c = sqlite3.connect(db)
-        generation = c.execute("SELECT generation FROM sync_history").fetchone()[0]
-        high = c.execute("SELECT max(sequence) FROM sync_changes").fetchone()[0]
+        generation = c.execute("SELECT generation FROM database_state").fetchone()[0]
+        high = c.execute("SELECT max(sequence) FROM object_changes").fetchone()[0]
         queries = {
             "todo_today": "SELECT id FROM todos WHERE deleted=0 AND (json_extract(deadline,'$.date')='2026-10-26' OR (json_extract(deadline,'$.at')>='2026-10-26T00:00:00.000000000Z' AND json_extract(deadline,'$.at')<'2026-10-27T00:00:00.000000000Z')) ORDER BY id COLLATE BINARY LIMIT 10001",
-            "receipt_coverage": "WITH receipts AS (SELECT json_extract(response_json,'$.sequence') AS sequence FROM sync_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM todo_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM event_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM series_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM finance_requests WHERE response_status=200) SELECT count(*) FROM (SELECT sequence FROM sync_changes EXCEPT SELECT sequence FROM receipts GROUP BY sequence HAVING count(*)=1)",
+            "receipt_coverage": "WITH receipts AS (SELECT json_extract(response_json,'$.sequence') AS sequence FROM project_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM todo_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM event_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM series_requests WHERE response_status=200 UNION ALL SELECT json_extract(response_json,'$.sequence') AS sequence FROM finance_requests WHERE response_status=200) SELECT count(*) FROM (SELECT sequence FROM object_changes EXCEPT SELECT sequence FROM receipts GROUP BY sequence HAVING count(*)=1)",
             "event_window": "SELECT id FROM events WHERE deleted=0 AND ((json_extract(data,'$.time.type')='timed' AND json_extract(data,'$.time.start_at')<'2026-11-01T00:00:00.000000000Z' AND json_extract(data,'$.time.end_at')>'2026-10-01T00:00:00.000000000Z') OR (json_extract(data,'$.time.type')='all_day' AND json_extract(data,'$.time.start_date')<'2026-11-01' AND json_extract(data,'$.time.end_date')>'2026-10-01'))",
         }
         queries["plan_today"] = "SELECT id FROM todos WHERE deleted=0 AND json_extract(plan,'$.start_at')<'2026-10-27T00:00:00.000000000Z' AND json_extract(plan,'$.end_at')>'2026-10-26T00:00:00.000000000Z' ORDER BY json_extract(plan,'$.start_at') COLLATE BINARY,json_extract(plan,'$.end_at') COLLATE BINARY,id COLLATE BINARY LIMIT 10001"
         queries["series_page"] = "SELECT id,version,json_extract(data,'$.event'),json_extract(data,'$.rule'),json_array_length(data,'$.exceptions') FROM calendar_series WHERE deleted=0 AND id>'' COLLATE BINARY AND (instr(lower(id),'synthetic')>0 OR instr(lower(json_extract(data,'$.event.title')),'synthetic')>0 OR instr(lower(coalesce(json_extract(data,'$.event.description'),'')),'synthetic')>0 OR instr(lower(coalesce(json_extract(data,'$.event.location'),'')),'synthetic')>0) ORDER BY id COLLATE BINARY LIMIT 26"
         queries["event_keyword"] = queries["event_window"] + " AND (instr(lower(json_extract(data,'$.title')),'synthetic')>0 OR instr(lower(coalesce(json_extract(data,'$.description'),'')),'synthetic')>0 OR instr(lower(coalesce(json_extract(data,'$.location'),'')),'synthetic')>0)"
-        queries["legacy_receipt_coverage"] = "SELECT count(*) FROM sync_changes c WHERE " + " + ".join("(SELECT count(*) FROM " + table + " r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)" for table in ("sync_requests", "todo_requests", "event_requests", "series_requests", "finance_requests")) + "!=1"
+        queries["legacy_receipt_coverage"] = "SELECT count(*) FROM object_changes c WHERE " + " + ".join("(SELECT count(*) FROM " + table + " r WHERE r.response_status=200 AND json_extract(r.response_json,'$.sequence')=c.sequence)" for table in ("project_requests", "todo_requests", "event_requests", "series_requests", "finance_requests")) + "!=1"
         queries["finance_dates"] = "SELECT id FROM finance_entries INDEXED BY finance_dates WHERE kind='transaction' AND deleted=0 AND json_extract(data,'$.date')>='2026-10-01' AND json_extract(data,'$.date')<='2026-10-20' ORDER BY json_extract(data,'$.date') DESC,json_extract(data,'$.minute') DESC,id LIMIT 100001"
         queries["finance_endpoint"] = "SELECT date,delta FROM finance_postings WHERE endpoint_id='perf-cny' ORDER BY date,transaction_id"
         queries["finance_category_seek"] = "SELECT min(json_extract(data,'$.category')) FROM finance_entries INDEXED BY finance_categories WHERE kind='transaction' AND deleted=0 AND json_extract(data,'$.category')>'a'"
         queries["receipt_coverage"] = queries["receipt_coverage"].replace("FROM finance_requests WHERE response_status=200", "FROM finance_requests WHERE response_status=200 AND json_type(response_json,'$.changes') IS NULL UNION ALL SELECT json_extract(j.value,'$.sequence') AS sequence FROM finance_requests r,json_each(r.response_json,'$.changes') j WHERE r.response_status=200")
         queries["bill_plan_page"] = "SELECT id FROM finance_entries WHERE kind='bill_plan' AND deleted=0 AND id>'' ORDER BY id LIMIT 26"
         queries["bill_period_page"] = "SELECT id FROM finance_entries INDEXED BY finance_period_dates WHERE kind='bill_period' AND json_extract(data,'$.due_date')>='0001-01-01' ORDER BY json_extract(data,'$.due_date'),id LIMIT 26"
-        queries["history_exact"] = "SELECT sequence FROM sync_changes WHERE record_id='r-000000' AND version=1 ORDER BY version DESC LIMIT 1"
-        queries["history_latest"] = "SELECT sequence FROM sync_changes WHERE record_id='r-000000' ORDER BY version DESC LIMIT 1"
+        queries["history_exact"] = "SELECT sequence FROM object_changes WHERE project_id='r-000000' AND version=1 ORDER BY version DESC LIMIT 1"
+        queries["history_latest"] = "SELECT sequence FROM object_changes WHERE project_id='r-000000' ORDER BY version DESC LIMIT 1"
         plan_result = subprocess.run([str(plan_helper), str(db)], input=encode(queries), text=True, capture_output=True, check=True)
         inspection = json.loads(plan_result.stdout)
         plans = inspection["plans"]
         c.close()
         headers = {"Authorization": header.read_text().strip().split(": ", 1)[1],
-                   "X-Personal-Hub-Generation": generation, "X-Personal-Hub-Sync-Protocol": "14"}
+                   "X-Personal-Hub-Generation": generation, "X-Personal-Hub-Sync-Protocol": "16"}
         log = open(root / "server.log", "w+")
         process = subprocess.Popen([str(binary)], env=env, cwd=root, stdout=subprocess.DEVNULL, stderr=log)
         try:
@@ -415,12 +419,7 @@ def profile(binary, plan_helper, name, args):
                 "plan_today_no_due_completed": "/todos?plan=today&due=none&status=completed&time_zone=UTC",
                 "todo_overdue": "/todos?due=overdue&time_zone=UTC",
                 "sync_incremental_200": f"/sync/changes?after={max(0, high-200)}&limit=200",
-                "history_record": "/sync/history/record/r-000000?version=1",
-                "history_todo": "/sync/history/todo/t-000000?version=1",
-                "history_event": "/sync/history/event/e-000000?version=1",
-                "history_series": "/sync/history/series/s-000000?version=1",
-                "history_finance": "/sync/history/finance/finance-account?version=1",
-                "conflicts_empty": "/sync/conflicts",
+                "time_current": "/sync/modules/time/changes?current=true&after=0&limit=200",
             }
             paths.update({
                 "calendar_events_only": paths["calendar_month"] + "&categories=events",
@@ -454,8 +453,6 @@ def profile(binary, plan_helper, name, args):
             for label, path in paths.items():
                 begin = time.perf_counter()
                 response = api(path)
-                if label.startswith("history_") and response.get("snapshot", {}).get("version") != 1:
-                    raise RuntimeError("history probe did not return its exact common version")
                 first = (time.perf_counter() - begin) * 1000
                 if "reference" in response:
                     references[label] = response["reference"]

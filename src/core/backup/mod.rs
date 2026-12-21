@@ -112,14 +112,14 @@ fn create(
     }
     let sync_generation = connection
         .query_row(
-            "SELECT generation FROM sync_history WHERE singleton=1",
+            "SELECT generation FROM database_state WHERE singleton=1",
             [],
             |row| row.get(0),
         )
         .context("cannot read candidate history identity")?;
     let high_watermark = connection
         .query_row(
-            "SELECT coalesce(max(sequence),0) FROM sync_changes",
+            "SELECT coalesce(max(sequence),0) FROM object_changes",
             [],
             |row| row.get(0),
         )
@@ -281,8 +281,8 @@ fn restore(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .context("cannot begin restore safety transaction")?;
     transaction.execute(
-        "UPDATE sync_history SET generation=?1, restored_from_generation=?2, restored_from_backup=?3,
-         restored_at_utc=?4, baseline_sequence=?5 WHERE singleton=1",
+        "UPDATE database_state SET generation=?1, restored_from_generation=?2, restored_from_backup=?3,
+         restored_at_utc=?4, restored_through=?5 WHERE singleton=1",
         (&generation, &manifest.sync_generation, &manifest.backup_id, restored_at, manifest.high_watermark),
     ).context("cannot establish restored sync history")?;
     transaction

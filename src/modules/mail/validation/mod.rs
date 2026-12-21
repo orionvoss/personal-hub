@@ -59,7 +59,7 @@ fn validate(c: &Connection) -> Result<(), String> {
     let blobs = validate_blobs(c)?;
     let high: i64 = c
         .query_row(
-            "SELECT coalesce(max(sequence),0) FROM sync_changes",
+            "SELECT coalesce(max(sequence),0) FROM object_changes",
             [],
             |r| r.get(0),
         )
@@ -70,12 +70,12 @@ fn validate(c: &Connection) -> Result<(), String> {
         covered: BTreeSet::new(),
         history_count: 0,
     };
-    let mut history=c.prepare("SELECT sequence,device_id,mail_id,version,deleted,mail_data FROM sync_changes WHERE entity_type='mail' ORDER BY sequence").context("cannot inspect mail history")?;
+    let mut history=c.prepare("SELECT sequence,receipt_namespace,mail_id,version,deleted,mail_data FROM object_changes WHERE entity_type='mail' ORDER BY sequence").context("cannot inspect mail history")?;
     let mut history = history.query([]).context("cannot read mail history")?;
     let mut next = next_change(&mut history)?;
     // Conflicts at a given reference observe the same pre-state as a successful
     // command at that reference. Never advance state merely by reading a receipt.
-    let mut receipts=c.prepare("SELECT reference_sequence,0,device_id,request_id,request_json,response_status,response_json,NULL FROM mail_requests UNION ALL SELECT reference_sequence,1,actor_device_id,id,observation_json,200,response_json,account_id FROM mail_effect_receipts ORDER BY 1,2,3,4").context("cannot inspect mail receipts")?;
+    let mut receipts=c.prepare("SELECT reference_sequence,0,receipt_namespace,request_id,request_json,response_status,response_json,NULL FROM mail_requests UNION ALL SELECT reference_sequence,1,actor_receipt_namespace,id,observation_json,200,response_json,account_id FROM mail_effect_receipts ORDER BY 1,2,3,4").context("cannot inspect mail receipts")?;
     let mut receipts = receipts.query([]).context("cannot read mail receipts")?;
     while let Some(row) = receipts.next().context("cannot read mail receipt")? {
         let reference: i64 = row.get(0).context("invalid mail receipt reference")?;
@@ -232,7 +232,7 @@ impl Replay {
         let last = reference
             .checked_add(updates.len() as i64)
             .ok_or("mail sequence overflow")?;
-        let mut query=c.prepare("SELECT sequence,device_id,mail_id,version,deleted,mail_data FROM sync_changes WHERE sequence>?1 AND sequence<=?2 ORDER BY sequence").context("cannot inspect mail receipt history")?;
+        let mut query=c.prepare("SELECT sequence,receipt_namespace,mail_id,version,deleted,mail_data FROM object_changes WHERE sequence>?1 AND sequence<=?2 ORDER BY sequence").context("cannot inspect mail receipt history")?;
         let mut rows = query
             .query((reference, last))
             .context("cannot read mail receipt history")?;

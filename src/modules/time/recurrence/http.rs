@@ -3,7 +3,7 @@ use super::{List, Mutation, Operation, Rule, queries};
 use crate::{
     core::{
         http::{ApiError, Reply, validate_query},
-        identity::{self as auth, Credential, Device, Scope},
+        identity::{self as auth, Credential, OwnerContext, Scope},
         storage::Database,
         sync,
     },
@@ -82,7 +82,7 @@ async fn create_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
             tx,
@@ -109,7 +109,7 @@ async fn replace_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_series_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -137,7 +137,7 @@ async fn delete_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_series_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -161,7 +161,7 @@ async fn read_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_series_id"))?;
         queries::read(tx, &id)
     })
@@ -175,7 +175,7 @@ async fn read_instance_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Path((id, position)) =
             path.map_err(|_| ApiError::bad_request("invalid_instance_position"))?;
         queries::read_instance(tx, &id, position)
@@ -191,7 +191,7 @@ async fn replace_instance_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Path((id, position)) =
             path.map_err(|_| ApiError::bad_request("invalid_instance_position"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
@@ -220,7 +220,7 @@ async fn cancel_instance_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Path((id, position)) =
             path.map_err(|_| ApiError::bad_request("invalid_instance_position"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
@@ -247,7 +247,7 @@ async fn list_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         validate_query(raw.as_deref()).map_err(ApiError::bad_request)?;
         let Query(query) = query.map_err(|_| ApiError::bad_request("invalid_query"))?;
         queries::list(tx, query)
@@ -263,7 +263,7 @@ async fn exceptions_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         if raw.as_deref().is_some_and(|query| !query.is_empty()) {
             return Err(ApiError::bad_request("invalid_query"));
         }
@@ -282,7 +282,7 @@ async fn restore_instance_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         if raw.as_deref().is_some_and(|query| !query.is_empty()) {
             return Err(ApiError::bad_request("invalid_query"));
         }
@@ -305,14 +305,14 @@ async fn restore_instance_handler(
 
 pub(super) fn mutate(
     tx: &Transaction<'_>,
-    device: Device,
+    device: OwnerContext,
     mut request: Mutation,
 ) -> Result<Reply, ApiError> {
-    device.sync_scope.check(Scope::Time)?;
+    device.access_scope.check(Scope::Time)?;
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
-    let cached=tx.query_row("SELECT request_json,response_status,response_json FROM series_requests WHERE device_id=?1 AND request_id=?2",
-        (&device.device_id,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
+    let cached=tx.query_row("SELECT request_json,response_status,response_json FROM series_requests WHERE receipt_namespace=?1 AND request_id=?2",
+        (&device.receipt_namespace,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
     if let Some((prior, status, body)) = cached {
         if prior != canonical {
             return Err(ApiError::conflict("idempotency_key_reused"));
@@ -337,14 +337,14 @@ pub(super) fn mutate(
                 .map_err(|_| ApiError::internal())?;
             tx.execute("INSERT INTO calendar_series(id,version,deleted,data) VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET version=excluded.version,deleted=excluded.deleted,data=excluded.data",
                 (&series.id,series.version,series.deleted,&data))?;
-            tx.execute("INSERT INTO sync_changes(entity_type,series_id,version,deleted,series_data,device_id) VALUES('series',?1,?2,?3,?4,?5)",
-                (&series.id,series.version,series.deleted,&data,&device.device_id))?;
+            tx.execute("INSERT INTO object_changes(entity_type,series_id,version,deleted,series_data,receipt_namespace) VALUES('series',?1,?2,?3,?4,?5)",
+                (&series.id,series.version,series.deleted,&data,&device.receipt_namespace))?;
             Reply::ok(json!({"series":series,"sequence":tx.last_insert_rowid()}))
         }
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error":code,"current":current})),
     };
-    tx.execute("INSERT INTO series_requests(device_id,request_id,request_json,response_status,response_json) VALUES(?1,?2,?3,?4,?5)",
-        (&device.device_id,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string()))?;
+    tx.execute("INSERT INTO series_requests(receipt_namespace,request_id,request_json,response_status,response_json) VALUES(?1,?2,?3,?4,?5)",
+        (&device.receipt_namespace,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string()))?;
     Ok(reply)
 }

@@ -87,7 +87,7 @@ mod tests {
                 _ => ",0",
             };
             c.execute_batch(&format!(
-                "INSERT INTO {table}(device_id,request_id,request_json,response_status,response_json{extra}) VALUES('actor','rejected','{{}}',409,'{{}}'{values})"
+                "INSERT INTO {table}(receipt_namespace,request_id,request_json,response_status,response_json{extra}) VALUES('actor','rejected','{{}}',409,'{{}}'{values})"
             )).unwrap();
             assert_provenance(&c);
             c.execute_batch("ROLLBACK TO activity; RELEASE activity")
@@ -101,8 +101,8 @@ mod tests {
         c.execute_batch("INSERT INTO mail_objects(id,kind,version,deleted,data) VALUES('account','account',1,0,'{}')").unwrap();
         for sql in [
             "INSERT INTO mail_hosted_provisions VALUES('account','provision','actor',lower(hex(zeroblob(32))),1,'owner@example.test','{}','pending',NULL)",
-            "INSERT INTO mail_effect_receipts(id,account_id,actor_device_id,reference_sequence,observation_json,response_json) VALUES('effect','account','actor',0,'{}','{}')",
-            "INSERT INTO mail_authorizations(state_hash,account_id,account_version,provider,owner_session_hash,client_id,generation,private_json,expires_at) VALUES(lower(hex(zeroblob(32))),'account',1,'graph',zeroblob(32),'actor',lower(hex(zeroblob(32))),'{}',1)",
+            "INSERT INTO mail_effect_receipts(id,account_id,actor_receipt_namespace,reference_sequence,observation_json,response_json) VALUES('effect','account','actor',0,'{}','{}')",
+            "INSERT INTO mail_authorizations(state_hash,account_id,account_version,provider,owner_session_hash,receipt_namespace,generation,private_json,expires_at) VALUES(lower(hex(zeroblob(32))),'account',1,'graph',zeroblob(32),'actor',lower(hex(zeroblob(32))),'{}',1)",
         ] {
             c.execute_batch("SAVEPOINT activity").unwrap();
             c.execute_batch(sql).unwrap();

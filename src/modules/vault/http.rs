@@ -4,7 +4,7 @@ use super::{
 };
 use crate::core::{
     http::{ApiError, Reply, json_bytes},
-    identity::{self as auth, Credential, Device, Scope, valid_id},
+    identity::{self as auth, Credential, OwnerContext, Scope, valid_id},
     storage::Database,
     sync,
 };
@@ -90,7 +90,7 @@ async fn status_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Vault)?;
+        device.access_scope.check(Scope::Vault)?;
         status(tx)
     })
     .await
@@ -102,7 +102,7 @@ async fn header_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Vault)?;
+        device.access_scope.check(Scope::Vault)?;
         header(tx)
     })
     .await
@@ -115,7 +115,7 @@ async fn list_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Vault)?;
+        device.access_scope.check(Scope::Vault)?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
         list(tx, q)
     })
@@ -129,7 +129,7 @@ async fn read_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Vault)?;
+        device.access_scope.check(Scope::Vault)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_vault_item_id"))?;
         item(tx, &id)
     })
@@ -143,7 +143,7 @@ async fn initialize_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Vault)?;
+        device.access_scope.check(Scope::Vault)?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
             tx,
@@ -166,7 +166,7 @@ async fn rewrap_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Vault)?;
+        device.access_scope.check(Scope::Vault)?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
             tx,
@@ -189,7 +189,7 @@ async fn create_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Vault)?;
+        device.access_scope.check(Scope::Vault)?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         if r.base_version != 0 {
             return Err(ApiError::bad_request("invalid_vault_mutation"));
@@ -216,7 +216,7 @@ async fn replace_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Vault)?;
+        device.access_scope.check(Scope::Vault)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_vault_item_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         if r.base_version < 1 {
@@ -244,7 +244,7 @@ async fn delete_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Vault)?;
+        device.access_scope.check(Scope::Vault)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_vault_item_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -263,13 +263,13 @@ async fn delete_handler(
 
 pub(super) fn mutate(
     tx: &Transaction<'_>,
-    device: Device,
+    device: OwnerContext,
     mut request: Mutation,
 ) -> Result<Reply, ApiError> {
-    device.sync_scope.check(Scope::Vault)?;
+    device.access_scope.check(Scope::Vault)?;
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
-    let prior=tx.query_row("SELECT request_json,response_status,response_json FROM vault_requests WHERE device_id=?1 AND request_id=?2",(&device.device_id,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
+    let prior=tx.query_row("SELECT request_json,response_status,response_json FROM vault_requests WHERE receipt_namespace=?1 AND request_id=?2",(&device.receipt_namespace,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
     if let Some((original, status, body)) = prior {
         if original != canonical {
             return Err(ApiError::conflict("idempotency_key_reused"));
@@ -290,13 +290,13 @@ pub(super) fn mutate(
     });
     let reply = match candidate {
         Ok(next) => {
-            let sequence = store(tx, &device.device_id, &next)?;
+            let sequence = store(tx, &device.receipt_namespace, &next)?;
             Reply::ok(json!({"vault":next,"sequence":sequence}))
         }
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error":code,"current":current})),
     };
-    tx.execute("INSERT INTO vault_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence) VALUES(?1,?2,?3,?4,?5,?6)",(&device.device_id,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference))?;
+    tx.execute("INSERT INTO vault_requests(receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence) VALUES(?1,?2,?3,?4,?5,?6)",(&device.receipt_namespace,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference))?;
     Ok(reply)
 }
 
@@ -401,12 +401,16 @@ fn load(c: &Connection, id: &str) -> Result<Option<Snapshot>, ApiError> {
 }
 fn sequence(c: &Connection) -> Result<i64, ApiError> {
     Ok(c.query_row(
-        "SELECT coalesce(max(sequence),0) FROM sync_changes",
+        "SELECT coalesce(max(sequence),0) FROM object_changes",
         [],
         |r| r.get(0),
     )?)
 }
-fn store(tx: &Transaction<'_>, device_id: &str, snapshot: &Snapshot) -> Result<i64, ApiError> {
+fn store(
+    tx: &Transaction<'_>,
+    receipt_namespace: &str,
+    snapshot: &Snapshot,
+) -> Result<i64, ApiError> {
     let data = snapshot
         .data
         .as_ref()
@@ -419,6 +423,6 @@ fn store(tx: &Transaction<'_>, device_id: &str, snapshot: &Snapshot) -> Result<i
     };
     tx.execute("INSERT INTO vault_objects(id,kind,version,deleted,data) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,version=excluded.version,deleted=excluded.deleted,data=excluded.data",(&snapshot.id,kind,snapshot.version,snapshot.deleted,data))?;
     let encoded = serde_json::to_string(snapshot).map_err(|_| ApiError::internal())?;
-    tx.execute("INSERT INTO sync_changes(entity_type,vault_id,version,deleted,vault_data,device_id) VALUES('vault',?1,?2,?3,?4,?5)",(&snapshot.id,snapshot.version,snapshot.deleted,encoded,device_id))?;
+    tx.execute("INSERT INTO object_changes(entity_type,vault_id,version,deleted,vault_data,receipt_namespace) VALUES('vault',?1,?2,?3,?4,?5)",(&snapshot.id,snapshot.version,snapshot.deleted,encoded,receipt_namespace))?;
     Ok(tx.last_insert_rowid())
 }

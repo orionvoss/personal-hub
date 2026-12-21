@@ -85,7 +85,7 @@ fn execution_http_keeps_one_authority_and_validates_complete_atomic_details() {
         assert_eq!(response.status, 400);
         assert_eq!(response.body["error"], code);
     }
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 1);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), 1);
     assert_eq!(f.count("SELECT count(*) FROM todo_requests"), 1);
     let renamed = accepted(
         &f,
@@ -154,7 +154,7 @@ fn execution_http_keeps_one_authority_and_validates_complete_atomic_details() {
         &json!({"request_id":"clear","base_version":5,"plan":null}),
     );
     assert!(cleared["todo"].get("plan").is_none() && cleared["todo"].get("extra_plans").is_none());
-    f.connection().execute_batch("CREATE TRIGGER execution_failure BEFORE INSERT ON sync_changes WHEN NEW.entity_type='todo' BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+    f.connection().execute_batch("CREATE TRIGGER execution_failure BEFORE INSERT ON object_changes WHEN NEW.entity_type='todo' BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
     let retry = details("rollback", 6);
     assert_eq!(
         call(
@@ -176,7 +176,7 @@ fn execution_http_keeps_one_authority_and_validates_complete_atomic_details() {
         f.count("SELECT count(*) FROM todo_requests WHERE request_id='rollback'"),
         0
     );
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 6);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), 6);
     f.connection()
         .execute_batch("DROP TRIGGER execution_failure")
         .unwrap();

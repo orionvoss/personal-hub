@@ -1,5 +1,5 @@
 //! Request credential extraction, session verification, and write-locked transactions.
-use super::{Device, Scope, valid_id};
+use super::{OwnerContext, Scope, valid_id};
 use crate::core::{config, http::ApiError, storage::Database};
 use axum::http::{
     HeaderMap,
@@ -14,7 +14,7 @@ const LAST_SEEN_REFRESH_SECONDS: i64 = 300;
 
 // Neither Debug nor Serialize: credentials must never appear in diagnostics.
 pub(crate) struct Credential {
-    pub(super) device_id: String,
+    pub(super) receipt_namespace: String,
     pub(super) digest: [u8; 32],
     pub(super) program: bool,
     entry: Option<[u8; 32]>,
@@ -100,10 +100,10 @@ pub(super) fn check_browser_shell(
                     s.entry_id
              FROM owner_sessions s
              JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL
-             WHERE s.client_id=?1 AND s.token_hash=?2",
+             WHERE s.receipt_namespace=?1 AND s.token_hash=?2",
         )?
         .query_row(
-            rusqlite::params![&cred.device_id, cred.digest.as_slice(), current],
+            rusqlite::params![&cred.receipt_namespace, cred.digest.as_slice(), current],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
@@ -192,10 +192,10 @@ impl Credential {
         }
         let mut parts = token.split('.');
         let prefix = parts.next();
-        let device_id = parts.next().ok_or_else(ApiError::unauthorized)?;
+        let receipt_namespace = parts.next().ok_or_else(ApiError::unauthorized)?;
         let secret = parts.next().ok_or_else(ApiError::unauthorized)?;
         if prefix != Some("phub2")
-            || !valid_id(device_id)
+            || !valid_id(receipt_namespace)
             || secret.len() != 64
             || !secret
                 .bytes()
@@ -205,7 +205,7 @@ impl Credential {
             return Err(ApiError::unauthorized());
         }
         Ok(Self {
-            device_id: device_id.to_owned(),
+            receipt_namespace: receipt_namespace.to_owned(),
             digest: digest(token),
             entry: super::entry::cookie_hash(headers),
             program,
@@ -218,7 +218,7 @@ impl Credential {
         &self,
         transaction: &Transaction<'_>,
         allow_entry_renewal: bool,
-    ) -> Result<(Device, bool), ApiError> {
+    ) -> Result<(OwnerContext, bool), ApiError> {
         let current = now();
         // Cache the compiled SQL only. Each execution rebinds this request and
         // reads current session/revocation state in the authorized transaction.
@@ -228,16 +228,17 @@ impl Credential {
                         (s.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3
                          OR s.last_seen<=?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END
                          OR s.program!=?4),
-                        s.csrf, s.sync_scope, s.last_seen,
-                        e.id, e.token_hash, e.expires_at
+                        s.csrf, s.access_scope, s.last_seen,
+                        e.id, e.token_hash, e.expires_at, h.generation
                  FROM owner_sessions s
+                 JOIN database_state h ON h.singleton=1
                  JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL
                  LEFT JOIN browser_entries e ON e.id=s.entry_id AND e.agent IS NOT NULL
-                 WHERE s.client_id=?1 AND s.token_hash=?2",
+                 WHERE s.receipt_namespace=?1 AND s.token_hash=?2",
             )?
             .query_row(
                 rusqlite::params![
-                    &self.device_id,
+                    &self.receipt_namespace,
                     self.digest.as_slice(),
                     current,
                     self.program
@@ -252,22 +253,33 @@ impl Credential {
                         row.get::<_, Option<i64>>(5)?,
                         row.get::<_, Option<Vec<u8>>>(6)?,
                         row.get::<_, Option<i64>>(7)?,
+                        row.get::<_, String>(8)?,
                     ))
                 },
             )
             .optional()?;
         // Always compare a fixed-size digest; never compare a raw bearer secret.
-        let (expected, revoked, csrf, scope, last_seen, entry_id, entry_stored_hash, entry_expires) =
-            stored.unwrap_or((
-                vec![0; 32],
-                true,
-                String::new(),
-                Scope::All,
-                0,
-                None,
-                None,
-                None,
-            ));
+        let (
+            expected,
+            revoked,
+            csrf,
+            scope,
+            last_seen,
+            entry_id,
+            entry_stored_hash,
+            entry_expires,
+            generation,
+        ) = stored.unwrap_or((
+            vec![0; 32],
+            true,
+            String::new(),
+            Scope::All,
+            0,
+            None,
+            None,
+            None,
+            String::new(),
+        ));
         let matches = bool::from(expected.as_slice().ct_eq(self.digest.as_slice()));
         if !matches || revoked {
             return Err(ApiError::unauthorized());
@@ -318,12 +330,11 @@ impl Credential {
                 false
             };
         Ok((
-            Device {
-                device_id: self.device_id.clone(),
-                sync_generation: transaction
-                    .prepare_cached("SELECT generation FROM sync_history WHERE singleton=1")?
-                    .query_row([], |row| row.get(0))?,
-                sync_scope: scope,
+            OwnerContext {
+                csrf: self.discovery.then_some(csrf),
+                receipt_namespace: self.receipt_namespace.clone(),
+                sync_generation: generation,
+                access_scope: scope,
             },
             renewed,
         ))
@@ -338,27 +349,28 @@ pub(crate) fn authorize_oauth_session(
     transaction: &Transaction<'_>,
     session_hash: &[u8],
     client_id: &str,
-) -> Result<Device, ApiError> {
+) -> Result<OwnerContext, ApiError> {
     if session_hash.len() != 32 || !valid_id(client_id) {
         return Err(ApiError::unauthorized());
     }
     let result = transaction
         .query_row(
-            "SELECT h.generation,s.sync_scope
+            "SELECT h.generation,s.access_scope
          FROM owner_sessions s
          JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL AND o.epoch=s.epoch
-         JOIN sync_history h ON h.singleton=1
+         JOIN database_state h ON h.singleton=1
          WHERE s.token_hash=?1 AND s.revoked=0
-         AND s.client_id=?2
+         AND s.receipt_namespace=?2
          AND (s.program=1 OR EXISTS (SELECT 1 FROM browser_entries e WHERE e.id=s.entry_id AND e.expires_at>?3))
          AND s.expires_at>?3
          AND s.last_seen>?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END",
             rusqlite::params![session_hash, client_id, now()],
             |row| {
-                Ok(Device {
-                    device_id: client_id.to_owned(),
+                Ok(OwnerContext {
+                    csrf: None,
+                    receipt_namespace: client_id.to_owned(),
                     sync_generation: row.get(0)?,
-                    sync_scope: row.get(1)?,
+                    access_scope: row.get(1)?,
                 })
             },
         )
@@ -375,7 +387,7 @@ async fn authorized_with_behavior<T, F>(
 ) -> Result<T, ApiError>
 where
     T: Send + 'static,
-    F: FnOnce(&Transaction<'_>, Device) -> Result<T, ApiError> + Send + 'static,
+    F: FnOnce(&Transaction<'_>, OwnerContext) -> Result<T, ApiError> + Send + 'static,
 {
     let is_browser = !credential.program;
     let outcome = database
@@ -409,7 +421,7 @@ pub(crate) async fn authorized<T, F>(
 ) -> Result<T, ApiError>
 where
     T: Send + 'static,
-    F: FnOnce(&Transaction<'_>, Device) -> Result<T, ApiError> + Send + 'static,
+    F: FnOnce(&Transaction<'_>, OwnerContext) -> Result<T, ApiError> + Send + 'static,
 {
     authorized_with_behavior(
         database,
@@ -428,7 +440,7 @@ pub(super) async fn authorized_without_entry_renewal<T, F>(
 ) -> Result<T, ApiError>
 where
     T: Send + 'static,
-    F: FnOnce(&Transaction<'_>, Device) -> Result<T, ApiError> + Send + 'static,
+    F: FnOnce(&Transaction<'_>, OwnerContext) -> Result<T, ApiError> + Send + 'static,
 {
     authorized_with_behavior(
         database,
@@ -449,7 +461,7 @@ pub(crate) async fn authorized_read<T, F>(
 ) -> Result<T, ApiError>
 where
     T: Send + 'static,
-    F: FnOnce(&Transaction<'_>, Device) -> Result<T, ApiError> + Send + 'static,
+    F: FnOnce(&Transaction<'_>, OwnerContext) -> Result<T, ApiError> + Send + 'static,
 {
     authorized_with_behavior(
         database,

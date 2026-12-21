@@ -128,7 +128,7 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
         1
     );
     assert_eq!(
-        restored.count("SELECT baseline_sequence FROM sync_history"),
+        restored.count("SELECT restored_through FROM database_state"),
         6
     );
     let mut s = Server::start(&restored);
@@ -211,7 +211,7 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
             ),
             (
                 "wrong-history",
-                "UPDATE sync_changes SET title='different' WHERE todo_id='live' AND version=1",
+                "UPDATE object_changes SET title='different' WHERE todo_id='live' AND version=1",
             ),
             (
                 "resurrected-state",
@@ -231,7 +231,7 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
             ),
             (
                 "wrong-device",
-                "UPDATE todo_requests SET device_id='B' WHERE request_id='original-create'",
+                "UPDATE todo_requests SET receipt_namespace='B' WHERE request_id='original-create'",
             ),
             (
                 "bad-conflict",
@@ -239,12 +239,12 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
             ),
             (
                 "wrong-sequence",
-                "UPDATE sqlite_sequence SET seq=seq+1 WHERE name='sync_changes'",
+                "UPDATE sqlite_sequence SET seq=seq+1 WHERE name='object_changes'",
             ),
             ("unknown-future", "PRAGMA user_version=99"),
             (
                 "wrong-type",
-                "UPDATE sync_changes SET entity_type='unknown' WHERE todo_id='live'",
+                "UPDATE object_changes SET entity_type='unknown' WHERE todo_id='live'",
             ),
         ],
     );

@@ -53,7 +53,7 @@ async fn mcp_revocation_generation_and_journal_corruption_fail_closed() {
     resumed
         .ok("retry_operation", json!({"request_id":"unknown"}))
         .await;
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 1);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), 1);
     resumed.close().await;
 
     let revoked = f.add("revoked-device");
@@ -89,7 +89,7 @@ async fn mcp_revocation_generation_and_journal_corruption_fail_closed() {
         .await;
     // Test-only SQL in the fixture; production has no generation/fault control.
     f.connection()
-        .execute("UPDATE sync_history SET generation=?1", ["a".repeat(64)])
+        .execute("UPDATE database_state SET generation=?1", ["a".repeat(64)])
         .unwrap();
     assert_eq!(
         second_m
@@ -139,7 +139,7 @@ async fn mcp_restore_full_five_type_five_finance_baseline_persists_every_page_be
         .ok("bill_period_get", json!({"id":"bill","month":"2024-01"}))
         .await;
     let confirmation=m.ok("bill_confirm",json!({"request_id":"confirmation","id":p["period"]["id"],"base_version":0,"plan_id":"bill","plan_version":1,"month":"2024-01","account_version":1,"transaction":transaction("0.00000001"),"confirm":true})).await;
-    let high = f.count("SELECT max(sequence) FROM sync_changes");
+    let high = f.count("SELECT max(sequence) FROM object_changes");
     assert_eq!(high, 10);
     let artifact = f.directory.path().join("baseline-backup");
     backup_ok(&f, "create", &f.db, Some(&artifact));

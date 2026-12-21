@@ -577,7 +577,7 @@ fn recurrence_lifecycle_edits_concurrency_and_sql_rollback() {
     assert_eq!(positions(&original_win), [1]);
     assert!(query(&f, &s, &a, "2026-12-31", "2027-01-01", "UTC").body == original_win.body);
 
-    let sc = f.count("SELECT count(*) FROM sync_changes");
+    let sc = f.count("SELECT count(*) FROM object_changes");
     let body = create("one", "one", standard(), daily());
     let statuses = thread::scope(|scope| {
         let handles: Vec<_> = (0..4)
@@ -589,7 +589,7 @@ fn recurrence_lifecycle_edits_concurrency_and_sql_rollback() {
             .collect::<Vec<_>>()
     });
     assert_eq!(statuses, [200; 4]);
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), sc + 1);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), sc + 1);
     let first = instance("race-a", 1, data("2027-01-01", "2027-01-02"));
     let second = remove("race-b", 1);
     let (r1, r2) = thread::scope(|scope| {

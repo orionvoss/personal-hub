@@ -105,7 +105,7 @@ pub(super) fn validate_private(
                 .context("invalid credential encoding")?,
         )?;
     }
-    let mut query=c.prepare("SELECT state_hash,account_id,account_version,provider,owner_session_hash,client_id,generation,private_json,expires_at,consumed FROM mail_authorizations").context("cannot inspect mail authorizations")?;
+    let mut query=c.prepare("SELECT state_hash,account_id,account_version,provider,owner_session_hash,receipt_namespace,generation,private_json,expires_at,consumed FROM mail_authorizations").context("cannot inspect mail authorizations")?;
     let mut rows = query.query([]).context("cannot read mail authorizations")?;
     while let Some(row) = rows.next().context("cannot read mail authorization")? {
         let state: String = row.get(0).context("invalid mail authorization state")?;
@@ -209,7 +209,7 @@ fn validate_provisions(c: &Connection, objects: &BTreeMap<String, Snapshot>) -> 
             |_| Ok(()),
         )
         .context("missing hosted provisioning receipt namespace")?;
-        let base_json:String=c.query_row("SELECT mail_data FROM sync_changes WHERE entity_type='mail' AND mail_id=?1 AND version=?2",(&id,base),|r|r.get(0)).context("missing hosted provisioning base history")?;
+        let base_json:String=c.query_row("SELECT mail_data FROM object_changes WHERE entity_type='mail' AND mail_id=?1 AND version=?2",(&id,base),|r|r.get(0)).context("missing hosted provisioning base history")?;
         let base_snapshot: Snapshot =
             serde_json::from_str(&base_json).context("invalid hosted provisioning base")?;
         if !base_snapshot.valid()
@@ -241,7 +241,7 @@ fn validate_provisions(c: &Connection, objects: &BTreeMap<String, Snapshot>) -> 
                 {
                     return Err("inconsistent hosted provisioning receipt".into());
                 }
-                let (history, owner): (String, String) = c.query_row("SELECT mail_data,device_id FROM sync_changes WHERE sequence=?1 AND entity_type='mail'", [sequence], |r| Ok((r.get(0)?,r.get(1)?))).context("missing hosted provisioning history")?;
+                let (history, owner): (String, String) = c.query_row("SELECT mail_data,receipt_namespace FROM object_changes WHERE sequence=?1 AND entity_type='mail'", [sequence], |r| Ok((r.get(0)?,r.get(1)?))).context("missing hosted provisioning history")?;
                 if history
                     != serde_json::to_string(&snapshot).context("cannot encode hosted receipt")?
                     || owner != actor

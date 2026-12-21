@@ -7,7 +7,7 @@ use super::{
 };
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{self, Credential, Device, Scope},
+    identity::{self, Credential, OwnerContext, Scope},
     storage::Database,
     sync,
 };
@@ -40,15 +40,15 @@ struct Authorization {
     generation: String,
     private: String,
 }
-fn check_client_scope(device: &Device) -> Result<(), ApiError> {
-    device.sync_scope.check(Scope::Mail)?;
+fn check_client_scope(device: &OwnerContext) -> Result<(), ApiError> {
+    device.access_scope.check(Scope::Mail)?;
     Ok(())
 }
 async fn account(
     db: Arc<Database>,
     headers: HeaderMap,
     id: String,
-) -> Result<(Snapshot, Device, [u8; 32]), ApiError> {
+) -> Result<(Snapshot, OwnerContext, [u8; 32]), ApiError> {
     let credential = Credential::from_headers(&headers)?;
     let binding = credential.oauth_session_binding();
     identity::authorized(db, credential, move |tx, device| {
@@ -66,7 +66,7 @@ async fn account(
 async fn save_state(
     db: Arc<Database>,
     snapshot: Snapshot,
-    device: Device,
+    device: OwnerContext,
     binding: [u8; 32],
     provider: Provider,
     private: String,
@@ -74,11 +74,11 @@ async fn save_state(
     let raw = effects::random_id()?;
     let hash = state_hash(&raw)?;
     storage::internal(db,move|tx|{
-        let current=identity::authorize_oauth_session(tx,&binding,&device.device_id)?;
+        let current=identity::authorize_oauth_session(tx,&binding,&device.receipt_namespace)?;
         check_client_scope(&current)?;
         if current.sync_generation!=device.sync_generation{return Err(ApiError::conflict("sync_generation_mismatch"));}
         if storage::load(tx,&snapshot.id)?.is_none_or(|s|s.version!=snapshot.version){return Err(ApiError::conflict("mail_account_changed"));}
-        tx.execute("INSERT INTO mail_authorizations(state_hash,account_id,account_version,provider,owner_session_hash,client_id,generation,private_json,expires_at,consumed) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,0)",(hash,&snapshot.id,snapshot.version,provider.as_str(),binding.as_slice(),&device.device_id,&device.sync_generation,private,now()+600))?;Ok(())
+        tx.execute("INSERT INTO mail_authorizations(state_hash,account_id,account_version,provider,owner_session_hash,receipt_namespace,generation,private_json,expires_at,consumed) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,0)",(hash,&snapshot.id,snapshot.version,provider.as_str(),binding.as_slice(),&device.receipt_namespace,&device.sync_generation,private,now()+600))?;Ok(())
     }).await?;
     Ok(raw)
 }
@@ -125,7 +125,7 @@ fn consume(
     binding: Option<&[u8]>,
 ) -> Result<Authorization, ApiError> {
     let hash = state_hash(raw)?;
-    let value=tx.query_row("SELECT account_id,account_version,provider,owner_session_hash,client_id,generation,private_json,expires_at,consumed FROM mail_authorizations WHERE state_hash=?1",[&hash],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,Vec<u8>>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,i64>(7)?,r.get::<_,bool>(8)?))).optional()?.ok_or_else(||ApiError::bad_request("mail_invalid_authorization_state"))?;
+    let value=tx.query_row("SELECT account_id,account_version,provider,owner_session_hash,receipt_namespace,generation,private_json,expires_at,consumed FROM mail_authorizations WHERE state_hash=?1",[&hash],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,Vec<u8>>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,String>(6)?,r.get::<_,i64>(7)?,r.get::<_,bool>(8)?))).optional()?.ok_or_else(||ApiError::bad_request("mail_invalid_authorization_state"))?;
     if value.2 != provider.as_str()
         || value.7 <= now()
         || value.8
@@ -169,7 +169,7 @@ async fn publish(
         if a.provider!=auth.provider||!a.enabled||a.remote_id.as_ref().is_some_and(|id|id!=&remote_id){return Err(ApiError::conflict("mail_account_identity_mismatch"));}
         a.remote_id=Some(remote_id);a.address=Some(address);a.status="ready".into();a.error=None;s.version=s.version.checked_add(1).ok_or_else(ApiError::internal)?;
         tx.execute("INSERT INTO mail_credentials(account_id,revision,encrypted_json) VALUES(?1,1,?2) ON CONFLICT(account_id) DO UPDATE SET revision=mail_credentials.revision+1,encrypted_json=excluded.encrypted_json",(&s.id,encrypted))?;
-        effects::apply_effect(tx,&actor.device_id,Effect{id:effects::random_id()?,account_id:s.id.clone(),kind:"authorization".into(),updates:vec![s.clone()]})?;
+        effects::apply_effect(tx,&actor.receipt_namespace,Effect{id:effects::random_id()?,account_id:s.id.clone(),kind:"authorization".into(),updates:vec![s.clone()]})?;
         Ok(Reply::ok(json!({"mail":s,"sequence":storage::high(tx)?})))
     }).await
 }

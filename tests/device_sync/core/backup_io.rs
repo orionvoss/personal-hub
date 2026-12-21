@@ -182,7 +182,7 @@ fn live_http_writes_and_uncheckpointed_wal_are_captured_as_one_committed_state()
         .unwrap();
     assert_eq!(mode, "wal");
     wal.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
-    wal.execute_batch("BEGIN; SELECT count(*) FROM sync_changes;")
+    wal.execute_batch("BEGIN; SELECT count(*) FROM object_changes;")
         .unwrap();
     assert_eq!(
         push(
@@ -262,7 +262,7 @@ fn live_http_writes_and_uncheckpointed_wal_are_captured_as_one_committed_state()
     assert_eq!(
         snapshot
             .query_row(
-                "SELECT count(*) FROM time_projects r JOIN sync_changes c ON c.project_id=r.id AND c.version=r.version
+                "SELECT count(*) FROM time_projects r JOIN object_changes c ON c.project_id=r.id AND c.version=r.version
                  WHERE r.data IS NOT c.project_data OR r.deleted IS NOT c.deleted",
                 [],
                 |row| row.get::<_, i64>(0)
@@ -271,7 +271,7 @@ fn live_http_writes_and_uncheckpointed_wal_are_captured_as_one_committed_state()
         0
     );
     let mut changes = snapshot
-        .prepare("SELECT sequence,project_id,version,deleted,project_data,device_id FROM sync_changes ORDER BY sequence")
+        .prepare("SELECT sequence,project_id,version,deleted,project_data,receipt_namespace FROM object_changes ORDER BY sequence")
         .unwrap();
     let mut rows = changes.query([]).unwrap();
     let mut change_count = 0;
@@ -282,7 +282,7 @@ fn live_http_writes_and_uncheckpointed_wal_are_captured_as_one_committed_state()
         let device: String = row.get(5).unwrap();
         let success: String = snapshot
             .query_row(
-                "SELECT response_json FROM project_requests WHERE device_id=?1 AND response_status=200 AND json_extract(response_json,'$.sequence')=?2",
+                "SELECT response_json FROM project_requests WHERE receipt_namespace=?1 AND response_status=200 AND json_extract(response_json,'$.sequence')=?2",
                 (&device, sequence),
                 |row| row.get(0),
             )

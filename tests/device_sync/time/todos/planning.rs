@@ -741,15 +741,15 @@ fn plans_wal_backup_restore_and_corruption_rejection() {
             ("null-plan", "UPDATE todos SET plan=NULL WHERE id='live'"),
             (
                 "history-null",
-                "UPDATE sync_changes SET plan=NULL WHERE todo_id='live' AND version=1",
+                "UPDATE object_changes SET plan=NULL WHERE todo_id='live' AND version=1",
             ),
             (
                 "empty-interval",
-                "UPDATE sync_changes SET plan=json_set(plan,'$.end_at',json_extract(plan,'$.start_at')) WHERE todo_id='live' AND version=2",
+                "UPDATE object_changes SET plan=json_set(plan,'$.end_at',json_extract(plan,'$.start_at')) WHERE todo_id='live' AND version=2",
             ),
             (
                 "bad-zone",
-                "UPDATE sync_changes SET plan=json_set(plan,'$.time_zone','bad') WHERE todo_id='live' AND version=2",
+                "UPDATE object_changes SET plan=json_set(plan,'$.time_zone','bad') WHERE todo_id='live' AND version=2",
             ),
             (
                 "bad-req",
@@ -765,7 +765,7 @@ fn plans_wal_backup_restore_and_corruption_rejection() {
             ),
             (
                 "deleted-plan",
-                "UPDATE sync_changes SET plan='{}' WHERE todo_id='gone' AND deleted=1",
+                "UPDATE object_changes SET plan='{}' WHERE todo_id='gone' AND deleted=1",
             ),
             (
                 "drop-plan-col",

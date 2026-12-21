@@ -19,7 +19,7 @@ fn page_size() -> usize {
 
 pub(super) fn high(c: &Connection) -> Result<i64, ApiError> {
     Ok(c.query_row(
-        "SELECT coalesce(max(sequence),0) FROM sync_changes WHERE entity_type='finance'",
+        "SELECT coalesce(max(sequence),0) FROM object_changes WHERE entity_type='finance'",
         [],
         |r| r.get(0),
     )?)

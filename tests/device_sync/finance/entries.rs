@@ -80,11 +80,11 @@ fn finance_types_adjustments_limits_overflow_and_backup_are_atomic() {
         1
     );
 
-    let before = f.count("SELECT count(*) FROM sync_changes");
+    let before = f.count("SELECT count(*) FROM object_changes");
     let zero = adjust(&f, &s, &a, "zero", "none", 0, "102.804", "102.804", 1);
     assert_eq!(zero.status, 200, "{}", zero.body);
     assert_eq!(zero.body["unchanged"], true);
-    assert_eq!(before, f.count("SELECT count(*) FROM sync_changes"));
+    assert_eq!(before, f.count("SELECT count(*) FROM object_changes"));
     assert_eq!(
         f.count("SELECT count(*) FROM finance_entries WHERE id='none'"),
         0

@@ -8,7 +8,7 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
     assert_eq!(fixture.count("SELECT count(*) FROM owner_sessions"), 0);
     assert_eq!(fixture.count("SELECT count(*) FROM time_projects"), 0);
     for (method, path) in [
-        ("GET", "/devices/me"),
+        ("GET", "/auth/context"),
         ("GET", "/sync/changes"),
         ("POST", "/projects"),
     ] {
@@ -44,13 +44,13 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
         &server.address,
         Some(&a),
         "GET",
-        "/devices/me",
+        "/auth/context",
         None,
     );
     assert_eq!(me.status, 200);
     assert_eq!(
         me.body,
-        json!({"device_id": "A", "sync_generation": fixture.generation(), "sync_protocol": SYNC_PROTOCOL.parse::<i64>().unwrap()})
+        json!({"receipt_namespace": "A", "sync_generation": fixture.generation(), "sync_protocol": SYNC_PROTOCOL.parse::<i64>().unwrap()})
     );
     assert!(
         fs::read(&a).unwrap() != fs::read(&b).unwrap(),
@@ -113,7 +113,7 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
                 &server.address,
                 Some(invalid),
                 "GET",
-                "/devices/me",
+                "/auth/context",
                 None
             )
             .status,
@@ -121,7 +121,7 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
         );
     }
     let mut forged_body = put("forged", "one", 0, "test");
-    forged_body["device_id"] = json!("B");
+    forged_body["receipt_namespace"] = json!("B");
     assert_eq!(push(&fixture, &server, &a, &forged_body).status, 400);
     assert_eq!(fixture.count("SELECT count(*) FROM time_projects"), 0);
     let cached = put("cached", "one", 0, "test");
@@ -131,7 +131,7 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
     assert!(fixture.revoke_session("A"));
     assert!(!fixture.revoke_session("unknown"));
     for (method, path, body) in [
-        ("GET", "/devices/me", None),
+        ("GET", "/auth/context", None),
         ("GET", "/sync/changes", None),
         ("POST", "/projects", Some(&cached)),
     ] {
@@ -147,7 +147,7 @@ fn local_owner_controls_provisioning_and_revocation_and_no_remote_enrollment_exi
             &server.address,
             Some(&b),
             "GET",
-            "/devices/me",
+            "/auth/context",
             None
         )
         .status,
@@ -176,7 +176,7 @@ fn real_failure_rollback_and_concurrent_atomic_winner() {
         assert_eq!(push(&fixture, &server, &a, &body).status, 400);
     }
     assert_eq!(fixture.count("SELECT count(*) FROM time_projects"), 0);
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), 0);
+    assert_eq!(fixture.count("SELECT count(*) FROM object_changes"), 0);
     assert_eq!(fixture.count("SELECT count(*) FROM project_requests"), 0);
     assert_eq!(
         push(
@@ -225,7 +225,7 @@ fn real_failure_rollback_and_concurrent_atomic_winner() {
         fixture.count("SELECT version FROM time_projects WHERE id='existing'"),
         2
     );
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), 3);
+    assert_eq!(fixture.count("SELECT count(*) FROM object_changes"), 3);
     assert_eq!(fixture.count("SELECT count(*) FROM project_requests"), 4);
     let committed = fixture.snapshot();
     assert_eq!(push(&fixture, &server, &a, &requests[0]).status, 200);
@@ -236,7 +236,7 @@ fn real_failure_rollback_and_concurrent_atomic_winner() {
     );
     assert_eq!(fixture.snapshot(), committed);
     let sr = fixture.count("SELECT count(*) FROM time_projects");
-    let sc = fixture.count("SELECT count(*) FROM sync_changes");
+    let sc = fixture.count("SELECT count(*) FROM object_changes");
     let sq = fixture.count("SELECT count(*) FROM project_requests");
     let race_body = put("race-retry", "race-one", 0, "once");
     let (left, right) = thread::scope(|scope| {
@@ -248,7 +248,7 @@ fn real_failure_rollback_and_concurrent_atomic_winner() {
     assert_eq!(right.status, 200);
     assert_eq!(left.body, right.body);
     assert_eq!(fixture.count("SELECT count(*) FROM time_projects"), sr + 1);
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), sc + 1);
+    assert_eq!(fixture.count("SELECT count(*) FROM object_changes"), sc + 1);
     assert_eq!(
         fixture.count("SELECT count(*) FROM project_requests"),
         sq + 1
@@ -280,7 +280,7 @@ fn real_failure_rollback_and_concurrent_atomic_winner() {
         fixture.count("SELECT version FROM time_projects WHERE id='race-one'"),
         2
     );
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), sc + 2);
+    assert_eq!(fixture.count("SELECT count(*) FROM object_changes"), sc + 2);
     assert_eq!(
         fixture.rows(
             "SELECT json_extract(data,'$.description') FROM time_projects WHERE id='race-one'"
@@ -322,7 +322,7 @@ fn two_terminals_sync_exact_content_conflicts_idempotency_and_tombstones() {
         received.body["changes"][0]["project"],
         created.body["project"]
     );
-    assert_eq!(received.body["changes"][0]["device_id"], "A");
+    assert_eq!(received.body["changes"][0]["receipt_namespace"], "A");
     assert_eq!(
         push(
             &fixture,
@@ -356,7 +356,7 @@ fn two_terminals_sync_exact_content_conflicts_idempotency_and_tombstones() {
         fixture.count("SELECT version FROM time_projects WHERE id='one'"),
         3
     );
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), 3);
+    assert_eq!(fixture.count("SELECT count(*) FROM object_changes"), 3);
     assert_eq!(
         fixture.rows("SELECT json_extract(data,'$.description') FROM time_projects WHERE id='one'"),
         vec!["A version 3"]
@@ -444,14 +444,14 @@ fn two_terminals_sync_exact_content_conflicts_idempotency_and_tombstones() {
         1
     );
     assert_eq!(
-        fixture.count("SELECT count(*) FROM sync_changes WHERE project_id='one'"),
+        fixture.count("SELECT count(*) FROM object_changes WHERE project_id='one'"),
         4
     );
     assert_eq!(
         fixture.rows("SELECT json_extract(data,'$.description') FROM time_projects WHERE id='two'"),
         vec!["independent"]
     );
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), 5);
+    assert_eq!(fixture.count("SELECT count(*) FROM object_changes"), 5);
     assert_eq!(
         push(
             &fixture,
@@ -549,7 +549,7 @@ fn pagination_boundaries_client_clock_independence() {
         "after=0&limit=0",
         "limit=201",
         "limit=x",
-        "device_id=A",
+        "receipt_namespace=A",
         "after=0&after=1",
     ] {
         assert_eq!(
@@ -615,12 +615,12 @@ fn actual_new_server_process_retains_credentials_revocations_tombstones_cache_an
         &second.address,
         Some(&a),
         "GET",
-        "/devices/me",
+        "/auth/context",
         None,
     );
     assert_eq!(
         me.body,
-        json!({"device_id": "A", "sync_generation": fixture.generation(), "sync_protocol": SYNC_PROTOCOL.parse::<i64>().unwrap()})
+        json!({"receipt_namespace": "A", "sync_generation": fixture.generation(), "sync_protocol": SYNC_PROTOCOL.parse::<i64>().unwrap()})
     );
     assert_eq!(
         request(
@@ -628,7 +628,7 @@ fn actual_new_server_process_retains_credentials_revocations_tombstones_cache_an
             &second.address,
             Some(&b),
             "GET",
-            "/devices/me",
+            "/auth/context",
             None
         )
         .status,
@@ -640,7 +640,7 @@ fn actual_new_server_process_retains_credentials_revocations_tombstones_cache_an
             &second.address,
             Some(&c),
             "GET",
-            "/devices/me",
+            "/auth/context",
             None
         )
         .status,
@@ -681,7 +681,7 @@ fn actual_new_server_process_retains_credentials_revocations_tombstones_cache_an
     );
     assert_eq!(stale.status, 409);
     assert_eq!(stale.body["error"], "project_deleted");
-    assert_eq!(fixture.count("SELECT count(*) FROM sync_changes"), 4);
+    assert_eq!(fixture.count("SELECT count(*) FROM object_changes"), 4);
     second.stop();
     println!(
         "PASS cross-process sync: server PID {} -> {}; device verifiers, revocation, version=3 tombstone, 4 changes, cached success/conflict retained",

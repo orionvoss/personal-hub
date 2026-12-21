@@ -105,7 +105,7 @@ async fn mcp_sdk_protocol_discovery_strict_schemas_and_runtime_readonly() {
     }
     let status = m.ok("connection_status", json!({})).await;
     assert_eq!(
-        status["device"]["sync_protocol"],
+        status["context"]["sync_protocol"],
         SYNC_PROTOCOL.parse::<i64>().unwrap()
     );
     assert_eq!(status["allow_writes"], false);
@@ -128,7 +128,7 @@ async fn mcp_sdk_protocol_discovery_strict_schemas_and_runtime_readonly() {
             "read_only"
         );
     }
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 0);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), 0);
     let output = jsonschema::validator_for(&Value::Object(
         tools
             .iter()

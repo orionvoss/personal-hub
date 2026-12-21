@@ -74,8 +74,8 @@ pub(super) fn db_state(f: &Fixture) -> Vec<Vec<String>> {
             "SELECT json_array(id,kind,version,deleted,data,created_at,updated_at) FROM finance_entries ORDER BY id",
             "SELECT json_array(transaction_id,endpoint_id,date,delta) FROM finance_postings ORDER BY transaction_id,endpoint_id",
             "SELECT json_array(id,account_id,currency) FROM finance_endpoints ORDER BY id",
-            "SELECT json_array(sequence,finance_data) FROM sync_changes ORDER BY sequence",
-            "SELECT json_array(device_id,request_id,request_json,response_status,response_json,reference_sequence,as_of) FROM finance_requests ORDER BY device_id,request_id",
+            "SELECT json_array(sequence,finance_data) FROM object_changes ORDER BY sequence",
+            "SELECT json_array(receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence,as_of) FROM finance_requests ORDER BY receipt_namespace,request_id",
             "SELECT json_array(name,seq) FROM sqlite_sequence ORDER BY name",
         ],
     )

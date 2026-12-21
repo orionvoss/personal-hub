@@ -39,7 +39,7 @@ impl Fixture {
     pub(crate) fn revoke_session(&self, id: &str) -> bool {
         self.connection()
             .execute(
-                "UPDATE owner_sessions SET revoked=1 WHERE client_id=?1",
+                "UPDATE owner_sessions SET revoked=1 WHERE receipt_namespace=?1",
                 [id],
             )
             .unwrap()
@@ -85,7 +85,7 @@ impl Fixture {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs() as i64;
-        c.execute("INSERT INTO owner_sessions(token_hash,client_id,epoch,program,csrf,created_at,last_seen,expires_at) SELECT ?1,?2,epoch,1,?3,?4,?4,?5 FROM owner_access WHERE singleton=1",rusqlite::params![Sha256::digest(token.as_bytes()).as_slice(),id,random_hex(),now,now+7776000]).unwrap();
+        c.execute("INSERT INTO owner_sessions(token_hash,receipt_namespace,epoch,program,csrf,created_at,last_seen,expires_at) SELECT ?1,?2,epoch,1,?3,?4,?4,?5 FROM owner_access WHERE singleton=1",rusqlite::params![Sha256::digest(token.as_bytes()).as_slice(),id,random_hex(),now,now+7776000]).unwrap();
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -99,7 +99,7 @@ impl Fixture {
     pub(crate) fn generation(&self) -> String {
         self.connection()
             .query_row(
-                "SELECT generation FROM sync_history WHERE singleton=1",
+                "SELECT generation FROM database_state WHERE singleton=1",
                 [],
                 |row| row.get(0),
             )
@@ -127,17 +127,17 @@ impl Fixture {
             &self.connection(),
             &[
                 "SELECT json_array(id, version, deleted, data) FROM time_projects ORDER BY id",
-                "SELECT json_array(sequence, project_id, version, deleted, project_data, device_id, entity_type, todo_id, title, completed, event_id, event_data, series_id, series_data, deadline, plan) FROM sync_changes ORDER BY sequence",
-                "SELECT json_array(device_id, request_id, request_json, response_status, response_json) FROM project_requests ORDER BY device_id, request_id",
-                "SELECT json_array(client_id, revoked, length(token_hash)) FROM owner_sessions ORDER BY client_id,session_id",
+                "SELECT json_array(sequence, project_id, version, deleted, project_data, receipt_namespace, entity_type, todo_id, title, completed, event_id, event_data, series_id, series_data, deadline, plan) FROM object_changes ORDER BY sequence",
+                "SELECT json_array(receipt_namespace, request_id, request_json, response_status, response_json) FROM project_requests ORDER BY receipt_namespace, request_id",
+                "SELECT json_array(receipt_namespace, revoked, length(token_hash)) FROM owner_sessions ORDER BY receipt_namespace,session_id",
                 "SELECT json_array(name, seq) FROM sqlite_sequence ORDER BY name",
-                "SELECT json_array(generation, restored_from_generation, restored_from_backup, restored_at_utc, baseline_sequence) FROM sync_history",
+                "SELECT json_array(generation, restored_from_generation, restored_from_backup, restored_at_utc, restored_through) FROM database_state",
                 "SELECT json_array(id,version,deleted,data) FROM events ORDER BY id",
                 "SELECT json_array(id,version,deleted,data) FROM calendar_series ORDER BY id",
-                "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM series_requests ORDER BY device_id,request_id",
-                "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM event_requests ORDER BY device_id,request_id",
+                "SELECT json_array(receipt_namespace,request_id,request_json,response_status,response_json) FROM series_requests ORDER BY receipt_namespace,request_id",
+                "SELECT json_array(receipt_namespace,request_id,request_json,response_status,response_json) FROM event_requests ORDER BY receipt_namespace,request_id",
                 "SELECT json_array(id,version,deleted,title,completed,deadline,plan) FROM todos ORDER BY id",
-                "SELECT json_array(device_id,request_id,request_json,response_status,response_json) FROM todo_requests ORDER BY device_id,request_id",
+                "SELECT json_array(receipt_namespace,request_id,request_json,response_status,response_json) FROM todo_requests ORDER BY receipt_namespace,request_id",
             ],
         )
     }

@@ -137,7 +137,7 @@ fn snapshot_values(path: &Path) -> (String, String) {
             |r| r.get(0),
         )
         .unwrap(),
-        c.query_row("SELECT generation FROM sync_history", [], |r| r.get(0))
+        c.query_row("SELECT generation FROM database_state", [], |r| r.get(0))
             .unwrap(),
     )
 }

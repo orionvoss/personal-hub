@@ -111,7 +111,7 @@ async fn upload_admission(
     };
     let admission = identity::authorized_read(db, credential, move |_, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(scope)?;
+        device.access_scope.check(scope)?;
         Ok(())
     })
     .await;

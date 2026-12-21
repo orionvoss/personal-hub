@@ -49,7 +49,7 @@ pub(crate) fn load(c: &Connection, id: &str) -> Result<Option<Snapshot>, ApiErro
 }
 pub(crate) fn high(c: &Connection) -> Result<i64, ApiError> {
     Ok(c.query_row(
-        "SELECT coalesce(max(sequence),0) FROM sync_changes",
+        "SELECT coalesce(max(sequence),0) FROM object_changes",
         [],
         |r| r.get(0),
     )?)
@@ -63,7 +63,7 @@ pub(crate) fn store(tx: &Transaction<'_>, actor: &str, s: &Snapshot) -> Result<i
         .transpose()
         .map_err(|_| ApiError::internal())?;
     tx.execute("INSERT INTO mail_objects(id,kind,version,deleted,data) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,version=excluded.version,deleted=excluded.deleted,data=excluded.data",(&s.id,kind.as_str(),s.version,s.deleted,data))?;
-    tx.execute("INSERT INTO sync_changes(entity_type,mail_id,version,deleted,mail_data,device_id) VALUES('mail',?1,?2,?3,?4,?5)",(&s.id,s.version,s.deleted,serde_json::to_string(s).map_err(|_|ApiError::internal())?,actor))?;
+    tx.execute("INSERT INTO object_changes(entity_type,mail_id,version,deleted,mail_data,receipt_namespace) VALUES('mail',?1,?2,?3,?4,?5)",(&s.id,s.version,s.deleted,serde_json::to_string(s).map_err(|_|ApiError::internal())?,actor))?;
     let sequence = tx.last_insert_rowid();
     match &s.data {
         Some(Data::Folder(d)) => {

@@ -3,7 +3,7 @@
 use crate::{
     core::{
         http::{ApiError, Reply},
-        identity::{self as auth, Credential, Device, Scope, valid_id},
+        identity::{self as auth, Credential, OwnerContext, Scope, valid_id},
         storage::Database,
         sync,
     },
@@ -220,12 +220,16 @@ impl Mutation {
     }
 }
 
-fn mutate(tx: &Transaction<'_>, device: Device, mut request: Mutation) -> Result<Reply, ApiError> {
-    device.sync_scope.check(Scope::Time)?;
+fn mutate(
+    tx: &Transaction<'_>,
+    device: OwnerContext,
+    mut request: Mutation,
+) -> Result<Reply, ApiError> {
+    device.access_scope.check(Scope::Time)?;
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
-    let cached=tx.query_row("SELECT request_json,response_status,response_json FROM project_requests WHERE device_id=?1 AND request_id=?2",
-        (&device.device_id,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
+    let cached=tx.query_row("SELECT request_json,response_status,response_json FROM project_requests WHERE receipt_namespace=?1 AND request_id=?2",
+        (&device.receipt_namespace,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
     if let Some((prior, status, body)) = cached {
         if prior != canonical {
             return Err(ApiError::conflict("idempotency_key_reused"));
@@ -240,7 +244,7 @@ fn mutate(tx: &Transaction<'_>, device: Device, mut request: Mutation) -> Result
         )
         .optional()?;
     let reference: i64 = tx.query_row(
-        "SELECT coalesce(max(sequence),0) FROM sync_changes",
+        "SELECT coalesce(max(sequence),0) FROM object_changes",
         [],
         |r| r.get(0),
     )?;
@@ -258,15 +262,15 @@ fn mutate(tx: &Transaction<'_>, device: Device, mut request: Mutation) -> Result
                 .map_err(|_| ApiError::internal())?;
             tx.execute("INSERT INTO time_projects(id,version,deleted,data) VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET version=excluded.version,deleted=excluded.deleted,data=excluded.data",
                 (&project.id,project.version,project.deleted,&data))?;
-            tx.execute("INSERT INTO sync_changes(entity_type,project_id,version,deleted,project_data,device_id) VALUES('project',?1,?2,?3,?4,?5)",
-                (&project.id,project.version,project.deleted,&data,&device.device_id))?;
+            tx.execute("INSERT INTO object_changes(entity_type,project_id,version,deleted,project_data,receipt_namespace) VALUES('project',?1,?2,?3,?4,?5)",
+                (&project.id,project.version,project.deleted,&data,&device.receipt_namespace))?;
             Reply::ok(json!({"project":project,"sequence":tx.last_insert_rowid()}))
         }
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error":code,"current":current})),
     };
-    tx.execute("INSERT INTO project_requests(device_id,request_id,request_json,response_status,response_json,reference_sequence) VALUES(?1,?2,?3,?4,?5,?6)",
-        (&device.device_id,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference))?;
+    tx.execute("INSERT INTO project_requests(receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence) VALUES(?1,?2,?3,?4,?5,?6)",
+        (&device.receipt_namespace,&request.request_id,canonical,reply.status.as_u16(),reply.body.to_string(),reference))?;
     Ok(reply)
 }
 
@@ -331,7 +335,7 @@ async fn create_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
             tx,
@@ -355,7 +359,7 @@ async fn replace_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_project_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -380,7 +384,7 @@ async fn delete_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_project_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -403,7 +407,7 @@ async fn list_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         list(tx)
     })
     .await
@@ -416,7 +420,7 @@ async fn read_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Time)?;
+        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_project_id"))?;
         read(tx, &id)
     })

@@ -379,8 +379,8 @@ fn vault_bytes(connection: &Connection) -> Vec<Vec<String>> {
         connection,
         &[
             "SELECT json_array(id,kind,version,deleted,data) FROM vault_objects ORDER BY id",
-            "SELECT json_array(sequence,device_id,vault_id,version,deleted,vault_data) FROM sync_changes WHERE entity_type='vault' ORDER BY sequence",
-            "SELECT json_array(device_id,request_id,request_json,response_status,response_json,reference_sequence) FROM vault_requests ORDER BY device_id,request_id",
+            "SELECT json_array(sequence,receipt_namespace,vault_id,version,deleted,vault_data) FROM object_changes WHERE entity_type='vault' ORDER BY sequence",
+            "SELECT json_array(receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence) FROM vault_requests ORDER BY receipt_namespace,request_id",
         ],
     )
 }
@@ -596,7 +596,7 @@ fn vault_backup_preserves_real_ciphertext_history_and_rejects_inconsistent_metad
             ),
             (
                 "identity",
-                "UPDATE vault_objects SET data=replace(data,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"') WHERE id='fixture-entry'; UPDATE sync_changes SET vault_data=replace(vault_data,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"') WHERE vault_id='fixture-entry'; UPDATE vault_requests SET request_json=replace(request_json,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"'),response_json=replace(response_json,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"') WHERE request_id='vault-create';",
+                "UPDATE vault_objects SET data=replace(data,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"') WHERE id='fixture-entry'; UPDATE object_changes SET vault_data=replace(vault_data,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"') WHERE vault_id='fixture-entry'; UPDATE vault_requests SET request_json=replace(request_json,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"'),response_json=replace(response_json,'\"vault_id\":\"fixture-vault\"','\"vault_id\":\"other-vault\"') WHERE request_id='vault-create';",
             ),
             (
                 "receipt",

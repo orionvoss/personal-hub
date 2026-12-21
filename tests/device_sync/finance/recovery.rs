@@ -36,8 +36,8 @@ fn finance_gates_invalid_money_and_sql_rollback() {
                 "SELECT json_array(id,kind,version,deleted,data,created_at,updated_at) FROM finance_entries ORDER BY id",
                 "SELECT json_array(id,account_id,currency) FROM finance_endpoints ORDER BY id",
                 "SELECT json_array(transaction_id,endpoint_id,date,delta) FROM finance_postings ORDER BY transaction_id,endpoint_id",
-                "SELECT json_array(sequence,finance_id,finance_data) FROM sync_changes ORDER BY sequence",
-                "SELECT json_array(device_id,request_id,request_json,response_json) FROM finance_requests ORDER BY device_id,request_id",
+                "SELECT json_array(sequence,finance_id,finance_data) FROM object_changes ORDER BY sequence",
+                "SELECT json_array(receipt_namespace,request_id,request_json,response_json) FROM finance_requests ORDER BY receipt_namespace,request_id",
                 "SELECT json_array(name,seq) FROM sqlite_sequence ORDER BY name",
             ],
         )
@@ -473,7 +473,7 @@ fn finance_rehashed_corruption_is_rejected() {
             ),
             (
                 "sync-mismatch",
-                "UPDATE sync_changes SET deleted=1 WHERE finance_id='income'",
+                "UPDATE object_changes SET deleted=1 WHERE finance_id='income'",
             ),
         ],
     );

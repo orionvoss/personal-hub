@@ -111,13 +111,13 @@ pub(crate) fn validate(connection: &Connection, schema: i32) -> Result<(), Strin
     };
     let high: i64 = connection
         .query_row(
-            "SELECT coalesce(max(sequence),0) FROM sync_changes",
+            "SELECT coalesce(max(sequence),0) FROM object_changes",
             [],
             |row| row.get(0),
         )
         .context("cannot read material high watermark")?;
     let mut statement = connection.prepare(
-        "SELECT sequence,device_id,material_id,version,deleted,material_data FROM sync_changes WHERE entity_type='material' ORDER BY sequence",
+        "SELECT sequence,receipt_namespace,material_id,version,deleted,material_data FROM object_changes WHERE entity_type='material' ORDER BY sequence",
     ).context("cannot inspect material history")?;
     let mut history = statement
         .query([])
@@ -125,7 +125,7 @@ pub(crate) fn validate(connection: &Connection, schema: i32) -> Result<(), Strin
     let mut next = next_change(&mut history)?;
     let mut covered = BTreeSet::new();
     let mut statement = connection.prepare(
-        "SELECT device_id,request_id,request_json,response_status,response_json,reference_sequence FROM material_requests ORDER BY reference_sequence,device_id,request_id",
+        "SELECT receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence FROM material_requests ORDER BY reference_sequence,receipt_namespace,request_id",
     ).context("cannot inspect material receipts")?;
     let mut receipts = statement
         .query([])

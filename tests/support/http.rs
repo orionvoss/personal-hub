@@ -52,7 +52,7 @@ pub(crate) fn request_text(
             if let Some(generation) = generations.get(header) {
                 return Some(generation.clone());
             }
-            let me = request_text(fixture, address, Some(header), "GET", "/devices/me", None);
+            let me = request_text(fixture, address, Some(header), "GET", "/auth/context", None);
             if me.status != 200 {
                 return None;
             }
@@ -431,7 +431,7 @@ pub(crate) fn pull(
     )
 }
 
-// Each simulated terminal pins a generation via /devices/me, retains all typed
+// Each simulated terminal pins a generation via /auth/context, retains all typed
 // snapshots including tombstones, applies pages before ack, and never changes
 // generation or resubmits an old queue on a mismatch.
 pub(crate) struct Terminal {
@@ -442,7 +442,7 @@ pub(crate) struct Terminal {
 
 impl Terminal {
     pub(crate) fn new(f: &Fixture, s: &Server, header: PathBuf) -> Self {
-        let me = call(f, s, &header, "GET", "/devices/me", None);
+        let me = call(f, s, &header, "GET", "/auth/context", None);
         assert_eq!(me.status, 200);
         f.generations.lock().unwrap().insert(
             header.clone(),

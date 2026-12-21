@@ -62,7 +62,7 @@ impl Api {
             .to_owned();
         let me = receive(
             client
-                .get(format!("{origin}/devices/me"))
+                .get(format!("{origin}/auth/context"))
                 .bearer_auth(&token),
         )
         .await?;

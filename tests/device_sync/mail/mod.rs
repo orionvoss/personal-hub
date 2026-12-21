@@ -163,8 +163,8 @@ fn bytes(f: &Fixture, hash: &str) -> Vec<u8> {
 
 fn mail_rows(f: &Fixture) -> Vec<Vec<String>> {
     ["SELECT json_array(id,kind,version,deleted,data) FROM mail_objects ORDER BY id",
-     "SELECT json_array(sequence,device_id,mail_id,version,deleted,mail_data) FROM sync_changes WHERE entity_type='mail' ORDER BY sequence",
-     "SELECT json_array(device_id,request_id,request_json,response_status,response_json,reference_sequence) FROM mail_requests ORDER BY device_id,request_id",
+     "SELECT json_array(sequence,receipt_namespace,mail_id,version,deleted,mail_data) FROM object_changes WHERE entity_type='mail' ORDER BY sequence",
+     "SELECT json_array(receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence) FROM mail_requests ORDER BY receipt_namespace,request_id",
      "SELECT json_array(id,observation_json,response_json,reference_sequence) FROM mail_effect_receipts ORDER BY id",
      "SELECT json_array(actor_id,request_id,account_id,generation,started_at,finished_at,state,error) FROM mail_sync_runs ORDER BY actor_id,request_id",
      "SELECT json_array(hash,byte_length,hex(bytes)) FROM mail_blobs ORDER BY hash"].map(|sql|f.rows(sql)).to_vec()

@@ -11,23 +11,23 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 fn event_at(c: &Connection, id: &str, version: i64) -> Result<Event, String> {
-    c.query_row("SELECT event_id,version,deleted,event_data FROM sync_changes WHERE entity_type='event' AND event_id=?1 AND version=?2",
+    c.query_row("SELECT event_id,version,deleted,event_data FROM object_changes WHERE entity_type='event' AND event_id=?1 AND version=?2",
         (id,version),Event::from_row).context("event receipt is missing retained history")
 }
 
 pub(super) fn validate_events(c: &Connection) -> Result<(), String> {
     for sql in [
-        "SELECT count(*) FROM events e LEFT JOIN sync_changes c ON c.event_id=e.id AND c.version=e.version
+        "SELECT count(*) FROM events e LEFT JOIN object_changes c ON c.event_id=e.id AND c.version=e.version
          WHERE c.sequence IS NULL OR c.deleted IS NOT e.deleted OR c.event_data IS NOT e.data
-         OR e.version!=(SELECT max(version) FROM sync_changes WHERE event_id=e.id)",
-        "SELECT count(*) FROM (SELECT event_id FROM sync_changes WHERE entity_type='event' GROUP BY event_id HAVING min(version)!=1 OR max(version)!=count(*))",
-        "SELECT count(*) FROM sync_changes c JOIN events e ON e.id=c.event_id WHERE c.deleted=1 AND (c.version=1 OR c.version!=e.version)",
-        "SELECT count(*) FROM sync_changes c WHERE c.entity_type='event' AND c.version>1 AND c.sequence<=
-         (SELECT p.sequence FROM sync_changes p WHERE p.event_id=c.event_id AND p.version=c.version-1)",
+         OR e.version!=(SELECT max(version) FROM object_changes WHERE event_id=e.id)",
+        "SELECT count(*) FROM (SELECT event_id FROM object_changes WHERE entity_type='event' GROUP BY event_id HAVING min(version)!=1 OR max(version)!=count(*))",
+        "SELECT count(*) FROM object_changes c JOIN events e ON e.id=c.event_id WHERE c.deleted=1 AND (c.version=1 OR c.version!=e.version)",
+        "SELECT count(*) FROM object_changes c WHERE c.entity_type='event' AND c.version>1 AND c.sequence<=
+         (SELECT p.sequence FROM object_changes p WHERE p.event_id=c.event_id AND p.version=c.version-1)",
     ] {no_violations(c,sql)?;}
     for sql in [
         "SELECT id,version,deleted,data FROM events",
-        "SELECT event_id,version,deleted,event_data FROM sync_changes WHERE entity_type='event'",
+        "SELECT event_id,version,deleted,event_data FROM object_changes WHERE entity_type='event'",
     ] {
         let mut s = c
             .prepare(sql)
@@ -41,7 +41,7 @@ pub(super) fn validate_events(c: &Connection) -> Result<(), String> {
             }
         }
     }
-    let mut s=c.prepare("SELECT device_id,request_id,request_json,response_status,response_json FROM event_requests").context("cannot inspect event receipts")?;
+    let mut s=c.prepare("SELECT receipt_namespace,request_id,request_json,response_status,response_json FROM event_requests").context("cannot inspect event receipts")?;
     let mut rows = s.query([]).context("cannot read event receipts")?;
     while let Some(row) = rows.next().context("cannot read event receipt")? {
         let device: String = row.get(0).context("invalid event receipt device")?;
@@ -67,7 +67,7 @@ pub(super) fn validate_events(c: &Connection) -> Result<(), String> {
                 .filter(|v| *v > 0)
                 .ok_or("invalid event receipt sequence")?;
             let (id,version,source):(String,i64,String)=c.query_row(
-                "SELECT event_id,version,device_id FROM sync_changes WHERE entity_type='event' AND sequence=?1",
+                "SELECT event_id,version,receipt_namespace FROM object_changes WHERE entity_type='event' AND sequence=?1",
                 [sequence],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).context("event receipt references another type or missing change")?;
             let prior = if request.base_version == 0 {
                 None
@@ -115,23 +115,23 @@ pub(super) fn validate_events(c: &Connection) -> Result<(), String> {
 }
 
 fn series_at(c: &Connection, id: &str, version: i64) -> Result<Series, String> {
-    c.query_row("SELECT series_id,version,deleted,series_data FROM sync_changes WHERE entity_type='series' AND series_id=?1 AND version=?2",
+    c.query_row("SELECT series_id,version,deleted,series_data FROM object_changes WHERE entity_type='series' AND series_id=?1 AND version=?2",
         (id,version),Series::from_row).context("series receipt is missing retained history")
 }
 
 pub(super) fn validate_recurrence(c: &Connection, version: i32) -> Result<(), String> {
     for sql in [
-        "SELECT count(*) FROM calendar_series e LEFT JOIN sync_changes c ON c.series_id=e.id AND c.version=e.version
+        "SELECT count(*) FROM calendar_series e LEFT JOIN object_changes c ON c.series_id=e.id AND c.version=e.version
          WHERE c.sequence IS NULL OR c.deleted IS NOT e.deleted OR c.series_data IS NOT e.data
-         OR e.version!=(SELECT max(version) FROM sync_changes WHERE series_id=e.id)",
-        "SELECT count(*) FROM (SELECT series_id FROM sync_changes WHERE entity_type='series' GROUP BY series_id HAVING min(version)!=1 OR max(version)!=count(*))",
-        "SELECT count(*) FROM sync_changes c JOIN calendar_series e ON e.id=c.series_id WHERE c.deleted=1 AND (c.version=1 OR c.version!=e.version)",
-        "SELECT count(*) FROM sync_changes c WHERE c.entity_type='series' AND c.version>1 AND c.sequence<=
-         (SELECT p.sequence FROM sync_changes p WHERE p.series_id=c.series_id AND p.version=c.version-1)",
+         OR e.version!=(SELECT max(version) FROM object_changes WHERE series_id=e.id)",
+        "SELECT count(*) FROM (SELECT series_id FROM object_changes WHERE entity_type='series' GROUP BY series_id HAVING min(version)!=1 OR max(version)!=count(*))",
+        "SELECT count(*) FROM object_changes c JOIN calendar_series e ON e.id=c.series_id WHERE c.deleted=1 AND (c.version=1 OR c.version!=e.version)",
+        "SELECT count(*) FROM object_changes c WHERE c.entity_type='series' AND c.version>1 AND c.sequence<=
+         (SELECT p.sequence FROM object_changes p WHERE p.series_id=c.series_id AND p.version=c.version-1)",
     ] {no_violations(c,sql)?;}
     for sql in [
         "SELECT id,version,deleted,data FROM calendar_series",
-        "SELECT series_id,version,deleted,series_data FROM sync_changes WHERE entity_type='series'",
+        "SELECT series_id,version,deleted,series_data FROM object_changes WHERE entity_type='series'",
     ] {
         let mut s = c.prepare(sql).context("cannot inspect series snapshots")?;
         for series in s
@@ -143,7 +143,7 @@ pub(super) fn validate_recurrence(c: &Connection, version: i32) -> Result<(), St
             }
         }
     }
-    let mut s=c.prepare("SELECT device_id,request_id,request_json,response_status,response_json FROM series_requests").context("cannot inspect series receipts")?;
+    let mut s=c.prepare("SELECT receipt_namespace,request_id,request_json,response_status,response_json FROM series_requests").context("cannot inspect series receipts")?;
     let mut rows = s.query([]).context("cannot read series receipts")?;
     while let Some(row) = rows.next().context("cannot read series receipt")? {
         let device: String = row.get(0).context("invalid series receipt device")?;
@@ -172,7 +172,7 @@ pub(super) fn validate_recurrence(c: &Connection, version: i32) -> Result<(), St
                 .filter(|v| *v > 0)
                 .ok_or("invalid series receipt sequence")?;
             let (id,version,source):(String,i64,String)=c.query_row(
-                "SELECT series_id,version,device_id FROM sync_changes WHERE entity_type='series' AND sequence=?1",
+                "SELECT series_id,version,receipt_namespace FROM object_changes WHERE entity_type='series' AND sequence=?1",
                 [sequence],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).context("series receipt references another type or missing change")?;
             let prior = if request.base_version == 0 {
                 None

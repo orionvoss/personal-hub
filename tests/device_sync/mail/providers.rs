@@ -375,7 +375,7 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
             "absolute-expiry" => {
                 f.connection()
                     .execute(
-                        "UPDATE owner_sessions SET created_at=unixepoch()-100,last_seen=unixepoch()-100,expires_at=unixepoch()-1 WHERE client_id=?1",
+                        "UPDATE owner_sessions SET created_at=unixepoch()-100,last_seen=unixepoch()-100,expires_at=unixepoch()-1 WHERE receipt_namespace=?1",
                         [login.body["namespace"].as_str().unwrap()],
                     )
                     .unwrap();
@@ -383,7 +383,7 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
             "idle-expiry" => {
                 f.connection()
                     .execute(
-                        "UPDATE owner_sessions SET created_at=unixepoch()-2764800,last_seen=unixepoch()-2678400 WHERE client_id=?1",
+                        "UPDATE owner_sessions SET created_at=unixepoch()-2764800,last_seen=unixepoch()-2678400 WHERE receipt_namespace=?1",
                         [login.body["namespace"].as_str().unwrap()],
                     )
                     .unwrap();
@@ -399,7 +399,7 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
             "generation" => {
                 f.connection()
                     .execute(
-                        "UPDATE sync_history SET generation=lower(hex(randomblob(32)))",
+                        "UPDATE database_state SET generation=lower(hex(randomblob(32)))",
                         [],
                     )
                     .unwrap();
@@ -452,7 +452,10 @@ fn mail_program_oauth_rechecks_revocation_expiry_generation_and_account_version(
                 409
             );
             f.connection()
-                .execute("UPDATE sync_history SET generation=?1", [&orig_generation])
+                .execute(
+                    "UPDATE database_state SET generation=?1",
+                    [&orig_generation],
+                )
                 .unwrap();
         }
         if reason == "epoch" {

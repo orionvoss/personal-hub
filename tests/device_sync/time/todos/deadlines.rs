@@ -773,15 +773,15 @@ fn deadlines_wal_backup_restore_and_corruption_rejection() {
             ),
             (
                 "history-null",
-                "UPDATE sync_changes SET deadline=NULL WHERE todo_id='live' AND version=1",
+                "UPDATE object_changes SET deadline=NULL WHERE todo_id='live' AND version=1",
             ),
             (
                 "invalid-date",
-                "UPDATE todos SET deadline='{\"type\":\"date\",\"date\":\"2026-02-30\"}' WHERE id='live'; UPDATE sync_changes SET deadline='{\"type\":\"date\",\"date\":\"2026-02-30\"}' WHERE todo_id='live' AND version=2",
+                "UPDATE todos SET deadline='{\"type\":\"date\",\"date\":\"2026-02-30\"}' WHERE id='live'; UPDATE object_changes SET deadline='{\"type\":\"date\",\"date\":\"2026-02-30\"}' WHERE todo_id='live' AND version=2",
             ),
             (
                 "bad-zone",
-                "UPDATE sync_changes SET deadline=json_set(deadline,'$.time_zone','invalid') WHERE todo_id='live' AND version=2",
+                "UPDATE object_changes SET deadline=json_set(deadline,'$.time_zone','invalid') WHERE todo_id='live' AND version=2",
             ),
             (
                 "bad-req",
@@ -797,7 +797,7 @@ fn deadlines_wal_backup_restore_and_corruption_rejection() {
             ),
             (
                 "deleted-deadline",
-                "UPDATE sync_changes SET deadline='{\"type\":\"date\",\"date\":\"2026-10-26\"}' WHERE todo_id='gone' AND deleted=1",
+                "UPDATE object_changes SET deadline='{\"type\":\"date\",\"date\":\"2026-10-26\"}' WHERE todo_id='gone' AND deleted=1",
             ),
             ("drop-col", "ALTER TABLE todos DROP COLUMN deadline"),
         ],

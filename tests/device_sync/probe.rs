@@ -130,7 +130,7 @@ fn raw_http(
 fn probe_end_to_end_isolation_dedup_ip_billing_and_backup() {
     let f = Fixture::new();
     let owner_hdr = f.add("probe-owner");
-    let before_seq = f.count("SELECT COALESCE(MAX(sequence),0) FROM sync_changes");
+    let before_seq = f.count("SELECT COALESCE(MAX(sequence),0) FROM object_changes");
 
     let (mock_url, stop_mock, mock_thread) = spawn_mock_http(|path| {
         if path.starts_with("/ip/ipapi_is/") {
@@ -564,10 +564,10 @@ fn probe_end_to_end_isolation_dedup_ip_billing_and_backup() {
     assert_eq!(cn_ok, 200);
 
     // 11. Main hub sync cursor must remain untouched by all probe activity!
-    let after_seq = f.count("SELECT COALESCE(MAX(sequence),0) FROM sync_changes");
+    let after_seq = f.count("SELECT COALESCE(MAX(sequence),0) FROM object_changes");
     assert_eq!(
         before_seq, after_seq,
-        "probe telemetry must not enter main business sync_changes"
+        "probe telemetry must not enter main business object_changes"
     );
 
     // 12. Verify probe backup CLI works cleanly.

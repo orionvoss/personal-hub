@@ -203,7 +203,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         schema,
         ..Replay::default()
     };
-    let mut history=c.prepare("SELECT sequence,finance_data FROM sync_changes WHERE entity_type='finance' ORDER BY sequence").map_err(error)?;
+    let mut history=c.prepare("SELECT sequence,finance_data FROM object_changes WHERE entity_type='finance' ORDER BY sequence").map_err(error)?;
     let mut rows = history.query([]).map_err(error)?;
     let mut next = rows
         .next()
@@ -216,7 +216,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
     } else {
         "'Asia/Hong_Kong'"
     };
-    let mut receipts=c.prepare(&format!("SELECT device_id,request_id,request_json,response_status,response_json,reference_sequence,as_of,{zone_column} FROM finance_requests ORDER BY reference_sequence,device_id,request_id")).map_err(error)?;
+    let mut receipts=c.prepare(&format!("SELECT receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence,as_of,{zone_column} FROM finance_requests ORDER BY reference_sequence,receipt_namespace,request_id")).map_err(error)?;
     let mut receipts = receipts.query([]).map_err(error)?;
     while let Some(row) = receipts.next().map_err(error)? {
         let device: String = row.get(0).map_err(error)?;
@@ -266,7 +266,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
                 let mut changes = Vec::new();
                 for (index, s) in snapshots.into_iter().enumerate() {
                     let(seq,data,source,version,deleted,id):(i64,String,String,i64,bool,String)=c.query_row(
-     "SELECT sequence,finance_data,device_id,version,deleted,finance_id FROM sync_changes WHERE sequence=?1 AND entity_type='finance'",
+     "SELECT sequence,finance_data,receipt_namespace,version,deleted,finance_id FROM object_changes WHERE sequence=?1 AND entity_type='finance'",
      [reference+index as i64+1],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(error)?;
                     if source != device
                         || version != s.version

@@ -397,7 +397,7 @@ fn calendar_strict_inputs_gates_and_range_queries() {
         create("bad", "bad.id", standard()),
         create("bad", &"a".repeat(65), standard()),
         json!({"request_id":"bad","id":"bad","base_version":0.5,"data":standard()}),
-        json!({"request_id":"bad","id":"bad","base_version":0,"data":standard(),"device_id":"B"}),
+        json!({"request_id":"bad","id":"bad","base_version":0,"data":standard(),"receipt_namespace":"B"}),
         json!({"request_id":"bad","id":"bad","base_version":0,"data":{"title":2,"time":all_day("2026-10-24","2026-10-25")}}),
         json!({"request_id":"bad","id":"bad","base_version":0,"data":{"title":"valid","location":false,"time":all_day("2026-10-24","2026-10-25")}}),
     ] {
@@ -680,7 +680,7 @@ fn calendar_backup_restore_wal_and_corruption_rejection() {
         0
     );
     assert_eq!(
-        restored.count("SELECT baseline_sequence FROM sync_history"),
+        restored.count("SELECT restored_through FROM database_state"),
         6
     );
     let mut s = Server::start(&restored);
@@ -727,15 +727,15 @@ fn calendar_backup_restore_wal_and_corruption_rejection() {
             ),
             (
                 "history",
-                "UPDATE sync_changes SET event_data=json_set(event_data,'$.location','changed') WHERE event_id='shared' AND version=1",
+                "UPDATE object_changes SET event_data=json_set(event_data,'$.location','changed') WHERE event_id='shared' AND version=1",
             ),
             (
                 "empty-interval",
-                "UPDATE events SET data=json_set(data,'$.time.end_date','2026-12-31') WHERE id='shared'; UPDATE sync_changes SET event_data=json_set(event_data,'$.time.end_date','2026-12-31') WHERE event_id='shared' AND version=2",
+                "UPDATE events SET data=json_set(data,'$.time.end_date','2026-12-31') WHERE id='shared'; UPDATE object_changes SET event_data=json_set(event_data,'$.time.end_date','2026-12-31') WHERE event_id='shared' AND version=2",
             ),
             (
                 "resurrection",
-                "UPDATE events SET deleted=0,data=(SELECT event_data FROM sync_changes WHERE event_id='gone' AND version=1) WHERE id='gone'",
+                "UPDATE events SET deleted=0,data=(SELECT event_data FROM object_changes WHERE event_id='gone' AND version=1) WHERE id='gone'",
             ),
             (
                 "wrong-request",

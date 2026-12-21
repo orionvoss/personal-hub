@@ -61,7 +61,7 @@ pub(super) fn bootstrap(
         &server.address,
         Some(header),
         "GET",
-        "/devices/me",
+        "/auth/context",
         None,
     );
     assert_eq!(me.status, 200);
@@ -118,7 +118,7 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
         &original.address,
         Some(&headers[0]),
         "GET",
-        "/devices/me",
+        "/auth/context",
         None,
     )
     .body["sync_generation"]
@@ -142,7 +142,7 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
     assert_eq!(
         snapshot
             .query_row(
-                "SELECT revoked FROM owner_sessions WHERE client_id='revoked-after-backup'",
+                "SELECT revoked FROM owner_sessions WHERE receipt_namespace='revoked-after-backup'",
                 [],
                 |row| row.get::<_, i64>(0)
             )
@@ -201,11 +201,11 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
         0
     );
     assert_eq!(
-        restored.count("SELECT baseline_sequence FROM sync_history"),
+        restored.count("SELECT restored_through FROM database_state"),
         5
     );
     assert!(
-        restored.rows("SELECT restored_from_generation FROM sync_history")
+        restored.rows("SELECT restored_from_generation FROM database_state")
             == vec![old_generation.clone()]
     );
     assert_eq!(
@@ -220,7 +220,7 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
     let mut server = Server::start(&restored);
     let mut second_server = Server::start(&second);
     let old_cases = [
-        ("GET", "/devices/me", None),
+        ("GET", "/auth/context", None),
         ("GET", "/sync/changes?after=3", None),
         (
             "POST",
@@ -250,7 +250,7 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
             &second_server.address,
             Some(&headers[0]),
             "GET",
-            "/devices/me",
+            "/auth/context",
             None
         )
         .status,
@@ -276,7 +276,7 @@ fn restore_rebuilds_history_authorization_and_two_terminal_baselines_across_real
         &server.address,
         Some(&a),
         "GET",
-        "/devices/me",
+        "/auth/context",
         None,
     )
     .body["sync_generation"]
@@ -448,7 +448,7 @@ fn restored_empty_history_allows_direct_writes() {
             &server.address,
             Some(&old),
             "GET",
-            "/devices/me",
+            "/auth/context",
             None
         )
         .status,

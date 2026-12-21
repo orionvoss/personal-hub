@@ -57,7 +57,7 @@ fn owner_key_initialization_cookie_csrf_shared_session_logout_and_expiry() {
     assert!(discovery.body.get("high_watermark").is_none());
     assert_eq!(discovery.body["time_zone"], "Asia/Hong_Kong");
     assert_eq!(
-        call(&f, &s, &without_csrf, "GET", "/devices/me", None).status,
+        call(&f, &s, &without_csrf, "GET", "/auth/context", None).status,
         401
     );
     let cookie = cookie_header(&f, &login, true, None);
@@ -109,8 +109,8 @@ fn owner_key_initialization_cookie_csrf_shared_session_logout_and_expiry() {
     f.connection()
         .execute_batch("UPDATE owner_sessions SET created_at=1,last_seen=2,expires_at=3")
         .unwrap();
-    assert_eq!(call(&f, &s, &a2, "GET", "/devices/me", None).status, 401);
-    assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), 1);
+    assert_eq!(call(&f, &s, &a2, "GET", "/auth/context", None).status, 401);
+    assert_eq!(f.count("SELECT max(sequence) FROM object_changes"), 1);
     assert!(!fs::read_to_string(&s.log).unwrap().contains(&key));
 
     for (i, headers) in [
@@ -139,7 +139,7 @@ fn owner_key_initialization_cookie_csrf_shared_session_logout_and_expiry() {
         "old.header",
         &format!("Authorization: Bearer phub1.legacy.{}\n", "0".repeat(64)),
     );
-    assert_eq!(call(&f, &s, &old, "GET", "/devices/me", None).status, 401);
+    assert_eq!(call(&f, &s, &old, "GET", "/auth/context", None).status, 401);
     assert!(
         !f.admin(&["device", "add", "old", "unused.header"])
             .status
@@ -179,13 +179,13 @@ fn owner_key_initialization_cookie_csrf_shared_session_logout_and_expiry() {
     assert_eq!(key_login(&f, &s, &key, None, true).status, 401);
     let login = key_login(&f, &s, &rotated, None, true);
     let p1 = program_header(&f, &login);
-    assert_eq!(call(&f, &s, &p1, "GET", "/devices/me", None).status, 200);
+    assert_eq!(call(&f, &s, &p1, "GET", "/auth/context", None).status, 200);
     assert!(f.admin(&["owner", "revoke-all"]).status.success());
-    assert_eq!(call(&f, &s, &p1, "GET", "/devices/me", None).status, 401);
+    assert_eq!(call(&f, &s, &p1, "GET", "/auth/context", None).status, 401);
     let resumed = key_login(&f, &s, &rotated, None, true);
     let p2 = program_header(&f, &resumed);
     assert_eq!(
-        call(&f, &s, &p2, "GET", "/devices/me", None).body["device_id"],
+        call(&f, &s, &p2, "GET", "/auth/context", None).body["receipt_namespace"],
         login.body["namespace"]
     );
     s.stop();
@@ -203,7 +203,10 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
     let a_id = login_a.body["csrf"].as_str().unwrap();
     let b_id = login_b.body["csrf"].as_str().unwrap();
     for header in [&a, &b, &a, &b] {
-        assert_eq!(call(&f, &s, header, "GET", "/devices/me", None).status, 200);
+        assert_eq!(
+            call(&f, &s, header, "GET", "/auth/context", None).status,
+            200
+        );
     }
     // Pin the helper's generation before observing activity: otherwise its
     // discovery GET would legitimately commit last_seen before the failed POST.
@@ -245,9 +248,9 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
     );
     assert_eq!(last_seen(b_id), prior);
     assert_eq!(f.count("SELECT count(*) FROM time_projects"), 0);
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 0);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), 0);
     assert_eq!(f.count("SELECT count(*) FROM project_requests"), 0);
-    assert_eq!(call(&f, &s, &b, "GET", "/devices/me", None).status, 200);
+    assert_eq!(call(&f, &s, &b, "GET", "/auth/context", None).status, 200);
     assert!(last_seen(b_id) > prior);
     assert_eq!(
         last_seen(a_id),
@@ -262,7 +265,7 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
     assert!(last_seen(a_id) > prior);
     assert_eq!(push(&f, &s, &a, &mutation).body, committed.body);
     assert_eq!(f.count("SELECT count(*) FROM time_projects"), 1);
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 1);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), 1);
     assert_eq!(f.count("SELECT count(*) FROM project_requests"), 1);
 
     let browser = key_login(&f, &s, &key, None, false);
@@ -280,23 +283,23 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
         200
     );
     assert_eq!(call(&f, &s, &ca, "GET", "/auth/session", None).status, 401);
-    assert_eq!(call(&f, &s, &cb, "GET", "/devices/me", None).status, 200);
+    assert_eq!(call(&f, &s, &cb, "GET", "/auth/context", None).status, 200);
     assert_eq!(
-        call(&f, &s, &bearer, "GET", "/devices/me", None).status,
+        call(&f, &s, &bearer, "GET", "/auth/context", None).status,
         200
     );
     assert_eq!(
         call(&f, &s, &cb, "POST", "/auth/logout", Some(&json!({}))).status,
         200
     );
-    assert_eq!(call(&f, &s, &cb, "GET", "/devices/me", None).status, 401);
+    assert_eq!(call(&f, &s, &cb, "GET", "/auth/context", None).status, 401);
     assert_eq!(
-        call(&f, &s, &bearer, "GET", "/devices/me", None).status,
+        call(&f, &s, &bearer, "GET", "/auth/context", None).status,
         200
     );
     let _rotated_key = owner_key(&f, "rotate");
     assert_eq!(
-        call(&f, &s, &bearer, "GET", "/devices/me", None).status,
+        call(&f, &s, &bearer, "GET", "/auth/context", None).status,
         401
     );
     s.stop();
@@ -312,7 +315,7 @@ fn read_requests_throttle_last_seen_refresh_and_honor_revocation() {
     let client_id = login.body["csrf"].as_str().unwrap();
 
     // Warm up client generation header so test requests hit the server directly.
-    assert_eq!(call(&f, &s, &h, "GET", "/devices/me", None).status, 200);
+    assert_eq!(call(&f, &s, &h, "GET", "/auth/context", None).status, 200);
 
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -326,7 +329,7 @@ fn read_requests_throttle_last_seen_refresh_and_honor_revocation() {
         )
         .unwrap();
     for path in [
-        "/devices/me",
+        "/auth/context",
         "/todos",
         "/search?kind=todo",
         "/vault/status",
@@ -355,7 +358,7 @@ fn read_requests_throttle_last_seen_refresh_and_honor_revocation() {
             rusqlite::params![expired_window, client_id],
         )
         .unwrap();
-    assert_eq!(call(&f, &s, &h, "GET", "/devices/me", None).status, 200);
+    assert_eq!(call(&f, &s, &h, "GET", "/auth/context", None).status, 200);
     assert!(
         last_seen(client_id) > expired_window,
         "GET after 300s must refresh last_seen"
@@ -392,16 +395,16 @@ fn read_requests_throttle_last_seen_refresh_and_honor_revocation() {
         call(&f, &s, &h, "POST", "/auth/logout", Some(&json!({}))).status,
         200
     );
-    for path in ["/devices/me", "/todos", "/search?kind=todo"] {
+    for path in ["/auth/context", "/todos", "/search?kind=todo"] {
         assert_eq!(call(&f, &s, &h, "GET", path, None).status, 401, "{path}");
     }
 
     // Revoking via CLI also immediately rejects subsequent read requests.
     let login2 = key_login(&f, &s, &key, None, true);
     let h2 = program_header(&f, &login2);
-    assert_eq!(call(&f, &s, &h2, "GET", "/devices/me", None).status, 200);
+    assert_eq!(call(&f, &s, &h2, "GET", "/auth/context", None).status, 200);
     assert!(f.admin(&["owner", "revoke-all"]).status.success());
-    for path in ["/devices/me", "/todos", "/search?kind=todo"] {
+    for path in ["/auth/context", "/todos", "/search?kind=todo"] {
         assert_eq!(call(&f, &s, &h2, "GET", path, None).status, 401, "{path}");
     }
     s.stop();
@@ -772,5 +775,69 @@ fn owner_lists_and_revokes_a_single_session_without_exposing_credentials() {
             .len(),
         1
     );
+    s.stop();
+}
+
+#[test]
+fn current_project_pages_and_receipts_survive_a_new_session() {
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let mut s = Server::start(&f);
+    let a = program_header(&f, &key_login(&f, &s, &key, None, true));
+    let create = put("first", "one", 0, "original");
+    let first = push(&f, &s, &a, &create);
+    assert_eq!(first.status, 200);
+    let b = program_header(&f, &key_login(&f, &s, &key, None, true));
+    assert_eq!(push(&f, &s, &b, &create).body, first.body);
+    assert_eq!(
+        push(&f, &s, &a, &put("second", "one", 1, "changed")).status,
+        200
+    );
+    assert_eq!(
+        push(&f, &s, &b, &put("stale", "one", 1, "stale")).status,
+        409
+    );
+    assert_eq!(
+        push(&f, &s, &b, &put("other", "two", 0, "independent")).status,
+        200
+    );
+    let page = call(
+        &f,
+        &s,
+        &b,
+        "GET",
+        "/sync/modules/time/changes?after=0&limit=1&current=true",
+        None,
+    );
+    assert_eq!(page.status, 200);
+    assert_eq!(page.body["changes"][0]["project"]["version"], 2);
+    assert_eq!(page.body["next_cursor"], 2);
+    assert_eq!(page.body["has_more"], true);
+    let remove = delete("remove", "one", 2);
+    let deleted = push(&f, &s, &a, &remove);
+    assert_eq!(deleted.status, 200);
+    assert_eq!(push(&f, &s, &b, &remove).body, deleted.body);
+    let rest = call(
+        &f,
+        &s,
+        &b,
+        "GET",
+        "/sync/modules/time/changes?after=2&limit=10&current=true",
+        None,
+    );
+    assert_eq!(rest.body["changes"][0]["project"]["id"], "two");
+    assert_eq!(rest.body["changes"][1]["project"]["deleted"], true);
+    assert_eq!(rest.body["high_watermark"], 4);
+    let finance = call(
+        &f,
+        &s,
+        &b,
+        "GET",
+        "/sync/modules/finance/changes?current=true",
+        None,
+    );
+    assert_eq!(finance.status, 200);
+    assert_eq!(finance.body["high_watermark"], 0);
+    assert_eq!(finance.body["changes"], json!([]));
     s.stop();
 }

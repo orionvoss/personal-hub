@@ -111,7 +111,7 @@ fn rejected(response: Response, code: &str) {
 }
 
 #[test]
-fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
+fn module_access_scope_is_immutable_and_routes_never_fall_back_to_global() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let mut s = Server::start(&f);
@@ -130,7 +130,7 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
         &browser_login,
         "POST",
         "/auth/login",
-        Some(&json!({"auth_key":auth_key(&key),"program":false,"sync_scope":"time"})),
+        Some(&json!({"auth_key":auth_key(&key),"program":false,"access_scope":"time"})),
     );
     assert_eq!(browser.status, 400);
     assert_eq!(
@@ -156,7 +156,7 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
             "/sync/modules/finance/changes?after=0",
             None,
         ),
-        "sync_scope_mismatch",
+        "access_scope_mismatch",
     );
     let all = program_header(&f, &key_login(&f, &s, &key, None, true));
     assert_eq!(
@@ -178,7 +178,7 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
         app.request(&f, &s, "GET", "/todos/allowed", None).status,
         200
     );
-    let before = f.count("SELECT max(sequence) FROM sync_changes");
+    let before = f.count("SELECT max(sequence) FROM object_changes");
     for path in [
         "/materials/entries",
         "/finance/accounts",
@@ -187,11 +187,11 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
     ] {
         rejected(
             app.request(&f, &s, "GET", path, None),
-            "sync_scope_mismatch",
+            "access_scope_mismatch",
         );
     }
-    rejected(app.request(&f, &s, "POST", "/materials/commands", Some(&json!({"request_id":"foreign","material_id":"foreign","base_version":0,"operation":{"type":"create","kind":"note","data":{"title":"foreign","collection":"","tags":[],"links":[],"content":"must not write","url":null,"file":null}}}))), "sync_scope_mismatch");
-    assert_eq!(f.count("SELECT max(sequence) FROM sync_changes"), before);
+    rejected(app.request(&f, &s, "POST", "/materials/commands", Some(&json!({"request_id":"foreign","material_id":"foreign","base_version":0,"operation":{"type":"create","kind":"note","data":{"title":"foreign","collection":"","tags":[],"links":[],"content":"must not write","url":null,"file":null}}}))), "access_scope_mismatch");
+    assert_eq!(f.count("SELECT max(sequence) FROM object_changes"), before);
     assert_eq!(f.count("SELECT count(*) FROM material_entries"), 0);
     s.stop();
 }
@@ -273,7 +273,7 @@ fn module_sync_stale_writes_search_and_references_respect_the_domain_boundary() 
     );
     rejected(
         app.request(&f, &s, "GET", "/search?kind=material", None),
-        "sync_scope_mismatch",
+        "access_scope_mismatch",
     );
     let reference = app.request(
         &f,
@@ -305,7 +305,7 @@ fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
     let global_login = key_login(&f, &s, &key, None, true);
     let writer = program_header(&f, &global_login);
     seed_domains(&f, &s, &writer);
-    let initial_high = f.count("SELECT max(sequence) FROM sync_changes");
+    let initial_high = f.count("SELECT max(sequence) FROM object_changes");
     let mut apps = Vec::new();
     let mut logins = Vec::new();
     for scope in ["time", "finance", "material", "mail", "vault"] {
@@ -383,12 +383,12 @@ fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
         assert_eq!(app.records().len(), expected, "{scope}");
         assert_eq!(
             app.cursor(),
-            f.count("SELECT max(sequence) FROM sync_changes")
+            f.count("SELECT max(sequence) FROM object_changes")
         );
     }
     // An unchanged all client still sees the complete global stream.
     assert_eq!(
-        call(&f, &s, &writer, "GET", "/devices/me", None).body["sync_scope"],
+        call(&f, &s, &writer, "GET", "/auth/context", None).body["access_scope"],
         Value::Null
     );
     let global = pull(&f, &s, &writer, 0, 200);

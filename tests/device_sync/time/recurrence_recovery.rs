@@ -189,11 +189,11 @@ fn recurrence_wal_snapshot_restore_and_corruption_rejection() {
             ),
             (
                 "missing-exception",
-                "UPDATE calendar_series SET data=json_remove(data,'$.exceptions[1]'); UPDATE sync_changes SET series_data=json_remove(series_data,'$.exceptions[1]') WHERE entity_type='series' AND version=3",
+                "UPDATE calendar_series SET data=json_remove(data,'$.exceptions[1]'); UPDATE object_changes SET series_data=json_remove(series_data,'$.exceptions[1]') WHERE entity_type='series' AND version=3",
             ),
             (
                 "bad-history-date",
-                "UPDATE sync_changes SET series_data=json_set(series_data,'$.event.time.start_date','2026-02-30') WHERE entity_type='series' AND version=1",
+                "UPDATE object_changes SET series_data=json_set(series_data,'$.event.time.start_date','2026-02-30') WHERE entity_type='series' AND version=1",
             ),
             (
                 "bad-receipt-req",

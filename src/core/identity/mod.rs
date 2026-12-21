@@ -1,4 +1,4 @@
-//! Single-owner login; client progress, sync scopes and idempotency outlive access sessions.
+//! Independent owner sessions share a receipt namespace within a database generation.
 mod auth;
 pub(crate) mod entry;
 pub(crate) mod http;
@@ -17,11 +17,13 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize)]
-pub(crate) struct Device {
-    pub(crate) device_id: String,
+pub(crate) struct OwnerContext {
+    #[serde(skip)]
+    csrf: Option<String>,
+    pub(crate) receipt_namespace: String,
     pub(crate) sync_generation: String,
     #[serde(skip_serializing_if = "Scope::is_all")]
-    pub(crate) sync_scope: Scope,
+    pub(crate) access_scope: Scope,
 }
 
 pub(crate) fn valid_id(value: &str) -> bool {
@@ -32,7 +34,7 @@ pub(crate) fn valid_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
 }
 
-/// A client's immutable replication boundary, not a second business authority.
+/// Program session access boundary.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Scope {
@@ -78,7 +80,7 @@ impl Scope {
         if self.allows(required) {
             Ok(())
         } else {
-            Err(ApiError::conflict("sync_scope_mismatch"))
+            Err(ApiError::conflict("access_scope_mismatch"))
         }
     }
 }

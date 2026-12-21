@@ -283,13 +283,13 @@ export function createAccess(area) {
       const proof = await raw("/auth/session");
       useSessionProof(proof);
       if ((await readGate()).blocked) throw authFailure("unauthorized", 401);
-      const client = { id: proof.device?.device_id };
+      const client = { id: proof.context?.receipt_namespace };
       if (!validClient(client)) throw authFailure("invalid_session_response");
       if (saved.client && saved.client.id !== client.id) {
         if (saved.pending) throw authFailure("sync_generation_mismatch");
         saved = await updateState(() => freshState());
       }
-      const generation = proof.device.sync_generation;
+      const generation = proof.context.sync_generation;
       if (!/^[a-f0-9]{64}$/.test(generation)) throw authFailure("invalid_session_response");
       if (!saved.client || saved.generation !== generation || saved.localAccess === false) {
         if (saved.pending && saved.pending.generation !== generation) throw authFailure("sync_generation_mismatch");

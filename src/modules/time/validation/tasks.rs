@@ -21,7 +21,7 @@ fn at(connection: &Connection, id: &str, version: i64, schema: i32) -> Result<To
     connection
         .query_row(
             &format!(
-                "SELECT todo_id,version,deleted,title,completed,{},{},{},{},{},{},{} FROM sync_changes
+                "SELECT todo_id,version,deleted,title,completed,{},{},{},{},{},{},{} FROM object_changes
          WHERE entity_type='todo' AND todo_id=?1 AND version=?2",
                 if schema >= 8 { "deadline" } else { "NULL" },
                 if schema >= 9 { "plan" } else { "NULL" },
@@ -47,64 +47,64 @@ fn at(connection: &Connection, id: &str, version: i64, schema: i32) -> Result<To
 
 pub(super) fn validate_todos(connection: &Connection, schema: i32) -> Result<(), String> {
     for sql in [
-        "SELECT count(*) FROM todos t LEFT JOIN sync_changes c ON c.todo_id=t.id AND c.version=t.version
+        "SELECT count(*) FROM todos t LEFT JOIN object_changes c ON c.todo_id=t.id AND c.version=t.version
          WHERE c.sequence IS NULL OR c.deleted IS NOT t.deleted OR c.title IS NOT t.title OR c.completed IS NOT t.completed
-         OR t.version!=(SELECT max(version) FROM sync_changes WHERE todo_id=t.id)",
-        "SELECT count(*) FROM (SELECT todo_id FROM sync_changes WHERE entity_type='todo' GROUP BY todo_id
+         OR t.version!=(SELECT max(version) FROM object_changes WHERE todo_id=t.id)",
+        "SELECT count(*) FROM (SELECT todo_id FROM object_changes WHERE entity_type='todo' GROUP BY todo_id
          HAVING min(version)!=1 OR max(version)!=count(*))",
-        "SELECT count(*) FROM sync_changes c JOIN todos t ON t.id=c.todo_id
+        "SELECT count(*) FROM object_changes c JOIN todos t ON t.id=c.todo_id
          WHERE c.deleted=1 AND (c.version=1 OR c.version!=t.version)",
-        "SELECT count(*) FROM sync_changes c WHERE c.entity_type='todo' AND c.version>1 AND c.sequence<=
-         (SELECT p.sequence FROM sync_changes p WHERE p.todo_id=c.todo_id AND p.version=c.version-1)",
+        "SELECT count(*) FROM object_changes c WHERE c.entity_type='todo' AND c.version>1 AND c.sequence<=
+         (SELECT p.sequence FROM object_changes p WHERE p.todo_id=c.todo_id AND p.version=c.version-1)",
     ] {
         no_violations(connection, sql)?;
     }
     no_violations(
         connection,
         if schema >= 16 {
-            "SELECT count(*) FROM sync_changes WHERE entity_type='todo' AND version=1 AND deleted!=0"
+            "SELECT count(*) FROM object_changes WHERE entity_type='todo' AND version=1 AND deleted!=0"
         } else {
-            "SELECT count(*) FROM sync_changes WHERE entity_type='todo' AND version=1 AND (deleted!=0 OR completed!=0)"
+            "SELECT count(*) FROM object_changes WHERE entity_type='todo' AND version=1 AND (deleted!=0 OR completed!=0)"
         },
     )?;
     if schema >= 8 {
         no_violations(
             connection,
-            "SELECT count(*) FROM todos t JOIN sync_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.deadline IS NOT t.deadline",
+            "SELECT count(*) FROM todos t JOIN object_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.deadline IS NOT t.deadline",
         )?;
     }
     if schema >= 9 {
         no_violations(
             connection,
-            "SELECT count(*) FROM todos t JOIN sync_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.plan IS NOT t.plan",
+            "SELECT count(*) FROM todos t JOIN object_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.plan IS NOT t.plan",
         )?;
     }
     if schema >= 15 {
         no_violations(
             connection,
-            "SELECT count(*) FROM todos t JOIN sync_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.relations IS NOT t.relations",
+            "SELECT count(*) FROM todos t JOIN object_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.relations IS NOT t.relations",
         )?;
     }
     if schema >= 16 {
         no_violations(
             connection,
-            "SELECT count(*) FROM todos t JOIN sync_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.todo_extra_plans IS NOT t.extra_plans OR c.todo_completed_at IS NOT t.completed_at",
+            "SELECT count(*) FROM todos t JOIN object_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.todo_extra_plans IS NOT t.extra_plans OR c.todo_completed_at IS NOT t.completed_at",
         )?;
     }
     if schema >= 17 {
         no_violations(
             connection,
-            "SELECT count(*) FROM todos t JOIN sync_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.todo_source IS NOT t.source OR c.todo_skipped IS NOT t.skipped",
+            "SELECT count(*) FROM todos t JOIN object_changes c ON c.todo_id=t.id AND c.version=t.version WHERE c.todo_source IS NOT t.source OR c.todo_skipped IS NOT t.skipped",
         )?;
         no_violations(
             connection,
-            "SELECT count(*) FROM sync_changes c JOIN sync_changes p ON p.todo_id=c.todo_id AND p.version=c.version-1 WHERE c.entity_type='todo' AND c.todo_source IS NOT p.todo_source",
+            "SELECT count(*) FROM object_changes c JOIN object_changes p ON p.todo_id=c.todo_id AND p.version=c.version-1 WHERE c.entity_type='todo' AND c.todo_source IS NOT p.todo_source",
         )?;
     }
     // Rust Unicode whitespace validation is deliberately the same as the HTTP rule.
     // SQLite trim() alone does not recognize all Unicode whitespace characters.
     let mut statement = connection.prepare(
-        &format!("SELECT todo_id,version,deleted,title,completed,{},{},{},{},{},{},{} FROM sync_changes WHERE entity_type='todo'", if schema >= 8 { "deadline" } else { "NULL" }, if schema >= 9 { "plan" } else { "NULL" }, if schema>=15 {"relations"}else{"NULL"}, if schema>=16 {"todo_extra_plans"}else{"NULL"}, if schema>=16 {"todo_completed_at"}else{"NULL"}, if schema>=17 {"todo_source"}else{"NULL"}, if schema>=17 {"todo_skipped"}else{"NULL"})
+        &format!("SELECT todo_id,version,deleted,title,completed,{},{},{},{},{},{},{} FROM object_changes WHERE entity_type='todo'", if schema >= 8 { "deadline" } else { "NULL" }, if schema >= 9 { "plan" } else { "NULL" }, if schema>=15 {"relations"}else{"NULL"}, if schema>=16 {"todo_extra_plans"}else{"NULL"}, if schema>=16 {"todo_completed_at"}else{"NULL"}, if schema>=17 {"todo_source"}else{"NULL"}, if schema>=17 {"todo_skipped"}else{"NULL"})
     ).context("cannot inspect todo history")?;
     let todos = statement
         .query_map([], |row| {
@@ -205,7 +205,7 @@ pub(super) fn validate_todos(connection: &Connection, schema: i32) -> Result<(),
 
 fn validate_cache(connection: &Connection, schema: i32) -> Result<(), String> {
     let mut statement = connection.prepare(
-        &format!("SELECT device_id,request_id,request_json,response_status,response_json,{} FROM todo_requests",if schema>=15 {"reference_sequence"}else{"NULL"})
+        &format!("SELECT receipt_namespace,request_id,request_json,response_status,response_json,{} FROM todo_requests",if schema>=15 {"reference_sequence"}else{"NULL"})
     ).context("cannot inspect todo receipts")?;
     let mut rows = statement.query([]).context("cannot read todo receipts")?;
     while let Some(row) = rows.next().context("cannot read todo receipt")? {
@@ -244,7 +244,7 @@ fn validate_cache(connection: &Connection, schema: i32) -> Result<(), String> {
                 .filter(|sequence| *sequence > 0)
                 .ok_or("invalid todo receipt sequence")?;
             let (id, version, source): (String, i64, String) = connection.query_row(
-                "SELECT todo_id,version,device_id FROM sync_changes WHERE entity_type='todo' AND sequence=?1",
+                "SELECT todo_id,version,receipt_namespace FROM object_changes WHERE entity_type='todo' AND sequence=?1",
                 [sequence], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             ).context("todo receipt does not reference a todo event")?;
             let prior = if request.base_version == 0 {
@@ -299,7 +299,7 @@ fn validate_cache(connection: &Connection, schema: i32) -> Result<(), String> {
     // No current row may exist without a history. The checks above also require
     // every history to have one atomic receipt (combined in validation::database).
     let orphan: Option<i64> = connection.query_row(
-        "SELECT 1 FROM todos WHERE id NOT IN (SELECT todo_id FROM sync_changes WHERE entity_type='todo') LIMIT 1",
+        "SELECT 1 FROM todos WHERE id NOT IN (SELECT todo_id FROM object_changes WHERE entity_type='todo') LIMIT 1",
         [], |row| row.get(0),
     ).optional().context("cannot inspect orphan todos")?;
     if orphan.is_some() {
@@ -379,7 +379,7 @@ impl State {
 pub(super) fn validate_projects(c: &Connection) -> Result<(), String> {
     no_violations(
         c,
-        "SELECT count(*) FROM time_projects p LEFT JOIN sync_changes s ON s.project_id=p.id AND s.version=p.version WHERE s.sequence IS NULL OR s.project_data IS NOT p.data OR s.deleted IS NOT p.deleted OR p.version!=(SELECT max(version) FROM sync_changes WHERE project_id=p.id)",
+        "SELECT count(*) FROM time_projects p LEFT JOIN object_changes s ON s.project_id=p.id AND s.version=p.version WHERE s.sequence IS NULL OR s.project_data IS NOT p.data OR s.deleted IS NOT p.deleted OR p.version!=(SELECT max(version) FROM object_changes WHERE project_id=p.id)",
     )?;
     let schema: i32 = c
         .pragma_query_value(None, "user_version", |r| r.get(0))
@@ -387,11 +387,11 @@ pub(super) fn validate_projects(c: &Connection) -> Result<(), String> {
     if schema >= 17 {
         no_violations(
             c,
-            "SELECT count(*) FROM todo_series t LEFT JOIN sync_changes s ON s.todo_series_id=t.id AND s.version=t.version WHERE s.sequence IS NULL OR s.todo_series_data IS NOT t.data OR s.deleted IS NOT t.deleted OR t.version!=(SELECT max(version) FROM sync_changes WHERE todo_series_id=t.id)",
+            "SELECT count(*) FROM todo_series t LEFT JOIN object_changes s ON s.todo_series_id=t.id AND s.version=t.version WHERE s.sequence IS NULL OR s.todo_series_data IS NOT t.data OR s.deleted IS NOT t.deleted OR t.version!=(SELECT max(version) FROM object_changes WHERE todo_series_id=t.id)",
         )?;
         no_violations(
             c,
-            "SELECT count(*) FROM sync_changes s LEFT JOIN todo_series t ON t.id=s.todo_series_id WHERE s.entity_type='todo_series' AND t.id IS NULL",
+            "SELECT count(*) FROM object_changes s LEFT JOIN todo_series t ON t.id=s.todo_series_id WHERE s.entity_type='todo_series' AND t.id IS NULL",
         )?;
     }
     let execution_columns = if schema >= 16 {
@@ -409,7 +409,7 @@ pub(super) fn validate_projects(c: &Connection) -> Result<(), String> {
     } else {
         "coalesce(project_id,todo_id)"
     };
-    let changes=c.prepare(&format!("SELECT sequence,entity_type,{entity_id},device_id,version,deleted,title,completed,deadline,plan,relations,project_data,{execution_columns},{recurrence_columns} FROM sync_changes WHERE entity_type IN('project','todo','todo_series') ORDER BY sequence")).context("cannot read relation history")?
+    let changes=c.prepare(&format!("SELECT sequence,entity_type,{entity_id},receipt_namespace,version,deleted,title,completed,deadline,plan,relations,project_data,{execution_columns},{recurrence_columns} FROM object_changes WHERE entity_type IN('project','todo','todo_series') ORDER BY sequence")).context("cannot read relation history")?
         .query_map([],|r|{
             let kind:String=r.get(1)?;
             let encoded:Option<String>=r.get(11)?;
@@ -438,7 +438,7 @@ pub(super) fn validate_projects(c: &Connection) -> Result<(), String> {
         }).context("cannot decode relation history")?.collect::<rusqlite::Result<Vec<_>>>().context("invalid relation history")?;
     let high: i64 = c
         .query_row(
-            "SELECT coalesce(max(sequence),0) FROM sync_changes",
+            "SELECT coalesce(max(sequence),0) FROM object_changes",
             [],
             |r| r.get(0),
         )
@@ -446,11 +446,11 @@ pub(super) fn validate_projects(c: &Connection) -> Result<(), String> {
     let mut state = State::default();
     let mut offset = 0;
     let series_receipts = if schema >= 17 {
-        " UNION ALL SELECT 'todo_series',device_id,request_id,request_json,response_status,response_json,reference_sequence FROM todo_series_requests"
+        " UNION ALL SELECT 'todo_series',receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence FROM todo_series_requests"
     } else {
         ""
     };
-    let mut stmt=c.prepare(&format!("SELECT 'project',device_id,request_id,request_json,response_status,response_json,reference_sequence FROM project_requests UNION ALL SELECT 'todo',device_id,request_id,request_json,response_status,response_json,reference_sequence FROM todo_requests WHERE reference_sequence IS NOT NULL{series_receipts} ORDER BY 7")).context("cannot inspect relation receipts")?;
+    let mut stmt=c.prepare(&format!("SELECT 'project',receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence FROM project_requests UNION ALL SELECT 'todo',receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence FROM todo_requests WHERE reference_sequence IS NOT NULL{series_receipts} ORDER BY 7")).context("cannot inspect relation receipts")?;
     let mut rows = stmt.query([]).context("cannot read relation receipts")?;
     while let Some(row) = rows.next().context("cannot read relation receipt")? {
         let kind: String = row.get(0).context("invalid kind")?;

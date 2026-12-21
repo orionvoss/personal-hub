@@ -121,7 +121,7 @@ fn module_stream_queries_seek_their_scope_and_sequence_without_sorting() {
             .unwrap();
         assert!(
             plan.iter().any(|step| step.starts_with("SEARCH ")
-                && step.contains("sync_changes_module_sequence")
+                && step.contains("object_changes_module_sequence")
                 && step.contains("<expr>=?")),
             "{scope:?} must seek its own history: {plan:?}"
         );

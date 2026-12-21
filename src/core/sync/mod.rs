@@ -7,7 +7,7 @@ pub(crate) use changes::module_select_sql;
 
 use crate::core::{
     http::ApiError,
-    identity::{Device, Scope},
+    identity::{OwnerContext, Scope},
 };
 use rusqlite::Row;
 use serde::Deserialize;
@@ -59,7 +59,7 @@ pub(crate) fn valid_generation(value: &str) -> bool {
 // This runs after authentication and before body/cursor parsing or cache lookup.
 pub(crate) fn check_generation(
     headers: &axum::http::HeaderMap,
-    device: &Device,
+    device: &OwnerContext,
 ) -> Result<(), ApiError> {
     let mut values = headers.get_all(GENERATION_HEADER).iter();
     let value = values

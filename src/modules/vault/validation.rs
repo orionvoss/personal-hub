@@ -88,19 +88,19 @@ pub(crate) fn validate(connection: &Connection, schema: i32) -> Result<(), Strin
     }
     let high: i64 = connection
         .query_row(
-            "SELECT coalesce(max(sequence),0) FROM sync_changes",
+            "SELECT coalesce(max(sequence),0) FROM object_changes",
             [],
             |r| r.get(0),
         )
         .context("cannot read vault high watermark")?;
     let mut history = connection.prepare(
-        "SELECT sequence,device_id,vault_id,version,deleted,vault_data FROM sync_changes WHERE entity_type='vault' ORDER BY sequence",
+        "SELECT sequence,receipt_namespace,vault_id,version,deleted,vault_data FROM object_changes WHERE entity_type='vault' ORDER BY sequence",
     ).context("cannot inspect vault history")?;
     let mut history = history.query([]).context("cannot read vault history")?;
     let mut next = next_change(&mut history)?;
     let mut replay = Replay::default();
     let mut receipts = connection.prepare(
-        "SELECT device_id,request_id,request_json,response_status,response_json,reference_sequence FROM vault_requests ORDER BY reference_sequence,device_id,request_id",
+        "SELECT receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence FROM vault_requests ORDER BY reference_sequence,receipt_namespace,request_id",
     ).context("cannot inspect vault receipts")?;
     let mut receipts = receipts.query([]).context("cannot read vault receipts")?;
     while let Some(row) = receipts.next().context("cannot read vault receipt")? {

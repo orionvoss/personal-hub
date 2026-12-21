@@ -104,7 +104,7 @@ fn fixture() -> Connection {
     c.execute_batch(
         "CREATE TABLE finance_entries(id TEXT PRIMARY KEY,kind TEXT,version INTEGER,deleted INTEGER,data TEXT,created_at TEXT,updated_at TEXT);
          CREATE TABLE finance_endpoints(id TEXT PRIMARY KEY,account_id TEXT,currency TEXT);
-         CREATE TABLE sync_changes(sequence INTEGER PRIMARY KEY,entity_type TEXT);
+         CREATE TABLE object_changes(sequence INTEGER PRIMARY KEY,entity_type TEXT);
          CREATE TABLE hub_settings(singleton INTEGER, time_zone TEXT);
          INSERT INTO hub_settings VALUES(1,'Asia/Hong_Kong');
          CREATE INDEX finance_period_dates ON finance_entries(json_extract(data,'$.due_date'),id) WHERE kind='bill_period';

@@ -750,7 +750,7 @@ fn calendar_restore_lifecycle_sql_failure_concurrency_and_restart() {
     f.connection()
         .execute_batch("DROP TRIGGER fail_restore")
         .unwrap();
-    let sc = f.count("SELECT count(*) FROM sync_changes");
+    let sc = f.count("SELECT count(*) FROM object_changes");
     let results = thread::scope(|scope| {
         let jobs: Vec<_> = (0..4)
             .map(|_| scope.spawn(|| restore(&f, &s, &a, "sql-one", 1, &sql_request)))
@@ -764,14 +764,14 @@ fn calendar_restore_lifecycle_sql_failure_concurrency_and_restart() {
             .iter()
             .all(|r| r.status == 200 && r.body == results[0].body)
     );
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), sc + 1);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), sc + 1);
     let sql_stale = op("sql-stale", 2);
     let sql_conflict = restore(&f, &s, &b, "sql-one", 1, &sql_stale);
     assert_eq!(sql_conflict.body["error"], "version_conflict");
 
     let mut race_receipts = Vec::new();
     for (id, delete) in [("race-edit", false), ("race-del", true)] {
-        let base_sc = f.count("SELECT count(*) FROM sync_changes");
+        let base_sc = f.count("SELECT count(*) FROM object_changes");
         series(&f, &s, &a, id, 2);
         call(
             &f,
@@ -808,7 +808,7 @@ fn calendar_restore_lifecycle_sql_failure_concurrency_and_restart() {
             )),
             3
         );
-        assert_eq!(f.count("SELECT count(*) FROM sync_changes"), base_sc + 3);
+        assert_eq!(f.count("SELECT count(*) FROM object_changes"), base_sc + 3);
         assert!(restore(&f, &s, &a, id, 0, &restore_req).body == one.body);
         assert!(
             call(

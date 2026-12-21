@@ -126,7 +126,7 @@ pub(crate) fn apply_effect(
         changes.push(json!({"mail":next,"sequence":sequence}));
     }
     let response = json!({"effect_id":effect.id,"changes":changes});
-    tx.execute("INSERT INTO mail_effect_receipts(id,account_id,actor_device_id,reference_sequence,observation_json,response_json) VALUES(?1,?2,?3,?4,?5,?6)",(&effect.id,&effect.account_id,actor,reference,serde_json::to_string(&effect).map_err(|_|ApiError::internal())?,response.to_string()))?;
+    tx.execute("INSERT INTO mail_effect_receipts(id,account_id,actor_receipt_namespace,reference_sequence,observation_json,response_json) VALUES(?1,?2,?3,?4,?5,?6)",(&effect.id,&effect.account_id,actor,reference,serde_json::to_string(&effect).map_err(|_|ApiError::internal())?,response.to_string()))?;
     Ok(Reply::ok(response))
 }
 

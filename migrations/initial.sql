@@ -2,14 +2,14 @@ CREATE TABLE receipt_namespaces (
     id TEXT PRIMARY KEY NOT NULL CHECK(length(id) BETWEEN 1 AND 64 AND id NOT GLOB '*[^A-Za-z0-9_-]*')
 ) STRICT;
 
-CREATE TABLE sync_history (
+CREATE TABLE database_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     generation TEXT NOT NULL CHECK (length(generation) = 64 AND generation NOT GLOB '*[^0-9a-f]*'),
     restored_from_generation TEXT,
     restored_from_backup TEXT,
     restored_at_utc TEXT,
-    baseline_sequence INTEGER NOT NULL DEFAULT 0 CHECK (baseline_sequence >= 0),
-    CHECK ((restored_from_generation IS NULL AND restored_from_backup IS NULL AND restored_at_utc IS NULL AND baseline_sequence = 0)
+    restored_through INTEGER NOT NULL DEFAULT 0 CHECK (restored_through >= 0),
+    CHECK ((restored_from_generation IS NULL AND restored_from_backup IS NULL AND restored_at_utc IS NULL AND restored_through = 0)
         OR (restored_from_generation IS NOT NULL AND length(restored_from_generation) = 64
             AND restored_from_backup IS NOT NULL AND length(restored_from_backup) = 64 AND restored_at_utc IS NOT NULL))
 ) STRICT;
@@ -30,12 +30,12 @@ CREATE TABLE todos (
 ) STRICT;
 
 CREATE TABLE todo_requests (
-    device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),
+    receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),
     request_id TEXT NOT NULL,
     request_json TEXT NOT NULL,
     response_status INTEGER NOT NULL CHECK (response_status IN (200, 409)),
     response_json TEXT NOT NULL, reference_sequence INTEGER CHECK(reference_sequence>=0),
-    PRIMARY KEY (device_id, request_id)
+    PRIMARY KEY (receipt_namespace, request_id)
 ) STRICT;
 
 CREATE TABLE events (
@@ -48,12 +48,12 @@ CREATE TABLE events (
 ) STRICT;
 
 CREATE TABLE event_requests (
-    device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),
+    receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),
     request_id TEXT NOT NULL,
     request_json TEXT NOT NULL,
     response_status INTEGER NOT NULL CHECK (response_status IN (200,409)),
     response_json TEXT NOT NULL,
-    PRIMARY KEY(device_id,request_id)
+    PRIMARY KEY(receipt_namespace,request_id)
 ) STRICT;
 
 CREATE TABLE calendar_series (
@@ -66,19 +66,19 @@ CREATE TABLE calendar_series (
 ) STRICT;
 
 CREATE TABLE series_requests (
-    device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),
+    receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),
     request_id TEXT NOT NULL,
     request_json TEXT NOT NULL,
     response_status INTEGER NOT NULL CHECK(response_status IN (200,409)),
     response_json TEXT NOT NULL,
-    PRIMARY KEY(device_id,request_id)
+    PRIMARY KEY(receipt_namespace,request_id)
 ) STRICT;
 
 CREATE TABLE finance_requests(
- device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL,
+ receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL,
  response_status INTEGER NOT NULL CHECK(response_status IN(200,409)),response_json TEXT NOT NULL,
  reference_sequence INTEGER NOT NULL CHECK(reference_sequence>=0),as_of TEXT NOT NULL, time_zone TEXT NOT NULL DEFAULT 'Asia/Hong_Kong',
- PRIMARY KEY(device_id,request_id)
+ PRIMARY KEY(receipt_namespace,request_id)
 ) STRICT;
 
 CREATE TABLE "finance_entries"(
@@ -107,9 +107,9 @@ CREATE TABLE owner_login_limit (
 
 CREATE TABLE owner_sessions (
     session_id TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))) CHECK(length(session_id)=32),
-    sync_scope TEXT NOT NULL DEFAULT 'all' CHECK (sync_scope IN ('all','time','finance','material','mail','vault')),
+    access_scope TEXT NOT NULL DEFAULT 'all' CHECK (access_scope IN ('all','time','finance','material','mail','vault')),
     token_hash BLOB PRIMARY KEY NOT NULL CHECK(length(token_hash)=32),
-    client_id TEXT NOT NULL REFERENCES receipt_namespaces(id),
+    receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),
     epoch INTEGER NOT NULL CHECK(epoch>0),
     program INTEGER NOT NULL CHECK(program IN(0,1)),
     csrf TEXT NOT NULL CHECK(length(csrf)=64 AND csrf NOT GLOB '*[^0-9a-f]*'),
@@ -132,16 +132,16 @@ CREATE TABLE time_projects(
 ) STRICT;
 
 CREATE TABLE project_requests(
- device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL,
+ receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL,
  response_status INTEGER NOT NULL CHECK(response_status IN(200,409)),response_json TEXT NOT NULL,
  reference_sequence INTEGER NOT NULL CHECK(reference_sequence>=0),
- PRIMARY KEY(device_id,request_id)
+ PRIMARY KEY(receipt_namespace,request_id)
 ) STRICT;
 
 CREATE TABLE todo_series(id TEXT PRIMARY KEY NOT NULL,version INTEGER NOT NULL CHECK(version>0),deleted INTEGER NOT NULL CHECK(deleted IN(0,1)),data TEXT,
  CHECK((deleted=0 AND data IS NOT NULL AND json_valid(data) AND json_type(data)='object')OR(deleted=1 AND data IS NULL))) STRICT;
 
-CREATE TABLE todo_series_requests(device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL,response_status INTEGER NOT NULL CHECK(response_status IN(200,409)),response_json TEXT NOT NULL,reference_sequence INTEGER NOT NULL CHECK(reference_sequence>=0),PRIMARY KEY(device_id,request_id)) STRICT;
+CREATE TABLE todo_series_requests(receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL,response_status INTEGER NOT NULL CHECK(response_status IN(200,409)),response_json TEXT NOT NULL,reference_sequence INTEGER NOT NULL CHECK(reference_sequence>=0),PRIMARY KEY(receipt_namespace,request_id)) STRICT;
 
 CREATE TABLE vault_objects(
  id TEXT PRIMARY KEY NOT NULL,kind TEXT NOT NULL CHECK(kind IN('header','item')),
@@ -150,7 +150,7 @@ CREATE TABLE vault_objects(
  CHECK((deleted=0 AND data IS NOT NULL AND json_valid(data) AND json_type(data)='object')OR(deleted=1 AND data IS NULL))
 ) STRICT;
 
-CREATE TABLE vault_requests(device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL,response_status INTEGER NOT NULL CHECK(response_status IN(200,409)),response_json TEXT NOT NULL,reference_sequence INTEGER NOT NULL CHECK(reference_sequence>=0),PRIMARY KEY(device_id,request_id)) STRICT;
+CREATE TABLE vault_requests(receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL,response_status INTEGER NOT NULL CHECK(response_status IN(200,409)),response_json TEXT NOT NULL,reference_sequence INTEGER NOT NULL CHECK(reference_sequence>=0),PRIMARY KEY(receipt_namespace,request_id)) STRICT;
 
 CREATE TABLE mail_blobs(hash TEXT PRIMARY KEY NOT NULL CHECK(length(hash)=64),byte_length INTEGER NOT NULL CHECK(byte_length BETWEEN 0 AND 33554432),bytes BLOB NOT NULL,CHECK(length(bytes)=byte_length)) STRICT;
 
@@ -164,14 +164,14 @@ CREATE TABLE mail_credentials(account_id TEXT PRIMARY KEY NOT NULL REFERENCES ma
 
 CREATE TABLE material_entries(id TEXT PRIMARY KEY NOT NULL,kind TEXT NOT NULL CHECK(kind IN('note','file','bookmark')),version INTEGER NOT NULL CHECK(version>0),deleted INTEGER NOT NULL CHECK(deleted IN(0,1)),data TEXT,CHECK((deleted=0 AND data IS NOT NULL AND json_valid(data) AND json_type(data)='object') OR (deleted=1 AND data IS NULL))) STRICT;
 
-CREATE TABLE material_requests(device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL,response_status INTEGER NOT NULL CHECK(response_status IN(200,409)),response_json TEXT NOT NULL,reference_sequence INTEGER NOT NULL CHECK(reference_sequence>=0),PRIMARY KEY(device_id,request_id)) STRICT;
+CREATE TABLE material_requests(receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL,response_status INTEGER NOT NULL CHECK(response_status IN(200,409)),response_json TEXT NOT NULL,reference_sequence INTEGER NOT NULL CHECK(reference_sequence>=0),PRIMARY KEY(receipt_namespace,request_id)) STRICT;
 
 CREATE TABLE material_blobs(hash TEXT PRIMARY KEY NOT NULL CHECK(length(hash)=64),byte_length INTEGER NOT NULL CHECK(byte_length BETWEEN 0 AND 33554432),bytes BLOB NOT NULL,CHECK(length(bytes)=byte_length)) STRICT;
 
-CREATE TABLE "sync_changes"(
+CREATE TABLE "object_changes"(
  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
  version INTEGER NOT NULL CHECK(version>0),deleted INTEGER NOT NULL CHECK(deleted IN(0,1)),
- device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),
+ receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),
  entity_type TEXT NOT NULL CHECK(entity_type IN('todo','event','series','finance','project','todo_series','vault','mail','material')),
  todo_id TEXT REFERENCES todos(id),title TEXT,completed INTEGER,event_id TEXT REFERENCES events(id),event_data TEXT,
  series_id TEXT REFERENCES calendar_series(id),series_data TEXT,
@@ -250,7 +250,7 @@ CREATE TABLE "mail_authorizations" (
     account_version INTEGER NOT NULL CHECK(account_version>0),
     provider TEXT NOT NULL CHECK(provider IN('graph','gmail')),
     owner_session_hash BLOB NOT NULL CHECK(length(owner_session_hash)=32),
-    client_id TEXT NOT NULL REFERENCES receipt_namespaces(id),
+    receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),
     generation TEXT NOT NULL CHECK(length(generation)=64),
     private_json TEXT NOT NULL CHECK(json_valid(private_json)),
     expires_at INTEGER NOT NULL,
@@ -260,20 +260,20 @@ CREATE TABLE "mail_authorizations" (
 CREATE TABLE mail_effect_receipts (
     id TEXT PRIMARY KEY NOT NULL,
     account_id TEXT NOT NULL REFERENCES mail_objects(id),
-    actor_device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),
+    actor_receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),
     reference_sequence INTEGER NOT NULL CHECK(reference_sequence>=0),
     observation_json TEXT NOT NULL CHECK(json_valid(observation_json)),
     response_json TEXT NOT NULL CHECK(json_valid(response_json))
 ) STRICT;
 
 CREATE TABLE mail_requests (
-    device_id TEXT NOT NULL REFERENCES receipt_namespaces(id),
+    receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),
     request_id TEXT NOT NULL,
     request_json TEXT NOT NULL CHECK(json_valid(request_json)),
     response_status INTEGER NOT NULL CHECK(response_status IN(200,409)),
     response_json TEXT NOT NULL CHECK(json_valid(response_json)),
     reference_sequence INTEGER NOT NULL CHECK(reference_sequence>=0),
-    PRIMARY KEY(device_id,request_id)
+    PRIMARY KEY(receipt_namespace,request_id)
 ) STRICT;
 
 CREATE TABLE mail_sync_runs (
@@ -329,7 +329,6 @@ CREATE UNIQUE INDEX finance_period_transaction ON finance_entries(json_extract(d
 
 CREATE INDEX finance_period_dates ON finance_entries(json_extract(data,'$.due_date'),id) WHERE kind='bill_period';
 
-CREATE INDEX owner_sessions_client ON owner_sessions(client_id);
 
 CREATE INDEX time_project_parent ON time_projects(json_extract(data,'$.parent_id')) WHERE deleted=0;
 
@@ -340,7 +339,7 @@ CREATE INDEX todo_primary_project ON todos(json_extract(relations,'$.primary_pro
 CREATE UNIQUE INDEX todo_occurrence_identity ON todos(json_extract(source,'$.series_id'),json_extract(source,'$.nominal_date')) WHERE source IS NOT NULL;
 
 
-CREATE INDEX sync_changes_module_sequence ON sync_changes(
+CREATE INDEX object_changes_module_sequence ON object_changes(
     CASE WHEN entity_type IN ('todo','event','series','project','todo_series')
         THEN 'time' ELSE entity_type END,
     sequence
@@ -350,6 +349,6 @@ CREATE UNIQUE INDEX mail_sync_account_running ON mail_sync_runs(account_id) WHER
 
 CREATE INDEX mail_sync_account_history ON mail_sync_runs(account_id, started_at DESC);
 
-INSERT INTO sync_history(singleton,generation) VALUES(1,lower(hex(randomblob(32))));
+INSERT INTO database_state(singleton,generation) VALUES(1,lower(hex(randomblob(32))));
 INSERT INTO owner_login_limit VALUES(1,0,0);
 INSERT INTO hub_settings VALUES(1,'Asia/Hong_Kong');

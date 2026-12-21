@@ -121,7 +121,7 @@ async fn issue(
     }
     let ticket = identity::authorized_read(db, credential, move |conn, device| {
         sync::check_generation(&headers, &device)?;
-        device.sync_scope.check(Scope::Mail)?;
+        device.access_scope.check(Scope::Mail)?;
         message(conn, &id, request.version)?;
         Ok(Ticket {
             browser,
@@ -209,7 +209,7 @@ async fn render(
     let (credential, ticket) = previews.redeem(&query.ticket, &headers)?;
     let external_images = ticket.external_images;
     let source = identity::authorized_read(db, credential, move |conn, device| {
-        device.sync_scope.check(Scope::Mail)?;
+        device.access_scope.check(Scope::Mail)?;
         if device.sync_generation != ticket.generation {
             return Err(ApiError::unauthorized());
         }

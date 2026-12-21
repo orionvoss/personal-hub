@@ -227,7 +227,7 @@ export async function checkOfflineState() {
   assert.deepEqual(plain((await mailPending.access.load()).pending.body), mailBody);
   assert.equal(mailConfirmed, 0); assert.equal(mailSynced, 0);
   // A later recovery gate cannot retroactively reject this earlier unknown write.
-  for (const code of ["sync_protocol_upgrade_required", "module_sync_protocol_upgrade_required",
+  for (const code of ["sync_protocol_upgrade_required",
     "sync_generation_mismatch"]) {
     mio.api = async () => { throw Object.assign(failure(code, 409), { data: { error: code } }); };
     await mio.sendPending();
@@ -371,7 +371,7 @@ export async function checkOfflineState() {
     calls.push(path);
     const data = ["/auth/session", "/auth/login"].includes(path)
       ? { authenticated: true, csrf: "test-csrf", sync_protocol: 16, client,
-        device: { device_id: client.id, sync_generation: generation,  } }
+        context: { receipt_namespace: client.id, sync_generation: generation,  } }
       : {};
     return Response.json(data);
   };
@@ -405,7 +405,7 @@ export async function checkOfflineState() {
       assert.equal(key.extractable, false);
       assert.equal(key.algorithm.name, "PBKDF2");
     }
-    const changed = await openVault(async () => Response.json({ authenticated: true, csrf: "different", device: {device_id:client.id, sync_generation:generation} }));
+    const changed = await openVault(async () => Response.json({ authenticated: true, csrf: "different", context: {receipt_namespace:client.id, sync_generation:generation} }));
     assert.equal(await changed.access.takeVaultKey(changed.io.session), undefined);
     assert.equal(await first.access.takeVaultKey({ ...first.io.session, offline: true }), undefined);
     second.io.session.state.get("vault:vault-header").version++;

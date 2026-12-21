@@ -113,7 +113,7 @@ async fn search(
         let (items, has_more) = if let Some(kind) = q.kind.as_deref() {
             let source = find_source(sources, kind)
                 .ok_or_else(|| ApiError::bad_request("invalid_search_query"))?;
-            device.sync_scope.check(source.scope)?;
+            device.access_scope.check(source.scope)?;
             let mut items = select(tx, source, None, &needle, cap + 1)?;
             let has_more = items.len() > cap;
             items.truncate(cap);
@@ -122,7 +122,7 @@ async fn search(
             let mut ordered: Vec<_> = sources
                 .iter()
                 .copied()
-                .filter(|source| device.sync_scope.allows(source.scope))
+                .filter(|source| device.access_scope.allows(source.scope))
                 .collect();
             ordered.sort_by_key(|source| source.kind);
             let mut buckets = Vec::with_capacity(ordered.len());
@@ -161,7 +161,7 @@ async fn reference(
 
 fn sequence(c: &Connection) -> Result<i64, ApiError> {
     Ok(c.query_row(
-        "SELECT coalesce(max(sequence),0) FROM sync_changes",
+        "SELECT coalesce(max(sequence),0) FROM object_changes",
         [],
         |r| r.get(0),
     )?)

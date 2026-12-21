@@ -166,7 +166,7 @@ fn finance_bills_real_sql_failures_roll_back_both_authorities_postings_receipt_a
         ),
         (
             "2024-02",
-            "CREATE TRIGGER fail_bill BEFORE INSERT ON sync_changes WHEN json_extract(NEW.finance_data,'$.kind')='bill_period' BEGIN SELECT RAISE(ABORT,'private test failure'); END;",
+            "CREATE TRIGGER fail_bill BEFORE INSERT ON object_changes WHEN json_extract(NEW.finance_data,'$.kind')='bill_period' BEGIN SELECT RAISE(ABORT,'private test failure'); END;",
         ),
         (
             "2024-03",

@@ -500,7 +500,7 @@ async fn recurrence_interval_write_limits_preserve_legacy_series_and_receipts() 
         };
         f.connection().execute_batch(&format!(
             "UPDATE {table} SET data=json_set(data,'$.rule.interval',12) WHERE id='{id}';
-             UPDATE sync_changes SET {kind}_data=json_set({kind}_data,'$.rule.interval',12) WHERE {kind}_id='{id}';
+             UPDATE object_changes SET {kind}_data=json_set({kind}_data,'$.rule.interval',12) WHERE {kind}_id='{id}';
              UPDATE {kind}_requests SET request_json=json_set(request_json,'{interval_path}',12),
                  response_json=json_set(response_json,'$.{kind}.data.rule.interval',12) WHERE request_id='{id}';"
         )).unwrap();

@@ -29,7 +29,7 @@ pub(super) struct State {
     pub integrity: String,
     pub binding: String,
     pub generation: Option<String>,
-    pub device_id: Option<String>,
+    pub receipt_namespace: Option<String>,
     pub stopped: Option<String>,
     pub cursor: i64,
     pub baseline_complete: bool,
@@ -57,10 +57,10 @@ impl State {
                 .as_ref()
                 .is_some_and(|g| !crate::core::sync::valid_generation(g))
             || self
-                .device_id
+                .receipt_namespace
                 .as_ref()
                 .is_some_and(|id| !crate::core::identity::valid_id(id))
-            || self.generation.is_some() != self.device_id.is_some()
+            || self.generation.is_some() != self.receipt_namespace.is_some()
             || (self.baseline_complete && self.generation.is_none())
         {
             return false;
@@ -221,7 +221,7 @@ mod tests {
             integrity: "previous integrity must not enter the digest".into(),
             binding: "fixture binding / \"资料\"\n".into(),
             generation: Some("fixture-generation".into()),
-            device_id: Some("fixture-device".into()),
+            receipt_namespace: Some("fixture-device".into()),
             stopped: Some("fixture-stop".into()),
             cursor: 42,
             baseline_complete: true,

@@ -231,7 +231,7 @@ async fn mcp_sql_500_lost_commit_and_network_faults_replay_exact_request() {
     let mut m = Mcp::start(&f, &config, ProtocolVersion::V_2025_11_25).await;
     m.baseline().await;
 
-    f.connection().execute_batch("CREATE TRIGGER mcp_test_failure BEFORE INSERT ON sync_changes BEGIN SELECT RAISE(ABORT,'private-body-marker'); END;").unwrap();
+    f.connection().execute_batch("CREATE TRIGGER mcp_test_failure BEFORE INSERT ON object_changes BEGIN SELECT RAISE(ABORT,'private-body-marker'); END;").unwrap();
     let request =
         json!({"request_id":"frozen","id":"frozen","base_version":0,"data":event("冻结")});
     let failed = m.call("event_create", request.clone()).await;
@@ -266,7 +266,7 @@ async fn mcp_sql_500_lost_commit_and_network_faults_replay_exact_request() {
         .await;
     assert_eq!(m.ok("event_create", request).await, first);
     assert_eq!(f.count("SELECT count(*) FROM events"), 1);
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 1);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), 1);
 
     let writes_before = proxy.writes.lock().unwrap().len();
     proxy.arm(2);
@@ -310,7 +310,7 @@ async fn mcp_sql_500_lost_commit_and_network_faults_replay_exact_request() {
         assert_eq!(sent.len(), writes_before + 2);
         assert_eq!(sent[writes_before], sent[writes_before + 1]);
     }
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 3);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), 3);
     assert_eq!(
         f.rows("SELECT request_json||response_json FROM event_requests WHERE request_id='lost'"),
         stored_before
@@ -339,7 +339,7 @@ async fn mcp_sql_500_lost_commit_and_network_faults_replay_exact_request() {
         m.ok("retry_operation", json!({"request_id":id})).await;
     }
     assert_eq!(f.count("SELECT count(*) FROM events"), 5);
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 6);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), 6);
     assert!(!proxy.redirected.load(std::sync::atomic::Ordering::SeqCst));
     m.close().await;
     f.assert_no_credentials_in_logs(&m.log, &[&header]);
@@ -407,7 +407,7 @@ async fn mcp_cancel_kill_concurrent_web_edit_and_generation_mismatch() {
         retried["result"]["structuredContent"]["outcome"],
         "confirmed"
     );
-    assert_eq!(f.count("SELECT count(*) FROM sync_changes"), 1);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), 1);
     {
         let writes = proxy.writes.lock().unwrap();
         assert_eq!(writes[0], writes[1]);
@@ -484,7 +484,7 @@ async fn mcp_cancel_kill_concurrent_web_edit_and_generation_mismatch() {
     );
     let writes_before = proxy.writes.lock().unwrap().len();
     f.connection()
-        .execute("UPDATE sync_history SET generation=?1", ["b".repeat(64)])
+        .execute("UPDATE database_state SET generation=?1", ["b".repeat(64)])
         .unwrap();
     let result = m.call("retry_operation", json!({"request_id":"old"})).await;
     assert_eq!(result["error"], "sync_generation_mismatch");

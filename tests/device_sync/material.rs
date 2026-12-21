@@ -85,8 +85,8 @@ fn upload(f: &Fixture, s: &Server, h: &Path, bytes: &[u8]) -> Value {
 fn rows(f: &Fixture) -> Vec<Vec<String>> {
     [
         "SELECT json_array(id,kind,version,deleted,data) FROM material_entries ORDER BY id",
-        "SELECT json_array(sequence,device_id,material_id,version,deleted,material_data) FROM sync_changes WHERE entity_type='material' ORDER BY sequence",
-        "SELECT json_array(device_id,request_id,request_json,response_status,response_json,reference_sequence) FROM material_requests ORDER BY device_id,request_id",
+        "SELECT json_array(sequence,receipt_namespace,material_id,version,deleted,material_data) FROM object_changes WHERE entity_type='material' ORDER BY sequence",
+        "SELECT json_array(receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence) FROM material_requests ORDER BY receipt_namespace,request_id",
         "SELECT json_array(hash,byte_length,hex(bytes)) FROM material_blobs ORDER BY hash",
     ].map(|sql| f.rows(sql)).to_vec()
 }
@@ -118,13 +118,13 @@ fn material_kinds_conflicts_and_real_file_backup() {
     assert_eq!(missing.status, 400);
     assert_eq!(missing.body["error"], "material_blob_unavailable");
     assert_eq!(f.count("SELECT count(*) FROM material_requests"), 0);
-    let sequence = f.count("SELECT coalesce(max(sequence),0) FROM sync_changes");
+    let sequence = f.count("SELECT coalesce(max(sequence),0) FROM object_changes");
     assert_eq!(
         upload(&f, &s, &a, FILE_BYTES),
         json!({"hash":hash,"bytes":FILE_BYTES.len()})
     );
     assert_eq!(
-        f.count("SELECT coalesce(max(sequence),0) FROM sync_changes"),
+        f.count("SELECT coalesce(max(sequence),0) FROM object_changes"),
         sequence
     );
 

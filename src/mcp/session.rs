@@ -70,15 +70,15 @@ impl Session {
         if let Some(reason) = &self.journal.state.stopped {
             return Err(Fault::local(reason));
         }
-        let me = self.http("GET", "/devices/me", &[], None).await?;
+        let me = self.http("GET", "/auth/context", &[], None).await?;
         let generation = me["sync_generation"]
             .as_str()
             .filter(|g| crate::core::sync::valid_generation(g))
-            .ok_or_else(|| Fault::local("invalid_device_response"))?;
-        let device = me["device_id"]
+            .ok_or_else(|| Fault::local("invalid_session_context"))?;
+        let device = me["receipt_namespace"]
             .as_str()
             .filter(|id| crate::core::identity::valid_id(id))
-            .ok_or_else(|| Fault::local("invalid_device_response"))?;
+            .ok_or_else(|| Fault::local("invalid_session_context"))?;
         if self
             .journal
             .state
@@ -88,7 +88,7 @@ impl Session {
             || self
                 .journal
                 .state
-                .device_id
+                .receipt_namespace
                 .as_deref()
                 .is_some_and(|id| id != device)
         {
@@ -111,7 +111,7 @@ impl Session {
         }
         if self.journal.state.generation.is_none() {
             self.journal.state.generation = Some(generation.into());
-            self.journal.state.device_id = Some(device.into());
+            self.journal.state.receipt_namespace = Some(device.into());
             self.save()?;
         }
         Ok(me)
@@ -172,8 +172,8 @@ impl Session {
                 .await?;
             return Ok(schema::envelope(
                 "read",
-                "已核对当前设备连接。",
-                json!({"device":me,"pinned_generation":self.journal.state.generation,
+                "已核对当前会话。",
+                json!({"context":me,"pinned_generation":self.journal.state.generation,
                 "reference":reference["reference"],"reference_sequence":reference["reference_sequence"],"allow_writes":self.allow_writes,
                 "writes_ready":self.allow_writes&&self.journal.state.pending.is_none(),
                 "baseline_complete":self.journal.state.baseline_complete,"cursor":self.journal.state.cursor,

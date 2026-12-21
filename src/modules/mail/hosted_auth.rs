@@ -9,7 +9,7 @@ use super::{
 };
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{self, Credential, Device, Scope},
+    identity::{self, Credential, OwnerContext, Scope},
     storage::Database,
     sync,
 };
@@ -33,9 +33,9 @@ pub(crate) struct Authorize {
     #[serde(default)]
     pub(crate) password: String,
 }
-fn gate(headers: &HeaderMap, device: &Device) -> Result<(), ApiError> {
+fn gate(headers: &HeaderMap, device: &OwnerContext) -> Result<(), ApiError> {
     sync::check_generation(headers, device)?;
-    device.sync_scope.check(Scope::Mail)?;
+    device.access_scope.check(Scope::Mail)?;
     Ok(())
 }
 fn available(s: &Snapshot) -> Result<&AccountData, ApiError> {
@@ -134,13 +134,13 @@ pub(crate) async fn provision(
         let account=available(&snapshot)?;
         let existing=tx.query_row("SELECT request_id,actor_id,generation,base_version,address,encrypted_json,receipt_json FROM mail_hosted_provisions WHERE account_id=?1",[&key],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,Option<String>>(6)?))).optional()?;
         if let Some((saved,actor,generation,version,address0,envelope,receipt))=existing{
-            if saved!=request||actor!=device.device_id||generation!=device.sync_generation||version!=body.base_version||address0!=address{return Err(ApiError::conflict("mail_hosted_provision_mismatch"));}
+            if saved!=request||actor!=device.receipt_namespace||generation!=device.sync_generation||version!=body.base_version||address0!=address{return Err(ApiError::conflict("mail_hosted_provision_mismatch"));}
             return Ok((actor,generation,envelope,receipt));
         }
         if snapshot.version!=body.base_version{return Err(ApiError::conflict("mail_account_changed"));}
         if account.remote_id.is_some(){return Err(ApiError::conflict("mail_account_already_connected"));}
-        tx.execute("INSERT INTO mail_hosted_provisions(account_id,request_id,actor_id,generation,base_version,address,encrypted_json,status,receipt_json) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',NULL)",(&key,&request,&device.device_id,&device.sync_generation,body.base_version,address,&candidate))?;
-        Ok((device.device_id,device.sync_generation,candidate,None))
+        tx.execute("INSERT INTO mail_hosted_provisions(account_id,request_id,actor_id,generation,base_version,address,encrypted_json,status,receipt_json) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',NULL)",(&key,&request,&device.receipt_namespace,&device.sync_generation,body.base_version,address,&candidate))?;
+        Ok((device.receipt_namespace,device.sync_generation,candidate,None))
     }).await?;
     if let Some(receipt) = receipt {
         return Ok(Reply::ok(
@@ -184,7 +184,7 @@ pub(crate) async fn authorize(
         let a=available(&s)?;
         if a.address.as_ref().is_some_and(|a|a!=&expected_address){return Err(ApiError::conflict("mail_account_identity_mismatch"));}
         let owned=tx.query_row("SELECT encrypted_json FROM mail_hosted_provisions WHERE account_id=?1 AND status='complete'",[&key],|r|r.get::<_,String>(0)).optional()?;
-        Ok((s.version,device.device_id,device.sync_generation,owned))
+        Ok((s.version,device.receipt_namespace,device.sync_generation,owned))
     }).await?;
     let config = Config::load().map_err(oauth::provider_error)?;
     let hosted = Hosted::new(&config).map_err(oauth::provider_error)?;

@@ -255,8 +255,8 @@ fn malformed_and_incompatible_artifacts_are_rejected_without_changes() {
                     "old-schema" => "PRAGMA user_version=3;",
                     "missing-table" => "DROP TABLE project_requests;",
                     "extra-trigger" => "CREATE TRIGGER unknown_change AFTER INSERT ON todos BEGIN SELECT 1; END;",
-                    "foreign-key" => "PRAGMA foreign_keys=OFF; INSERT INTO sync_changes(entity_type,project_id,version,deleted,project_data,device_id) VALUES('project','missing',1,0,'{}','missing');",
-                    "broken-sequence" => "INSERT INTO sqlite_sequence(name,seq) VALUES('sync_changes',7);",
+                    "foreign-key" => "PRAGMA foreign_keys=OFF; INSERT INTO object_changes(entity_type,project_id,version,deleted,project_data,receipt_namespace) VALUES('project','missing',1,0,'{}','missing');",
+                    "broken-sequence" => "INSERT INTO sqlite_sequence(name,seq) VALUES('object_changes',7);",
                     _ => panic!("unhandled validation case"),
                 }).unwrap();
                 connection.close().unwrap();
@@ -490,7 +490,7 @@ fn inconsistent_records_changes_receipts_are_rejected_even_with_recomputed_check
         connection
             .execute("INSERT INTO time_projects VALUES('one',1,0,?1)", [encoded])
             .unwrap();
-        connection.execute("INSERT INTO sync_changes(entity_type,project_id,version,deleted,project_data,device_id) VALUES('project','one',1,0,?1,'A')",[encoded]).unwrap();
+        connection.execute("INSERT INTO object_changes(entity_type,project_id,version,deleted,project_data,receipt_namespace) VALUES('project','one',1,0,?1,'A')",[encoded]).unwrap();
         let request = format!(
             r#"{{"request_id":"first","project_id":"one","base_version":0,"operation":{{"type":"create","data":{encoded}}}}}"#
         );
@@ -525,7 +525,7 @@ fn inconsistent_records_changes_receipts_are_rejected_even_with_recomputed_check
             "change" => {
                 connection
                     .execute(
-                        "UPDATE sync_changes SET project_data=json_set(project_data,'$.title',?1)",
+                        "UPDATE object_changes SET project_data=json_set(project_data,'$.title',?1)",
                         ["inconsistent"],
                     )
                     .unwrap();
