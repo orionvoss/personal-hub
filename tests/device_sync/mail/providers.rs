@@ -4,14 +4,7 @@ use crate::support::mail_provider::{GRAPH_ATTACHMENT, MailProvider};
 use std::collections::HashSet;
 
 fn native_connect(f: &Fixture, s: &Server, h: &Path, peer: &MailProvider) {
-    graph_connect(
-        f,
-        s,
-        h,
-        peer,
-        "native-graph",
-        json!({"return_to":"android_mail"}),
-    );
+    graph_connect(f, s, h, peer, "native-graph", json!({}));
 }
 
 #[test]

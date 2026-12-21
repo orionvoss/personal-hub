@@ -496,7 +496,7 @@ fn mail_workspace_browser_fixture() {
     let synced = operation(&f, &s, &h, "preview-mail-sync", "preview-outlook");
     assert_eq!(synced["state"], "complete", "{synced}");
     create_account(&f, &s, &h, "preview-gmail", "gmail", "gmail");
-    gmail::connect(&f, &s, &h, &peer, "preview-gmail", false);
+    gmail::connect(&f, &s, &h, &peer, "preview-gmail");
     let gmail_synced = operation(&f, &s, &h, "preview-gmail-sync", "preview-gmail");
     assert_eq!(gmail_synced["state"], "complete", "{gmail_synced}");
     crate::support::ui_browser_seed::seed(&f, &s, &h);

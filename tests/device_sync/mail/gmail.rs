@@ -1,19 +1,8 @@
 use super::*;
 use crate::support::mail_provider::{GMAIL_ATTACHMENT, MailProvider};
 
-pub(super) fn connect(
-    f: &Fixture,
-    s: &Server,
-    h: &Path,
-    peer: &MailProvider,
-    id: &str,
-    android: bool,
-) -> String {
-    let body = if android {
-        json!({"return_to":"android_mail"})
-    } else {
-        json!({})
-    };
+pub(super) fn connect(f: &Fixture, s: &Server, h: &Path, peer: &MailProvider, id: &str) -> String {
+    let body = json!({});
     let response = call(
         f,
         s,
@@ -47,11 +36,7 @@ pub(super) fn connect(
     );
     let result = request(f, &s.address, None, "GET", &callback, None);
     assert_eq!(result.status, 303);
-    let target = if android {
-        "dev.personalhub.mail://oauth/complete?authorization=complete"
-    } else {
-        "/mail?authorization=complete"
-    };
+    let target = "/mail?authorization=complete";
     assert!(
         result.headers.contains(&format!("location: {target}")),
         "{}",
@@ -81,7 +66,7 @@ fn mail_gmail_oauth_pagination_labels_raw_and_history_recovery() {
     let mut s = start(&f, &peer);
     let h = browser(&f, &s, &key);
     create_account(&f, &s, &h, "gmail", "gmail", "gmail");
-    let callback = connect(&f, &s, &h, &peer, "gmail", false);
+    let callback = connect(&f, &s, &h, &peer, "gmail");
     let replay = request(&f, &s.address, None, "GET", &callback, None);
     assert!(
         replay
@@ -224,7 +209,7 @@ fn mail_gmail_native_callback_revocation_reauthorization_and_restart() {
         Some(&json!({"return_to":"https://evil.invalid"})),
     );
     assert_eq!(bad.status, 400);
-    connect(&f, &s, &app.header, &peer, "gmail", true);
+    connect(&f, &s, &app.header, &peer, "gmail");
     sync(&f, &s, &app.header, "gmail-native-sync");
     let cursor_before = f.rows("SELECT cursor_json FROM mail_cursors ORDER BY account_id,scope");
     peer.gmail_labels("gm1", vec!["INBOX", "Label_personal"]);
@@ -239,7 +224,7 @@ fn mail_gmail_native_callback_revocation_reauthorization_and_restart() {
         object(&f, &s, &app.header, "accounts", "gmail")["data"]["status"],
         "expired"
     );
-    connect(&f, &s, &app.header, &peer, "gmail", true);
+    connect(&f, &s, &app.header, &peer, "gmail");
     let resumed = sync(&f, &s, &app.header, "gmail-after-reauthorization");
     s.stop();
     let mut restarted = start(&f, &peer);
@@ -302,7 +287,7 @@ fn mail_gmail_isolates_single_message_error_without_advancing_cursor() {
     let mut s = start(&f, &peer);
     let h = browser(&f, &s, &key);
     create_account(&f, &s, &h, "gmail", "gmail", "gmail");
-    connect(&f, &s, &h, &peer, "gmail", false);
+    connect(&f, &s, &h, &peer, "gmail");
 
     peer.gmail_fail_message("gm2", 500);
     let partial = operation(&f, &s, &h, "gmail-partial-fail", "gmail");

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Browser/Android Hub fixture against an already running private normal Mox.
+# Browser Hub fixture against an already running private normal Mox.
 # Mox/SMTP peers are owned separately; this stops only its own Hub fixture.
 set -euo pipefail
 if (( $# != 1 )); then printf 'Usage: %s /tmp/personal-hub-hosted.XXXXXX/mox.conf\n' "$0" >&2; exit 64; fi

@@ -2,7 +2,7 @@
 
 ## 当前实现
 
-一个所有者，一把访问密钥，多个独立会话。浏览器共享 Cookie，Android 分应用保存本地数据库和程序会话，MCP 使用自己的会话。所有客户端通过同一业务 API 访问同一份数据。
+一个所有者，一把访问密钥，多个独立会话。浏览器共享 Cookie，MCP 使用自己的会话。所有客户端通过同一业务 API 访问同一份数据。
 
 Rust 模块化单体使用 Axum、Tokio 和 rusqlite。五个业务模块共享一个 SQLite 主库。探针采集与机器凭据保持隔离。Mox 负责自建邮箱入站。
 网页入口由 `core/identity/entry.rs` 控制（22 位无填充 Base64URL 邀请凭证、180 天滑动授权），业务鉴权在原事务中复查会话有效性。Caddy 在同一回环服务前分隔工作台与 Agent，单机与双机模板见[HTTPS 入口](deployment.md#https-入口)。
@@ -161,10 +161,4 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 - `personal-hub`（主服务）与 `personal-hub-agent`（轻量远程采集）在同一 Cargo workspace 内共享 `probe-core/`（`/proc`/`/sys`/`statvfs`、协议、三网 TCPing、16 项服务检测与手动测速）。探针模块在 `src/modules/probe/`、`web/probe/` 与 `deploy/agent/`，数据独立保存于 `probe.sqlite3`，不进入现有业务设备同步流与主库备份合同（详见[探针](probe.md)）。
 
-## Android 工程
-
-本阶段暂不继续重构 Android 客户端，保留现有 Android 接口和模块方向。服务端只维护稳定的模块 API 合同，Android 的完整离线正式写入和联网自动同步仍是后续工作，不能按当前客户端代码推断为已完成。
-
-源码在 `android/`；`time`、`finance`、`material`、`mail`、`vault` 是五个 application 模块，共享代码仅在 `shared` library。`MainActivity` 只设置主题、外壳和本领域入口，领域 ViewModel 管理表单、查询及正式命令，不持有另一领域权威。共享部分按 HTTP、Room/Keystore、页验证/确认、冻结请求、冲突及恢复界面拆分。
-
-应用之间不共享凭据、缓存或游标。完整变化页与游标在 Room 事务中一起持久化。当前仍需联网提交，后续离线写入边界见[原生客户端](native-clients.md)。
+未来五个独立 Android 应用各自登录，使用通用 HTTP 业务接口和模块变化分页。各应用自行保存本地数据、待提交操作与游标，原子更新副本与游标，恢复后按世代重新读取。

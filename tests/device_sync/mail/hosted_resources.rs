@@ -168,7 +168,7 @@ fn mail_hosted_combined_resource_load() {
     create_account(&f, &s, &h, "resource-graph", "graph", "graph");
     super::graph_connect(&f, &s, &h, &peer, "resource-graph", json!({}));
     create_account(&f, &s, &h, "resource-gmail", "gmail", "gmail");
-    super::gmail::connect(&f, &s, &h, &peer, "resource-gmail", false);
+    super::gmail::connect(&f, &s, &h, &peer, "resource-gmail");
     record(&mut samples, "three_sources_connected", s.pid, started);
     let subject = format!("Resource 10 x 2MiB {account}");
     let mut attachments = Vec::new();

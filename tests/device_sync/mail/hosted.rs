@@ -316,7 +316,7 @@ fn mail_hosted_actual_provision_receive_reconnect_and_backup() {
 }
 
 #[test]
-#[ignore = "explicit private Mox runtime; manual browser/Android acceptance"]
+#[ignore = "explicit private Mox runtime; manual browser acceptance"]
 fn mail_hosted_browser_fixture() {
     let stop = PathBuf::from(std::env::var("PHUB_HOSTED_UI_STOP_FILE").expect("owned stop file"));
     assert!(stop.to_str().unwrap().starts_with("/tmp/personal-hub-"));
@@ -349,7 +349,7 @@ fn mail_hosted_browser_fixture() {
     super::providers::callback(&f, &s, &state, "complete");
     sync(&f, &s, &h, "native-graph", "hosted-preview-graph-sync");
     create_account(&f, &s, &h, "preview-gmail", "gmail", "gmail");
-    super::gmail::connect(&f, &s, &h, &peer, "preview-gmail", false);
+    super::gmail::connect(&f, &s, &h, &peer, "preview-gmail");
     sync(&f, &s, &h, "preview-gmail", "hosted-preview-gmail-sync");
     println!("HOSTED_UI_URL=http://127.0.0.1:{port}");
     println!(

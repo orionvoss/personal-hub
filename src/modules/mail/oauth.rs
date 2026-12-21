@@ -84,14 +84,12 @@ async fn save_state(
 }
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Start {
-    pub(crate) return_to: Option<String>,
-}
+pub(crate) struct Start {}
 pub(crate) async fn start(
     db: Arc<Database>,
     headers: HeaderMap,
     id: String,
-    body: Start,
+    _body: Start,
 ) -> Result<Reply, ApiError> {
     let (s, device, binding) = account(db.clone(), headers, id).await?;
     let Some(Data::Account(a)) = &s.data else {
@@ -102,21 +100,10 @@ pub(crate) async fn start(
     }
     let config = Config::load().map_err(provider_error)?;
     let provider = a.provider;
-    if body
-        .return_to
-        .as_deref()
-        .is_some_and(|value| value != "android_mail")
-    {
-        return Err(ApiError::bad_request("mail_invalid_return_target"));
-    }
     let secrets = Secrets::load(&config).map_err(provider_error)?;
     let (verifier, challenge) = providers::graph::pkce().map_err(provider_error)?;
     let private = secrets
-        .seal(
-            &s.id,
-            provider.as_str(),
-            &json!({"verifier":verifier,"return_to":body.return_to}),
-        )
+        .seal(&s.id, provider.as_str(), &json!({"verifier":verifier}))
         .map_err(provider_error)?;
     let state = save_state(db, s, device, binding, provider, private).await?;
     let url = match provider {
@@ -216,13 +203,11 @@ pub(crate) async fn callback(db: Arc<Database>, q: Callback) -> Result<&'static 
     let private = secrets
         .open(&auth.account_id, auth.provider.as_str(), &auth.private)
         .map_err(provider_error)?;
-    let android = private["return_to"].as_str() == Some("android_mail");
     let result = complete_callback(db, auth, q.code, q.error, config, secrets, private).await;
-    Ok(match (android, result.is_ok()) {
-        (true, true) => "dev.personalhub.mail://oauth/complete?authorization=complete",
-        (true, false) => "dev.personalhub.mail://oauth/complete?authorization=failed",
-        (false, true) => "/mail?authorization=complete",
-        (false, false) => "/mail?authorization=failed",
+    Ok(if result.is_ok() {
+        "/mail?authorization=complete"
+    } else {
+        "/mail?authorization=failed"
     })
 }
 async fn complete_callback(

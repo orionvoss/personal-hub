@@ -118,7 +118,7 @@ phub_release_checksums() (
 )
 phub_payload() {
     local source=$1 dest=$2 executable=$3 doc
-    install -d -m 700 "$dest/bin" "$dest/scripts" "$dest/deploy" "$dest/deploy/mail" "$dest/deploy/agent" "$dest/deploy/dual-vps" "$dest/docs" "$dest/docs/android" "$dest/licenses"
+    install -d -m 700 "$dest/bin" "$dest/scripts" "$dest/deploy" "$dest/deploy/mail" "$dest/deploy/agent" "$dest/deploy/dual-vps" "$dest/docs" "$dest/licenses"
     install -m 700 "$executable" "$dest/bin/personal-hub"
     for doc in install.sh personal-hubctl github-release.sh update-personal-hub package-release.sh check-install.sh mail-download-mox.sh package-agent-release.sh install-agent.sh upgrade-agent.sh uninstall-agent.sh; do
         [[ ! -f $source/scripts/$doc ]] || install -m 700 "$source/scripts/$doc" "$dest/scripts/$doc"
@@ -136,10 +136,9 @@ phub_payload() {
         install -m 600 "$source/deploy/mail/$doc" "$dest/deploy/mail/$doc"
     done
     # Current-document allowlist: never package ignored environment reports/data.
-    for doc in 01-product-scope.md 02-architecture.md 26-owner-access-sync-design.md native-clients.md selfhost-mail.md operations.md development.md deployment.md performance.md mcp.md mail.md material.md vault.md web.md time.md finance.md probe.md; do
+    for doc in 01-product-scope.md 02-architecture.md 26-owner-access-sync-design.md selfhost-mail.md operations.md development.md deployment.md performance.md mcp.md mail.md material.md vault.md web.md time.md finance.md probe.md; do
         [[ ! -f $source/docs/$doc ]] || install -m 600 "$source/docs/$doc" "$dest/docs/$doc"
     done
-    [[ ! -f $source/docs/android/mail-providers.md ]] || install -m 600 "$source/docs/android/mail-providers.md" "$dest/docs/android/mail-providers.md"
     # Required notices travel with the styles embedded in the executable.
     for doc in README.md basecoat-1.1.0.txt tailwindcss-4.3.1.txt; do
         install -m 600 "$source/licenses/$doc" "$dest/licenses/$doc"
