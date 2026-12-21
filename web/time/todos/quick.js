@@ -4,8 +4,8 @@ import { showError } from "../ui.js";
 // List actions use the exact version the person saw. Never update a snapshot
 // optimistically or manufacture a fresh request after an uncertain result.
 export function createQuickTodoActions(io) {
-  const blocked = () => !io.session || io.session.offline || io.session.baseline ||
-    io.session.syncing || io.accessing || io.pending || io.busy || io.preparing || io.loading;
+  const blocked = () => !io.session || io.session.offline ||
+    io.accessing || io.pending || io.busy || io.preparing || io.loading;
 
   function actionButton(label, title, action) {
     const button = node("button", label, "todo-quick-action");

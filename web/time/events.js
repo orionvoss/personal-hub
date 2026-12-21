@@ -292,7 +292,7 @@ export function createEvents({ io, time, getCalendar }) {
   }
   async function saveEvent(e) {
     e.preventDefault();
-    if (io.pending || io.busy || io.preparing || !io.session || io.session.baseline) return;
+    if (io.pending || io.busy || io.preparing || !io.session) return;
     const repeated = $("event-repeat").value !== "none";
     const writesRule = editing ? editing.scope === "series" : repeated;
     const interval = $("repeat-interval");

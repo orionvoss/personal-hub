@@ -66,7 +66,7 @@ export function validData(kind, s) {
 }
 export function validateMaterial(s, safe, fail) {
   const invalid = () => {
-    throw fail ? fail("invalid_baseline") : new Error("资料快照格式无效。");
+    throw fail ? fail("invalid_snapshot") : new Error("资料快照格式无效。");
   };
   if (
     !exact(s, "id kind version deleted data") ||

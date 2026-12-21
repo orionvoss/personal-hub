@@ -25,19 +25,10 @@ export function createDashboard(io) {
     $("today-state").textContent = "登录后查看今日计划与截止。";
     $("recent-state").textContent = "登录后查看最近更新的记账流水。";
   }
-  function recent(own) {
-    if (own.syncIncomplete) {
-      replaceRows("recent-records", []);
-      $("recent-state").textContent = "同步副本尚未完整，请联网后刷新。";
-      return;
-    }
-    const endpoints = new Map(), records = [];
-    for (const [key, item] of own.state) {
-      if (!key.startsWith("finance:") || item.deleted) continue;
-      if (item.kind === "account") for (const endpoint of item.data.currencies) endpoints.set(endpoint.id, endpoint.currency);
-      if (item.kind === "transaction") records.push(item);
-    }
-    records.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id));
+  async function recent(own, ticket) {
+    const result = await io.api("/finance/recent");
+    if (own !== io.session || ticket !== serial) return;
+    const records = result.transactions, endpoints = new Map(Object.entries(result.currencies));
     const rows = [];
     for (const item of records.slice(0, 5)) {
       const data = item.data, row = node("li", undefined, "record-row"), content = node("div");
@@ -65,7 +56,11 @@ export function createDashboard(io) {
       const date = new Date(value), dateLabel = dateFormat.format(date);
       return (dateLabel === day ? "" : dateLabel + " ") + clockFormat.format(date);
     };
-    recent(own);
+    void recent(own, ticket).catch(() => {
+      if (own !== io.session || ticket !== serial) return;
+      replaceRows("recent-records", []);
+      $("recent-state").textContent = "最近流水暂时不可用。";
+    });
     $("today-state").textContent = "正在读取今日安排…";
     try {
       const query = (due, plan, day) => "/todos?" + new URLSearchParams({ status: "incomplete", due, plan, time_zone: zone,

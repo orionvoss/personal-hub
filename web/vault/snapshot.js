@@ -2,7 +2,7 @@ import { validVersionReceipt } from "../shared/requests.js";
 import { validId, validateHeader, validateItem } from "./crypto.js";
 export function validateVault(snapshot, safe, fail) {
   const invalid = () => {
-    throw fail ? fail("invalid_baseline") : new Error("密码库快照无效。");
+    throw fail ? fail("invalid_snapshot") : new Error("密码库快照无效。");
   };
   if (
     !snapshot ||
@@ -55,7 +55,7 @@ export function validateVaultLinks(state) {
   for (const [key, snapshot] of state) if (key.startsWith("vault:") && snapshot.kind === "item") {
     if (!header || header.kind !== "header" || header.deleted || (!snapshot.deleted &&
       (snapshot.data.vault_id !== header.data.vault_id || snapshot.data.key_id !== header.data.key_id)))
-      throw new Error("密码库密文基线与加密头不一致。");
+      throw new Error("密码库密文与加密头不一致。");
   }
 }
 

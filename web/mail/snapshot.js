@@ -123,7 +123,7 @@ function validMessage(s) {
 }
 export function validateMail(snapshot, safe, fail) {
   const invalid = () => {
-    throw fail ? fail("invalid_baseline") : new Error("邮件快照格式无效。");
+    throw fail ? fail("invalid_snapshot") : new Error("邮件快照格式无效。");
   };
   if (
     !exact(snapshot, "id kind version deleted data") ||
@@ -179,7 +179,7 @@ export function validMailReceipt(item, data) {
       size(saved.started_at) && saved.started_at > 0;
   }
   // A matching envelope alone cannot acknowledge a durable write. Validate the
-  // same complete snapshot contract used by baseline and incremental sync.
+  // same complete snapshot contract used by module cache reads.
   try {
     validateMail(data.mail);
   } catch (_) {

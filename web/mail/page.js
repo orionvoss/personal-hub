@@ -87,7 +87,7 @@ function loadRequestedPanel() {
   if (id === "mail-inbox" && inboxDirty && !io.pending) void readInbox().catch(show);
 }
 function readyForPanel() {
-  return io.session && !io.accessing && !io.busy && !io.session.syncing;
+  return io.session && !io.accessing && !io.busy;
 }
 document.addEventListener("personal-hub-panel-change", ({ detail }) => {
   requestedPanel = detail.id;

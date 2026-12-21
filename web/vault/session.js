@@ -1,13 +1,13 @@
 import { $ } from "/assets/shared/dom.js";
 import { createAccess, bindAccessControls } from "/assets/shared/access.js";
-import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
+import { activateModule } from "/assets/shared/sync.js";
 import { createSyncApi, createPendingWrites } from "/assets/shared/requests.js";
-import { syncSchema } from "/assets/domains.js";
+import { vaultSync } from "./snapshot.js";
 import { validVaultReceipt } from "./snapshot.js";
 const messages = {
   network: "连接失败。密文与未确认请求仍保留，请联网后原样重试。",
   unauthorized: "登录已失效，请重新输入访问密钥。",
-  version_conflict: "此对象有并发修改，候选已保留。请打开密码库冲突，解锁后手动比较。",
+  version_conflict: "此对象有并发修改，请刷新并解锁，核对最新内容后再保存。",
   offline_pending_requires_connection: "请联网后原样重试未确认请求。",
   sync_generation_mismatch: "服务器数据世代已变化，请重新登录。",
   sync_protocol_upgrade_required: "同步协议已升级，请更新网页外壳。",
@@ -44,14 +44,12 @@ export function createVaultSession(callbacks) {
     preparing: false,
   };
   function lock() {
-    const busy = io.busy || io.accessing || io.preparing || io.session?.syncing;
+    const busy = io.busy || io.accessing || io.preparing;
     $("connect").disabled = busy;
     $("logout").disabled = busy;
     $("refresh").disabled = !io.session || busy || !!io.pending;
     $("pending").hidden = !io.writeResultUnknown();
     $("retry").disabled = !io.session || busy || io.session?.offline;
-    $("baseline").hidden = !io.session?.baseline || !!io.session?.offline;
-    $("baseline").disabled = busy || !!io.pending;
     callbacks.controls();
   }
   function disconnect(text = "已退出登录，密码库已锁定。") {
@@ -94,12 +92,12 @@ export function createVaultSession(callbacks) {
   }
   async function activate(saved, loginKey) {
     callbacks.clearSecrets("页面重新登录，密码库保持锁定。");
-    const own = await activateSync(io, access, saved, safe, failure, syncSchema);
+    const own = await activateModule(io, access, saved, "vault", vaultSync, failure);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("login-form").hidden = true;
     $("logout").hidden = false;
     lock();
-    if (!own.offline && !own.syncIncomplete) await callbacks.afterLogin(own, loginKey);
+    if (!own.offline) await callbacks.afterLogin(own, loginKey);
     if (own !== io.session) return;
     await callbacks.refreshed();
     if (own !== io.session) return;
@@ -121,7 +119,7 @@ export function createVaultSession(callbacks) {
     ...createPendingWrites(io, access, {
       failure,
       validReceipt: validVaultReceipt,
-      canCommit: () => !io.preparing && !io.session?.syncing,
+      canCommit: () => !io.preparing,
       async confirmed(result, item, refreshViews) {
         await callbacks.confirmed(result, item);
         if (io.session !== item.own) return;
@@ -137,21 +135,6 @@ export function createVaultSession(callbacks) {
   on("refresh", "click", refresh);
   on("reconnect-online", "click", () => io.reconnectOnline());
   on("retry", "click", io.sendPending);
-  on("baseline", "click", async () => {
-    const own = io.session;
-    if (!own || io.busy || io.pending) return;
-    io.busy = true;
-    lock();
-    try {
-      await rebuildBaseline(io, access, own, safe, failure, syncSchema);
-      await callbacks.refreshed();
-    } finally {
-      if (own === io.session) {
-        io.busy = false;
-        lock();
-      }
-    }
-  });
   window.addEventListener("personal-hub-offline-change", lock);
   return io;
 }

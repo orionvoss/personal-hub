@@ -187,18 +187,18 @@ function mountStatus(main, keepBelowTopbar) {
     const mode = offline ? "offline" : connection.mode;
     const label = attention ? "需要处理" :
       {
-      connecting: "正在加载", baseline: "待重建基线", "signed-out": "未登录", online: "已连接", offline: "离线副本",
+      connecting: "正在加载", "signed-out": "未登录", online: "已连接", offline: "离线副本",
     }[mode];
     if (badge.textContent !== label) badge.textContent = label;
     badge.dataset.mode = mode;
     badge.title = "连接状态";
     badge.setAttribute("aria-label", label + "，连接状态");
-    badge.classList.toggle("has-items", !!conflicts);
+
     badge.classList.toggle("needs-attention", !!attention);
     badge.setAttribute("aria-expanded", String(details.open));
-    alert.hidden = !attention && !offline && connection.mode !== "baseline";
+    alert.hidden = !attention && !offline;
     const notice = connection.pending ? "有一个保存结果尚待确认，请核对原请求。" : attention ? text : offline ? "当前显示离线副本，恢复联网后可核对会话。"
-      : connection.mode === "baseline" ? "请先重建同步基线。" : text;
+      : text;
     if (alert.textContent !== notice) alert.textContent = notice;
     alert.classList.toggle("error", !!attention);
   }

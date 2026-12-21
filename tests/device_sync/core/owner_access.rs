@@ -54,7 +54,7 @@ fn owner_key_initialization_cookie_csrf_shared_session_logout_and_expiry() {
     let without_csrf = cookie_header(&f, &login, false, None);
     let discovery = call(&f, &s, &without_csrf, "GET", "/auth/session", None);
     assert_eq!(discovery.status, 200);
-    assert_eq!(discovery.body["high_watermark"], 0);
+    assert!(discovery.body.get("high_watermark").is_none());
     assert_eq!(discovery.body["time_zone"], "Asia/Hong_Kong");
     assert_eq!(
         call(&f, &s, &without_csrf, "GET", "/devices/me", None).status,
@@ -77,7 +77,7 @@ fn owner_key_initialization_cookie_csrf_shared_session_logout_and_expiry() {
     }
     let updated = call(&f, &s, &without_csrf, "GET", "/auth/session", None);
     assert_eq!(updated.body["time_zone"], "Pacific/Auckland");
-    assert_eq!(updated.body["high_watermark"], 0);
+    assert!(updated.body.get("high_watermark").is_none());
     assert!(login.body.get("client").is_none());
     assert_eq!(
         call(&f, &s, &cookie, "POST", "/auth/client", Some(&Value::Null)).status,

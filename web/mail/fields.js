@@ -1,4 +1,4 @@
-// The mail draft and local annotation forms share only these bounded text conversions.
+// The mail account and local annotation forms share only these bounded text conversions.
 export function tags(value) {
   return [
     ...new Set(

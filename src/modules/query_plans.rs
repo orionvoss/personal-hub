@@ -109,7 +109,7 @@ fn module_stream_queries_seek_their_scope_and_sequence_without_sorting() {
         Scope::Mail,
         Scope::Vault,
     ] {
-        let sql = module_select_sql(super::SYNC_ENTITIES, scope);
+        let sql = module_select_sql(super::SYNC_ENTITIES, scope, true);
         let plan: Vec<String> = connection
             .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
             .unwrap()

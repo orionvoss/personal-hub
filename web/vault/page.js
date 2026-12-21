@@ -138,9 +138,9 @@ entries = createEntries({ io, secrets });
 function controls() {
   const own = io.session,
     header = own?.state.get("vault:vault-header"),
-    transient = io.busy || io.accessing || io.preparing || own?.syncing,
+    transient = io.busy || io.accessing || io.preparing,
     busy = transient || !!io.pending;
-  const ready = !!own && !own.syncIncomplete,
+  const ready = !!own,
     unlocked = !!secrets?.unlocked;
   const state = !own ? "guest" : unlocked ? "unlocked" : header ? "locked" : "setup";
   $("vault-state").dataset.state = state;
@@ -157,7 +157,7 @@ function controls() {
   $("unlock-key-field").hidden = !needKey;
   $("unlock-key").disabled = !needKey || busy || (!header && !!own?.offline);
   $("unlock").textContent = header ? "在本机解锁" : needKey ? "验证并创建密码库" : "创建密码库";
-  $("unlock").disabled = !ready || busy || (!header && (own.offline || own.baseline));
+  $("unlock").disabled = !ready || busy || (!header && (own.offline));
   $("vault-unlocked").hidden = !unlocked;
   $("lock-now").hidden = !unlocked && !material;
   $("lock-now").textContent = unlocked ? "立即锁定" : "清除本次验证";

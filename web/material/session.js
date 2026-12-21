@@ -1,8 +1,8 @@
 import { $, bindErrors } from "/assets/shared/dom.js";
 import { createAccess, bindAccessControls } from "/assets/shared/access.js";
-import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
+import { activateModule } from "/assets/shared/sync.js";
 import { createBinaryApi, createSyncApi, createPendingWrites } from "/assets/shared/requests.js";
-import { syncSchema } from "/assets/domains.js";
+import { materialSync } from "./snapshot.js";
 import { validMaterialReceipt } from "./snapshot.js";
 export const status = (text, error = false) => {
   $("status").textContent = text;
@@ -30,14 +30,12 @@ export function createMaterialSession(callbacks) {
   const access = createAccess("material"),
     io = { access, session: null, pending: null, busy: false, accessing: false, preparing: false };
   function lock() {
-    const busy = io.busy || io.accessing || io.preparing || io.session?.syncing;
+    const busy = io.busy || io.accessing || io.preparing;
     for (const id of ["connect", "logout"]) $(id).disabled = busy;
     $("refresh").disabled = !io.session || busy || !!io.pending;
     $("reconnect-online").disabled = !io.session || busy;
     $("pending").hidden = !io.writeResultUnknown();
     $("retry").disabled = !io.session || busy || io.session?.offline;
-    $("baseline").hidden = !io.session?.baseline || !!io.session?.offline;
-    $("baseline").disabled = busy || !!io.pending;
     callbacks.controls();
   }
   function disconnect() {
@@ -73,7 +71,7 @@ export function createMaterialSession(callbacks) {
   }
   async function activate(saved) {
     callbacks.reset();
-    const own = await activateSync(io, access, saved, safe, failure, syncSchema, show);
+    const own = await activateModule(io, access, saved, "material", materialSync, failure);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("login-form").hidden = true;
     $("logout").hidden = false;
@@ -113,10 +111,8 @@ export function createMaterialSession(callbacks) {
     !io.busy &&
     !io.accessing &&
     !io.preparing &&
-    !io.pending &&
-    !io.session.syncing &&
-    !io.session.syncIncomplete;
-  io.online = () => io.available() && !io.session.offline && !io.session.baseline;
+    !io.pending;
+  io.online = () => io.available() && !io.session.offline;
   io.command = (id, version, operation) =>
     io.commit(
       "/materials/commands",
@@ -128,21 +124,6 @@ export function createMaterialSession(callbacks) {
   on("refresh", "click", refresh);
   on("retry", "click", io.sendPending);
   on("reconnect-online", "click", () => io.reconnectOnline());
-  on("baseline", "click", async () => {
-    const own = io.session;
-    if (!own || io.busy || io.pending) return;
-    io.busy = true;
-    io.lock();
-    try {
-      await rebuildBaseline(io, access, own, safe, failure, syncSchema);
-      if (own === io.session) await callbacks.refreshed();
-    } finally {
-      if (own === io.session) {
-        io.busy = false;
-        io.lock();
-      }
-    }
-  });
   window.addEventListener("personal-hub-offline-change", () => io.lock());
   return io;
 }

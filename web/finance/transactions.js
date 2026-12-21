@@ -531,7 +531,7 @@ export function createTransactions({ io, editor, accounts }) {
     delete $("history").dataset.resume;
     if (resume > 0 && resume <= 100000 && resume % 25 === 0 && !filtered()) offset = resume;
     prepareDirectory = readiness;
-    return loadHistory(activeFilter, offset, offset && !io.session.syncIncomplete ? io.session.cursor : null);
+    return loadHistory(activeFilter, offset, offset ? stamp : null);
   }
   function mount() {
     selectCodes($("currency"));

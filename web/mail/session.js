@@ -1,8 +1,8 @@
 import { $, bindErrors } from "/assets/shared/dom.js";
 import { createAccess, bindAccessControls } from "/assets/shared/access.js";
-import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
+import { activateModule } from "/assets/shared/sync.js";
 import { createBinaryApi, createSyncApi, createPendingWrites } from "/assets/shared/requests.js";
-import { syncSchema } from "/assets/domains.js";
+import { mailSync } from "./snapshot.js";
 import { validMailReceipt } from "./snapshot.js";
 export const status = (text, error = false) => {
   $("status").textContent = text;
@@ -32,14 +32,12 @@ export function createMailSession(callbacks) {
   const access = createAccess("mail"),
     io = { access, session: null, pending: null, busy: false, accessing: false, preparing: false };
   function lock() {
-    const busy = io.busy || io.accessing || io.preparing || io.session?.syncing;
+    const busy = io.busy || io.accessing || io.preparing;
     for (const id of ["connect", "logout"]) $(id).disabled = busy;
     $("refresh").disabled = !io.session || busy || !!io.pending;
     $("reconnect-online").disabled = !io.session || busy;
     $("pending").hidden = !io.writeResultUnknown();
     $("retry").disabled = !io.session || busy || io.session?.offline;
-    $("baseline").hidden = !io.session?.baseline || !!io.session?.offline;
-    $("baseline").disabled = busy || !!io.pending;
     callbacks.controls();
   }
   function disconnect() {
@@ -75,7 +73,7 @@ export function createMailSession(callbacks) {
   }
   async function activate(saved) {
     callbacks.reset();
-    const own = await activateSync(io, access, saved, safe, failure, syncSchema, show);
+    const own = await activateModule(io, access, saved, "mail", mailSync, failure);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("login-form").hidden = true;
     $("logout").hidden = false;
@@ -85,7 +83,7 @@ export function createMailSession(callbacks) {
     if (!callbacks.activated?.())
       status(
         own.offline
-          ? "离线本机副本，登录尚未验证。可保存本地整理；正文仅限已缓存版本，附件需联网。"
+          ? "离线本机副本，登录尚未验证。仅可查看已缓存的整理结果；正文仅限已缓存版本，附件需联网。"
           : io.pending
             ? "上次 Hub 操作结果未知，请按原请求核对。"
             : "已接入，可以阅读或同步邮件。",
@@ -116,10 +114,8 @@ export function createMailSession(callbacks) {
     !io.busy &&
     !io.accessing &&
     !io.preparing &&
-    !io.pending &&
-    !io.session.syncing &&
-    !io.session.syncIncomplete;
-  io.online = () => io.available() && !io.session.offline && !io.session.baseline;
+    !io.pending;
+  io.online = () => io.available() && !io.session.offline;
   io.command = (id, version, operation) =>
     io.commit(
       "/mail/commands",
@@ -131,21 +127,6 @@ export function createMailSession(callbacks) {
   on("refresh", "click", refresh);
   on("retry", "click", io.sendPending);
   on("reconnect-online", "click", () => io.reconnectOnline());
-  on("baseline", "click", async () => {
-    const own = io.session;
-    if (!own || io.busy || io.pending) return;
-    io.busy = true;
-    lock();
-    try {
-      await rebuildBaseline(io, access, own, safe, failure, syncSchema);
-      await callbacks.refreshed();
-    } finally {
-      if (own === io.session) {
-        io.busy = false;
-        lock();
-      }
-    }
-  });
   window.addEventListener("personal-hub-offline-change", lock);
   return io;
 }

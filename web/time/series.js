@@ -189,7 +189,6 @@ export function createSeries({ io, time, openForm }) {
         button.addEventListener("click", async () => {
           if (
             !io.session ||
-            io.session.baseline ||
             io.pending ||
             io.busy ||
             io.preparing ||
@@ -236,7 +235,6 @@ export function createSeries({ io, time, openForm }) {
     if (
       !seriesSelection ||
       !io.session ||
-      io.session.baseline ||
       io.pending ||
       io.busy ||
       io.preparing ||

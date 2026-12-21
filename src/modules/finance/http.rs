@@ -31,6 +31,7 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         .route("/finance/accounts", get(accounts_handler))
         .route("/finance/transactions", get(transactions_handler))
         .route("/finance/month", get(summary_handler))
+        .route("/finance/recent", get(recent_handler))
         .route("/finance/categories", get(categories_handler))
 }
 async fn mutate_handler(
@@ -84,6 +85,19 @@ macro_rules! query_handler {
 query_handler!(accounts_handler, queries::Accounts, queries::accounts);
 query_handler!(transactions_handler, queries::Filter, queries::transactions);
 query_handler!(summary_handler, queries::Month, queries::summary);
+async fn recent_handler(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    auth::authorized_read(db, credential, move |tx, device| {
+        sync::check_generation(&headers, &device)?;
+        device.sync_scope.check(Scope::Finance)?;
+        queries::recent(tx)
+    })
+    .await
+}
+
 async fn categories_handler(
     State(db): State<Arc<Database>>,
     headers: HeaderMap,

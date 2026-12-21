@@ -184,7 +184,7 @@ export function createTodoSeries({ io, projects, getCalendar, getTodos }) {
     const locked = !!io.pending || io.busy || io.preparing || io.loading || loadingList;
     $("todo-repeat-form").querySelectorAll("input,select").forEach((input) => { input.disabled = locked; });
     $("todo-repeat-rule-fields").disabled = locked || ruleLocked;
-    $("end-todo-repeat").disabled = locked || !io.session || io.session.baseline || !!editing?.data.ended_on;
+    $("end-todo-repeat").disabled = locked || !io.session || !!editing?.data.ended_on;
     for (const id of ["manage-todo-series", "refresh-todo-repeat", "previous-todo-repeat", "next-todo-repeat"])
       $(id).disabled = !io.session || locked;
     for (const id of ["retry-todo-repeat", "retry-todo-occurrence"]) {

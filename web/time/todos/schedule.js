@@ -88,7 +88,6 @@ export function createTodoSchedule({ io, time, calendar, onPlanChange }) {
     $("add-todo-plan").disabled =
       extraPlans.length >= 31 ||
       !io.session ||
-      io.session.baseline ||
       !!io.pending ||
       io.busy ||
       io.preparing ||

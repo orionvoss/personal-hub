@@ -5,7 +5,7 @@ use crate::core::{
     dates,
     http::{ApiError, Reply},
     storage::Database,
-    sync::{self, valid_generation},
+    sync::valid_generation,
 };
 use axum::{
     Json, Router,
@@ -206,7 +206,6 @@ async fn login(
         json!({"authenticated":true,"csrf":session.csrf,"time_zone":session.time_zone.name()});
     if !session.sync_scope.is_all() {
         data["sync_scope"] = json!(session.sync_scope);
-        data["module_sync_protocol"] = json!(sync::MODULE_PROTOCOL);
     }
     if program {
         data["namespace"] = json!(session.namespace);
@@ -229,7 +228,6 @@ async fn session(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let credential = Credential::discovery(&headers)?;
-    let browser = !credential.program;
     let digest = credential.digest;
     auth::authorized_read(db, credential, move |tx, device| {
         let csrf: String = tx.query_row(
@@ -237,13 +235,7 @@ async fn session(
             [digest.as_slice()],
             |row| row.get(0),
         )?;
-        let mut body = json!({"authenticated":true,"csrf":csrf,"device":device,"time_zone":dates::hub_zone(tx)?.name(),"sync_protocol":sync::PROTOCOL});
-        if !device.sync_scope.is_all() {
-            body["module_sync_protocol"] = json!(sync::MODULE_PROTOCOL);
-        } else if browser {
-            // Read progress in the same snapshot as the authenticated device.
-            body["high_watermark"] = json!(sync::high_watermark(tx)?);
-        }
+        let body = json!({"authenticated":true,"csrf":csrf,"device":device,"time_zone":dates::hub_zone(tx)?.name()});
         Ok(response(body, None))
     }).await
 }
@@ -307,10 +299,7 @@ async fn device(
         if browser {
             body["time_zone"] = json!(dates::hub_zone(tx)?.name());
         }
-        body["sync_protocol"] = json!(sync::PROTOCOL);
-        if !device.sync_scope.is_all() {
-            body["module_sync_protocol"] = json!(sync::MODULE_PROTOCOL);
-        }
+        body["sync_protocol"] = json!(crate::core::sync::PROTOCOL);
         Ok(Reply::ok(body))
     })
     .await

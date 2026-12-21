@@ -17,12 +17,10 @@ export function createEntries({ io, secrets }) {
     return (
       secrets.unlocked &&
       io.session &&
-      !io.session.syncIncomplete &&
       !io.pending &&
       !io.busy &&
       !io.accessing &&
-      !io.preparing &&
-      !io.session.syncing
+      !io.preparing
     );
   }
   function reset() {
@@ -51,9 +49,9 @@ export function createEntries({ io, secrets }) {
     ])
       $(id).disabled = !enabled || !editing;
     $("submit-entry").disabled =
-      !enabled || !editing || !!io.session?.offline || !!io.session?.baseline;
+      !enabled || !editing || !!io.session?.offline;
     $("delete-entry").hidden = !editing?.baseSnapshot;
-    $("delete-entry").disabled = !enabled || !!io.session?.offline || !!io.session?.baseline;
+    $("delete-entry").disabled = !enabled || !!io.session?.offline;
     const entryWrite = editing && io.pending?.body?.request_id === editing.requestId && !!editing.requestId;
     $("retry-entry").hidden = !entryWrite || !io.writeResultUnknown();
     $("retry-entry").disabled = !!io.busy || !!io.session?.offline || !!io.accessing;

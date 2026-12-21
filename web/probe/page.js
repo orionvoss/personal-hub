@@ -325,7 +325,6 @@ function lock() {
   for (const id of ["connect", "logout"]) $(id).disabled = busy;
   for (const id of ["refresh", "reconnect-online", "probe-add-btn"]) $(id).disabled = !io.session || busy;
   setDetailActionButtons(getReadyDetailServer());
-  $("baseline").hidden = true;
 }
 
 function resetState() {
@@ -740,26 +739,8 @@ async function refreshCurrent() {
 }
 
 async function activate(saved) {
-  // Probe uses its own probe.sqlite3 and does NOT run 5-module sync baseline pulls.
-  const own = {
-    clientId: saved.client.id,
-    generation: saved.generation || saved.checkedDevice?.sync_generation || null,
-    controller: new AbortController(),
-    offline: false,
-    baseline: false,
-    syncing: false,
-  };
+  const own = {clientId:saved.client.id, generation:saved.generation, controller:new AbortController(), offline:false};
   io.session = own;
-  if (!own.generation) {
-    // Non-blocking background discovery so first overview render is never delayed.
-    void io.api("/devices/me", "GET", undefined, own, true)
-      .then((info) => {
-        if (own === io.session && typeof info?.sync_generation === "string") {
-          own.generation = info.sync_generation;
-        }
-      })
-      .catch(() => {});
-  }
   if (own !== io.session) return;
   $("login-form").hidden = true;
   $("logout").hidden = false;

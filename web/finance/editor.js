@@ -46,7 +46,7 @@ export function createEditor({ io, operation, reload }) {
   // A closed dialog can be replaced while a previous read is still in flight.
   async function read(action) {
     const own = io.session, original = editing;
-    if (!own || io.preparing || io.busy || io.pending || io.completion || own.syncing) return;
+    if (!own || io.preparing || io.busy || io.pending || io.completion) return;
     disarm();
     $("form-error").textContent = "";
     const current = () => reading === current && own === io.session && editing === original &&
@@ -68,7 +68,7 @@ export function createEditor({ io, operation, reload }) {
     }
   }
   function begin(mode, snapshot, title, findReturnFocus) {
-    if (!io.session || io.session.baseline || io.session.syncing || io.busy || io.pending || io.completion) return false;
+    if (!io.session || io.busy || io.pending || io.completion) return false;
     if (!io.reference) throw new Error("尚无记账参考日期缓存，请联网读取一次记账数据。");
     editing = { mode, snapshot: structuredClone(snapshot ?? null), title,
       entityId: snapshot?.id || crypto.randomUUID(),
@@ -114,7 +114,7 @@ export function createEditor({ io, operation, reload }) {
   }
   function lock() {
     const recovery = !!io.completion || !!io.pending?.result;
-    const busy = io.busy || io.accessing || io.preparing || io.session?.syncing;
+    const busy = io.busy || io.accessing || io.preparing;
     const blocked = busy || !!io.pending || recovery || !io.session;
     document.querySelectorAll("#edit-form input,#edit-form select,#edit-form textarea,#edit-form [data-edit-control]").forEach((n) => {
       n.disabled = blocked || n.dataset.immutable === "true";
@@ -129,7 +129,7 @@ export function createEditor({ io, operation, reload }) {
     retryProgress.hidden = !recovery || busy;
     $("retry-save-progress").textContent = io.completion?.stage === "views" ? "刷新当前视图" : io.completion ? "重试同步" : "重试更新本机回执";
     const progress = io.saveProgress || (io.pending?.phase === "sending" ? "正在保存"
-      : io.busy && io.completion ? io.completion.stage === "sync" ? "正在同步" : "正在刷新当前视图" : "");
+      : io.busy && io.completion ? "正在刷新当前视图" : "");
     if ($("save-progress").textContent !== progress) $("save-progress").textContent = progress;
     $("delete").hidden = editing?.mode === "detail" || !editing?.snapshot || editing?.mode === "bill-period";
     $("delete").disabled = $("delete").hidden || blocked || !!io.session?.offline;

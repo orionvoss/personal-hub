@@ -220,7 +220,7 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
   }
   async function saveTodo(e) {
     e.preventDefault();
-    if (!io.session || io.session.baseline || io.pending || io.busy || io.preparing || io.loading)
+    if (!io.session || io.pending || io.busy || io.preparing || io.loading)
       return;
     const own = io.session,
       ticket = io.editSerial;
@@ -271,7 +271,6 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     if (todoEdit?.skipped) $("todo-completed").disabled = true;
     $("skip-todo").disabled =
       !io.session ||
-      io.session.baseline ||
       !!io.pending ||
       io.busy ||
       io.preparing ||
@@ -484,7 +483,7 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
     $("open-primary-project").hidden = !$("todo-primary-project").value;
   }
   async function newTask(defaults = {}, trigger = document.activeElement, from = null) {
-    if (!io.session || io.session.baseline || io.pending || io.busy || io.preparing || io.loading)
+    if (!io.session || io.pending || io.busy || io.preparing || io.loading)
       return;
     const own = io.session, ticket = ++io.editSerial;
     io.preparing = true;

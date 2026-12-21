@@ -35,6 +35,7 @@ export function startFinancePage() {
     refresh,
     getEditor: () => editor,
     onReceipt(result, item) {
+      invalidateViews();
       const snapshot = result.finance;
       if (item.body.operation?.type === "put" && snapshot?.kind === "transaction" && !snapshot.deleted)
         transactions.remember(snapshot.data);
@@ -100,7 +101,7 @@ export function startFinancePage() {
     accountsReady = categoriesReady = false;
   }
   async function loadAccountsForReference() {
-    if (accounts.sequence !== io.session.cursor || io.session.syncIncomplete) await accounts.load(undefined, true);
+    if (accounts.sequence !== io.session.cursor) await accounts.load(undefined, true);
   }
   const activePanel = () => document.querySelector('.finance-panel[data-workspace-panel]:not([hidden])')?.id || "history";
 

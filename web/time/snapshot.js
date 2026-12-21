@@ -4,23 +4,23 @@ import { validVersionReceipt } from "/assets/shared/requests.js";
 export function validateTodo(todo, safeInteger, failure) {
   safeInteger(todo.version);
   if ((todo.skipped !== undefined && typeof todo.skipped !== "boolean") ||
-      (todo.skipped && (!todo.source || todo.completed || todo.completed_at))) throw failure("invalid_baseline");
+      (todo.skipped && (!todo.source || todo.completed || todo.completed_at))) throw failure("invalid_snapshot");
   if (todo.source) {
     const source = todo.source;
     safeInteger(source.series_version);
     if (source.series_version < 1 || !/^[A-Za-z0-9_-]{1,64}$/.test(source.series_id) ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(source.nominal_date)) throw failure("invalid_baseline");
+        !/^\d{4}-\d{2}-\d{2}$/.test(source.nominal_date)) throw failure("invalid_snapshot");
   }
   const extra = todo.extra_plans ?? [];
   if (!Array.isArray(extra) || extra.length > 31 || (extra.length && !todo.plan)
       || extra.some(p => !p || typeof p.start_at !== "string" || typeof p.end_at !== "string" || typeof p.time_zone !== "string")
       || (todo.completed_at !== undefined && (todo.completed !== true || typeof todo.completed_at !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{9}Z$/.test(todo.completed_at)))
-      || (todo.deleted && (extra.length || todo.completed_at !== undefined))) throw failure("invalid_baseline");
+      || (todo.deleted && (extra.length || todo.completed_at !== undefined))) throw failure("invalid_snapshot");
   if(todo.relations) {
     const r=todo.relations;
     if(todo.deleted || !Array.isArray(r.project_ids) || r.project_ids.length>100
       || [r.parent_id,r.primary_project_id,...r.project_ids].some(id=>id!==null && (typeof id!=="string"||!/^[A-Za-z0-9_-]{1,64}$/.test(id)))
-      || new Set(r.project_ids).size!==r.project_ids.length)throw failure("invalid_baseline");
+      || new Set(r.project_ids).size!==r.project_ids.length)throw failure("invalid_snapshot");
   }
   if (
     todo.plan && !/^\d{4}-\d{2}-\d{2}$/.test(todo.plan.date) &&
@@ -36,9 +36,9 @@ export function validateTodo(todo, safeInteger, failure) {
 export function validateTodoSeries(series, safeInteger, failure) {
   safeInteger(series.version);
   if (typeof series.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(series.id) || typeof series.deleted !== "boolean")
-    throw failure("invalid_baseline");
+    throw failure("invalid_snapshot");
   if (series.deleted) {
-    if (series.data !== null) throw failure("invalid_baseline");
+    if (series.data !== null) throw failure("invalid_snapshot");
     return;
   }
   const data = series.data, rule = data?.rule;
@@ -51,7 +51,7 @@ export function validateTodoSeries(series, safeInteger, failure) {
       (rule.frequency === "weekly" ? !rule.weekdays.length : rule.weekdays.length > 0) ||
       !["never", "count", "until"].includes(rule.ending?.type) ||
       (rule.ending.type === "count" && (!Number.isInteger(rule.ending.count) || rule.ending.count < 1 || rule.ending.count > 1000000)) ||
-      (rule.ending.type === "until" && !/^\d{4}-\d{2}-\d{2}$/.test(rule.ending.date))) throw failure("invalid_baseline");
+      (rule.ending.type === "until" && !/^\d{4}-\d{2}-\d{2}$/.test(rule.ending.date))) throw failure("invalid_snapshot");
   validateTodo({ version: series.version, relations: data.relations }, safeInteger, failure);
 }
 
@@ -60,7 +60,7 @@ export function validateTodoOccurrence(item, safeInteger, failure) {
   if (item.series_version < 1 || item.virtual !== true || typeof item.title !== "string" ||
       !/^[A-Za-z0-9_-]{1,64}$/.test(item.series_id) || !/^[A-Za-z0-9_-]{1,64}$/.test(item.todo_id) ||
       !/^\d{4}-\d{2}-\d{2}$/.test(item.nominal_date) || item.deadline?.type !== "date" ||
-      item.deadline.date !== item.nominal_date) throw failure("invalid_baseline");
+      item.deadline.date !== item.nominal_date) throw failure("invalid_snapshot");
   validateTodo({ version: item.series_version, relations: item.relations }, safeInteger, failure);
 }
 
@@ -68,12 +68,12 @@ export function validateProject(p,safe,failure) {
   safe(p.version);
   if(p.deleted ? p.data!==null : !p.data || !["project","period"].includes(p.data.kind) || typeof p.data.title!=="string"
       || [p.data.start_date,p.data.end_date].some(d=>d!==null && (typeof d!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(d)))
-      || (p.data.parent_id!==null && !/^[A-Za-z0-9_-]{1,64}$/.test(p.data.parent_id)))throw failure("invalid_baseline");
+      || (p.data.parent_id!==null && !/^[A-Za-z0-9_-]{1,64}$/.test(p.data.parent_id)))throw failure("invalid_snapshot");
 }
 
 function validateDataObject(snapshot, _safe, fail) {
   if (snapshot.deleted ? snapshot.data !== null : !snapshot.data || typeof snapshot.data !== "object" || Array.isArray(snapshot.data))
-    throw fail("invalid_baseline");
+    throw fail("invalid_snapshot");
 }
 export const validateEvent = validateDataObject;
 export const validateSeries = validateDataObject;
@@ -81,13 +81,13 @@ export const validateSeries = validateDataObject;
 export function validateTimeLinks(state) {
   const active = (kind, id) => {
     const s = state.get(kind + ":" + id);
-    if (!s || s.deleted) throw new Error("恢复基线的项目／子任务关系不完整。");
+    if (!s || s.deleted) throw new Error("本机副本的项目／子任务关系不完整。");
     return s;
   };
   for (const [key, s] of state) {
     if (key.startsWith("todo:") && s.source) {
       const series = state.get("todo_series:" + s.source.series_id);
-      if (!series || series.version < s.source.series_version) throw new Error("恢复基线的重复待办来源不完整。");
+      if (!series || series.version < s.source.series_version) throw new Error("本机副本的重复待办来源不完整。");
     }
     if (s.deleted) continue;
     const kind = key.split(":")[0];
@@ -102,7 +102,7 @@ export function validateTimeLinks(state) {
     const seen = new Set([s.id]);
     let parent = kind === "todo" ? s.relations?.parent_id : s.data.parent_id;
     while (parent) {
-      if (seen.has(parent)) throw new Error("恢复基线含循环层次。");
+      if (seen.has(parent)) throw new Error("本机副本含循环层次。");
       seen.add(parent);
       const p = active(kind, parent);
       parent = kind === "todo" ? p.relations?.parent_id : p.data.parent_id;

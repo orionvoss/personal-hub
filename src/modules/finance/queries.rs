@@ -19,11 +19,33 @@ fn page_size() -> usize {
 
 pub(super) fn high(c: &Connection) -> Result<i64, ApiError> {
     Ok(c.query_row(
-        "SELECT coalesce(max(sequence),0) FROM sync_changes",
+        "SELECT coalesce(max(sequence),0) FROM sync_changes WHERE entity_type='finance'",
         [],
         |r| r.get(0),
     )?)
 }
+pub(super) fn recent(c: &Connection) -> Result<Reply, ApiError> {
+    let mut stmt = c.prepare(&format!("SELECT {COLUMNS} FROM finance_entries WHERE deleted=0 AND kind='transaction' ORDER BY updated_at DESC,id LIMIT 5"))?;
+    let transactions = stmt
+        .query_map([], row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut currencies = BTreeMap::<String, String>::new();
+    let mut endpoint = c.prepare("SELECT currency FROM finance_endpoints WHERE id=?1")?;
+    for item in &transactions {
+        if let Some(transaction) = item.transaction() {
+            for leg in [&transaction.from, &transaction.to].into_iter().flatten() {
+                currencies.insert(
+                    leg.endpoint.clone(),
+                    endpoint.query_row([&leg.endpoint], |r| r.get(0))?,
+                );
+            }
+        }
+    }
+    Ok(Reply::ok(
+        json!({"transactions":transactions,"currencies":currencies}),
+    ))
+}
+
 pub(super) fn reference(c: &Connection) -> Result<Value, ApiError> {
     let zone = dates::hub_zone(c)?;
     let at = dates::utc(std::time::SystemTime::now().into());

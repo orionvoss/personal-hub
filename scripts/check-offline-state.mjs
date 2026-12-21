@@ -11,7 +11,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 const failure = (code, status = 0) => Object.assign(new Error(code), { code, status });
 const generation = "a".repeat(64), client = { id: "test-client", secret: "b".repeat(64) };
 const initial = () => ({ format: 2, client, generation, cursor: 0, snapshots: [], pending: null,
-  views: [], localAccess: true, invalidReason: null, baselinePending: false, syncedAt: "2026-11-10T01:00:00.000Z" });
+  views: [], localAccess: true, invalidReason: null, syncedAt: "2026-11-10T01:00:00.000Z" });
 
 function surface() {
   const handlers = new Map();
@@ -83,7 +83,7 @@ async function localRuntime(seed = initial(), options = {}) {
   const accessModule = await module("access", ["createAccess"], { ...env, ...offline, ...requests, ...hubKey,
     readPreference: (_, fallback) => fallback, saveDisplayZone() {}, registerOfflineShell() {} });
   const access = accessModule.createAccess(area); await access.load();
-  const own = { clientId: client.id, generation, cursor: 0, state: new Map(), controller: new AbortController(), baseline: false, syncIncomplete: false, offline: false };
+  const own = { clientId: client.id, generation, cursor: 0, state: new Map(), controller: new AbortController(), offline: false };
   const io = { access, session: own, pending: null, busy: false, accessing: false, lock() {} };
   return { env, io, access, offline, requests, get releases() { return releases; } };
 }
@@ -148,7 +148,7 @@ export async function checkOfflineState() {
     ["timeOffline", "timeSync", "validTimeReceipt"], receiptHelpers);
   const { validMailReceipt } = await module("../mail/snapshot", ["validMailReceipt"], receiptHelpers);
   const { financeOffline, historyDirectory } = await module("../finance/snapshot", ["financeOffline", "historyDirectory"], receiptHelpers);
-  const ledger = { cursor: 5, syncIncomplete: false, state: new Map([
+  const ledger = { cursor: 5, state: new Map([
     ["finance:a", { kind: "account", id: "a" }],
     ["finance:t", { kind: "transaction", data: { category: "餐饮" } }],
     ["finance:old", { kind: "transaction", deleted: true }],
@@ -158,7 +158,7 @@ export async function checkOfflineState() {
   assert.deepEqual(Array.from(directory.accounts, (a) => a.id), ["a"]);
   assert.deepEqual([...directory.categories], ["餐饮"]);
   assert.equal(historyDirectory(ledger, 6), null);
-  assert.equal(historyDirectory({ ...ledger, syncIncomplete: true }, 5), null);
+
   await Promise.all([
     serial.access.save({ cursor: 1, snapshots: [["todo:t", { id: "t", version: 1 }]] }, client.id),
     serial.access.save({ pending: { path: "/todos/t", method: "PUT", body: {}, generation } }, client.id),
@@ -259,112 +259,39 @@ export async function checkOfflineState() {
   await rio.commit("/mail/accounts/mail-account/hosted/provision", "POST", mailBody);
   assert.equal(rejectedCount, 1); assert.equal((await rejectedMail.access.load()).pending, null);
 
-  // Concurrent refresh callers share one baseline pull and cannot apply the same cursor page twice.
   const syncing = await localRuntime();
-  let pulls = 0;
+  const { activateModule } = await module("sync", ["activateModule"], { ...syncing.env, ...syncing.offline });
+  const paths = [];
   syncing.io.api = async (path) => {
-    await tick();
-    if (path === "/devices/me") return { sync_protocol: 16, device_id: client.id, sync_generation: generation,
-       };
-    if (path.startsWith("/sync/changes")) { pulls++; return { changes: [], has_more: false, next_cursor: 0, high_watermark: 0 }; }
-    throw new Error("unexpected endpoint");
+    paths.push(path);
+    return { scope: "time", changes: [{sequence: 8, entity_type:"todo", todo: {
+      id:"never-opened", version:4, deleted:false, title:"synced", completed:false
+    }}], has_more:false, next_cursor:10, high_watermark:10 };
   };
-  const { activateSync, applyChanges, rebuildBaseline } = await module("sync", ["activateSync", "applyChanges", "rebuildBaseline"],
-    { ...syncing.env, ...syncing.offline });
-  const returning = await localRuntime();
-  const checkedDevice = { sync_protocol: 16, device_id: client.id, sync_generation: generation,
-     };
-  const returningCalls = [];
-  returning.io.api = async (path) => {
-    returningCalls.push(path);
-    return { changes: [], has_more: false, next_cursor: 0, high_watermark: 0 };
-  };
-  const returningState = { ...await returning.access.load(), checkedDevice };
-  const restored = await activateSync(returning.io, returning.access, returningState, () => {}, failure);
-  assert.equal(restored.baseline, false);
-  assert.deepEqual(returningCalls, ["/sync/changes?after=0&limit=200"], "Reuse the live discovery proof and still check changes");
-  await assert.rejects(activateSync(returning.io, returning.access, {
-    ...returningState, checkedDevice: { ...checkedDevice, sync_generation: "c".repeat(64) },
-  }, () => {}, failure), (error) => error.code === "sync_generation_mismatch");
-  assert.equal(returningCalls.length, 1, "A new generation cannot use a previous baseline");
-  const current = { ...returningState, checkedDevice: { ...checkedDevice, high_watermark: 0 } };
-  const unchanged = await activateSync(returning.io, returning.access, current, () => {}, failure);
-  assert.equal(unchanged.baseline, false);
-  assert.equal(returningCalls.length, 1, "Live discovery covers an unchanged, fully confirmed baseline");
-  for (const changed of [
-    { checkedDevice: { ...checkedDevice, high_watermark: 1 } },
-    { pending: { path: "/finance/commands" } },
-    { baselinePending: true },
-  ]) {
-    const before = returningCalls.length;
-    returning.io.api = async (path) => {
-      returningCalls.push(path);
-      throw failure("test_pull");
-    };
-    await assert.rejects(activateSync(returning.io, returning.access, { ...current, ...changed }, () => {}, failure),
-      (error) => error.code === "test_pull");
-    assert.deepEqual(returningCalls.slice(before), ["/sync/changes?after=0&limit=200"]);
-  }
-  {
-    let rejectPage, cacheFailure;
-    returning.io.api = () => new Promise((_, reject) => { rejectPage = reject; });
-    const active = await activateSync(returning.io, returning.access,
-      { ...current, checkedDevice: { ...checkedDevice, high_watermark: 1 } },
-      () => {}, failure, {}, error => { cacheFailure = error; });
-    assert.equal(active.syncing, false, "Online editing does not wait for the cache");
-    assert.equal(active.baseline, false);
-    assert.equal(active.syncIncomplete, true);
-    rejectPage(failure("invalid_page"));
-    await active.warmup;
-    assert.equal(cacheFailure.code, "invalid_page");
-    assert.equal(active.cursor, 0);
-  }
-  for (const type of ["constructor", ["todo"]]) {
-    const change = { entity_type: type, sequence: 1, [type]: { id: "shape", version: 1, deleted: false } };
-    assert.throws(() => applyChanges({ changes: [change], has_more: false }, new Map(), () => {}, failure, undefined, timeSync),
-      (error) => error.code === "sync_protocol_upgrade_required");
-  }
-  const confirmedState = syncing.env.values.get("test");
-  const firstSync = rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure, timeSync);
-  const secondSync = rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure, timeSync);
-  assert.equal(firstSync, secondSync); await Promise.all([firstSync, secondSync]);
-  assert.equal(pulls, 1); assert.equal(syncing.io.session.syncing, false);
-  assert.equal(syncing.env.values.get("test"), confirmedState, "A confirmed empty pull leaves IndexedDB unchanged");
-  syncing.io.session.state.set("todo:never-opened", { id: "never-opened", version: 1, deleted: false, title: "synced" });
+  const active = await activateModule(syncing.io, syncing.access, initial(), "time", timeSync, failure);
+  await tick();
+  assert.deepEqual(paths, ["/sync/modules/time/changes?current=true&limit=200&after=0"]);
+  assert.equal(active.cursor, 10);
+  assert.equal((await syncing.access.load()).cursor, 10);
+  syncing.io.api = async () => ({scope:"time",changes:[{sequence:11,entity_type:"mail"}],
+    has_more:false,next_cursor:11,high_watermark:11});
+  await assert.rejects(syncing.io.sync(), (e) => e.code === "invalid_response");
+  assert.equal(active.cursor, 10);
   syncing.io.api = async () => { throw failure("network"); };
-  await assert.rejects(rebuildBaseline(syncing.io, syncing.access, syncing.io.session, () => {}, failure, timeSync),
-    (error) => error.code === "network");
-  assert.equal(syncing.io.session.syncIncomplete, false);
-  const firstOfflineDetail = await syncing.offline.cachedView(syncing.access, syncing.io.session,
+  await assert.rejects(syncing.io.sync(), (e) => e.code === "network");
+  const syncedDetail = await syncing.offline.cachedView(syncing.access, active,
     "/todos/never-opened", "GET", undefined, failure, timeOffline);
-  assert.equal(firstOfflineDetail.todo.title, "synced", "Failed refresh preserves the last complete snapshot, including unopened details");
-
-  {
-    const retrying = await localRuntime();
-    let attempts = 0;
-    const session = retrying.io.session;
-    retrying.io.api = async (path, _method, body) => {
-      if (path === "/devices/me") return { sync_protocol: 16, device_id: client.id,
-        sync_generation: generation,  };
-      if (path.startsWith("/sync/changes?after=0")) return { has_more: false, next_cursor: 1, high_watermark: 1,
-        changes: [{ entity_type: "record", sequence: 1, record: { id: "persist-before-advance", version: 1, deleted: false, content: "saved" } }] };
-      if (path.startsWith("/sync/changes?after=1"))
-        return { changes: [], has_more: false, next_cursor: 1, high_watermark: 1 };
-      throw new Error("unexpected endpoint");
-    };
-    const save = retrying.access.save;
-    retrying.access.save = async (...args) => {
-      if (++attempts === 1) throw failure("storage_failed");
-      return save(...args);
-    };
-    await assert.rejects(rebuildBaseline(retrying.io, retrying.access, session, () => {}, failure, timeSync),
-      (error) => error.code === "storage_failed");
-    assert.equal(session.cursor, 0);
-    assert.equal(session.state.size, 0);
-    await rebuildBaseline(retrying.io, retrying.access, session, () => {}, failure, timeSync);
-    assert.equal(session.cursor, 1);
-    assert.equal(retrying.env.values.get("test").snapshots[0][1].content, "saved");
-  }
+  assert.equal(syncedDetail.todo.title, "synced");
+  const retrying = await localRuntime();
+  retrying.access.save = async () => { throw failure("storage_failed"); };
+  retrying.io.api = async () => ({scope:"vault",changes:[],has_more:false,next_cursor:7,high_watermark:7});
+  const vault = await activateModule(retrying.io,retrying.access,initial(),"vault",{},failure);
+  assert.equal(vault.cursor,7);
+  assert.equal((await retrying.access.load()).cursor,0);
+  assert.ok(vault.cacheWarning);
+  const home = await localRuntime();
+  home.io.api = () => assert.fail("Home activation should never request a change stream");
+  await activateModule(home.io,home.access,initial(),null,null,failure);
 
   const binary = await localRuntime();
   let invalidated, disconnected = false;
@@ -478,7 +405,7 @@ export async function checkOfflineState() {
       assert.equal(key.extractable, false);
       assert.equal(key.algorithm.name, "PBKDF2");
     }
-    const changed = await openVault(async () => Response.json({ authenticated: true, csrf: "different", device: {device_id:client.id} }));
+    const changed = await openVault(async () => Response.json({ authenticated: true, csrf: "different", device: {device_id:client.id, sync_generation:generation} }));
     assert.equal(await changed.access.takeVaultKey(changed.io.session), undefined);
     assert.equal(await first.access.takeVaultKey({ ...first.io.session, offline: true }), undefined);
     second.io.session.state.get("vault:vault-header").version++;

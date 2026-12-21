@@ -138,35 +138,11 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
         "module_sync_requires_program_session"
     );
     let h = module_header(&f, &login);
-    let bare = program_header(&f, &login);
+
     let same = module_login(&f, &s, &key, "finance", None);
     assert_eq!(same.status, 200);
     assert_eq!(same.body["namespace"], login.body["namespace"]);
     assert_ne!(same.body["session_token"], login.body["session_token"]);
-    for (i, suffix) in [
-        "",
-        "X-Personal-Hub-Module-Sync-Protocol: 2\n",
-        "X-Personal-Hub-Module-Sync-Protocol: 3\nX-Personal-Hub-Module-Sync-Protocol: 3\n",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let bad = f.header(
-            &format!("bad-module-{i}.headers"),
-            &(fs::read_to_string(&bare).unwrap() + suffix),
-        );
-        rejected(
-            call(
-                &f,
-                &s,
-                &bad,
-                "GET",
-                "/sync/modules/time/changes?after=0&limit=2",
-                None,
-            ),
-            "module_sync_protocol_upgrade_required",
-        );
-    }
     for (method, path, body) in [
         ("GET", "/sync/changes?after=0&limit=2", None),
         (
@@ -192,21 +168,17 @@ fn module_sync_scope_is_immutable_and_routes_never_fall_back_to_global() {
         "sync_scope_mismatch",
     );
     let all = program_header(&f, &key_login(&f, &s, &key, None, true));
-    let all_module = f.header(
-        "all-module.headers",
-        &(fs::read_to_string(&all).unwrap()
-            + &format!("X-Personal-Hub-Module-Sync-Protocol: {MODULE_SYNC_PROTOCOL}\n")),
-    );
-    rejected(
+    assert_eq!(
         call(
             &f,
             &s,
-            &all_module,
+            &all,
             "GET",
             "/sync/modules/time/changes?after=0",
-            None,
-        ),
-        "sync_scope_mismatch",
+            None
+        )
+        .status,
+        200
     );
     let mut app = ModuleReplica::open(&f, &s, h, "time");
     app.sync(&f, &s, 200);

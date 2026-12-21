@@ -1,4 +1,4 @@
-// Both online pages retain full typed finance aggregates in baseline state.
+// Finance cache and receipt validation.
 import { validVersionReceipt } from "/assets/shared/requests.js";
 
 export function validateFinance(s) {
@@ -87,18 +87,18 @@ export function validateFinanceLinks(state) {
     if (!key.startsWith("finance:")) continue;
     if (snapshot.kind === "transaction" && !snapshot.deleted)
       for (const leg of [snapshot.data.from, snapshot.data.to])
-        if (leg && !endpoints.has(leg.endpoint)) throw new Error("恢复基线的账户关联尚不完整。");
+        if (leg && !endpoints.has(leg.endpoint)) throw new Error("本机副本的账户关联尚不完整。");
     if (snapshot.kind !== "bill_period" || snapshot.deleted) continue;
     const data = snapshot.data;
-    if (state.get("finance:" + data.plan_id)?.kind !== "bill_plan") throw new Error("恢复基线的计划关联尚不完整。");
+    if (state.get("finance:" + data.plan_id)?.kind !== "bill_plan") throw new Error("本机副本的计划关联尚不完整。");
     if (data.handling.status === "confirmed" && state.get("finance:" + data.handling.transaction_id)?.kind !== "transaction")
-      throw new Error("恢复基线的交易关联尚不完整。");
+      throw new Error("本机副本的交易关联尚不完整。");
   }
 }
 
 // History needs account names and categories, not calculated balances.
 export function historyDirectory(own, sequence) {
-  if (own.syncIncomplete || sequence !== own.cursor) return null;
+  if (sequence !== own.cursor) return null;
   const accounts = [], categories = new Set();
   for (const [key, entry] of own.state) {
     if (!key.startsWith("finance:") || entry.deleted) continue;

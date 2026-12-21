@@ -4,7 +4,7 @@ import { mountDeepLink } from "/assets/shared/references.js";
 import { createReferenceList } from "/assets/domains.js";
 import { validateMail } from "./snapshot.js";
 
-// Bounded read-only views for account, folder, message, draft and operation targets.
+// Bounded read-only views for account, folder, message and operation targets.
 export function createMailReference({ io, accounts, messages, targetPanel, targetLinks }) {
   const targetReferences = createReferenceList({ io, container: targetLinks });
   function reset() {
@@ -35,7 +35,6 @@ export function createMailReference({ io, accounts, messages, targetPanel, targe
           title = {
             account: "来源邮箱",
             folder: "邮件文件夹",
-            draft: "Hub 邮件草稿",
             operation: "邮件操作记录",
           }[snapshot.kind];
         let links = [];

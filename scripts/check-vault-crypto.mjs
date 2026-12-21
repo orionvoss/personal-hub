@@ -13,7 +13,7 @@ async function checkLateCipherPersistence(vault,header,material){
     setAttribute(){},showModal(){this.open=true;},close(){this.open=false;},focus(){}};}
   const $=(id)=>{if(!nodes.has(id))nodes.set(id,element(id));return nodes.get(id);};
   const on=(id,type,fn)=>handlers.set(id+":"+type,fn);
-  const own={clientId:"mock-client",state:new Map([["vault:vault-header",{id:"vault-header",kind:"header",version:1,deleted:false,data:header}]]),syncIncomplete:false,offline:false};
+  const own={clientId:"mock-client",state:new Map([["vault:vault-header",{id:"vault-header",kind:"header",version:1,deleted:false,data:header}]]),offline:false};
   let commits=[],entries,epoch=0,key=await vault.unlockVault(material,header),ready,release;
   const entered=new Promise((resolve)=>{ready=resolve;}),blocked=new Promise((resolve)=>{release=resolve;});
   const secrets={get unlocked(){return!!key;},get key(){return key;},header:{data:header},entries:new Map(),

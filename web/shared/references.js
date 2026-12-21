@@ -7,9 +7,7 @@ const available = (io) =>
   !io.accessing &&
   !io.preparing &&
   !io.loading &&
-  !io.pending &&
-  !io.session.syncing &&
-  !io.session.syncIncomplete;
+  !io.pending;
 
 export function createReferenceTools(domains, { defaultKind } = {}) {
   const byKind = Object.fromEntries(domains.map((domain) => [domain.kind, domain]));

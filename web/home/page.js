@@ -1,9 +1,9 @@
 import { readDisplayZone, saveDisplayZone } from "/assets/shared/preferences.js";
 import { $, bindErrors } from "/assets/shared/dom.js";
 import { createAccess, bindAccessControls } from "/assets/shared/access.js";
-import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
+import { activateModule } from "/assets/shared/sync.js";
 import { createSyncApi } from "/assets/shared/requests.js";
-import { syncSchema, homeOffline } from "/assets/domains.js";
+import { homeOffline } from "/assets/domains.js";
 import { createDashboard } from "./dashboard.js";
 const status = (text, error = false) => {
     $("status").textContent = text;
@@ -27,14 +27,12 @@ const access = createAccess("home"),
   io = { access, session: null, pending: null, busy: false, accessing: false, preparing: false };
 const dashboard = createDashboard(io);
 function lock() {
-  const busy = io.busy || io.accessing || io.session?.syncing;
+  const busy = io.busy || io.accessing;
   for (const id of ["connect", "logout"]) $(id).disabled = busy;
   for (const id of ["refresh", "reconnect-online"]) $(id).disabled = !io.session || busy;
   $("zone-open").disabled = !io.session || io.session.offline || busy;
   $("sessions-open").disabled = $("zone-open").disabled;
   for (const id of ["hub-zone", "zone-local", "zone-save"]) $(id).disabled = $("zone-open").disabled;
-  $("baseline").hidden = !io.session?.baseline || !!io.session?.offline;
-  $("baseline").disabled = busy;
 }
 function disconnect() {
   $("sessions-dialog").close();
@@ -51,7 +49,7 @@ function disconnect() {
   status("已退出，搜索结果已清除。");
 }
 async function activate(saved) {
-  const own = await activateSync(io, access, saved, safe, failure, syncSchema);
+  const own = await activateModule(io, access, saved, null, null, failure);
   if (own !== io.session) return;
   $("login-form").hidden = true;
   $("logout").hidden = false;
@@ -139,21 +137,6 @@ on("zone-form", "submit", async (event) => {
 });
 on("refresh", "click", refresh);
 on("reconnect-online", "click", () => io.reconnectOnline());
-on("baseline", "click", async () => {
-  const own = io.session;
-  if (!own || io.busy) return;
-  io.busy = true;
-  io.lock();
-  try {
-    await rebuildBaseline(io, access, own, safe, failure, syncSchema);
-    if (own === io.session) status("同步基线已确认。");
-  } finally {
-    if (own === io.session) {
-      io.busy = false;
-      io.lock();
-    }
-  }
-});
 window.addEventListener("personal-hub-offline-change", () => io.lock());
 io.lock();
 

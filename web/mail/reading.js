@@ -10,7 +10,7 @@ export function createMailReading(io) {
   let detail = null, parsed = null, serial = 0, view = "text";
 
   function controls() {
-    if (view !== "text" && (!io.session || io.session.offline || io.session.baseline)) return showText();
+    if (view !== "text" && (!io.session || io.session.offline)) return showText();
     const hasHtml = Boolean(detail?.content.html), canPreview = hasHtml && !parsed?.oversize;
     $("message-reading-modes").hidden = !hasHtml;
     preview.setAttribute("aria-disabled", String(!io.online?.() || !canPreview || view !== "text"));

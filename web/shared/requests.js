@@ -168,7 +168,7 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
   function commit(path, method, body, success) {
     const own = io.session;
     if (own?.offline) { show(failure("offline_unavailable")); return; }
-    if (!own || own.baseline || own.syncing || io.accessing || io.pending || io.busy || !canCommit()) return;
+    if (!own || io.accessing || io.pending || io.busy || !canCommit()) return;
     io.pending = {
       path, method, body: structuredClone(body), generation: own.generation,
       own, success, durable: false,
@@ -238,7 +238,7 @@ export function createPendingWrites(io, access, { failure, canCommit, confirmed,
         io.writeProgress = "正在同步";
         io.lock();
         await io.sync?.();
-        synced = !!io.sync && !own.offline && !own.syncIncomplete;
+        synced = !!io.sync && !own.offline;
       } catch (error) { if (!isNetworkFailure(error)) show(error); }
       if (own !== io.session) return result;
       unlock();

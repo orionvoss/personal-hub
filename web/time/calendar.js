@@ -127,8 +127,6 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
       notice(
         io.session.offline
           ? "离线视图 · 仅显示此浏览器已缓存的结果，筛选与分类沿用当时快照。"
-          : io.session.baseline
-          ? "查看已就绪；保存前请明确重建恢复基线。"
           : panel === "todos-panel" ? "已更新 · " + todos.length + " 项已建待办 · " + listOccurrences.length + " 项未生成的重复待办"
           : panel === "calendar-panel" ? "已更新 · " + events.length + " 个可见事件 · " + calendarTodos.length +
               " 项待办截止 · " + calendarPlans.length + " 项待办计划" : "已更新日程。",
@@ -318,7 +316,7 @@ export function createCalendar({ io, time, todoFeature, openEvent, projects, rem
     render();
   }
   function canLoadSelected() {
-    return io.session && !io.loading && !io.pending && !io.busy && !io.preparing && !io.accessing && !io.session.syncing;
+    return io.session && !io.loading && !io.pending && !io.busy && !io.preparing && !io.accessing;
   }
   function loadSelected() {
     if (!panelRequested || !canLoadSelected()) return;

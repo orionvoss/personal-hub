@@ -26,7 +26,7 @@ export function createProjects({ io, getTodos }) {
   const busy = () => !io.session || io.pending || io.busy || io.preparing || io.loading;
   async function loadFor(own) {
     let p, t;
-    if (own.offline && !own.syncIncomplete) {
+    if (own.offline) {
       const values = [...own.state.entries()]
         .filter(([key, snapshot]) => !snapshot.deleted && (key.startsWith("project:") || key.startsWith("todo:")))
         .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
@@ -65,7 +65,7 @@ export function createProjects({ io, getTodos }) {
     return pending.promise;
   }
   function loadVisible() {
-    if (io.session?.generation && !io.session.syncing && !$("projects-panel").hidden)
+    if (io.session?.generation && !$("projects-panel").hidden)
       void load().catch(showError);
   }
   function options(select, items, current, none) {

@@ -4,7 +4,6 @@ pub(crate) mod http;
 
 #[cfg(test)]
 pub(crate) use changes::module_select_sql;
-pub(crate) use changes::{MODULE_PROTOCOL, high_watermark};
 
 use crate::core::{
     http::{ApiError, Reply},
@@ -82,6 +81,8 @@ struct Record {
 struct Pull {
     #[serde(default)]
     after: i64,
+    #[serde(default)]
+    current: bool,
     #[serde(default = "default_limit")]
     limit: usize,
 }

@@ -177,8 +177,6 @@ export function createAccess(area) {
     const pending = state.pending;
     if (state.format !== 2 || !Number.isSafeInteger(state.cursor) || state.cursor < 0
         || !Array.isArray(state.snapshots) || (state.client !== null && !validClient(state.client))
-        || (state.baselinePending !== undefined && typeof state.baselinePending !== "boolean")
-        || (state.cursor > 0 && !state.snapshots.length)
         || (pending !== null && (!state.client || typeof pending?.path !== "string"
           || !pending.path.startsWith("/") || !["POST", "PUT", "DELETE"].includes(pending.method)
           || typeof pending.generation !== "string" || !pending.body || typeof pending.body !== "object"))) {
@@ -291,9 +289,13 @@ export function createAccess(area) {
         if (saved.pending) throw authFailure("sync_generation_mismatch");
         saved = await updateState(() => freshState());
       }
-      if (!saved.client) saved = await updateState({ client });
-      return { ...saved, checkedDevice: { ...proof.device, sync_protocol: proof.sync_protocol,
-        high_watermark: proof.high_watermark }, requireOnline: !allowOffline };
+      const generation = proof.device.sync_generation;
+      if (!/^[a-f0-9]{64}$/.test(generation)) throw authFailure("invalid_session_response");
+      if (!saved.client || saved.generation !== generation || saved.localAccess === false) {
+        if (saved.pending && saved.pending.generation !== generation) throw authFailure("sync_generation_mismatch");
+        saved = await updateState({ client, generation, localAccess: true, invalidReason: null });
+      }
+      return saved;
     } catch (error) {
       if (error.status === 401) await invalidateLocal(error.code);
       if (allowOffline && isNetworkFailure(error) && !(await readGate()).blocked && saved.localAccess !== false && validClient(saved.client)
@@ -352,7 +354,7 @@ export function createAccess(area) {
     return true;
   }
   async function takeVaultKey(own) {
-    if (area !== "vault" || own.offline || own.syncIncomplete || !csrf || blocked || closing) return;
+    if (area !== "vault" || own.offline || !csrf || blocked || closing) return;
     const session = csrf, tag = await sessionTag(), binding = vaultBinding(own);
     const grant = await transaction("readwrite", (store) => {
       const request = store.get(grantKey);
@@ -459,7 +461,7 @@ export function bindAccessControls(io, access, activate, on, show) {
   io.lock = (...args) => {
     const result = originalLock(...args), own = io.session, pending = io.writeResultUnknown();
     const mode = own?.offline ? "offline" : restoring || io.accessing ? "connecting"
-      : own?.baseline ? "baseline" : own ? "online" : "signed-out";
+      : own ? "online" : "signed-out";
     if (mode !== publishedMode || pending !== publishedPending) {
       publishedMode = mode; publishedPending = pending;
       document.dispatchEvent(new CustomEvent("personal-hub-access-state", { detail: { mode, pending } }));

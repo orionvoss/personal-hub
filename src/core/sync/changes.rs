@@ -12,7 +12,6 @@ const PAGE_RESPONSE_BYTES: usize = 1024 * 1024;
 // Field names, punctuation, boolean and two i64 cursors fit within this reserve.
 const PAGE_ENVELOPE_BYTES: usize = 256;
 
-pub(crate) const MODULE_PROTOCOL: u8 = 3;
 const MODULE_PAGE_BYTES: usize = 1024 * 1024;
 const MODULE_ENVELOPE_BYTES: usize = 384;
 
@@ -52,11 +51,25 @@ fn module_scope_expr(entities: &[&EntityAdapter]) -> String {
     }
 }
 
-pub(crate) fn module_select_sql(entities: &[&EntityAdapter], scope: Scope) -> String {
+pub(crate) fn module_select_sql(
+    entities: &[&EntityAdapter],
+    scope: Scope,
+    current: bool,
+) -> String {
     let columns = select_columns(entities.iter().filter(|e| e.scope == scope));
     let expr = module_scope_expr(entities);
+    // Each entity has a unique (object id, version) index.
+    let latest = if current {
+        let checks = entities.iter().filter(|e| e.scope == scope).map(|entity| {
+            let id = entity.sync_columns[0];
+            format!("(c.{id} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sync_changes n WHERE n.{id}=c.{id} AND n.version>c.version))")
+        }).collect::<Vec<_>>();
+        format!(" AND ({})", checks.join(" OR "))
+    } else {
+        String::new()
+    };
     format!(
-        "SELECT {columns} FROM sync_changes WHERE sequence>?1 AND sequence<=?2 AND ({expr})=?3 ORDER BY sequence ASC LIMIT ?4"
+        "SELECT {columns} FROM sync_changes c WHERE sequence>?1 AND sequence<=?2 AND ({expr})=?3{latest} ORDER BY sequence ASC LIMIT ?4"
     )
 }
 
@@ -78,7 +91,7 @@ pub(super) fn pull(
         return Err(ApiError::conflict("module_sync_required"));
     }
     let high = high_watermark(transaction)?;
-    if query.after < 0 || query.after > high {
+    if query.current || query.after < 0 || query.after > high {
         return Err(ApiError::bad_request("invalid_cursor"));
     }
     if !(1..=200).contains(&query.limit) {
@@ -120,30 +133,10 @@ pub(super) fn pull(
     Ok(Reply::ok(body))
 }
 
-pub(super) fn check_module_request(
-    headers: &axum::http::HeaderMap,
-    device: &Device,
-    scope: Scope,
-) -> Result<(), ApiError> {
-    if scope.is_all() || scope != device.sync_scope {
-        return Err(ApiError::conflict("sync_scope_mismatch"));
-    }
-    let mut values = headers
-        .get_all("x-personal-hub-module-sync-protocol")
-        .iter();
-    if values.next().and_then(|value| value.to_str().ok())
-        != Some(MODULE_PROTOCOL.to_string().as_str())
-        || values.next().is_some()
-    {
-        return Err(ApiError::conflict("module_sync_protocol_upgrade_required"));
-    }
-    Ok(())
-}
-
 pub(super) fn module_pull(
     tx: &Transaction<'_>,
     entities: &'static [&'static EntityAdapter],
-    device: Device,
+    scope: Scope,
     query: Pull,
 ) -> Result<Reply, ApiError> {
     if !(1..=200).contains(&query.limit) {
@@ -154,14 +147,9 @@ pub(super) fn module_pull(
         return Err(ApiError::bad_request("invalid_cursor"));
     }
     let limit = query.limit + 1;
-    let sql = module_select_sql(entities, device.sync_scope);
+    let sql = module_select_sql(entities, scope, query.current);
     let mut stmt = tx.prepare(&sql)?;
-    let mut rows = stmt.query(params![
-        query.after,
-        upper,
-        device.sync_scope.as_str(),
-        limit as i64
-    ])?;
+    let mut rows = stmt.query(params![query.after, upper, scope.as_str(), limit as i64])?;
     let mut changes = Vec::new();
     let mut bytes = MODULE_ENVELOPE_BYTES;
     let mut more = false;
@@ -188,7 +176,7 @@ pub(super) fn module_pull(
         upper
     };
     let mut body = json!({
-        "sync_scope":device.sync_scope, "module_sync_protocol":MODULE_PROTOCOL,
+        "scope":scope,
         "next_cursor":next, "has_more":next<upper, "high_watermark":upper
     });
     body["changes"] = Value::Array(changes);

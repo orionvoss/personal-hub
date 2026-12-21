@@ -1,9 +1,9 @@
 // Day and calendar feature tickets stay on this page; one coordinator handles all writes.
 import { $ } from "/assets/shared/dom.js";
-import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
+import { activateModule } from "/assets/shared/sync.js";
 import { bindAccessControls, createAccess } from "/assets/shared/access.js";
 import { createPendingWrites, createSyncApi } from "/assets/shared/requests.js";
-import { syncSchema } from "/assets/domains.js";
+import { timeSync } from "./snapshot.js";
 import { timeOffline, validTimeReceipt } from "./snapshot.js";
 import { ApiFailure, safeInteger, message, notice, showError, on } from "./ui.js";
 
@@ -32,15 +32,13 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
   }
 
   function lock() {
-    const busy = io.busy || io.accessing || !!io.session?.syncing;
+    const busy = io.busy || io.accessing;
     document.querySelectorAll("[data-write]").forEach((n) => {
-      n.disabled = !io.session || io.session.baseline || busy || io.preparing || io.loading || !!io.pending;
+      n.disabled = !io.session || busy || io.preparing || io.loading || !!io.pending;
     });
     for (const id of ["connect", "logout"]) $(id).disabled = busy;
     $("retry-panel").hidden = !io.writeResultUnknown();
     $("retry").disabled = busy || !io.session;
-    $("baseline").hidden = !io.session || !io.session.baseline;
-    $("baseline").disabled = busy || io.preparing || io.loading || !!io.pending;
     lockFeatures();
     for (const id of ["save-project", "save-todo", "save-todo-repeat", "save-event"]) {
       if (io.session?.offline) $(id).disabled = true;
@@ -73,7 +71,7 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
   }
 
   async function activate(saved) {
-    const own = await activateSync(io, access, saved, safeInteger, failure, syncSchema, showError);
+    const own = await activateModule(io, access, saved, "time", timeSync, failure);
     if (saved.pending) io.pending = { ...saved.pending, own, durable: true };
     $("logout").hidden = false;
     $("login-form").hidden = true;
@@ -81,24 +79,6 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
     lock();
     if (!io.pending) await io.refresh({ sync: false });
     else notice("上次保存结果尚未确认，请先原样重试。", true);
-  }
-
-  async function rebuild() {
-    const own = io.session;
-    if (!own?.baseline || io.busy || io.accessing || io.pending || io.preparing || io.loading) return;
-    io.busy = true;
-    lock();
-    try {
-      notice("正在读取并确认所有类型的恢复基线…");
-      await rebuildBaseline(io, access, own, safeInteger, failure, syncSchema);
-      await io.refresh({ sync: false });
-      notice("恢复基线已重建，可继续保存新的日程。");
-    } finally {
-      if (own === io.session) {
-        io.busy = false;
-        lock();
-      }
-    }
   }
 
   const endSession = (error) => disconnect(message(error));
@@ -129,7 +109,6 @@ export function createTimeSession({ reset, lockFeatures, refresh, conflict, open
   });
   bindAccessControls(io, access, activate, on, showError);
   window.addEventListener("personal-hub-offline-change", () => { connectionLabel(); lock(); });
-  on("baseline", "click", rebuild);
   on("retry", "click", io.sendPending);
   return io;
 }

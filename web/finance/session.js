@@ -1,10 +1,10 @@
 import { localTimestamp } from "/assets/shared/preferences.js";
 // The editor and finance read views share this page's write lock.
 import { $ } from "/assets/shared/dom.js";
-import { activateSync, rebuildBaseline } from "/assets/shared/sync.js";
+import { activateModule } from "/assets/shared/sync.js";
 import { bindAccessControls, createAccess } from "/assets/shared/access.js";
 import { createPendingWrites, createSyncApi } from "/assets/shared/requests.js";
-import { syncSchema } from "/assets/domains.js";
+import { financeSync } from "./snapshot.js";
 import { financeOffline, validFinanceReceipt } from "./snapshot.js";
 import { failure, readMessage, status, show, safe, on } from "./ui.js";
 
@@ -14,9 +14,9 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
     saveProgress: "", completion: null };
 
   function lock() {
-    const busy = io.busy || io.accessing || io.preparing || io.session?.syncing;
+    const busy = io.busy || io.accessing || io.preparing;
     document.querySelectorAll("[data-write]").forEach((n) => {
-      n.disabled = !io.session || io.session.baseline || busy || !!io.pending || !!io.completion;
+      n.disabled = !io.session || busy || !!io.pending || !!io.completion;
     });
     for (const id of ["logout"]) $(id).disabled = busy;
     for (const id of ["refresh", "connect"]) {
@@ -24,8 +24,6 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
     }
     $("pending").hidden = !io.writeResultUnknown();
     $("retry").disabled = busy || !io.session;
-    $("baseline").hidden = !io.session?.baseline;
-    $("baseline").disabled = busy || !!io.pending || !!io.completion;
     lockFeatures();
   }
 
@@ -48,7 +46,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
 
   async function activate(saved) {
     const previous = io.session;
-    const own = await activateSync(io, access, saved, safe, failure, syncSchema, show);
+    const own = await activateModule(io, access, saved, "finance", financeSync, failure);
     const sameContext = previous?.clientId === own.clientId && previous?.generation === own.generation;
     const receipt = sameContext ? io.pending?.result : null;
     io.pending = saved.pending ? { ...saved.pending, own, durable: true, result: receipt } : null;
@@ -66,26 +64,10 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
     } else if (io.writeResultUnknown()) status("上次保存结果尚未确认，请先原样重试。", true);
   }
 
-  async function baseline() {
-    const own = io.session;
-    if (!own?.baseline || io.pending || io.busy || io.accessing) return;
-    io.busy = true;
-    lock();
-    try {
-      await rebuildBaseline(io, access, own, safe, failure, syncSchema);
-      status("全部类型基线已应用并确认。");
-    } finally {
-      if (own === io.session) {
-        io.busy = false;
-        lock();
-      }
-    }
-  }
-
   async function submit(operation) {
     const editing = getEditor().current;
     const own = io.session;
-    if (!own || !editing || io.busy || io.pending || io.completion || io.preparing || io.accessing || own.syncing) return;
+    if (!own || !editing || io.busy || io.pending || io.completion || io.preparing || io.accessing) return;
     if (own.offline) throw new Error("请联网后保存。");
     $("form-error").textContent = "";
     status("正在保存");
@@ -121,15 +103,6 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
   async function completeWrite() {
     const own = io.session, completion = io.completion;
     try {
-      if (completion.stage === "sync") {
-        io.lock();
-        if (own.offline) throw new Error("当前离线，请恢复网络后重试。");
-        await io.sync();
-        if (own !== io.session) return;
-        if (own.offline || own.syncIncomplete || own.baseline || (completion.result.sequence ?? 0) > own.cursor)
-          throw new Error("服务器同步尚未覆盖本次保存。");
-        completion.stage = "views";
-      }
       io.lock();
       await refresh({ sync: false, confirmedWrite: true });
       if (own !== io.session) return;
@@ -141,7 +114,7 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
       status(typeof message === "string" ? message : "已保存到服务器，结果已确认。");
     } catch (error) {
       if (own !== io.session) return;
-      const text = "已保存到服务器。" + (completion.stage === "sync" ? "同步失败：" : "视图刷新失败：") + readMessage(error);
+      const text = "已保存到服务器。" + "视图刷新失败：" + readMessage(error);
       status(text);
       $("form-error").textContent = text;
     }
@@ -177,10 +150,11 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
     ...createPendingWrites(io, access, {
       failure,
       validReceipt: validFinanceReceipt,
-      canCommit: () => !io.session?.syncing && !io.completion,
+      canCommit: () => !io.completion,
       async settle(result, item) {
-        io.completion = { result, item, stage: "sync" };
+        io.completion = { result, item };
         onReceipt(result, item);
+        void io.sync().catch(show);
         await completeWrite();
       },
       rejected: () => {},
@@ -194,7 +168,6 @@ export function createFinanceSession({ reset, lockFeatures, refresh, getEditor, 
     }),
   });
   bindAccessControls(io, access, activate, on, show);
-  on("baseline", "click", baseline);
   on("retry", "click", io.sendPending);
   on("refresh", "click", retryCompletion);
   window.addEventListener("personal-hub-offline-change", lock);

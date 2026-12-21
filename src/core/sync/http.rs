@@ -70,9 +70,12 @@ async fn module_pull(
     auth::authorized_read(db, credential, move |tx, device| {
         super::check_generation(&headers, &device)?;
         let Path(scope) = scope.map_err(|_| ApiError::bad_request("invalid_sync_scope"))?;
-        super::changes::check_module_request(&headers, &device, scope)?;
+        if scope.is_all() {
+            return Err(ApiError::bad_request("invalid_sync_scope"));
+        }
+        device.sync_scope.check(scope)?;
         let Query(query) = query.map_err(|_| ApiError::bad_request("invalid_query"))?;
-        super::changes::module_pull(tx, entities, device, query)
+        super::changes::module_pull(tx, entities, scope, query)
     })
     .await
 }

@@ -19,7 +19,6 @@ function viewKey(path, method, body) {
 }
 export function offlineChanged(own, offline) {
   own.offline = offline;
-  if (offline) own.baseline = false; // Local editing is not permission to send; commit checks offline separately.
   window.dispatchEvent(new CustomEvent("personal-hub-offline-change", { detail: { offline } }));
 }
 export async function rememberView(access, own, path, method, body, data, policy, isCurrent) {
@@ -51,7 +50,7 @@ export async function cachedView(access, own, path, method, body, failure, polic
     saved.invalidReason?.startsWith("sync_") ? 0 : 401);
   const view = (await access.loadCache("views", own)).find((item) => item.key === viewKey(path, method, body)
     && item.clientId === own.clientId && item.generation === own.generation);
-  const snapshot = method === "GET" && !own.syncIncomplete && !url.search && policy?.readSnapshot
+  const snapshot = method === "GET" && !url.search && policy?.readSnapshot
     ? policy.readSnapshot(own, url, deletedSnapshot)
     : null;
   if (snapshot && (!view || !saved.syncedAt || view.savedAt <= saved.syncedAt)) {
