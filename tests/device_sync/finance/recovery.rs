@@ -479,3 +479,38 @@ fn finance_rehashed_corruption_is_rejected() {
     );
     assert_no_pending(&f);
 }
+
+#[test]
+fn payment_replays_across_logins_and_conflict_after_project_write_is_backed_up() {
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let mut s = Server::start(&f);
+    let a = program_header(&f, &key_login(&f, &s, &key, None, true));
+    seed(&f, &s, &a);
+    let payment = transaction("expense", "2026-10-03", Some(("cny", "1.12345678")), None);
+    let first = save(&f, &s, &a, "pay", "food", 0, payment.clone());
+    assert_eq!(first.status, 200);
+    let b = program_header(&f, &key_login(&f, &s, &key, None, true));
+    assert_eq!(
+        save(&f, &s, &b, "pay", "food", 0, payment.clone()).body,
+        first.body
+    );
+    assert_eq!(
+        f.count("SELECT count(*) FROM finance_postings WHERE transaction_id='food'"),
+        1
+    );
+    let project = push(&f, &s, &b, &put("new-project", "trip", 0, "trip"));
+    assert_eq!(project.status, 200);
+    let accounts = call(&f, &s, &a, "GET", "/finance/accounts", None);
+    assert_eq!(accounts.body["reference_sequence"], first.body["sequence"]);
+    let conflict = save(&f, &s, &b, "stale", "food", 0, payment);
+    assert_eq!(conflict.status, 409);
+    assert_eq!(
+        conflict.body["reference_sequence"],
+        project.body["sequence"]
+    );
+    let artifact = f.directory.path().join("payments");
+    backup_ok(&f, "create", &f.db, Some(&artifact));
+    backup_ok(&f, "check", &artifact, None);
+    s.stop();
+}

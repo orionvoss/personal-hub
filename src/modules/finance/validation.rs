@@ -1,6 +1,6 @@
 //! Chronological replay, bounded by current state rather than history copies.
 use super::{
-    Currency, Data, Mutation, Snapshot, bills, http, money, queries,
+    Currency, Data, Mutation, Snapshot, bills, http, money,
     rules::{self, Book},
     storage::{self, COLUMNS},
 };
@@ -195,7 +195,15 @@ pub(crate) fn validate_backup(c: &Connection, schema: i32) -> Result<(), String>
 }
 
 pub(crate) fn validate(c: &Connection) -> Result<(), String> {
-    let high = queries::high(c).map_err(|_| "cannot read finance high watermark")?;
+    // Stored receipts use the global position at command time. A rejected command
+    // can follow another module's change without producing a finance change.
+    let high: i64 = c
+        .query_row(
+            "SELECT coalesce(max(sequence),0) FROM object_changes",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(error)?;
     let schema: i32 = c
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(error)?;
