@@ -51,7 +51,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PH
 
 ## 存储与恢复
 
-登录材料使用 Android Keystore 加密。模块快照与游标原子持久化。重登保留待核对请求，数据库世代变更时隔离旧请求。缓存可离线读取，完整离线增删改和自动同步尚未实现。见[接入合同](../docs/native-clients.md)。
+登录材料使用 Android Keystore 加密。模块快照与游标原子持久化。重登保留待核对请求，数据库世代变更时隔离旧请求。本阶段暂不重构 Android 软件，保留现有接口和模块方向。缓存可离线读取，完整离线增删改和自动同步尚未实现。见[接入合同](../docs/native-clients.md)。
 
 功能矩阵、真实测试结果、最终 APK/hash、限制及本轮资源记录见[日程与记账](../docs/android/time-finance.md)、[资料与邮件](../docs/android/mail-material.md)、[密码库](../docs/android/vault.md)（早期阶段交付文档归档在 Git 标签 `archive/milestone-reports-2026-11`）。
 

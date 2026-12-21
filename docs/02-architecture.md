@@ -163,6 +163,8 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 ## Android 工程
 
+本阶段暂不继续重构 Android 客户端，保留现有 Android 接口和模块方向。服务端只维护稳定的模块 API 合同，Android 的完整离线正式写入和联网自动同步仍是后续工作，不能按当前客户端代码推断为已完成。
+
 源码在 `android/`；`time`、`finance`、`material`、`mail`、`vault` 是五个 application 模块，共享代码仅在 `shared` library。`MainActivity` 只设置主题、外壳和本领域入口，领域 ViewModel 管理表单、查询及正式命令，不持有另一领域权威。共享部分按 HTTP、Room/Keystore、页验证/确认、冻结请求、冲突及恢复界面拆分。
 
 应用之间不共享凭据、缓存或游标。完整变化页与游标在 Room 事务中一起持久化。当前仍需联网提交，后续离线写入边界见[原生客户端](native-clients.md)。
