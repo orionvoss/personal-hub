@@ -173,9 +173,6 @@ impl Series {
     }
 }
 impl Mutation {
-    pub(crate) fn is_restore(&self) -> bool {
-        matches!(self.operation, Operation::RestoreInstance { .. })
-    }
     pub(crate) fn normalize(&mut self) -> Result<(), &'static str> {
         if !valid_id(&self.request_id) || !valid_id(&self.series_id) || self.base_version < 0 {
             return Err("invalid_series_mutation");

@@ -108,7 +108,7 @@ pub(in crate::core::backup) fn database(
     }
 
     for domain in domains {
-        (domain.validate)(connection, version)?;
+        (domain.validate)(connection)?;
     }
     access::validate(connection)?;
     // Every committed change and its one success receipt belong to the same transaction.
@@ -118,7 +118,7 @@ pub(in crate::core::backup) fn database(
     let mut select_parts = Vec::new();
     for entity in entities {
         if let Some(custom) = entity.receipt_sequence_sql {
-            for sql in custom(version) {
+            for sql in custom {
                 select_parts.push((*sql).to_owned());
             }
         } else {
@@ -129,7 +129,7 @@ pub(in crate::core::backup) fn database(
         }
     }
     for domain in domains {
-        for extra in (domain.extra_receipt_sequences)(version) {
+        for extra in domain.extra_receipt_sequences {
             select_parts.push((*extra).to_owned());
         }
     }

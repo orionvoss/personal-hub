@@ -1,4 +1,4 @@
-//! Shared in-memory todo fixtures and tests for legacy, deadline, and planning contracts.
+//! Shared in-memory todo fixtures and tests for basic, deadline, and planning contracts.
 use super::*;
 use chrono::{DateTime, Utc};
 use rusqlite::Connection;
@@ -37,7 +37,7 @@ pub(super) fn plan_ids(c: &mut Connection, value: Value, at: &str) -> (Vec<Strin
 }
 
 #[test]
-fn legacy_canonical_requests_and_absent_deadline_snapshots_keep_exact_bytes() {
+fn canonical_requests_and_absent_deadline_snapshots_keep_exact_bytes() {
     for original in [
         r#"{"request_id":"key","todo_id":"t","base_version":0,"operation":{"type":"create","title":"test"}}"#,
         r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"set_title","title":"test"}}"#,
@@ -45,7 +45,7 @@ fn legacy_canonical_requests_and_absent_deadline_snapshots_keep_exact_bytes() {
         r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"delete"}}"#,
     ] {
         let m: Mutation = serde_json::from_str(original).unwrap();
-        assert!(m.valid() && m.legacy());
+        assert!(m.valid());
         assert_eq!(serde_json::to_string(&m).unwrap(), original);
     }
     let original = r#"{"id":"t","version":1,"deleted":false,"title":"test","completed":false}"#;
@@ -53,7 +53,7 @@ fn legacy_canonical_requests_and_absent_deadline_snapshots_keep_exact_bytes() {
     assert_eq!(serde_json::to_string(&todo).unwrap(), original);
 }
 #[test]
-fn planning_golden_schema_eight_operations_snapshots_and_receipt_shapes_are_unchanged() {
+fn planning_operations_snapshots_and_receipt_shapes_are_unchanged() {
     for original in [
         r#"{"request_id":"key","todo_id":"t","base_version":0,"operation":{"type":"create_with_deadline","title":"test","deadline":{"type":"date","date":"2026-10-26"}}}"#,
         r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"set_deadline","deadline":null}}"#,
@@ -62,7 +62,7 @@ fn planning_golden_schema_eight_operations_snapshots_and_receipt_shapes_are_unch
         r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"set_details","title":"test","deadline":{"type":"date","date":"2026-10-26"},"completed":true}}"#,
     ] {
         let m: Mutation = serde_json::from_str(original).unwrap();
-        assert!(m.valid() && !m.planning());
+        assert!(m.valid());
         assert_eq!(serde_json::to_string(&m).unwrap(), original);
     }
     for original in [

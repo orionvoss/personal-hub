@@ -82,10 +82,7 @@ impl Replay {
     }
 }
 
-pub(crate) fn validate(connection: &Connection, schema: i32) -> Result<(), String> {
-    if schema < 18 {
-        return Ok(());
-    }
+pub(crate) fn validate(connection: &Connection) -> Result<(), String> {
     let high: i64 = connection
         .query_row(
             "SELECT coalesce(max(sequence),0) FROM object_changes",

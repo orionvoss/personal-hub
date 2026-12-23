@@ -187,14 +187,11 @@ impl Graph {
                     .unwrap_or_default(),
             );
         }
-        let schema: i32 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if schema >= 17 {
-            for row in c
-                .prepare("SELECT id,version,deleted,data FROM todo_series")?
-                .query_map([], super::todo_series::TodoSeries::from_row)?
-            {
-                graph.put_todo_series(&row?);
-            }
+        for row in c
+            .prepare("SELECT id,version,deleted,data FROM todo_series")?
+            .query_map([], super::todo_series::TodoSeries::from_row)?
+        {
+            graph.put_todo_series(&row?);
         }
         Ok(graph)
     }

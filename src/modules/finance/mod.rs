@@ -13,8 +13,8 @@ pub(crate) use storage::decode_snapshot;
 #[cfg(target_os = "linux")]
 pub(crate) const BACKUP_DOMAIN: crate::core::backup::BackupDomain =
     crate::core::backup::BackupDomain {
-        validate: validation::validate_backup,
-        extra_receipt_sequences: |_| &[],
+        validate: validation::validate,
+        extra_receipt_sequences: &[],
     };
 
 use money::Money;
@@ -198,26 +198,16 @@ fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Valu
     serde_json::to_value(decode_snapshot(&encoded)?).map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
-fn receipt_sequence_sql(schema: i32) -> &'static [&'static str] {
-    if schema >= 12 {
-        &[
-            "SELECT json_extract(response_json,'$.sequence') AS sequence FROM finance_requests WHERE response_status=200 AND json_type(response_json,'$.changes') IS NULL",
-            "SELECT json_extract(j.value,'$.sequence') AS sequence FROM finance_requests r,json_each(r.response_json,'$.changes') j WHERE r.response_status=200",
-        ]
-    } else {
-        &[
-            "SELECT json_extract(response_json,'$.sequence') AS sequence FROM finance_requests WHERE response_status=200",
-        ]
-    }
-}
-
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "finance",
     scope: crate::core::identity::Scope::Finance,
     request_table: "finance_requests",
     sync_columns: &["finance_id", "finance_data"],
     decode_sync_row,
-    receipt_sequence_sql: Some(receipt_sequence_sql),
+    receipt_sequence_sql: Some(&[
+        "SELECT json_extract(response_json,'$.sequence') AS sequence FROM finance_requests WHERE response_status=200 AND json_type(response_json,'$.changes') IS NULL",
+        "SELECT json_extract(j.value,'$.sequence') AS sequence FROM finance_requests r,json_each(r.response_json,'$.changes') j WHERE r.response_status=200",
+    ]),
 };
 
 fn search_project(

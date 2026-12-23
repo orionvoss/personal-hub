@@ -20,7 +20,7 @@ pub(crate) struct EntityAdapter {
     /// Sync-history columns contributed by this entity.
     pub(crate) sync_columns: &'static [&'static str],
     pub(crate) decode_sync_row: fn(&Row<'_>) -> rusqlite::Result<Value>,
-    pub(crate) receipt_sequence_sql: Option<fn(i32) -> &'static [&'static str]>,
+    pub(crate) receipt_sequence_sql: Option<&'static [&'static str]>,
 }
 
 pub(crate) fn find_entity(

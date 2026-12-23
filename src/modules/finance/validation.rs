@@ -15,7 +15,6 @@ fn error(e: impl std::fmt::Display) -> String {
 
 #[derive(Default)]
 struct Replay {
-    schema: i32,
     prefixes: BTreeMap<String, money::Prefix>,
     entries: BTreeMap<String, Snapshot>,
     identities: BTreeMap<String, (String, String)>,
@@ -84,7 +83,6 @@ impl Replay {
                 "bill_period",
             ]
             .contains(&s.kind.as_str())
-            || (self.schema < 12 && s.kind.starts_with("bill_"))
             || s.data
                 .as_ref()
                 .is_some_and(|d| d.kind() != s.kind || d.validate().is_err())
@@ -187,13 +185,6 @@ impl Replay {
     }
 }
 
-pub(crate) fn validate_backup(c: &Connection, schema: i32) -> Result<(), String> {
-    if schema >= 11 {
-        validate(c)?;
-    }
-    Ok(())
-}
-
 pub(crate) fn validate(c: &Connection) -> Result<(), String> {
     // Stored receipts use the global position at command time. A rejected command
     // can follow another module's change without producing a finance change.
@@ -204,13 +195,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
             |row| row.get(0),
         )
         .map_err(error)?;
-    let schema: i32 = c
-        .pragma_query_value(None, "user_version", |r| r.get(0))
-        .map_err(error)?;
-    let mut replay = Replay {
-        schema,
-        ..Replay::default()
-    };
+    let mut replay = Replay::default();
     let mut history=c.prepare("SELECT sequence,finance_data FROM object_changes WHERE entity_type='finance' ORDER BY sequence").map_err(error)?;
     let mut rows = history.query([]).map_err(error)?;
     let mut next = rows
@@ -219,12 +204,10 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         .map(|r| Ok::<_, rusqlite::Error>((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
         .transpose()
         .map_err(error)?;
-    let zone_column = if schema >= 25 {
-        "time_zone"
-    } else {
-        "'Asia/Hong_Kong'"
-    };
-    let mut receipts=c.prepare(&format!("SELECT receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence,as_of,{zone_column} FROM finance_requests ORDER BY reference_sequence,receipt_namespace,request_id")).map_err(error)?;
+    let mut receipts = c.prepare(
+        "SELECT receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence,as_of,time_zone
+         FROM finance_requests ORDER BY reference_sequence,receipt_namespace,request_id"
+    ).map_err(error)?;
     let mut receipts = receipts.query([]).map_err(error)?;
     while let Some(row) = receipts.next().map_err(error)? {
         let device: String = row.get(0).map_err(error)?;
@@ -257,9 +240,6 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         }
         let mut request: Mutation = serde_json::from_str(&encoded).map_err(error)?;
         request.normalize().map_err(error)?;
-        if schema < 12 && request.operation.is_bill() {
-            return Err("bill operation in an older schema".into());
-        }
         if request.request_id != key || serde_json::to_string(&request).map_err(error)? != encoded {
             return Err("noncanonical finance request".into());
         }

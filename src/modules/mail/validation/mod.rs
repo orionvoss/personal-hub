@@ -48,14 +48,7 @@ fn account<'a>(
     }
 }
 
-pub(crate) fn validate_backup(c: &Connection, schema: i32) -> Result<(), String> {
-    if schema < 24 {
-        return Ok(());
-    }
-    validate(c)
-}
-
-fn validate(c: &Connection) -> Result<(), String> {
+pub(crate) fn validate(c: &Connection) -> Result<(), String> {
     let blobs = validate_blobs(c)?;
     let high: i64 = c
         .query_row(

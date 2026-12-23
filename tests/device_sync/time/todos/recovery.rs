@@ -222,6 +222,10 @@ fn todo_backup_restore_reauthorizes_two_terminals_and_keeps_new_history_across_p
                 "DELETE FROM todo_requests WHERE request_id='original-create'",
             ),
             (
+                "missing-command-reference",
+                "UPDATE todo_requests SET reference_sequence=NULL WHERE request_id='original-create'",
+            ),
+            (
                 "bad-request",
                 "UPDATE todo_requests SET request_json=json_set(request_json,'$.operation.completed',false) WHERE request_id='original-complete'",
             ),

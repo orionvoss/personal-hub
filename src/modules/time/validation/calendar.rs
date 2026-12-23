@@ -119,7 +119,7 @@ fn series_at(c: &Connection, id: &str, version: i64) -> Result<Series, String> {
         (id,version),Series::from_row).context("series receipt is missing retained history")
 }
 
-pub(super) fn validate_recurrence(c: &Connection, version: i32) -> Result<(), String> {
+pub(super) fn validate_recurrence(c: &Connection) -> Result<(), String> {
     for sql in [
         "SELECT count(*) FROM calendar_series e LEFT JOIN object_changes c ON c.series_id=e.id AND c.version=e.version
          WHERE c.sequence IS NULL OR c.deleted IS NOT e.deleted OR c.series_data IS NOT e.data
@@ -153,9 +153,6 @@ pub(super) fn validate_recurrence(c: &Connection, version: i32) -> Result<(), St
         let encoded: String = row.get(4).context("invalid series response")?;
         let mut request: SeriesMutation =
             serde_json::from_str(&canonical).context("invalid series request format")?;
-        if version < 10 && request.is_restore() {
-            return Err("restore_instance is impossible before schema 10".to_owned());
-        }
         let response: Value =
             serde_json::from_str(&encoded).context("invalid series response format")?;
         if !valid_id(&device)

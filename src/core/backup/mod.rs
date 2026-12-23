@@ -26,8 +26,8 @@ use tempfile::Builder;
 use tokio::task::spawn_blocking;
 
 pub(crate) struct BackupDomain {
-    pub(crate) validate: fn(&Connection, i32) -> Result<(), String>,
-    pub(crate) extra_receipt_sequences: fn(i32) -> &'static [&'static str],
+    pub(crate) validate: fn(&Connection) -> Result<(), String>,
+    pub(crate) extra_receipt_sequences: &'static [&'static str],
 }
 
 pub(crate) enum Command {

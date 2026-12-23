@@ -5,7 +5,7 @@ use crate::modules::time::{Search, todo_series};
 use serde_json::{Value, json};
 
 #[test]
-fn execution_details_validate_and_preserve_legacy_mutations_without_inventing_completion_time() {
+fn execution_details_validate_and_preserve_partial_updates_without_inventing_completion_time() {
     let plan = json!({"start_at":"2026-11-10T09:00:00+08:00","end_at":"2026-11-10T10:00:00+08:00","time_zone":"Asia/Hong_Kong"});
     let extra = json!({"start_at":"2026-11-11T09:00:00Z","end_at":"2026-11-11T10:00:00Z","time_zone":"UTC"});
     let operation = json!({"type":"create_scheduled","title":"work","deadline":{"type":"date","date":"2026-11-12"},"plan":plan,"extra_plans":[extra],"completed":true,"completed_at":"2026-11-11T10:01:00.123456789+08:00","relations":null});
@@ -134,9 +134,6 @@ fn recurring_full_decision_explicitly_replaces_skipped_without_changing_source()
     };
     let mut decision = parse(full.clone());
     decision.normalize().unwrap();
-    assert!(
-        decision.recurring() && decision.scheduled() && decision.organized() && !decision.legacy()
-    );
     let chosen = decision.apply(Some(&remote)).unwrap();
     assert!(!chosen.skipped);
     assert_eq!(chosen.title.as_deref(), Some("local title"));

@@ -26,11 +26,9 @@ pub(crate) struct Todo {
     pub(crate) deleted: bool,
     pub(crate) title: Option<String>,
     pub(crate) completed: Option<bool>,
-    // Preserve the exact pre-deadline snapshot shape when absent. Receipts are
-    // replayed from their stored response, never reconstructed from authority.
+    // Optional fields are omitted in canonical snapshots and receipts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) deadline: Option<Deadline>,
-    // Absence preserves all schema 5-8 snapshot and receipt shapes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) plan: Option<Plan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -131,7 +129,7 @@ pub(crate) enum Operation {
         plan: Option<Plan>,
         relations: Option<Relations>,
     },
-    // Legacy tags and field order must not change.
+    // Command tags and field order are part of canonical request encoding.
     Create {
         title: String,
     },

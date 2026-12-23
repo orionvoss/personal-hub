@@ -100,10 +100,7 @@ impl Replay {
     }
 }
 
-pub(crate) fn validate(connection: &Connection, schema: i32) -> Result<(), String> {
-    if schema < 20 {
-        return Ok(());
-    }
+pub(crate) fn validate(connection: &Connection) -> Result<(), String> {
     let mut replay = Replay {
         objects: BTreeMap::new(),
         blobs: blobs(connection)?,

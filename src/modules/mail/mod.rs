@@ -16,21 +16,12 @@ pub(crate) mod storage;
 pub(crate) mod validation;
 
 #[cfg(target_os = "linux")]
-fn extra_receipt_sequences(schema: i32) -> &'static [&'static str] {
-    if schema >= 19 {
-        &[
-            "SELECT json_extract(j.value,'$.sequence') AS sequence FROM mail_effect_receipts r,json_each(r.response_json,'$.changes') j",
-        ]
-    } else {
-        &[]
-    }
-}
-
-#[cfg(target_os = "linux")]
 pub(crate) const BACKUP_DOMAIN: crate::core::backup::BackupDomain =
     crate::core::backup::BackupDomain {
-        validate: validation::validate_backup,
-        extra_receipt_sequences,
+        validate: validation::validate,
+        extra_receipt_sequences: &[
+            "SELECT json_extract(j.value,'$.sequence') AS sequence FROM mail_effect_receipts r,json_each(r.response_json,'$.changes') j",
+        ],
     };
 
 use crate::core::{http::ApiError, identity::Scope};

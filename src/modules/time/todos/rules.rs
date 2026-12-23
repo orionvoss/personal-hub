@@ -1,4 +1,4 @@
-//! Todo operation classification, normalization, transition rules, and snapshot validation.
+//! Todo operation normalization, transition rules, and snapshot validation.
 use super::{Deadline, Mutation, Operation, Plan, Todo};
 use crate::{
     core::identity::valid_id,
@@ -6,49 +6,6 @@ use crate::{
 };
 
 impl Mutation {
-    pub(crate) fn recurring(&self) -> bool {
-        matches!(
-            self.operation,
-            Operation::SetSkipped { .. } | Operation::SetRecurringDetails { .. }
-        )
-    }
-    pub(crate) fn scheduled(&self) -> bool {
-        matches!(
-            self.operation,
-            Operation::CreateScheduled { .. }
-                | Operation::SetScheduledDetails { .. }
-                | Operation::SetRecurringDetails { .. }
-        )
-    }
-    pub(crate) fn organized(&self) -> bool {
-        matches!(
-            self.operation,
-            Operation::CreateOrganized { .. }
-                | Operation::SetRelations { .. }
-                | Operation::SetOrganizedDetails { .. }
-                | Operation::CreateScheduled { .. }
-                | Operation::SetScheduledDetails { .. }
-                | Operation::SetRecurringDetails { .. }
-        )
-    }
-    pub(crate) fn planning(&self) -> bool {
-        matches!(
-            self.operation,
-            Operation::CreateWithPlan { .. }
-                | Operation::SetPlan { .. }
-                | Operation::SetPlannedDetails { .. }
-        )
-    }
-    pub(crate) fn legacy(&self) -> bool {
-        matches!(
-            self.operation,
-            Operation::Create { .. }
-                | Operation::SetTitle { .. }
-                | Operation::SetCompleted { .. }
-                | Operation::Delete {}
-        )
-    }
-
     // Validate and canonicalize commands without reading or changing stored state.
     pub(crate) fn normalize(&mut self) -> Result<(), &'static str> {
         if !valid_id(&self.request_id) || !valid_id(&self.todo_id) || self.base_version < 0 {
