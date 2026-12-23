@@ -76,7 +76,7 @@ stdio 的 stdout 仅输出 MCP 协议，诊断写入 stderr。启动子进程后
 
 ## 连接、缓存与重试
 
-`connection_status` 返回连接状态和参考日期。业务命令直接在线执行。`baseline_sync` 可选，通过 `/sync/changes` 更新本地缓存。page_size 默认 100、上限 200，max_pages 默认 100、上限 1000。页面受字节预算限制。缓存与游标一并持久化后再读取下一页，complete=false 表示仍有后续页。
+`connection_status` 返回连接状态和参考日期。业务命令直接在线执行。`baseline_sync` 可选，通过 `/sync/changes` 更新本地缓存。分页进度由 MCP 在本地保存，无需向服务器确认。page_size 默认 100、上限 200，max_pages 默认 100、上限 1000。页面受字节预算限制。缓存与游标一并持久化后再读取下一页，complete=false 表示仍有后续页。
 
 业务写入需要稳定的 request_id 和对象 ID。创建用 base_version=0，修改和删除使用读取到的版本。局部更新根据当前对象构建完整请求，版本变化时返回冲突与重读工具。请先核对当前状态再执行新命令。
 
@@ -179,7 +179,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。完整验收包含官方 SDK 的真实 stdio、工具发现、业务读写、四个冲突工具、首次登录互斥以及丢响应后撤销重登与原请求恢复。SDK 调用按发现的 outputSchema 校验。故障在测试代理或临时库模拟。历史各阶段 MCP 验收报告归档在 Git 标签 `archive/milestone-reports-2026-11`。
+测试复用 tests/support 的私有目录、模拟身份、HTTP、SQL 和备份夹具。完整验收包含官方 SDK 的真实 stdio、工具发现、业务读写、首次登录互斥以及丢响应后撤销重登与原请求恢复。SDK 调用按发现的 outputSchema 校验。故障在测试代理或临时库模拟。历史各阶段 MCP 验收报告归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
 
 ## 重复待办工具
@@ -196,7 +196,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | todo_series_materialize | 按日期和系列版本明确 open／complete／skip，完成需 completed_at |
 | todo_skip | 以实例版本跳过或恢复，要求 confirm |
 
-写工具统一使用 W；三个查询工具不写库。物化的工具 id/base_version 指系列，返回 todo 的身份来自稳定发生日期；existing=true 时 sequence=null，实例来源版本可能早于目前系列版本。详情和后续编辑继续使用 todo_get/todo_update。手动采用完整重复实例候选会同时提交 skipped，不能暗中保留另一端状态；物化冲突另返回拟建立、冲突时实际、当前实际三份任务快照供核对。
+写工具统一使用 W；三个查询工具不写库。物化的工具 id/base_version 指系列，返回 todo 的身份来自稳定发生日期；existing=true 时 sequence=null，实例来源版本可能早于目前系列版本。详情和后续编辑继续使用 todo_get/todo_update。发生版本冲突时，重新读取系列和对应实例，核对后再用新请求键提交。
 ## 密码库边界
 
 `vault_status` 只读初始化状态、条目数、锁定状态 unknown 与序号。缓存只保留关联和版本元数据，禁止返回密码库密文和秘密。

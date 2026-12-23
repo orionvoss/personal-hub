@@ -80,7 +80,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 | PERSONAL_HUB_PUBLIC_ORIGIN | 未设置仅回环 HTTP 开发；设置时须精确 HTTPS origin，无路径/凭据/查询，启用 Secure Cookie |
 | PERSONAL_HUB_AGENT_ORIGIN | 独立的探针 HTTPS 源；缺失或无效时不生成一键安装命令 |
 | 相对/含空格路径 | 按启动目录解析，保留完整路径 |
-| 正常启动 | 配置 → 打开/迁移数据库 → HTTP；重复启动保持世代、不重跑迁移 |
+| 正常启动 | 读取配置，初始化新库或校验当前结构，再启动 HTTP 服务。重复启动保持世代，旧版数据库会被拒绝 |
 | 失败/退出 | 无效配置、打开或监听失败退出 1；Ctrl+C 正常退出 0 |
 | 配置来源 | 进程环境；不加载 .env，不更改父进程或系统设置 |
 | 日志 | 生命周期、路径、版本；不记录业务正文、凭据、认证头或摘要 |
@@ -167,7 +167,7 @@ categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重�
 
 恢复共用原 series_requests、系列版本及全局历史。不存在例外/用新键重复恢复为持久 409 exception_not_found；旧版本为 version_conflict；父删除为 series_deleted。同键相同恢复只重放首次结果，旧取消/修改键也保持首次收据，不能换成恢复含义。恢复不会建立新系列、事件或独立例外游标。
 
-写入成功返回 200 和对应快照、sequence。新键同状态仍 version+1；同键同规范内容重放首次收据，同键不同内容为 409 idempotency_key_reused。版本竞争只有一个成功；删除留下永久标记，新键不能复活。系列、单次事件、待办、旧记录的 ID/幂等命名空间隔离；系列和单次操作共享系列 version，每次都原子推进。状态、变更、版本、收据、序号同事务提交。
+写入成功返回 200 和对应快照、sequence。新键同状态仍 version+1；同键同规范内容重放首次收据，同键不同内容为 409 idempotency_key_reused。版本竞争只有一个成功；删除留下永久标记，新键不能复活。系列、单次事件、待办的 ID/幂等命名空间隔离；系列和单次操作共享系列 version，每次都原子推进。状态、变更、版本、收据、序号同事务提交。
 
 网页通过私人入口登录，浏览器自动携带 Cookie。写操作使用会话 CSRF。程序向 `POST /auth/login` 提交 `auth_key` 与 `program:true`，后续携带 Bearer 令牌。参见[认证和读写](26-owner-access-sync-design.md)。
 
@@ -191,7 +191,7 @@ personal-hub backup restore <backup-directory> <new-restore-directory>
 | schema 28 | 业务数据、BLOB 与引用、变化记录、请求及效果回执、收信状态和开户记录 | 恢复到新目录，分配新世代并撤销旧会话 |
 
 
-SQLite Backup API 包含已提交 WAL 状态；快照时点是首笔成功读取。固定快照之后的写入不在备份内。目录 0700、快照/清单 0600；私有准备、拒绝覆盖的安全发布。check 不迁移或修改原件，restore 使用实际校验的同一份私有内容。
+SQLite Backup API 包含已提交 WAL 状态；快照时点是首笔成功读取。固定快照之后的写入不在备份内。目录 0700、快照/清单 0600；私有准备、拒绝覆盖的安全发布。check 不修改原件，restore 使用实际校验的同一份私有内容。
 
 必须显式选择已有来源和全新目标，目标父目录须存在。恢复后先在新路径执行 `owner status`，重新登录。不要跨世代重发未确认请求。
 

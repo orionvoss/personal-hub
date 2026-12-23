@@ -18,7 +18,7 @@ Windows PowerShell 中的完整开发验收入口：
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-该入口按顺序执行仓库全部 Shell 脚本语法检查（覆盖 `deploy/common.sh`、`scripts/*.sh`（含 `bootstrap-agent.sh` 内层脚本）、`scripts/personal-hubctl`、`scripts/update-personal-hub` 与 `tests/device_sync/probe-install.sh`）、`fmt --check`、全目标严格 `clippy --workspace --all-targets --locked -D warnings`、构建与 `cargo test --workspace --locked`。真实进程的配置、启动、重启、退出、迁移、健康及静态资源回归已归入 `tests/device_sync/core/{startup,assets}.rs`；全新安装、备份恢复与升级在 `core/install.rs` 中由 `cargo test` 一次执行。当前完整验收不依赖 Python 或 Node；Rust 资源场景核对全部静态文件、同源安全响应头和原生模块引用图，新增网页行为另在真实浏览器验证。
+该入口按顺序执行仓库全部 Shell 脚本语法检查（覆盖 `deploy/common.sh`、`scripts/*.sh`（含 `bootstrap-agent.sh` 内层脚本）、`scripts/personal-hubctl`、`scripts/update-personal-hub` 与 `tests/device_sync/probe-install.sh`）、`fmt --check`、全目标严格 `clippy --workspace --all-targets --locked -D warnings`、构建与 `cargo test --workspace --locked`。真实进程的配置、启动、重启、退出、新库初始化、健康及静态资源回归已归入 `tests/device_sync/core/{startup,assets}.rs`；全新安装、备份恢复与升级在 `core/install.rs` 中由 `cargo test` 一次执行。当前完整验收不依赖 Python 或 Node；Rust 资源场景核对全部静态文件、同源安全响应头和原生模块引用图，新增网页行为另在真实浏览器验证。
 
 工具链由根目录 `rust-toolchain.toml` 统一固定为 `stable`（含 `rustfmt`、`clippy`）。GitHub Actions 在 `.github/workflows/ci.yml` 按改动路径轻量分流（纯文档改动跳过编译，Shell/Web/探针/主站各自运行最小必要检查且不做 `--release` 构建）；正式 Linux Release 仍由手动触发的 `.github/workflows/publish-linux-release.yml` 负责。
 
@@ -37,16 +37,16 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 | 场景位置（tests/device_sync/） | 覆盖 |
 |---|---|
-| mcp/{mod,account,domains,finance,recovery,time}.rs | 官方 rmcp 真实 stdio、两版生命周期、当前工具发现及实际 outputSchema、首次登录互斥、旧配置拒绝与有效新身份无法套用旧日志、四个冲突工具、未知结果撤销及重登恢复、原业务与字节分页/故障/基线、真实 TLS 登录及写入、证书和主机名失败 |
+| mcp/{mod,account,domains,finance,recovery,time}.rs | 官方 rmcp 真实 stdio、两版生命周期、当前工具发现及实际 outputSchema、首次登录互斥、旧配置拒绝、未知结果撤销及重登恢复、原业务与字节分页/故障/基线、真实 TLS 登录及写入、证书和主机名失败 |
 | core/identity_sync.rs | 会话与撤销、项目写入、幂等、分页、竞争、SQL 回滚与进程重启 |
 | core/module_sync.rs | 模块访问边界、分页、独立游标和恢复 |
 | material.rs | 三类资料 CRUD、实际文件、组合搜索、字节预算分页、版本冲突、历史文件备份／损坏拒绝 |
 | core/install.rs | 私有前缀全新安装、初始化／启动／登录、实际备份恢复、停机升级与配置密钥保留 |
-| core/search.rs、mcp/domains.rs | 六类原权威只读搜索／引用；资料/邮件/密码库真实 SDK 输出 Schema、长正文、手动候选与收据 |
+| core/search.rs、mcp/domains.rs | 六类原权威只读搜索／引用；资料/邮件/密码库真实 SDK 输出 Schema、长正文、写入回执 |
 | core/owner_access.rs | CLI 密钥、Cookie、CSRF、同源、退出、到期、限速、轮换和撤销 |
 | core/reconciliation.rs | 版本冲突、业务约束、回执回放和事务回滚 |
 | core/backup_{baselines,io}.rs | 恢复身份/完整副本、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
-| core/{startup,assets}.rs | 默认/显式配置、路径与退出、真实迁移、停机排空及上传准入；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
+| core/{startup,assets}.rs | 默认/显式配置、路径与退出、新库初始化、停机排空及上传准入；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
 | mail/{mod,providers,gmail,hosted,hosted_resources}.rs | Graph/Gmail 只读协议、OAuth/PKCE、分页、退役入口拒绝和隔离 Mox 收件及恢复 |
 | vault.rs | 密文头/条目、AES-GCM 密文与加密头重包历史和密文备份恢复；仅模拟秘密 |
 | time/projects.rs、time/todo_series.rs | 项目/时期与子任务日期/归属/循环/冲突 与备份恢复；重复待办生命周期、物化/跳过/结束及历史恢复 |
@@ -58,7 +58,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 ## 测试责任与删减依据
 
-按可观察行为和独立失败条件划分测试层级：纯解析与计算边界放在单元测试；配置生效、HTTP、持久化、迁移升级与重启放在真实进程测试。不同领域的事务、旧收据和恢复场景即使结构相近，也验证各自的权威与历史，不能仅因代码相似而删去。
+按可观察行为和独立失败条件划分测试层级：纯解析与计算边界放在单元测试；配置生效、HTTP、持久化、初始化与重启放在真实进程测试。不同领域的事务、旧收据和恢复场景即使结构相近，也验证各自的权威与历史，不能仅因代码相似而删去。
 
 测试只创建私有临时数据库、模拟凭据和受控进程；curl 显式 `--noproxy '*'`，凭据从临时文件读入，不在日志记录正文或认证头。停止前核对 PID、可执行文件及精确数据库路径。默认地址测试要求 3000 端口空闲；遇到占用先调查，不停止其他服务。10 轮 × 每轮 8 个认证 keep-alive 的停机退出/重启回归保留在 `time/todos/deadlines.rs`。
 
@@ -83,7 +83,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 `web/time/`、`web/finance/`、`web/material/`、`web/mail/`、`web/vault/` 是五个领域主目录，页面/样式和功能实现集中于各自目录；通用浏览器能力在 `web/shared/`。根目录两个 `*.js` 只启动 `page.js`；`finance-snapshot.js` 保留原 URL 的显式导出。无包管理清单、前端构建系统或运行时依赖；修改内置资源后须正常 `cargo build` 并重启隔离夹具再重新加载浏览器（服务不从磁盘热读 `web/`）。
 
-各领域的 `session.js` 拥有连接、编辑票据和界面锁，业务和冲突写入都走 `commit`/`sendPending`。`shared/access.js` 管理 Cookie 登录、每页独立 IndexedDB 与 Web Locks；`shared/requests.js` 统一请求发送、回执分类及持久槽更新；`shared/sync.js` 按整页验证、持久保存、确认顺序恢复。新增领域资源只登记对应领域 Rust `page.rs` 的 `ASSETS`；首页与公共资源分别登记 `app/assets.rs`、`core/http/assets.rs`，`app/assets.rs` 为路由与离线 manifest 共用组装入口。`core/assets` 测试遍历 `web` 文件与 import，验证 MIME、安全头及缓存。
+各领域的 `session.js` 拥有连接、编辑票据和界面锁，业务写入都走 `commit`/`sendPending`。`shared/access.js` 管理 Cookie 登录、每页独立 IndexedDB 与 Web Locks；`shared/requests.js` 统一请求发送、回执分类及持久槽更新；`shared/sync.js` 按整页验证、持久保存、确认顺序恢复。新增领域资源只登记对应领域 Rust `page.rs` 的 `ASSETS`；首页与公共资源分别登记 `app/assets.rs`、`core/http/assets.rs`，`app/assets.rs` 为路由与离线 manifest 共用组装入口。`core/assets` 测试遍历 `web` 文件与 import，验证 MIME、安全头及缓存。
 
 UI 使用锁定版本的 `web/shared/basecoat-1.1.0.min.css`、共享 `workspace.css` 和原生 `shell.js`，CSS 加载顺序为 Basecoat → 共享工作区 → 领域布局；颜色使用共享设计变量。Basecoat 许可在 `licenses/basecoat-1.1.0.txt`，升级须同步核对上游版本、许可、CSP 兼容及资源大小。
 
