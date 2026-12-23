@@ -3,7 +3,6 @@ mod changes;
 pub(crate) mod http;
 
 pub(crate) use changes::{MODULE_EXPR, module_high};
-use serde_json::Value;
 
 #[cfg(test)]
 pub(crate) use changes::module_select_sql;
@@ -11,6 +10,8 @@ pub(crate) use changes::module_select_sql;
 use crate::core::{http::ApiError, identity::OwnerContext};
 use rusqlite::Row;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Module {

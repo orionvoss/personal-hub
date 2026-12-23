@@ -843,6 +843,13 @@ fn current_project_pages_and_receipts_survive_a_new_session() {
         call(&f, &s, &a, "POST", "/auth/logout", Some(&json!({}))).status,
         200
     );
+    let idle = key_login(&f, &s, &key, None, true);
+    f.connection()
+        .execute(
+            "UPDATE owner_sessions SET created_at=1,last_seen=2 WHERE csrf=?1",
+            [idle.body["csrf"].as_str().unwrap()],
+        )
+        .unwrap();
     let c = program_header(&f, &key_login(&f, &s, &key, None, true));
     assert_eq!(f.count("SELECT count(*) FROM owner_sessions"), 2);
     assert_eq!(push(&f, &s, &c, &create).body, first.body);

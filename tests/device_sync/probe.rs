@@ -298,6 +298,30 @@ fn probe_end_to_end_isolation_dedup_ip_billing_and_backup() {
         None,
     );
     assert_eq!(owner_deny, 401);
+    assert_eq!(
+        raw_http(
+            &s.address,
+            "GET",
+            "/finance/accounts",
+            Some(&dev_tok1),
+            None
+        )
+        .0,
+        401
+    );
+    let owner = fs::read_to_string(&owner_hdr).unwrap();
+    let token = owner.trim().strip_prefix("Authorization: Bearer ").unwrap();
+    assert_eq!(
+        raw_http(
+            &s.address,
+            "POST",
+            "/probe/agent/report",
+            Some(token),
+            Some(&json!({"server_id":"hk-01","agent_version":"0.1.0","items":[]}))
+        )
+        .0,
+        401
+    );
 
     // 6. Report ingestion, deduplication, counter reset, and reboot continuity.
     let now = std::time::SystemTime::now()

@@ -1,4 +1,4 @@
-//! Backup restoration, baseline reconstruction, and scoped-client backup contracts.
+//! Backup restoration, baseline reconstruction, and owner session backup contracts.
 use super::*;
 
 pub(super) fn private_state(connection: &Connection) -> Vec<String> {
