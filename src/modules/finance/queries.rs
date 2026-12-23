@@ -18,14 +18,10 @@ fn page_size() -> usize {
 }
 
 pub(super) fn high(c: &Connection) -> Result<i64, ApiError> {
-    Ok(c.query_row(
-        "SELECT coalesce(max(sequence),0) FROM object_changes WHERE entity_type='finance'",
-        [],
-        |r| r.get(0),
-    )?)
+    crate::core::sync::module_high(c, crate::core::sync::Module::Finance)
 }
 pub(super) fn recent(c: &Connection) -> Result<Reply, ApiError> {
-    let mut stmt = c.prepare(&format!("SELECT {COLUMNS} FROM finance_entries WHERE deleted=0 AND kind='transaction' ORDER BY updated_at DESC,id LIMIT 5"))?;
+    let mut stmt = c.prepare(&format!("SELECT {COLUMNS} FROM finance_entries INDEXED BY finance_recent WHERE deleted=0 AND kind='transaction' ORDER BY updated_at DESC,id LIMIT 5"))?;
     let transactions = stmt
         .query_map([], row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -239,7 +235,9 @@ fn matching(c: &Connection, q: &Filter) -> Result<Matches, ApiError> {
     {
         return Err(ApiError::bad_request("invalid_finance_page"));
     }
-    if q.at_sequence.is_some_and(|h| high(c).is_ok_and(|n| n != h)) {
+    if let Some(h) = q.at_sequence
+        && high(c)? != h
+    {
         return Err(ApiError::conflict("finance_refresh_required"));
     }
     for date in [&q.start_date, &q.end_date].into_iter().flatten() {

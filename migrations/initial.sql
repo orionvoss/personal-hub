@@ -312,6 +312,8 @@ CREATE INDEX finance_receipt_reference ON finance_requests(reference_sequence);
 
 CREATE INDEX finance_kind ON finance_entries(kind,id) WHERE deleted=0;
 
+CREATE INDEX finance_recent ON finance_entries(updated_at DESC,id) WHERE kind='transaction' AND deleted=0;
+
 CREATE INDEX finance_dates ON finance_entries(json_extract(data,'$.date') DESC,json_extract(data,'$.minute') DESC,id) WHERE kind='transaction' AND deleted=0;
 
 CREATE INDEX finance_categories ON finance_entries(json_extract(data,'$.category')) WHERE kind='transaction' AND deleted=0;
@@ -361,5 +363,7 @@ FROM material_blobs WHERE hash NOT IN (
     WHERE kind='file' AND deleted=0
     UNION ALL
     SELECT json_extract(material_data,'$.data.file.hash') FROM object_changes
-    WHERE entity_type='material' AND json_extract(material_data,'$.data.file.hash') IS NOT NULL
+    WHERE (CASE WHEN entity_type IN ('todo','event','series','project','todo_series')
+        THEN 'time' ELSE entity_type END)='material'
+      AND json_extract(material_data,'$.data.file.hash') IS NOT NULL
 );

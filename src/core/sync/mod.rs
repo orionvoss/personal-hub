@@ -2,6 +2,9 @@
 mod changes;
 pub(crate) mod http;
 
+pub(crate) use changes::{MODULE_EXPR, module_high};
+use serde_json::Value;
+
 #[cfg(test)]
 pub(crate) use changes::module_select_sql;
 
@@ -37,7 +40,6 @@ impl Module {
         }
     }
 }
-use serde_json::Value;
 
 pub(crate) struct EntityAdapter {
     pub(crate) entity_type: &'static str,

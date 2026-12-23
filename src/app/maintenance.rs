@@ -104,22 +104,16 @@ fn stats(db: &Connection, cfg: &Config) -> Result<Value> {
                 &format!("SELECT count(*) FROM {}", entity.request_table),
             )?;
         }
+        let changes: i64 = db.query_row(
+            &format!(
+                "SELECT count(*) FROM object_changes WHERE ({})=?1",
+                crate::core::sync::MODULE_EXPR
+            ),
+            [module.as_str()],
+            |r| r.get(0),
+        )?;
         modules[module.as_str()] =
-            json!({"active":active,"deleted":deleted,"receipts":receipts,"changes":0});
-    }
-    let mut stmt =
-        db.prepare("SELECT entity_type,count(*) FROM object_changes GROUP BY entity_type")?;
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        let kind: String = row.get(0)?;
-        let name = SYNC_ENTITIES
-            .iter()
-            .find(|e| e.entity_type == kind)
-            .ok_or("unknown history type")?
-            .scope
-            .as_str();
-        let n = modules[name]["changes"].as_i64().unwrap() + row.get::<_, i64>(1)?;
-        modules[name]["changes"] = json!(n);
+            json!({"active":active,"deleted":deleted,"receipts":receipts,"changes":changes});
     }
     let unused=db.query_row("SELECT count(*),coalesce(sum(byte_length),0),coalesce(sum(eligible),0),coalesce(sum(eligible*byte_length),0) FROM unused_material_blobs",[],|r|Ok(json!({
         "count":r.get::<_,i64>(0)?,"bytes":r.get::<_,i64>(1)?,"eligible_count":r.get::<_,i64>(2)?,"eligible_bytes":r.get::<_,i64>(3)?

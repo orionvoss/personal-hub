@@ -31,27 +31,18 @@ fn select_columns<'a>(entities: impl Iterator<Item = &'a &'a EntityAdapter>) -> 
     columns.join(", ")
 }
 
-fn module_scope_expr(entities: &[&EntityAdapter]) -> String {
-    let mut branches = Vec::new();
-    for scope in super::Module::ALL.iter().copied() {
-        let grouped: Vec<_> = entities
-            .iter()
-            .filter(|e| e.scope == scope && e.entity_type != scope.as_str())
-            .map(|e| format!("'{}'", e.entity_type))
-            .collect();
-        if !grouped.is_empty() {
-            branches.push(format!(
-                "WHEN entity_type IN ({}) THEN '{}'",
-                grouped.join(","),
-                scope.as_str()
-            ));
-        }
-    }
-    if branches.is_empty() {
-        "entity_type".to_owned()
-    } else {
-        format!("CASE {} ELSE entity_type END", branches.join(" "))
-    }
+// Must match object_changes_module_sequence in initial.sql.
+pub(crate) const MODULE_EXPR: &str = "CASE WHEN entity_type IN ('todo','event','series','project','todo_series') THEN 'time' ELSE entity_type END";
+
+pub(crate) fn module_high(
+    db: &rusqlite::Connection,
+    module: super::Module,
+) -> Result<i64, ApiError> {
+    Ok(db.query_row(
+        &format!("SELECT coalesce(max(sequence),0) FROM object_changes WHERE ({MODULE_EXPR})=?1"),
+        [module.as_str()],
+        |row| row.get(0),
+    )?)
 }
 
 pub(crate) fn module_select_sql(
@@ -60,7 +51,6 @@ pub(crate) fn module_select_sql(
     current: bool,
 ) -> String {
     let columns = select_columns(entities.iter().filter(|e| e.scope == scope));
-    let expr = module_scope_expr(entities);
     // Each entity has a unique (object id, version) index.
     let latest = if current {
         let checks = entities.iter().filter(|e| e.scope == scope).map(|entity| {
@@ -72,7 +62,7 @@ pub(crate) fn module_select_sql(
         String::new()
     };
     format!(
-        "SELECT {columns} FROM object_changes c WHERE sequence>?1 AND sequence<=?2 AND ({expr})=?3{latest} ORDER BY sequence ASC LIMIT ?4"
+        "SELECT {columns} FROM object_changes c WHERE sequence>?1 AND sequence<=?2 AND ({MODULE_EXPR})=?3{latest} ORDER BY sequence ASC LIMIT ?4"
     )
 }
 
@@ -143,12 +133,7 @@ pub(super) fn module_pull(
     }
     // Current-object readers only invalidate cached views for their own module.
     let upper = if query.current {
-        let expr = module_scope_expr(entities);
-        tx.query_row(
-            &format!("SELECT coalesce(max(sequence),0) FROM object_changes WHERE ({expr})=?1"),
-            [scope.as_str()],
-            |row| row.get(0),
-        )?
+        module_high(tx, scope)?
     } else {
         high_watermark(tx)?
     };

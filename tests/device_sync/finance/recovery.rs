@@ -512,5 +512,17 @@ fn payment_replays_across_logins_and_conflict_after_project_write_is_backed_up()
     let artifact = f.directory.path().join("payments");
     backup_ok(&f, "create", &f.db, Some(&artifact));
     backup_ok(&f, "check", &artifact, None);
+    let target = f.directory.path().join("payments-restored");
+    backup_ok(&f, "restore", &artifact, Some(&target));
+    let db = Connection::open(target.join("database.sqlite3")).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM finance_postings WHERE transaction_id='food'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
     s.stop();
 }
