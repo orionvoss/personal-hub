@@ -154,7 +154,7 @@ on("sessions-open", "click", async () => {
       const row = document.createElement("p");
       const type = session.program ? "程序" : "浏览器";
       const date = (seconds) => new Date(seconds * 1000).toLocaleString("zh-CN");
-      row.textContent = type + " · 登录于 " + date(session.created_at) + " · 最近活动 " + date(session.last_seen);
+      row.textContent = type + " · 登录于 " + date(session.created_at) + " · 最近活动 " + date(session.last_seen) + " · 预计失效 " + date(session.expires_at);
       if (session.current) row.append("（当前会话）");
       else {
         const button = document.createElement("button");

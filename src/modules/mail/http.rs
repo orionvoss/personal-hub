@@ -5,7 +5,7 @@ use super::{
 };
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{self, Credential, Scope},
+    identity::{self, Credential},
     storage::Database,
     sync,
 };
@@ -70,7 +70,6 @@ async fn change(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Mail)?;
         commands::mutate(tx, device, request?)
     })
     .await
@@ -84,7 +83,6 @@ async fn read(
     let cred = Credential::from_headers(&headers)?;
     identity::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Mail)?;
         queries::read(tx, &id)
     })
     .await
@@ -98,7 +96,6 @@ async fn content(
     let cred = Credential::from_headers(&headers)?;
     identity::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Mail)?;
         queries::content(tx, &id)
     })
     .await
@@ -114,7 +111,6 @@ macro_rules! list {
             let cred = Credential::from_headers(&headers)?;
             identity::authorized_read(db, cred, move |tx, device| {
                 sync::check_generation(&headers, &device)?;
-                device.access_scope.check(Scope::Mail)?;
                 let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
                 queries::list(tx, Kind::$kind, q)
             })
@@ -285,7 +281,6 @@ async fn config(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<R
     let credential = Credential::from_headers(&headers)?;
     identity::authorized_read(db, credential, move |_, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Mail)?;
         let c = Config::load().map_err(oauth::provider_error)?;
         Ok(Reply::ok(json!({
             "graph": c.graph.is_some(),
@@ -328,7 +323,6 @@ async fn download(
     let cred = Credential::from_headers(&headers)?;
     let bytes = identity::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Mail)?;
         if !rules::hash(&hash) {
             return Err(ApiError::bad_request("invalid_mail_blob_hash"));
         }

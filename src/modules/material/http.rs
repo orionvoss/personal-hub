@@ -2,7 +2,7 @@
 use super::{Kind, MAX_FILE_BYTES, Mutation, Operation, Snapshot, valid_hash};
 use crate::core::{
     http::{ApiError, Reply, json_bytes},
-    identity::{self, Credential, OwnerContext, Scope, valid_id},
+    identity::{self, Credential, OwnerContext, valid_id},
     storage::Database,
     sync,
 };
@@ -63,7 +63,6 @@ async fn list_handler(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Material)?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
         list(tx, q)
     })
@@ -77,7 +76,6 @@ async fn read_handler(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Material)?;
         read(tx, &id)
     })
     .await
@@ -90,7 +88,6 @@ async fn command_handler(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Material)?;
         let Json(body) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(tx, device, body)
     })
@@ -104,7 +101,6 @@ async fn upload_handler(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Material)?;
         if headers
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
@@ -124,7 +120,6 @@ async fn download_handler(
     let credential = Credential::from_headers(&headers)?;
     let bytes = identity::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Material)?;
         blob(tx, &hash)
     })
     .await?;
@@ -145,7 +140,6 @@ pub(super) fn mutate(
     device: OwnerContext,
     mut request: Mutation,
 ) -> Result<Reply, ApiError> {
-    device.access_scope.check(Scope::Material)?;
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
     let cached=tx.query_row("SELECT request_json,response_status,response_json FROM material_requests WHERE receipt_namespace=?1 AND request_id=?2",(&device.receipt_namespace,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;

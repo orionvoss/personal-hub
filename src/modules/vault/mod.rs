@@ -107,7 +107,7 @@ fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Valu
 
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "vault",
-    scope: crate::core::identity::Scope::Vault,
+    scope: crate::core::sync::Module::Vault,
     request_table: "vault_requests",
     sync_columns: &["vault_id", "vault_data"],
     decode_sync_row,

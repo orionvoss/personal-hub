@@ -3,7 +3,7 @@ use super::{Action, Mutation, Operation, SeriesData, TodoSeries, occurrence_id};
 use crate::{
     core::{
         http::{ApiError, Reply},
-        identity::{self as auth, Credential, OwnerContext, Scope, valid_id},
+        identity::{self as auth, Credential, OwnerContext, valid_id},
         storage::Database,
         sync,
     },
@@ -115,7 +115,6 @@ async fn create_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
             tx,
@@ -139,7 +138,6 @@ async fn replace_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_series_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -164,7 +162,6 @@ async fn delete_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_series_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -189,7 +186,6 @@ async fn end_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_series_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -214,7 +210,6 @@ async fn materialize_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path((id, date)) = path.map_err(|_| ApiError::bad_request("invalid_todo_series_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -242,7 +237,6 @@ async fn read_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_series_id"))?;
         read(tx, &id)
     })
@@ -256,7 +250,6 @@ async fn list_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
         list(tx, q)
     })
@@ -270,7 +263,6 @@ async fn occurrences_handler(
     let cred = Credential::from_headers(&headers)?;
     auth::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_query"))?;
         range(tx, q)
     })
@@ -282,7 +274,6 @@ pub(super) fn mutate(
     device: OwnerContext,
     mut request: Mutation,
 ) -> Result<Reply, ApiError> {
-    device.access_scope.check(Scope::Time)?;
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
     let prior=tx.query_row("SELECT request_json,response_status,response_json FROM todo_series_requests WHERE receipt_namespace=?1 AND request_id=?2",(&device.receipt_namespace,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;

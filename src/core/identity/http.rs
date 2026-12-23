@@ -1,5 +1,5 @@
 //! HTTP login, session discovery, logout, session management and discovery.
-use super::{self as auth, Credential, Scope, auth::browser_cookie_name, digest, now, random_hex};
+use super::{self as auth, Credential, auth::browser_cookie_name, digest, now, random_hex};
 use crate::core::{
     config::{self, Origins},
     dates,
@@ -35,8 +35,6 @@ struct LoginRequest {
     auth_key: String,
     #[serde(default)]
     program: bool,
-    #[serde(default)]
-    access_scope: Scope,
 }
 
 struct LoginSession {
@@ -44,7 +42,6 @@ struct LoginSession {
     namespace: String,
     token: String,
     csrf: String,
-    access_scope: Scope,
     renewed_entry: bool,
 }
 
@@ -54,11 +51,6 @@ async fn exchange_login(
     input: LoginRequest,
     entry_hash: Option<[u8; 32]>,
 ) -> Result<LoginSession, ApiError> {
-    if !input.access_scope.is_all() && !input.program {
-        return Err(ApiError::bad_request(
-            "module_sync_requires_program_session",
-        ));
-    }
     let permit = LOGIN_WORKERS
         .try_acquire()
         .map_err(|_| ApiError::limited())?;
@@ -141,15 +133,21 @@ async fn exchange_login(
                 token: format!("phub2.{namespace}.{secret}"),
                 csrf,
                 namespace,
-                access_scope: input.access_scope,
                 renewed_entry,
             };
+            tx.execute(
+                "DELETE FROM owner_sessions WHERE revoked OR epoch<>?1 OR expires_at<=?2
+                 OR last_seen<=?2-CASE program WHEN 1 THEN 2592000 ELSE 604800 END
+                 OR (NOT program AND NOT EXISTS (
+                    SELECT 1 FROM browser_entries e WHERE e.id=entry_id AND e.agent IS NOT NULL AND e.expires_at>?2))",
+                params![epoch, now],
+            )?;
             let program = input.program;
             let expires = now + if program { PROGRAM_MAX_AGE } else { BROWSER_MAX_AGE };
             tx.execute(
-                "INSERT INTO owner_sessions(token_hash,receipt_namespace,epoch,program,csrf,created_at,last_seen,expires_at,entry_id,access_scope)
-                 VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8,?9)",
-                params![digest(&session.token).as_slice(), session.namespace, epoch, program, session.csrf, now, expires, entry_id,input.access_scope.as_str()],
+                "INSERT INTO owner_sessions(token_hash,receipt_namespace,epoch,program,csrf,created_at,last_seen,expires_at,entry_id)
+                 VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8)",
+                params![digest(&session.token).as_slice(), session.namespace, epoch, program, session.csrf, now, expires, entry_id],
             )?;
             tx.commit()?;
             Ok(Ok(session))
@@ -204,9 +202,6 @@ async fn login(
     let session = exchange_login(db, body, entry_hash).await?;
     let mut data =
         json!({"authenticated":true,"csrf":session.csrf,"time_zone":session.time_zone.name()});
-    if !session.access_scope.is_all() {
-        data["access_scope"] = json!(session.access_scope);
-    }
     if program {
         data["namespace"] = json!(session.namespace);
         data["session_token"] = json!(session.token);
@@ -250,8 +245,7 @@ async fn set_time_zone(
     if credential.program {
         return Err(ApiError::bad_request("browser_session_required"));
     }
-    auth::authorized(db, credential, move |tx, device| {
-        device.access_scope.check(Scope::All)?;
+    auth::authorized(db, credential, move |tx, _| {
         let Json(input) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         let name = dates::zone(&input.time_zone)
             .map_err(ApiError::bad_request)?

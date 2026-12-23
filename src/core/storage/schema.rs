@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
 pub(crate) const APPLICATION_ID: i32 = 0x5048_5542;
-pub(crate) const SCHEMA_VERSION: i32 = 28;
+pub(crate) const SCHEMA_VERSION: i32 = 29;
 
 pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
     let expected = Connection::open_in_memory().map_err(|e| e.to_string())?;

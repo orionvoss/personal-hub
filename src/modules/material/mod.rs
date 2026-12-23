@@ -13,10 +13,7 @@ pub(crate) const BACKUP_DOMAIN: crate::core::backup::BackupDomain =
 #[cfg(test)]
 pub(crate) use http::LIST_SQL;
 
-use crate::core::{
-    http::ApiError,
-    identity::{Scope, valid_id},
-};
+use crate::core::{http::ApiError, identity::valid_id};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -106,7 +103,7 @@ fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Valu
 
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "material",
-    scope: Scope::Material,
+    scope: crate::core::sync::Module::Material,
     request_table: "material_requests",
     sync_columns: &["material_id", "material_data"],
     decode_sync_row,
@@ -146,7 +143,6 @@ fn search_project(
 pub(crate) const SEARCH_SOURCE: crate::core::search::SearchSource =
     crate::core::search::SearchSource {
         kind: "material",
-        scope: Scope::Material,
         exact_sql: "SELECT id,kind,data FROM material_entries WHERE deleted=0 AND id=?1 AND (?2='' OR instr(lower(json_extract(data,'$.title')||' '||json_extract(data,'$.collection')||' '||json_extract(data,'$.content')||' '||coalesce(json_extract(data,'$.url'),'')||' '||coalesce(json_extract(data,'$.file.filename'),'')),?2)>0 OR EXISTS(SELECT 1 FROM json_each(data,'$.tags') WHERE instr(lower(value),?2)>0)) ORDER BY id COLLATE BINARY LIMIT ?3",
         list_sql: "SELECT id,kind,data FROM material_entries WHERE deleted=0 AND ?1 IS NULL AND (?2='' OR instr(lower(json_extract(data,'$.title')||' '||json_extract(data,'$.collection')||' '||json_extract(data,'$.content')||' '||coalesce(json_extract(data,'$.url'),'')||' '||coalesce(json_extract(data,'$.file.filename'),'')),?2)>0 OR EXISTS(SELECT 1 FROM json_each(data,'$.tags') WHERE instr(lower(value),?2)>0)) ORDER BY id COLLATE BINARY LIMIT ?3",
         project: search_project,

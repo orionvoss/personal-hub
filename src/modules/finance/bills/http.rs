@@ -8,7 +8,7 @@ use super::{Handling, month_number, month_string, period_id};
 use crate::core::{
     dates,
     http::{ApiError, Reply},
-    identity::{self as auth, Credential, Scope, valid_id},
+    identity::{self as auth, Credential, valid_id},
     storage::Database,
     sync,
 };
@@ -50,7 +50,6 @@ macro_rules! query_handler {
             let credential = Credential::from_headers(&headers)?;
             auth::authorized_read(db, credential, move |tx, device| {
                 sync::check_generation(&headers, &device)?;
-                device.access_scope.check(Scope::Finance)?;
                 crate::core::http::validate_query(raw.as_deref()).map_err(ApiError::bad_request)?;
                 let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_bill_query"))?;
                 $action(tx, q)
@@ -69,7 +68,6 @@ async fn detail_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Finance)?;
         let Path((id, month)) = path.map_err(|_| ApiError::bad_request("invalid_bill_identity"))?;
         detail(tx, &id, &month)
     })

@@ -2,7 +2,7 @@
 use crate::{
     core::{
         http::{ApiError, Reply, validate_query},
-        identity::{self as auth, Credential, OwnerContext, Scope, valid_id},
+        identity::{self as auth, Credential, OwnerContext, valid_id},
         storage::Database,
         sync,
     },
@@ -92,7 +92,7 @@ fn decode_sync_row(row: &Row<'_>) -> rusqlite::Result<serde_json::Value> {
 
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "event",
-    scope: Scope::Time,
+    scope: crate::core::sync::Module::Time,
     request_table: "event_requests",
     sync_columns: &["event_id", "event_data"],
     decode_sync_row,
@@ -129,7 +129,6 @@ fn search_project(
 pub(crate) const SEARCH_SOURCE: crate::core::search::SearchSource =
     crate::core::search::SearchSource {
         kind: "event",
-        scope: Scope::Time,
         exact_sql: "SELECT id,'event',data FROM events WHERE deleted=0 AND id=?1 AND (?2='' OR instr(lower(json_extract(data,'$.title')||' '||coalesce(json_extract(data,'$.description'),'')||' '||coalesce(json_extract(data,'$.location'),'')),?2)>0) ORDER BY id COLLATE BINARY LIMIT ?3",
         list_sql: "SELECT id,'event',data FROM events WHERE deleted=0 AND ?1 IS NULL AND (?2='' OR instr(lower(json_extract(data,'$.title')||' '||coalesce(json_extract(data,'$.description'),'')||' '||coalesce(json_extract(data,'$.location'),'')),?2)>0) ORDER BY id COLLATE BINARY LIMIT ?3",
         project: search_project,
@@ -269,7 +268,6 @@ fn mutate(
     device: OwnerContext,
     mut request: Mutation,
 ) -> Result<Reply, ApiError> {
-    device.access_scope.check(Scope::Time)?;
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
     let cached=tx.query_row("SELECT request_json,response_status,response_json FROM event_requests WHERE receipt_namespace=?1 AND request_id=?2",
@@ -364,7 +362,6 @@ async fn create_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
             tx,
@@ -388,7 +385,6 @@ async fn replace_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_event_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -413,7 +409,6 @@ async fn delete_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_event_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -437,7 +432,6 @@ async fn read_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_event_id"))?;
         read(tx, &id)
     })
@@ -452,7 +446,6 @@ async fn list_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         validate_query(raw.as_deref()).map_err(ApiError::bad_request)?;
         let Query(r) = query.map_err(|_| ApiError::bad_request("invalid_query"))?;
         calendar::list(tx, r)
@@ -467,7 +460,6 @@ async fn resolve_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |_, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         let candidates = dates::resolve(&r).map_err(ApiError::bad_request)?;
         Ok(Reply::ok(json!({"candidates":candidates})))

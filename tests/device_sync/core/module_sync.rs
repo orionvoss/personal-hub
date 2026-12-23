@@ -105,17 +105,12 @@ fn seed_domains(f: &Fixture, s: &Server, h: &Path) {
     );
 }
 
-fn rejected(response: Response, code: &str) {
-    assert_eq!(response.status, 409, "{}", response.body);
-    assert_eq!(response.body["error"], code);
-}
-
 #[test]
-fn module_access_scope_is_immutable_and_routes_never_fall_back_to_global() {
+fn owner_session_reads_all_modules_and_rejects_obsolete_login_fields() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let mut s = Server::start(&f);
-    let login = module_login(&f, &s, &key, "time", None);
+    let login = key_login(&f, &s, &key, None, true);
     let browser_login = f.header(
         "scoped-browser-login.headers",
         &format!(
@@ -133,30 +128,25 @@ fn module_access_scope_is_immutable_and_routes_never_fall_back_to_global() {
         Some(&json!({"auth_key":auth_key(&key),"program":false,"access_scope":"time"})),
     );
     assert_eq!(browser.status, 400);
-    assert_eq!(
-        browser.body["error"],
-        "module_sync_requires_program_session"
-    );
-    let h = module_header(&f, &login);
+    assert_eq!(browser.body["error"], "invalid_json");
+    assert!(login.body.get("access_scope").is_none());
+    let h = program_header(&f, &login);
 
-    let same = module_login(&f, &s, &key, "finance", None);
+    let same = key_login(&f, &s, &key, None, true);
     assert_eq!(same.status, 200);
     assert_eq!(same.body["namespace"], login.body["namespace"]);
     assert_ne!(same.body["session_token"], login.body["session_token"]);
-    rejected(
-        call(&f, &s, &h, "GET", "/sync/changes", None),
-        "module_sync_required",
-    );
-    rejected(
+    assert_eq!(
         call(
             &f,
             &s,
             &h,
             "GET",
             "/sync/modules/finance/changes?after=0",
-            None,
-        ),
-        "access_scope_mismatch",
+            None
+        )
+        .status,
+        200
     );
     let all = program_header(&f, &key_login(&f, &s, &key, None, true));
     assert_eq!(
@@ -185,12 +175,8 @@ fn module_access_scope_is_immutable_and_routes_never_fall_back_to_global() {
         "/mail/accounts",
         "/vault/status",
     ] {
-        rejected(
-            app.request(&f, &s, "GET", path, None),
-            "access_scope_mismatch",
-        );
+        assert_eq!(app.request(&f, &s, "GET", path, None).status, 200, "{path}");
     }
-    rejected(app.request(&f, &s, "POST", "/materials/commands", Some(&json!({"request_id":"foreign","material_id":"foreign","base_version":0,"operation":{"type":"create","kind":"note","data":{"title":"foreign","collection":"","tags":[],"links":[],"content":"must not write","url":null,"file":null}}}))), "access_scope_mismatch");
     assert_eq!(f.count("SELECT max(sequence) FROM object_changes"), before);
     assert_eq!(f.count("SELECT count(*) FROM material_entries"), 0);
     s.stop();
@@ -210,8 +196,8 @@ fn module_sync_stale_writes_search_and_references_respect_the_domain_boundary() 
         "material-private-title",
         "material-private-body",
     );
-    let login = module_login(&f, &s, &key, "time", None);
-    let mut app = ModuleReplica::open(&f, &s, module_header(&f, &login), "time");
+    let login = key_login(&f, &s, &key, None, true);
+    let mut app = ModuleReplica::open(&f, &s, program_header(&f, &login), "time");
     app.sync(&f, &s, 2);
     let edit = |request: &str, title: &str| json!({"request_id":request,"base_version":1,"title":title,"completed":false,"deadline":null,"plan":null});
     assert_eq!(
@@ -264,16 +250,21 @@ fn module_sync_stale_writes_search_and_references_respect_the_domain_boundary() 
     let search = app.request(&f, &s, "GET", "/search?q=private", None);
     assert_eq!(search.status, 200);
     assert!(!search.body["items"].as_array().unwrap().is_empty());
+    let filtered = app.request(&f, &s, "GET", "/search?kind=material", None);
+    assert_eq!(filtered.status, 200);
+    assert!(
+        filtered.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "material")
+    );
     assert!(
         search.body["items"]
             .as_array()
             .unwrap()
             .iter()
-            .all(|item| item["kind"] == "todo")
-    );
-    rejected(
-        app.request(&f, &s, "GET", "/search?kind=material", None),
-        "access_scope_mismatch",
+            .any(|i| i["kind"] == "todo")
     );
     let reference = app.request(
         &f,
@@ -309,8 +300,8 @@ fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
     let mut apps = Vec::new();
     let mut logins = Vec::new();
     for scope in ["time", "finance", "material", "mail", "vault"] {
-        let login = module_login(&f, &s, &key, scope, None);
-        let h = module_header(&f, &login);
+        let login = key_login(&f, &s, &key, None, true);
+        let h = program_header(&f, &login);
         let mut app = ModuleReplica::open(&f, &s, h, scope);
         app.sync(&f, &s, 1);
         assert_eq!(
@@ -371,9 +362,9 @@ fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
         .into_iter()
         .zip(logins)
     {
-        let login = module_login(&f, &s, &key, scope, None);
+        let login = key_login(&f, &s, &key, None, true);
         assert_eq!(login.body["namespace"], client);
-        let h = module_header(&f, &login);
+        let h = program_header(&f, &login);
         let mut app = ModuleReplica::open(&f, &s, h, scope);
         app.sync(&f, &s, 2);
         let expected = match scope {
@@ -386,11 +377,6 @@ fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
             f.count("SELECT max(sequence) FROM object_changes")
         );
     }
-    // An unchanged all client still sees the complete global stream.
-    assert_eq!(
-        call(&f, &s, &writer, "GET", "/auth/context", None).body["access_scope"],
-        Value::Null
-    );
     let global = pull(&f, &s, &writer, 0, 200);
     assert_eq!(global.status, 200);
     assert_eq!(global.body["changes"].as_array().unwrap().len(), 14);
@@ -411,8 +397,8 @@ fn module_sync_empty_pages_advance_without_registration() {
     let key = owner_key(&f, "init");
     let mut s = Server::start(&f);
     let writer = program_header(&f, &key_login(&f, &s, &key, None, true));
-    let login = module_login(&f, &s, &key, "time", None);
-    let mut app = ModuleReplica::open(&f, &s, module_header(&f, &login), "time");
+    let login = key_login(&f, &s, &key, None, true);
+    let mut app = ModuleReplica::open(&f, &s, program_header(&f, &login), "time");
     assert!(
         app.page(&f, &s, 1).body["changes"]
             .as_array()
@@ -436,8 +422,8 @@ fn module_sync_byte_pages_survive_restart_with_global_gaps() {
         note(&f, &s, &writer, &format!("large-{n}"), &content);
         todo(&f, &s, &writer, &format!("gap-{n}"));
     }
-    let login = module_login(&f, &s, &key, "material", None);
-    let h = module_header(&f, &login);
+    let login = key_login(&f, &s, &key, None, true);
+    let h = program_header(&f, &login);
     let mut app = ModuleReplica::open(&f, &s, h.clone(), "material");
     let first = app.page(&f, &s, 200);
     assert_eq!(first.status, 200);
@@ -499,8 +485,8 @@ fn restored_session_writes_before_first_pull_and_replays_without_duplication() {
     let writer = program_header(&f, &key_login(&f, &s, &key, None, true));
     todo(&f, &s, &writer, "retained-task");
     note(&f, &s, &writer, "private-note", "material-private-content");
-    let login = module_login(&f, &s, &key, "time", None);
-    let mut original = ModuleReplica::open(&f, &s, module_header(&f, &login), "time");
+    let login = key_login(&f, &s, &key, None, true);
+    let mut original = ModuleReplica::open(&f, &s, program_header(&f, &login), "time");
     original.sync(&f, &s, 1);
     let local_bytes = fs::read(&original.path).unwrap();
     let old_generation = f.generation();
@@ -511,8 +497,8 @@ fn restored_session_writes_before_first_pull_and_replays_without_duplication() {
     let mut second = Server::start(&restored);
     assert_ne!(restored.generation(), old_generation);
     assert_eq!(original.page(&restored, &second, 200).status, 401);
-    let new_login = module_login(&restored, &second, &key, "time", None);
-    let new_header = module_header(&restored, &new_login);
+    let new_login = key_login(&restored, &second, &key, None, true);
+    let new_header = program_header(&restored, &new_login);
     assert_ne!(new_login.body["namespace"], login.body["namespace"]);
     let stale = request_text_generation(
         &restored,

@@ -12,7 +12,7 @@ pub(crate) use queries::{plan_range, range};
 use super::relations::Relations;
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{OwnerContext, Scope},
+    identity::OwnerContext,
 };
 use rusqlite::{OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
@@ -253,7 +253,7 @@ fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Valu
 
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "todo",
-    scope: Scope::Time,
+    scope: crate::core::sync::Module::Time,
     request_table: "todo_requests",
     sync_columns: &[
         "todo_id",
@@ -299,7 +299,6 @@ fn search_project(
 pub(crate) const SEARCH_SOURCE: crate::core::search::SearchSource =
     crate::core::search::SearchSource {
         kind: "todo",
-        scope: Scope::Time,
         exact_sql: "SELECT id,'todo',json_object('title',title,'completed',completed) FROM todos WHERE deleted=0 AND id=?1 AND (?2='' OR instr(lower(title),?2)>0) ORDER BY id COLLATE BINARY LIMIT ?3",
         list_sql: "SELECT id,'todo',json_object('title',title,'completed',completed) FROM todos WHERE deleted=0 AND ?1 IS NULL AND (?2='' OR instr(lower(title),?2)>0) ORDER BY id COLLATE BINARY LIMIT ?3",
         project: search_project,
@@ -353,7 +352,6 @@ fn mutate(
     device: OwnerContext,
     mut request: Mutation,
 ) -> Result<Reply, ApiError> {
-    device.access_scope.check(Scope::Time)?;
     request.normalize().map_err(ApiError::bad_request)?;
     // Includes the path ID and operation (therefore the method/path meaning).
     // Typed serialization preserves text exactly, normalizes JSON property order,

@@ -200,7 +200,7 @@ fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Valu
 
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "finance",
-    scope: crate::core::identity::Scope::Finance,
+    scope: crate::core::sync::Module::Finance,
     request_table: "finance_requests",
     sync_columns: &["finance_id", "finance_data"],
     decode_sync_row,
@@ -235,7 +235,6 @@ fn search_project(
 pub(crate) const SEARCH_SOURCE: crate::core::search::SearchSource =
     crate::core::search::SearchSource {
         kind: "finance",
-        scope: crate::core::identity::Scope::Finance,
         exact_sql: "SELECT id,kind,json_object('id',id,'kind',kind,'version',version,'deleted',json('false'),'created_at',created_at,'updated_at',updated_at,'data',json(data)) FROM finance_entries WHERE deleted=0 AND id=?1 AND (?2='' OR EXISTS(SELECT 1 FROM json_tree(data) WHERE key IN('name','category','note','month','currency') AND type='text' AND instr(lower(value),?2)>0)) ORDER BY id COLLATE BINARY LIMIT ?3",
         list_sql: "SELECT id,kind,json_object('id',id,'kind',kind,'version',version,'deleted',json('false'),'created_at',created_at,'updated_at',updated_at,'data',json(data)) FROM finance_entries WHERE deleted=0 AND ?1 IS NULL AND (?2='' OR EXISTS(SELECT 1 FROM json_tree(data) WHERE key IN('name','category','note','month','currency') AND type='text' AND instr(lower(value),?2)>0)) ORDER BY id COLLATE BINARY LIMIT ?3",
         project: search_project,

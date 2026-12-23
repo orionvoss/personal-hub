@@ -839,5 +839,13 @@ fn current_project_pages_and_receipts_survive_a_new_session() {
     assert_eq!(finance.status, 200);
     assert_eq!(finance.body["high_watermark"], 0);
     assert_eq!(finance.body["changes"], json!([]));
+    assert_eq!(
+        call(&f, &s, &a, "POST", "/auth/logout", Some(&json!({}))).status,
+        200
+    );
+    let c = program_header(&f, &key_login(&f, &s, &key, None, true));
+    assert_eq!(f.count("SELECT count(*) FROM owner_sessions"), 2);
+    assert_eq!(push(&f, &s, &c, &create).body, first.body);
+    assert_eq!(push(&f, &s, &b, &remove).body, deleted.body);
     s.stop();
 }

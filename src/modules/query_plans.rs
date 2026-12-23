@@ -99,16 +99,10 @@ fn paged_domain_queries_seek_primary_keys_and_preserve_cursor_boundaries() {
 
 #[test]
 fn module_stream_queries_seek_their_scope_and_sequence_without_sorting() {
-    use crate::core::{identity::Scope, sync::module_select_sql};
+    use crate::core::sync::{Module, module_select_sql};
     let mut connection = Connection::open_in_memory().unwrap();
     crate::core::storage::upgrade(&mut connection).unwrap();
-    for scope in [
-        Scope::Time,
-        Scope::Finance,
-        Scope::Material,
-        Scope::Mail,
-        Scope::Vault,
-    ] {
+    for &scope in Module::ALL {
         let sql = module_select_sql(super::SYNC_ENTITIES, scope, true);
         let plan: Vec<String> = connection
             .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))

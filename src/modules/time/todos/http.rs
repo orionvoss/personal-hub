@@ -3,7 +3,7 @@ use super::{Deadline, List, Mutation, Operation, Plan, mutate, queries};
 use crate::{
     core::{
         http::{ApiError, Reply},
-        identity::{self as auth, Credential, Scope},
+        identity::{self as auth, Credential},
         storage::Database,
         sync,
     },
@@ -226,7 +226,6 @@ async fn create_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Json(request) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
             transaction,
@@ -286,7 +285,6 @@ async fn title_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(request) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -314,7 +312,6 @@ async fn completion_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(request) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -342,7 +339,6 @@ async fn delete_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(request) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -367,7 +363,6 @@ async fn read_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         queries::read(transaction, &id)
     })
@@ -382,7 +377,6 @@ async fn list_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Query(query) = query.map_err(|_| ApiError::bad_request("invalid_query"))?;
         queries::list(transaction, query)
     })
@@ -398,7 +392,6 @@ async fn deadline_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(request) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -426,7 +419,6 @@ async fn details_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(request) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -456,7 +448,6 @@ async fn plan_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(request) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -482,7 +473,6 @@ async fn planned_details_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(request) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -513,7 +503,6 @@ async fn relations_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -541,7 +530,6 @@ async fn organized_details_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -573,7 +561,6 @@ async fn skip_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -599,7 +586,6 @@ async fn scheduled_details_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(
@@ -633,7 +619,6 @@ async fn recurring_details_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(database, credential, move |transaction, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Time)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_todo_id"))?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(

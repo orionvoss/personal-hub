@@ -1,7 +1,7 @@
 //! Finite, read-only projections of the existing domain authorities.
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{self, Credential, Scope, valid_id},
+    identity::{self, Credential, valid_id},
     storage::Database,
     sync,
 };
@@ -27,7 +27,6 @@ pub(crate) struct Item {
 
 pub(crate) struct SearchSource {
     pub(crate) kind: &'static str,
-    pub(crate) scope: Scope,
     pub(crate) exact_sql: &'static str,
     pub(crate) list_sql: &'static str,
     pub(crate) project: fn(&Connection, String, String, String) -> Result<Item, ApiError>,
@@ -113,17 +112,12 @@ async fn search(
         let (items, has_more) = if let Some(kind) = q.kind.as_deref() {
             let source = find_source(sources, kind)
                 .ok_or_else(|| ApiError::bad_request("invalid_search_query"))?;
-            device.access_scope.check(source.scope)?;
             let mut items = select(tx, source, None, &needle, cap + 1)?;
             let has_more = items.len() > cap;
             items.truncate(cap);
             (items, has_more)
         } else {
-            let mut ordered: Vec<_> = sources
-                .iter()
-                .copied()
-                .filter(|source| device.access_scope.allows(source.scope))
-                .collect();
+            let mut ordered = sources.to_vec();
             ordered.sort_by_key(|source| source.kind);
             let mut buckets = Vec::with_capacity(ordered.len());
             for source in ordered {

@@ -1,9 +1,6 @@
 //! Unified history paging, scoped module streams, and read-only snapshot row projection.
 use super::{EntityAdapter, Pull, find_entity};
-use crate::core::{
-    http::{ApiError, Reply, json_bytes},
-    identity::{OwnerContext, Scope},
-};
+use crate::core::http::{ApiError, Reply, json_bytes};
 use rusqlite::{Row, Transaction, params};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -36,7 +33,7 @@ fn select_columns<'a>(entities: impl Iterator<Item = &'a &'a EntityAdapter>) -> 
 
 fn module_scope_expr(entities: &[&EntityAdapter]) -> String {
     let mut branches = Vec::new();
-    for scope in Scope::ALL.iter().copied().filter(|s| !s.is_all()) {
+    for scope in super::Module::ALL.iter().copied() {
         let grouped: Vec<_> = entities
             .iter()
             .filter(|e| e.scope == scope && e.entity_type != scope.as_str())
@@ -59,7 +56,7 @@ fn module_scope_expr(entities: &[&EntityAdapter]) -> String {
 
 pub(crate) fn module_select_sql(
     entities: &[&EntityAdapter],
-    scope: Scope,
+    scope: super::Module,
     current: bool,
 ) -> String {
     let columns = select_columns(entities.iter().filter(|e| e.scope == scope));
@@ -90,12 +87,8 @@ pub(crate) fn high_watermark(transaction: &Transaction<'_>) -> Result<i64, ApiEr
 pub(super) fn pull(
     transaction: &Transaction<'_>,
     entities: &'static [&'static EntityAdapter],
-    device: OwnerContext,
     query: Pull,
 ) -> Result<Reply, ApiError> {
-    if !device.access_scope.is_all() {
-        return Err(ApiError::conflict("module_sync_required"));
-    }
     let high = high_watermark(transaction)?;
     if query.current || query.after < 0 || query.after > high {
         return Err(ApiError::bad_request("invalid_cursor"));
@@ -142,7 +135,7 @@ pub(super) fn pull(
 pub(super) fn module_pull(
     tx: &Transaction<'_>,
     entities: &'static [&'static EntityAdapter],
-    scope: Scope,
+    scope: super::Module,
     query: Pull,
 ) -> Result<Reply, ApiError> {
     if !(1..=200).contains(&query.limit) {

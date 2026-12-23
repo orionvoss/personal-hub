@@ -8,7 +8,7 @@ pub(crate) use super::dates::{Ending, Frequency, Rule};
 pub(super) use queries::instances;
 
 use crate::{
-    core::identity::{Scope, valid_id},
+    core::identity::valid_id,
     modules::time::{
         dates,
         events::{EventData, EventTime},
@@ -94,7 +94,7 @@ fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Valu
 
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "series",
-    scope: Scope::Time,
+    scope: crate::core::sync::Module::Time,
     request_table: "series_requests",
     sync_columns: &["series_id", "series_data"],
     decode_sync_row,

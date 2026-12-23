@@ -9,7 +9,7 @@ use super::{
 };
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{self, Credential, OwnerContext, Scope},
+    identity::{self, Credential, OwnerContext},
     storage::Database,
     sync,
 };
@@ -35,7 +35,6 @@ pub(crate) struct Authorize {
 }
 fn gate(headers: &HeaderMap, device: &OwnerContext) -> Result<(), ApiError> {
     sync::check_generation(headers, device)?;
-    device.access_scope.check(Scope::Mail)?;
     Ok(())
 }
 fn available(s: &Snapshot) -> Result<&AccountData, ApiError> {

@@ -195,8 +195,8 @@ fn mail_gmail_native_callback_revocation_reauthorization_and_restart() {
     let key = owner_key(&f, "init");
     let peer = MailProvider::start();
     let mut s = start(&f, &peer);
-    let login = module_login(&f, &s, &key, "mail", None);
-    let h = module_header(&f, &login);
+    let login = key_login(&f, &s, &key, None, true);
+    let h = program_header(&f, &login);
     let mut app = ModuleReplica::open(&f, &s, h, "mail");
     app.sync(&f, &s, 1);
     create_account(&f, &s, &app.header, "gmail", "gmail", "gmail");

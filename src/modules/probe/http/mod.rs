@@ -104,13 +104,7 @@ pub(crate) fn routes(probe: Arc<ProbeState>) -> Router<Arc<crate::core::storage:
 /// Authenticate owner browser/program session against the main Personal Hub database.
 pub(super) async fn verify_owner(probe: &ProbeState, headers: &HeaderMap) -> Result<(), ApiError> {
     let credential = Credential::from_headers(headers)?;
-    identity::authorized_read(Arc::clone(&probe.main_db), credential, |_, device| {
-        if !device.access_scope.is_all() {
-            return Err(ApiError::conflict("access_scope_mismatch"));
-        }
-        Ok(())
-    })
-    .await
+    identity::authorized_read(Arc::clone(&probe.main_db), credential, |_, _| Ok(())).await
 }
 
 /// Authenticate owner and load hub time zone in a single deferred SQLite snapshot.
@@ -119,10 +113,7 @@ pub(super) async fn verify_owner_with_tz(
     headers: &HeaderMap,
 ) -> Result<Tz, ApiError> {
     let credential = Credential::from_headers(headers)?;
-    identity::authorized_read(Arc::clone(&probe.main_db), credential, |tx, device| {
-        if !device.access_scope.is_all() {
-            return Err(ApiError::conflict("access_scope_mismatch"));
-        }
+    identity::authorized_read(Arc::clone(&probe.main_db), credential, |tx, _| {
         Ok(dates::hub_zone(tx)?)
     })
     .await

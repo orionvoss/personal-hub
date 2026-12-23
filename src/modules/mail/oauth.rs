@@ -7,7 +7,7 @@ use super::{
 };
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{self, Credential, OwnerContext, Scope},
+    identity::{self, Credential, OwnerContext},
     storage::Database,
     sync,
 };
@@ -40,10 +40,6 @@ struct Authorization {
     generation: String,
     private: String,
 }
-fn check_client_scope(device: &OwnerContext) -> Result<(), ApiError> {
-    device.access_scope.check(Scope::Mail)?;
-    Ok(())
-}
 async fn account(
     db: Arc<Database>,
     headers: HeaderMap,
@@ -53,7 +49,6 @@ async fn account(
     let binding = credential.oauth_session_binding();
     identity::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        check_client_scope(&device)?;
         let s =
             storage::load(tx, &id)?.ok_or_else(|| ApiError::not_found("mail_account_not_found"))?;
         if !matches!(&s.data,Some(Data::Account(d)) if d.enabled) {
@@ -75,7 +70,6 @@ async fn save_state(
     let hash = state_hash(&raw)?;
     storage::internal(db,move|tx|{
         let current=identity::authorize_oauth_session(tx,&binding,&device.receipt_namespace)?;
-        check_client_scope(&current)?;
         if current.sync_generation!=device.sync_generation{return Err(ApiError::conflict("sync_generation_mismatch"));}
         if storage::load(tx,&snapshot.id)?.is_none_or(|s|s.version!=snapshot.version){return Err(ApiError::conflict("mail_account_changed"));}
         tx.execute("INSERT INTO mail_authorizations(state_hash,account_id,account_version,provider,owner_session_hash,receipt_namespace,generation,private_json,expires_at,consumed) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,0)",(hash,&snapshot.id,snapshot.version,provider.as_str(),binding.as_slice(),&device.receipt_namespace,&device.sync_generation,private,now()+600))?;Ok(())
@@ -134,7 +128,6 @@ fn consume(
         return Err(ApiError::bad_request("mail_invalid_authorization_state"));
     }
     let device = identity::authorize_oauth_session(tx, &value.3, &value.4)?;
-    check_client_scope(&device)?;
     if device.sync_generation != value.5 {
         return Err(ApiError::conflict("sync_generation_mismatch"));
     }
@@ -161,7 +154,6 @@ async fn publish(
 ) -> Result<Reply, ApiError> {
     storage::internal(db,move|tx|{
         let actor=identity::authorize_oauth_session(tx,&auth.session,&auth.client_id)?;
-        check_client_scope(&actor)?;
         if actor.sync_generation!=auth.generation{return Err(ApiError::conflict("sync_generation_mismatch"));}
         let mut s=storage::load(tx,&auth.account_id)?.ok_or_else(||ApiError::not_found("mail_account_not_found"))?;
         if s.version!=auth.account_version{return Err(ApiError::conflict("mail_account_changed"));}

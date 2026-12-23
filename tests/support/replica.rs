@@ -178,28 +178,6 @@ impl Replica {
     }
 }
 
-pub(crate) fn module_login(
-    f: &Fixture,
-    s: &Server,
-    key: &str,
-    scope: &str,
-    client: Option<Value>,
-) -> Response {
-    let h = f.header(
-        &format!("module-login-{}.headers", process::random_hex()),
-        &format!("X-Personal-Hub-Login: 1\nOrigin: http://{}\n", s.address),
-    );
-    let mut body = json!({"auth_key":auth_key(key),"program":true,"access_scope":scope});
-    if let Some(client) = client {
-        body["client"] = client;
-    }
-    call(f, s, &h, "POST", "/auth/login", Some(&body))
-}
-
-pub(crate) fn module_header(f: &Fixture, login: &Response) -> PathBuf {
-    program_header(f, login)
-}
-
 pub(crate) fn scope_for_kind(kind: &str) -> &str {
     match kind {
         "todo" | "event" | "series" | "project" | "todo_series" => "time",
@@ -228,7 +206,6 @@ impl ModuleReplica {
     pub(crate) fn open(f: &Fixture, s: &Server, header: PathBuf, scope: &str) -> Self {
         let me = call(f, s, &header, "GET", "/auth/context", None);
         assert_eq!(me.status, 200);
-        assert_eq!(me.body["access_scope"], scope);
 
         let path = f
             .directory

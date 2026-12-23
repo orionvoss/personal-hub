@@ -107,7 +107,6 @@ CREATE TABLE owner_login_limit (
 
 CREATE TABLE owner_sessions (
     session_id TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))) CHECK(length(session_id)=32),
-    access_scope TEXT NOT NULL DEFAULT 'all' CHECK (access_scope IN ('all','time','finance','material','mail','vault')),
     token_hash BLOB PRIMARY KEY NOT NULL CHECK(length(token_hash)=32),
     receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),
     epoch INTEGER NOT NULL CHECK(epoch>0),

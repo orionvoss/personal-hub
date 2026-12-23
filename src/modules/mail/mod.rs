@@ -24,7 +24,7 @@ pub(crate) const BACKUP_DOMAIN: crate::core::backup::BackupDomain =
         ],
     };
 
-use crate::core::{http::ApiError, identity::Scope};
+use crate::core::http::ApiError;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use driver::{recover_inflight, shutdown};
@@ -46,7 +46,7 @@ fn decode_sync_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Valu
 
 pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sync::EntityAdapter {
     entity_type: "mail",
-    scope: Scope::Mail,
+    scope: crate::core::sync::Module::Mail,
     request_table: "mail_requests",
     sync_columns: &["mail_id", "mail_data"],
     decode_sync_row,
@@ -75,7 +75,6 @@ fn search_project(
 pub(crate) const SEARCH_SOURCE: crate::core::search::SearchSource =
     crate::core::search::SearchSource {
         kind: "mail",
-        scope: Scope::Mail,
         exact_sql: "SELECT o.id,o.kind,o.data FROM mail_objects o LEFT JOIN mail_message_search s ON s.object_id=o.id WHERE o.deleted=0 AND NOT(o.kind='folder' AND json_extract(o.data,'$.remote_missing')=1) AND o.id=?1 AND (?2='' OR instr(lower(coalesce(s.text,'')||' '||coalesce(json_extract(o.data,'$.subject'),'')||' '||coalesce(json_extract(o.data,'$.label'),'')||' '||coalesce(json_extract(o.data,'$.address'),'')||' '||coalesce(json_extract(o.data,'$.display_name'),'')),?2)>0) ORDER BY o.id COLLATE BINARY LIMIT ?3",
         list_sql: "SELECT o.id,o.kind,o.data FROM mail_objects o LEFT JOIN mail_message_search s ON s.object_id=o.id WHERE o.deleted=0 AND NOT(o.kind='folder' AND json_extract(o.data,'$.remote_missing')=1) AND ?1 IS NULL AND (?2='' OR instr(lower(coalesce(s.text,'')||' '||coalesce(json_extract(o.data,'$.subject'),'')||' '||coalesce(json_extract(o.data,'$.label'),'')||' '||coalesce(json_extract(o.data,'$.address'),'')||' '||coalesce(json_extract(o.data,'$.display_name'),'')),?2)>0) ORDER BY o.id COLLATE BINARY LIMIT ?3",
         project: search_project,

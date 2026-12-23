@@ -6,7 +6,7 @@ use super::{
 };
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{self as auth, Credential, OwnerContext, Scope},
+    identity::{self as auth, Credential, OwnerContext},
     storage::Database,
     sync,
 };
@@ -42,7 +42,6 @@ async fn mutate_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Finance)?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         mutate(tx, device, r)
     })
@@ -56,7 +55,6 @@ async fn read_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Finance)?;
         let Path(id) = id.map_err(|_| ApiError::bad_request("invalid_finance_id"))?;
         queries::read(tx, &id)
     })
@@ -73,7 +71,6 @@ macro_rules! query_handler {
             let credential = Credential::from_headers(&headers)?;
             auth::authorized_read(db, credential, move |tx, device| {
                 sync::check_generation(&headers, &device)?;
-                device.access_scope.check(Scope::Finance)?;
                 crate::core::http::validate_query(raw.as_deref()).map_err(ApiError::bad_request)?;
                 let Query(q) = q.map_err(|_| ApiError::bad_request("invalid_finance_query"))?;
                 $action(tx, q)
@@ -92,7 +89,6 @@ async fn recent_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Finance)?;
         queries::recent(tx)
     })
     .await
@@ -105,7 +101,6 @@ async fn categories_handler(
     let credential = Credential::from_headers(&headers)?;
     auth::authorized_read(db, credential, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Finance)?;
         queries::categories(tx)
     })
     .await
@@ -116,7 +111,6 @@ pub(super) fn mutate(
     device: OwnerContext,
     mut r: Mutation,
 ) -> Result<Reply, ApiError> {
-    device.access_scope.check(Scope::Finance)?;
     r.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&r).map_err(|_| ApiError::internal())?;
     let cached=tx.query_row("SELECT request_json,response_status,response_json FROM finance_requests WHERE receipt_namespace=?1 AND request_id=?2",

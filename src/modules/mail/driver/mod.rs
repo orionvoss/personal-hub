@@ -5,7 +5,7 @@ mod sync;
 
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{self, Credential, Scope, valid_id},
+    identity::{self, Credential, valid_id},
     storage::Database,
     sync as core_sync,
 };
@@ -99,7 +99,6 @@ async fn trigger_owned(
 ) -> Result<Reply, ApiError> {
     let (reply, start) = identity::authorized(db.clone(), credential, move |tx, device| {
         core_sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Mail)?;
         if !valid_id(&account_id) || !valid_id(&request_id) {
             return Err(ApiError::bad_request("invalid_mail_sync_request"));
         }
@@ -170,7 +169,6 @@ pub(crate) async fn status(
     let credential = Credential::from_headers(&headers)?;
     identity::authorized_read(db, credential, move |tx, device| {
         core_sync::check_generation(&headers, &device)?;
-        device.access_scope.check(Scope::Mail)?;
         let mut stmt = tx.prepare(
             "SELECT account_id,request_id,started_at,finished_at,state,error
              FROM mail_sync_runs WHERE rowid IN (SELECT max(rowid) FROM mail_sync_runs

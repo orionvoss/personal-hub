@@ -13,8 +13,8 @@ fn mail_graph_native_reauthorization_and_delta_reset() {
     let key = owner_key(&f, "init");
     let peer = MailProvider::start();
     let mut s = start(&f, &peer);
-    let login = module_login(&f, &s, &key, "mail", None);
-    let mut app = ModuleReplica::open(&f, &s, module_header(&f, &login), "mail");
+    let login = key_login(&f, &s, &key, None, true);
+    let mut app = ModuleReplica::open(&f, &s, program_header(&f, &login), "mail");
     app.sync(&f, &s, 1);
     let h = &app.header;
     create_account(&f, &s, h, "native-graph", "graph", "graph");
@@ -214,8 +214,8 @@ fn mail_client_can_authorize_before_pulling_changes() {
     let mut s = start(&f, &peer);
     let writer = program_header(&f, &key_login(&f, &s, &key, None, true));
     create_account(&f, &s, &writer, "native-graph", "graph", "graph");
-    let login = module_login(&f, &s, &key, "mail", None);
-    let mut app = ModuleReplica::open(&f, &s, module_header(&f, &login), "mail");
+    let login = key_login(&f, &s, &key, None, true);
+    let mut app = ModuleReplica::open(&f, &s, program_header(&f, &login), "mail");
     let state = graph_authorization(&f, &s, &app.header, &peer, "native-graph");
     callback(&f, &s, &state, "complete");
     assert_eq!(

@@ -3,7 +3,7 @@ use super::{
 };
 use crate::core::{
     http::{ApiError, Reply},
-    identity::{OwnerContext, Scope, valid_id},
+    identity::{OwnerContext, valid_id},
 };
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::json;
@@ -13,7 +13,6 @@ pub(crate) fn mutate(
     device: OwnerContext,
     mut request: Mutation,
 ) -> Result<Reply, ApiError> {
-    device.access_scope.check(Scope::Mail)?;
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
     let prior = tx

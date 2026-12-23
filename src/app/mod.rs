@@ -100,19 +100,16 @@ async fn upload_admission(
     request: Request,
     next: Next,
 ) -> Response {
-    let scope = match (request.method(), request.uri().path()) {
-        (&Method::POST, "/materials/blobs") => identity::Scope::Material,
-        _ => return next.run(request).await,
-    };
+    if request.method() != Method::POST || request.uri().path() != "/materials/blobs" {
+        return next.run(request).await;
+    }
     let headers = request.headers().clone();
     let credential = match Credential::from_headers(&headers) {
         Ok(credential) => credential,
         Err(error) => return error.into_response(),
     };
     let admission = identity::authorized_read(db, credential, move |_, device| {
-        sync::check_generation(&headers, &device)?;
-        device.access_scope.check(scope)?;
-        Ok(())
+        sync::check_generation(&headers, &device)
     })
     .await;
     match admission {

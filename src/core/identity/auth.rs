@@ -1,5 +1,5 @@
 //! Request credential extraction, session verification, and write-locked transactions.
-use super::{OwnerContext, Scope, valid_id};
+use super::{OwnerContext, valid_id};
 use crate::core::{config, http::ApiError, storage::Database};
 use axum::http::{
     HeaderMap,
@@ -228,7 +228,7 @@ impl Credential {
                         (s.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3
                          OR s.last_seen<=?3-CASE WHEN s.program=1 THEN 2592000 ELSE 604800 END
                          OR s.program!=?4),
-                        s.csrf, s.access_scope, s.last_seen,
+                        s.csrf, s.last_seen,
                         e.id, e.token_hash, e.expires_at, h.generation
                  FROM owner_sessions s
                  JOIN database_state h ON h.singleton=1
@@ -248,12 +248,11 @@ impl Credential {
                         row.get::<_, Vec<u8>>(0)?,
                         row.get::<_, bool>(1)?,
                         row.get::<_, String>(2)?,
-                        row.get::<_, Scope>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, Option<i64>>(5)?,
-                        row.get::<_, Option<Vec<u8>>>(6)?,
-                        row.get::<_, Option<i64>>(7)?,
-                        row.get::<_, String>(8)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, Option<i64>>(4)?,
+                        row.get::<_, Option<Vec<u8>>>(5)?,
+                        row.get::<_, Option<i64>>(6)?,
+                        row.get::<_, String>(7)?,
                     ))
                 },
             )
@@ -263,7 +262,6 @@ impl Credential {
             expected,
             revoked,
             csrf,
-            scope,
             last_seen,
             entry_id,
             entry_stored_hash,
@@ -273,7 +271,6 @@ impl Credential {
             vec![0; 32],
             true,
             String::new(),
-            Scope::All,
             0,
             None,
             None,
@@ -334,7 +331,6 @@ impl Credential {
                 csrf: self.discovery.then_some(csrf),
                 receipt_namespace: self.receipt_namespace.clone(),
                 sync_generation: generation,
-                access_scope: scope,
             },
             renewed,
         ))
@@ -355,7 +351,7 @@ pub(crate) fn authorize_oauth_session(
     }
     let result = transaction
         .query_row(
-            "SELECT h.generation,s.access_scope
+            "SELECT h.generation
          FROM owner_sessions s
          JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL AND o.epoch=s.epoch
          JOIN database_state h ON h.singleton=1
@@ -370,7 +366,6 @@ pub(crate) fn authorize_oauth_session(
                     csrf: None,
                     receipt_namespace: client_id.to_owned(),
                     sync_generation: row.get(0)?,
-                    access_scope: row.get(1)?,
                 })
             },
         )

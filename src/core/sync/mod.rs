@@ -5,17 +5,43 @@ pub(crate) mod http;
 #[cfg(test)]
 pub(crate) use changes::module_select_sql;
 
-use crate::core::{
-    http::ApiError,
-    identity::{OwnerContext, Scope},
-};
+use crate::core::{http::ApiError, identity::OwnerContext};
 use rusqlite::Row;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Module {
+    Time,
+    Finance,
+    Material,
+    Mail,
+    Vault,
+}
+
+impl Module {
+    pub(crate) const ALL: &[Self] = &[
+        Self::Time,
+        Self::Finance,
+        Self::Material,
+        Self::Mail,
+        Self::Vault,
+    ];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Time => "time",
+            Self::Finance => "finance",
+            Self::Material => "material",
+            Self::Mail => "mail",
+            Self::Vault => "vault",
+        }
+    }
+}
 use serde_json::Value;
 
 pub(crate) struct EntityAdapter {
     pub(crate) entity_type: &'static str,
-    pub(crate) scope: Scope,
+    pub(crate) scope: Module,
     pub(crate) request_table: &'static str,
     /// Sync-history columns contributed by this entity.
     pub(crate) sync_columns: &'static [&'static str],
