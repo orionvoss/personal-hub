@@ -2,9 +2,9 @@
 
 ## 当前实现
 
-一个所有者，一把访问密钥，多个独立会话。浏览器共享 Cookie，MCP 使用自己的会话。所有客户端通过同一业务 API 访问同一份数据。
+一个所有者，一把访问密钥，多个独立且同权的会话。浏览器共享 Cookie，MCP 使用自己的会话。所有客户端通过同一业务 API 访问同一份数据。
 
-Rust 模块化单体使用 Axum、Tokio 和 rusqlite。五个业务模块共享一个 SQLite 主库。探针采集与机器凭据保持隔离。Mox 负责自建邮箱入站。
+Rust 模块化单体使用 Axum、Tokio 和 rusqlite。五个业务模块共享一个 SQLite 主库。探针采集与机器凭据保持隔离。仅在自建域名邮箱时使用 Mox 处理入站。
 网页入口由 `core/identity/entry.rs` 控制（22 位无填充 Base64URL 邀请凭证、180 天滑动授权），业务鉴权在原事务中复查会话有效性。Caddy 在同一回环服务前分隔工作台与 Agent，单机与双机模板见[HTTPS 入口](deployment.md#https-入口)。
 
 
@@ -14,6 +14,7 @@ Rust 模块化单体使用 Axum、Tokio 和 rusqlite。五个业务模块共享�
 src/
   main.rs                  # 进程入口与命令行参数分派
   app/                     # 命令分流、生命周期、路由组装与统一静态资源表
+    maintenance.rs         # 本机只读检查、存储统计、无引用上传回收
     mod.rs                 # 应用启动、路由组装与公共状态
     assets.rs              # 首页、共享与五领域资源清单及离线 Shell manifest
     runtime.rs             # 服务生命周期、单连接准入、SIGINT/SIGTERM 停机与阻塞排空
@@ -28,7 +29,7 @@ src/
     config.rs              # 服务配置、PUBLIC/AGENT 源解析与进程级缓存
     dates.rs               # 严格日期/IANA/DST 与时间戳解析工具
     secrets.rs             # 共享私有密钥文件读写与 SealedBox（AES-256-GCM）
-    identity/              # mod.rs 上下文/范围；entry.rs 邀请与滑动入口；auth.rs 会话密钥；http.rs 登录；owner.rs 本机命令
+    identity/              # mod.rs 会话上下文；entry.rs 邀请与滑动入口；auth.rs 会话密钥；http.rs 登录；owner.rs 本机命令
     storage/               # 单连接 worker、初始 Schema、启动检查
     http/                  # mod.rs 固定错误/Reply/查询串校验/响应头；assets.rs 公共静态资源、ETag 与安全头
     sync/                  # 对象适配、世代和协议检查、变化分页
@@ -110,7 +111,7 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 身份验证、会话撤销、登录凭据派生及私人入口在 `core/identity` 中实现。具体行为见[认证与数据写入](26-owner-access-sync-design.md)。
 
-`EntityAdapter` 描述对象类型、范围、变化列和回执表。领域负责判定冲突和记录回执，通用层仅负责分页。
+`EntityAdapter` 描述对象类型、所属模块、变化列和回执表。`sync::Module` 用于数据分类和查询，与登录凭据无关。领域负责判定冲突和记录回执，通用层仅负责分页。
 
 日程权威分离：`todos`、`events` 分别保持普通待办和单次事件权威；`calendar_series` 保存重复事件聚合（默认事件、规则及按零基 `position` 排序的独立例外，显示 ID 为 `s:<系列 ID>:<position>`），未修改实例按规则重建，单次修改/取消保存完整 `EventData` 或取消状态，整组删除为父系列永久墓碑并隐藏全部子实例。待办截止（`todos.deadline`）和主执行时段（`todos.plan`）以及扩展时段、完成时刻、来源引用共用同一待办版本、请求命名空间与全局历史；`GET /events` 直接返回同一 `todo` 快照投影，不建立第二套权威。项目／时期保存在 `time_projects`，任务关系保存在 `todos.relations`，与标题、计划、截止和完成共用 `todo` 版本。
 
@@ -130,7 +131,7 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 业务命令在同一事务内完成授权、版本校验、写入与幂等回执。更新或删除冲突返回 409，用户核对后通过普通接口提交新请求。客户端在保存完整页后自行推进游标。服务端保留变化记录及必要业务审计，不维护客户端进度。
 
-`migrations/initial.sql` 是唯一初始结构。新库原子创建，启动检查结构和约束。仅支持当前结构的备份，恢复到新路径，变更世代并撤销会话。恢复后重新登录，不跨世代重放待核对请求。
+`migrations/initial.sql` 是主库唯一初始结构（schema 29）。新库原子创建，启动检查结构和约束。仅支持当前结构的备份，恢复到新路径，变更世代并撤销会话。恢复后重新登录，不跨世代重放待核对请求。
 
 ## 页面模块、统一工作区与优雅停机
 

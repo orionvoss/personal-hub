@@ -64,8 +64,9 @@ prefix/
 | `start` | 后台启动，等待本机 `/health`，日志写入私有 `logs/server.log` |
 | `serve` | 前台运行，供 systemd 等监督程序使用 |
 | `stop` | 核对 PID、进程起始时间、可执行 inode 和精确数据库路径，再发 SIGINT；不使用 killall 或强制 SIGKILL |
-| `status` / `diagnose` | 仅报告管理进程、配置、二进制、数据库／邮件密钥是否存在，以及升级门禁；读取受管进程环境核对数据库身份，不输出环境内容、不读取日志、不打开数据库 |
-| `owner init` / `convert` / `rotate` / `revoke-all` | 服务停止后执行对应正式 CLI；生成密钥的命令要求本机输出终端 |
+| `status` / `diagnose` | 报告管理进程、配置、二进制、数据库／邮件密钥是否存在，以及升级门禁；读取受管进程环境核对数据库身份，不输出环境内容、不读取日志、不打开数据库。`diagnose` 另报磁盘可用空间和最近快照时间 |
+| `inspect` / `storage` / `collect-uploads` | 分别执行只读检查、按需统计和无引用上传回收，详见[本机运维](operations.md#本机诊断与存储) |
+| `owner init` / `rotate` / `revoke-all` | 服务停止后执行对应正式 CLI；生成密钥的命令要求本机输出终端 |
 | `owner status` | **会打开数据库，空库会初始化，已有库须符合当前结构**，不能当成无副作用诊断；同样要求服务停止 |
 
 管理入口使用文件锁串行化操作。进程身份不符时拒绝发送信号；停机超时保留进程与记录供核对，不暴力清理。不要绕过管理入口同时启动同一个数据库；改配置、切换数据库或版本前先停止服务。`diagnose` 是安装状态检查，不宣称检查了数据库业务一致性；业务一致性通过显式备份校验完成。
@@ -181,6 +182,19 @@ update-personal-hub
 
 如果发布包包含新版网页外壳，服务重启后由浏览器下载并校验。先保存各标签页的编辑，再从顶栏更新入口确认重新载入。[网页外壳更新](web.md#静态网页外壳)
 
+## 可选定时备份
+
+主库使用 schema 29，只初始化空库。安装和升级不会启用计划任务。使用服务账号执行 `bin/personal-hubctl auto-backup 7` 可单次验证。命令与其他管理操作共用排他锁，冲突时失败退出。自动备份存放在私有 `backups/automatic/auto-…`，保留次数可指定 1–999，默认 7。创建命令在发布前校验清单、快照和业务历史。创建或校验失败时不会先删除旧副本。
+
+按以下步骤选择启用系统级 timer。
+
+1. 从 `current/deploy/` 复制 `personal-hub-backup.service` 和 `personal-hub-backup.timer` 到 `/etc/systemd/system/`。修改服务账号、组、两处控制脚本绝对路径和保留次数，确保与主服务使用相同私有安装目录。默认每天主机时间 03:15 运行，错过后补跑。备份成功后单独执行资料回收。无需回收时去掉 `ExecStartPost`。
+2. 管理员执行 `systemctl daemon-reload` 和 `systemctl enable --now personal-hub-backup.timer`。用 `systemctl list-timers personal-hub-backup.timer` 查看计划，用 `journalctl -u personal-hub-backup.service` 核查结果。备份或后续回收失败均使单元失败，回收失败不会撤回成功备份。停用用 `systemctl disable --now personal-hub-backup.timer`。
+3. 轮换仅处理带同名旁置 `.ok` 标记且目录、快照、清单身份与私有权限符合要求的自动副本。按 UTC 创建名从旧到新清理，保护刚完成的副本。不要改名、替换内容或混放文件。缺标记、异常权限、链接或意外文件需要人工核查。手动、升级前、探针备份和恢复目录独立保留。
+4. 定期用下节的 `check`、`restore` 验证选定的自动备份目录，传入目录而非旁置标记。计数轮换不保证磁盘永远充足，也无法防止整盘损坏。
+
+定时任务只备份主库。独立探针库用 `bin/personal-hubctl probe-backup` 和 `probe-restore 备份文件 新文件`。邮件密钥、Hub 访问密钥、运行配置、OAuth 凭据、Agent 本地凭据分别安全保管。启用 Mox 时另按[自建邮箱指南](selfhost-mail.md)备份原件、配置和证书。仅使用 Gmail 或 Microsoft Graph 时无需安装 Mox。受管配置遇到未知键直接报错，按当前模板核对。
+
 ## 一致备份与新路径恢复
 
 ```sh
@@ -191,7 +205,7 @@ update-personal-hub
   /absolute/private/personal-hub/restores/新的目录
 ```
 
-backup 可在服务运行时使用 SQLite Backup API，包括已提交 WAL；随后执行严格 check。备份／恢复目标必须是新路径，脚本不覆盖已有目标，不激活恢复副本。恢复成功后，先停止服务，再明确将私有配置的数据库路径改为返回的 `新的目录/database.sqlite3`，使用对应程序版本启动。恢复产生新世代并撤销旧会话／客户端；网页重新接入，MCP 使用新状态目录，旧未知请求仅供核对，不在新世代重发。
+backup 可在服务运行时使用 SQLite Backup API，包括已提交 WAL；随后执行严格 check。备份／恢复目标必须是新路径，脚本不覆盖已有目标，不激活恢复副本。恢复成功后，先停止服务，再明确将私有配置的数据库路径改为返回的 `新的目录/database.sqlite3`，使用对应程序版本启动。恢复产生新世代并撤销旧会话；网页重新接入，MCP 使用新状态目录，旧未知请求仅供核对，不在新世代重发。
 
 数据库备份包含资料实际文件、邮件实际 BLOB、密码库密文和业务历史，不只是路径。备份容器本身未加密，必须按敏感数据保管。邮件凭据保持加密，但 `config/mail.key` **不在数据库备份内**，须单独安全备份；缺失时仍可读已存邮件，复用旧凭据需要对应密钥。密码库使用创建该库时的 Hub 访问密钥；服务端不保存其明文密钥。备份不包含安装配置、Microsoft 应用 secret 或其它主机配置，这些也须按独立机密材料保管。
 

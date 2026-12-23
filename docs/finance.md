@@ -124,7 +124,7 @@ terms 严格包含 name、day（整数 1–31）、kind（expense/income）、cu
 
 全部规则判断、两个权威、分录投影、关联、版本、历史、finance_requests 收据及 sqlite_sequence 在同一认证事务内提交或回滚。不同请求键或会话竞争同一期仍只能首次处理；同键同规范内容重放首次响应，同键异义拒绝。业务冲突持久保存 current、error、reference_sequence；SQL/500 不保存失败收据，原请求可重试。
 
-查询的 reference_sequence 取记账模块的最后变化序号，其他模块写入不使记账分页过期。写请求回执中的 reference_sequence 记录业务事务开始时的全局序号，用于核对历史回放。
+查询的 reference_sequence 取记账模块的最后变化序号，其他模块写入不使记账分页过期。写请求回执中的 reference_sequence 记录业务事务开始时的全局序号，用于核对历史回放。模块水位与当前对象分页共用 `object_changes_module_sequence` 表达式索引。工作台按更新时间倒序、ID 升序从 `finance_recent` 取五笔有效交易。流水筛选仍用 `finance_dates`，数据库读取失败直接报错。
 
 周期账单使用既有 `finance` 类型。客户端按 `changes.sequence` 顺序应用完整快照，单期事实可能在下一同步页，关联在完整分页结束时核对。
 

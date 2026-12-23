@@ -2,7 +2,7 @@
 
 Rust 模块化单体的个人自托管管理系统（Cargo workspace：`personal-hub`、`probe-core`、`agent`）。单个主服务、SQLite 数据库和内置原生网页提供 **日程、记账、资料、邮件、密码库** 五个内置核心模块及独立的 **探针** 模块，运行无需 Python、Node 或前端构建服务；自建域名邮箱时另运行 Mox，负责入站 SMTP 收信与 IMAP 原件保存。
 
-> 单所有者开发版，使用空目录初始化。网页和 MCP 在本机从同一把 `phubk2_` 访问密钥派生登录凭据。密码库使用独立派生材料。工作台可查看和撤销会话。
+> 单所有者开发版，使用空目录初始化。网页和 MCP 在本机从同一把 `phubk2_` 访问密钥派生登录凭据。密码库使用独立派生材料。所有会话对五个业务模块同权，各客户端可按需读取。工作台可查看和撤销会话。
 
 网页和 MCP 直接在线访问业务接口。未来五个独立 Android 应用的接入原则见[架构](docs/02-architecture.md)。
 
@@ -11,9 +11,11 @@ Rust 模块化单体的个人自托管管理系统（Cargo workspace：`personal
 - **资料**：笔记、文件（32 MiB BLOB）与书签、分类标签、有限跨模块关联及全文外元数据搜索，见[资料合同](docs/material.md)。
 - **邮件**：连接 Gmail、Outlook 和自建 Mox 纯只读收信，支持 HTML 沙箱预览、附件与 Hub 本地整理。见[邮件合同](docs/mail.md)和[自建邮箱指南](docs/selfhost-mail.md)。
 - **密码库**：浏览器通过 Web Crypto 在本机加解密，服务端仅存密文外壳，见[密码库与安全模型](docs/vault.md)。
-- **探针**：独立 `probe.sqlite3` 与 `.probe.key` 存储多 VPS 指标、三网质量、服务检测与 IP 质量，不进入五业务模块同步流，见[探针](docs/probe.md)。
+- **探针**：独立 `probe.sqlite3` 存储多 VPS 指标、三网质量、服务检测与 IP 质量，不进入五业务模块同步流，见[探针](docs/probe.md)。
 
-当前使用 **SQLite schema 28、变化协议 16、备份格式 1**。不升级历史数据库或备份。
+当前使用 **SQLite schema 29、变化协议 16、备份格式 1**。仅初始化空库，不升级历史数据库或备份。
+
+本机通过 `personal-hubctl diagnose` 查看安装状态，`inspect` 只读检查数据库，`storage` 统计空间，`collect-uploads` 回收超过宽限期的无引用文件。见[运维说明](docs/operations.md)和[可选定时备份](docs/deployment.md#可选定时备份)。
 
 ## 使用与开发
 

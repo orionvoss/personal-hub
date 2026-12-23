@@ -132,7 +132,7 @@ fn add_common_tools(c: &mut Catalog) {
     add(
         c,
         "baseline_sync",
-        "按全局序号应用并持久保存各领域完整快照，再逐页 ack。关联仅全部完成后完整；可重复调用续读。",
+        "可选本地缓存按全局序号增量读取变化，每页原子保存快照和游标。可重复调用续读，完成后关联才完整。",
         false,
         object(
             json!({"max_pages":integer(1,1000),"page_size":integer(1,200)}),

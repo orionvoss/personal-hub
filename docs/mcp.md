@@ -1,6 +1,6 @@
 # MCP 使用与工具合同
 
-MCP 以 stdio 运行，在线调用同一服务的业务接口。schema 28，变化协议 16。共 77 个工具，只读配置发现 34 个。
+MCP 以 stdio 运行，以独立的所有者会话按需调用业务接口。所有者会话同权，工具仍限制危险操作及密码库秘密。schema 29，变化协议 16。共 77 个工具，只读配置发现 34 个。
 
 ## 已支持与已验证的组合
 
@@ -13,7 +13,7 @@ MCP 以 stdio 运行，在线调用同一服务的业务接口。schema 28，变
 | Windows 启动 | AI 客户端直接启动 personal-hub.exe mcp |
 | 领域 HTTP 客户端 | reqwest 0.13.5，固定 HTTPS origin，使用系统信任证书与 TLS 1.2 或更高版本。开发回环 HTTP 仍可用。禁代理、重定向和自动重试 |
 | Schema | JSON Schema 2020-12，jsonschema 0.60.2 执行验证，关闭 HTTP/文件 schema 获取；不只是说明文字 |
-| Personal Hub 同步 | 全量协议 **16**，与 MCP 日期版本独立。schema **28**，备份格式 **1** 仅接纳 schema **28** |
+| Personal Hub 同步 | 变化协议 **16**，与 MCP 日期版本独立。schema **29**，备份格式 **1** 仅接纳 schema **29** |
 
 SDK 当前也支持更新的规范，但本适配器仅声明上述实际验收的两种日期版本，不据此宣称支持 2026 规范的无会话发现等新行为。未声明 prompts/resources/sampling/tasks，未开放通用调用器。来源：[MCP 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[工具与结构化结果](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[取消](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)、[官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。
 
