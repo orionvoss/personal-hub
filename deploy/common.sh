@@ -38,9 +38,6 @@ phub_config() {
             PERSONAL_HUB_DB_PATH|PERSONAL_HUB_BIND|PERSONAL_HUB_PUBLIC_ORIGIN|PERSONAL_HUB_AGENT_ORIGIN|PERSONAL_HUB_PROBE_DB_PATH|PERSONAL_HUB_MAIL_KEY_FILE|PERSONAL_HUB_MAIL_ALLOW_LOOPBACK_HTTP|PERSONAL_HUB_MAIL_GRAPH_CLIENT_ID|PERSONAL_HUB_MAIL_GRAPH_CLIENT_SECRET|PERSONAL_HUB_MAIL_GRAPH_TENANT|PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI|PERSONAL_HUB_MAIL_GRAPH_BASE|PERSONAL_HUB_MAIL_GRAPH_AUTH_ORIGIN) ;;
             PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID|PERSONAL_HUB_MAIL_GMAIL_CLIENT_SECRET|PERSONAL_HUB_MAIL_GMAIL_REDIRECT_URI|PERSONAL_HUB_MAIL_GMAIL_BASE|PERSONAL_HUB_MAIL_GMAIL_AUTH_ORIGIN|PERSONAL_HUB_MAIL_GMAIL_TOKEN_ORIGIN) ;;
             PERSONAL_HUB_MAIL_HOSTED_IMAP_HOST|PERSONAL_HUB_MAIL_HOSTED_IMAP_PORT|PERSONAL_HUB_MAIL_HOSTED_IMAP_TLS|PERSONAL_HUB_MAIL_HOSTED_BINARY|PERSONAL_HUB_MAIL_HOSTED_CONFIG_FILE|PERSONAL_HUB_MAIL_HOSTED_DOMAINS) ;;
-            PERSONAL_HUB_PROBE_KEY_FILE) continue ;; # Obsolete setting in existing managed installations.
-            # Keep upgrades compatible with private configuration from schema 23.
-            PERSONAL_HUB_MAIL_HOSTED_WEBAPI_BASE|PERSONAL_HUB_MAIL_CLOUD_ORIGINS|PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_ORIGINS|PERSONAL_HUB_MAIL_CLOUD_ATTACHMENT_BASE) continue ;;
             *) phub_die 'unknown configuration key' ;;
         esac
         if [[ -n $value ]]; then export "$key=$value"; fi
@@ -120,10 +117,10 @@ phub_payload() {
     local source=$1 dest=$2 executable=$3 doc
     install -d -m 700 "$dest/bin" "$dest/scripts" "$dest/deploy" "$dest/deploy/mail" "$dest/deploy/agent" "$dest/deploy/dual-vps" "$dest/docs" "$dest/licenses"
     install -m 700 "$executable" "$dest/bin/personal-hub"
-    for doc in install.sh personal-hubctl github-release.sh update-personal-hub package-release.sh check-install.sh mail-download-mox.sh package-agent-release.sh install-agent.sh upgrade-agent.sh uninstall-agent.sh; do
+    for doc in auto-backup.sh install.sh personal-hubctl github-release.sh update-personal-hub package-release.sh check-install.sh mail-download-mox.sh package-agent-release.sh install-agent.sh upgrade-agent.sh uninstall-agent.sh; do
         [[ ! -f $source/scripts/$doc ]] || install -m 700 "$source/scripts/$doc" "$dest/scripts/$doc"
     done
-    for doc in common.sh personal-hub.env.example personal-hub.service Caddyfile; do
+    for doc in common.sh personal-hub.env.example personal-hub.service personal-hub-backup.service personal-hub-backup.timer Caddyfile; do
         install -m 600 "$source/deploy/$doc" "$dest/deploy/$doc"
     done
     for doc in personal-hub-agent.service; do

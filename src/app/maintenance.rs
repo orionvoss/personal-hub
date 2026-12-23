@@ -21,6 +21,43 @@ fn scalar(db: &Connection, sql: &str) -> rusqlite::Result<i64> {
     db.query_row(sql, [], |r| r.get(0))
 }
 
+fn inspect_mail(db: &Connection) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let mail =
+        crate::modules::mail::config::Config::load().map_err(|_| "invalid mail configuration")?;
+    println!(
+        "gmail_configured={} graph_configured={} mox_configured={}",
+        mail.gmail.is_some(),
+        mail.graph.is_some(),
+        mail.hosted.is_some()
+    );
+    let needed = mail.gmail.is_some()
+        || mail.graph.is_some()
+        || mail.hosted.is_some()
+        || scalar(db, "SELECT EXISTS(SELECT 1 FROM mail_credentials)")? != 0;
+    let status = match mail.key_file {
+        None => "not_configured",
+        Some(path) => match fs::symlink_metadata(path) {
+            Ok(m)
+                if m.is_file()
+                    && m.len() == 32
+                    && m.uid() == rustix::process::geteuid().as_raw()
+                    && m.mode() & 0o077 == 0
+                    && m.mode() & 0o400 != 0 =>
+            {
+                "ok"
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => "missing",
+            _ => return Err("invalid mail key file or permissions".into()),
+        },
+    };
+    println!("mail_key={status}");
+    if needed && status != "ok" {
+        return Err("mail key required".into());
+    }
+    Ok(())
+}
+
 fn inspect_probe(path: &Path) -> Result<&'static str> {
     if !path.try_exists()? {
         return Ok("not_initialized");
@@ -55,12 +92,17 @@ pub(super) fn run(command: Command) -> Result<()> {
     storage::validate_schema(&tx, scalar(&tx, "PRAGMA user_version")?.try_into()?)?;
     match command {
         Command::Collect => {
-            let removed=tx.execute("DELETE FROM material_blobs WHERE hash IN (SELECT hash FROM unused_material_blobs WHERE eligible)",[])?;
+            let removed = tx.execute(
+                "DELETE FROM material_blobs WHERE hash IN
+                    (SELECT hash FROM unused_material_blobs WHERE eligible)",
+                [],
+            )?;
             tx.commit()?;
             println!("removed={removed}");
         }
         Command::Inspect => {
             println!("database=ok schema={}", storage::SCHEMA_VERSION);
+            inspect_mail(&tx)?;
             let status =
                 inspect_probe(&cfg.probe_db_path).map_err(|_| "probe database unavailable")?;
             println!("probe_database={status}");
@@ -115,9 +157,19 @@ fn stats(db: &Connection, cfg: &Config) -> Result<Value> {
         modules[module.as_str()] =
             json!({"active":active,"deleted":deleted,"receipts":receipts,"changes":changes});
     }
-    let unused=db.query_row("SELECT count(*),coalesce(sum(byte_length),0),coalesce(sum(eligible),0),coalesce(sum(eligible*byte_length),0) FROM unused_material_blobs",[],|r|Ok(json!({
-        "count":r.get::<_,i64>(0)?,"bytes":r.get::<_,i64>(1)?,"eligible_count":r.get::<_,i64>(2)?,"eligible_bytes":r.get::<_,i64>(3)?
-    })))?;
+    let unused = db.query_row(
+        "SELECT count(*), coalesce(sum(byte_length),0), coalesce(sum(eligible),0),
+                coalesce(sum(eligible*byte_length),0) FROM unused_material_blobs",
+        [],
+        |r| {
+            Ok(json!({
+                "count": r.get::<_,i64>(0)?,
+                "bytes": r.get::<_,i64>(1)?,
+                "eligible_count": r.get::<_,i64>(2)?,
+                "eligible_bytes": r.get::<_,i64>(3)?
+            }))
+        },
+    )?;
     let page = scalar(db, "PRAGMA page_size")?;
     let mut wal = cfg.db_path.clone().into_os_string();
     wal.push("-wal");

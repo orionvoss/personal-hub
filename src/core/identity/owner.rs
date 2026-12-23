@@ -113,7 +113,7 @@ impl Command {
             ["owner", "revoke-all"] => Self::RevokeAll,
             _ => {
                 return Err(
-                    "usage: personal-hub [owner init/rotate/status/revoke-all | backup ... | mcp ...]".into(),
+                    "usage: personal-hub [owner init/rotate/status/revoke-all | backup ... | probe ... | storage | inspect | collect-uploads | mcp ...]".into(),
                 );
             }
         };

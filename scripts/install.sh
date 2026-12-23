@@ -61,9 +61,9 @@ if [[ $upgrade == true && -e $PERSONAL_HUB_DB_PATH ]]; then
     printf 'Upgrade backup: %s\n' "$backup"
     # Even an interrupted upgrade must not silently launch the older binary on
     # a possibly newer database. Recovery is deliberate, into a separate path.
-    printf 'Migration started; inspect upgrade outcome before starting.\n' >"$prefix/run/upgrade-blocked"
-    trap 'code=$?; if ((code)); then printf "Upgrade did not finish; database may have migrated. No rollback performed.\n" >&2; fi' EXIT
-    printf 'Opening the selected database with the new binary; owner status applies pending migrations.\n'
+    printf 'Upgrade started; inspect upgrade outcome before starting.\n' >"$prefix/run/upgrade-blocked"
+    trap 'code=$?; if ((code)); then printf "Upgrade did not finish; check the selected release and backup. No rollback performed.\n" >&2; fi' EXIT
+    printf 'Opening the selected database with the new binary; owner status checks the current schema.\n'
     "$new_binary" owner status
 fi
 if [[ $upgrade == true ]]; then

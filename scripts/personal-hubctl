@@ -7,8 +7,8 @@ prefix=$(dirname -- "$(dirname -- "$payload")")
 if [[ ${1:-} == --prefix ]]; then (($# >= 3)) || phub_die 'missing prefix or command'; prefix=$2; shift 2; fi
 command=${1:-help}; (($# == 0)) || shift
 if [[ $command == help ]]; then
-    printf '%s\n' 'personal-hubctl [--prefix ABS] start|stop|serve|status|diagnose' \
-        '  owner init|convert|rotate|status|revoke-all' '  entry invite|list|revoke ID|revoke-all' '  mail-key' \
+    printf '%s\n' 'personal-hubctl [--prefix ABS] start|stop|serve|status|diagnose|inspect|storage|collect-uploads|auto-backup [KEEP]' \
+        '  owner init|rotate|status|revoke-all' '  entry invite|list|revoke ID|revoke-all' '  mail-key' \
         '  backup [NEW_ABSOLUTE_DIRECTORY] | check BACKUP | restore BACKUP NEW_DIRECTORY' \
         '  probe-backup [NEW_ABSOLUTE_FILE] | probe-restore BACKUP_FILE NEW_FILE | probe-prune DAYS' \
         '  upgrade EXTRACTED_RELEASE_DIRECTORY [NEW_LABEL]' \
@@ -31,6 +31,16 @@ if [[ $command == check-update || $command == upgrade-github ]]; then
 fi
 phub_lock; phub_config; phub_binary
 case $command in
+    auto-backup)
+        (($# <= 1)) || phub_die 'auto-backup takes an optional retention count'
+        source "$payload/scripts/auto-backup.sh"
+        auto_backup "${1-7}" ;;
+    inspect|storage|collect-uploads)
+        (($# == 0)) || phub_die 'maintenance commands take no arguments'
+        if [[ $command == collect-uploads && -e $prefix/run/upgrade-blocked ]]; then
+            phub_die 'unfinished upgrade blocks collection'
+        fi
+        "$binary" "$command" ;;
     status|diagnose)
         (($# == 0)) || phub_die 'status/diagnose take no arguments';
         phub_process
@@ -41,13 +51,37 @@ case $command in
         probe_db=${PERSONAL_HUB_PROBE_DB_PATH:-$(dirname -- "$PERSONAL_HUB_DB_PATH")/probe.sqlite3}
         [[ ! -f $probe_db ]] && printf 'probe_database=not_initialized\n' || printf 'probe_database=present\n'
         printf 'configuration=private\nbinary=present\n'
+        if [[ $command == diagnose ]]; then
+            data_dir=$(dirname -- "$PERSONAL_HUB_DB_PATH")
+            if [[ -d $data_dir ]]; then
+                available=$(df -B1 --output=avail -- "$data_dir" | tail -1)
+                printf 'data_directory=present available_bytes=%s\n' "${available// /}"
+            else
+                printf 'data_directory=missing\n'
+            fi
+            latest=0
+            for dir in "$prefix"/backups/*; do
+                [[ ! -L $dir && -d $dir ]] || continue
+                candidates=("$dir")
+                if [[ $dir == "$prefix/backups/automatic" ]]; then
+                    candidates=("$dir"/auto-*)
+                fi
+                for backup in "${candidates[@]}"; do
+                    [[ ! -L $backup && -d $backup && ! -L $backup/manifest.json && -s $backup/manifest.json &&
+                        ! -L $backup/database.sqlite3 && -s $backup/database.sqlite3 ]] || continue
+                    stamp=$(stat -c %Y -- "$backup/manifest.json")
+                    if ((stamp > latest)); then latest=$stamp; fi
+                done
+            done
+            printf 'backup_directory=present latest_snapshot_mtime=%s\n' "$latest"
+        fi
         # Never call owner status, SQLite, env, or cat a private log here.
         ;;
     stop)
         (($# == 0)) || phub_die 'stop takes no arguments'; phub_stop; printf 'Service stopped.\n' ;;
     start|serve)
         (($# == 0)) || phub_die 'start/serve take no arguments';
-        [[ ! -f $prefix/run/upgrade-blocked ]] || phub_die 'unfinished upgrade blocks startup; inspect its backup and migration outcome';
+        [[ ! -f $prefix/run/upgrade-blocked ]] || phub_die 'unfinished upgrade blocks startup; inspect its backup and release state';
         [[ -f $PERSONAL_HUB_DB_PATH ]] || phub_die 'database is not initialized; run owner init explicitly';
         phub_stopped
         cd -- "$prefix"
@@ -74,10 +108,10 @@ case $command in
         "$binary" entry "$@" ;;
     owner)
         (($# == 1)) || phub_die 'owner requires one explicit action';
-        case $1 in init|convert|rotate|status|revoke-all) ;; *) phub_die 'unknown owner action';; esac
+        case $1 in init|rotate|status|revoke-all) ;; *) phub_die 'unknown owner action';; esac
         phub_stopped
         [[ ! -f $prefix/run/upgrade-blocked ]] || phub_die 'unfinished upgrade requires inspection';
-        [[ $1 != status ]] || printf 'owner status opens the database and applies migrations; use diagnose for read-only checks.\n' >&2
+        [[ $1 != status ]] || printf 'owner status opens or initializes the database; use diagnose for read-only checks.\n' >&2
         "$binary" owner "$1" ;;
     mail-key)
         (($# == 0)) || phub_die 'mail-key takes no arguments';

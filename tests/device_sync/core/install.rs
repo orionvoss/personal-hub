@@ -422,3 +422,84 @@ fn installed_prefix_initialization_backup_restore_upgrade() {
     }
     successful(&install.control(&["stop"]), "final graceful stop");
 }
+
+#[test]
+fn scheduled_backups_rotate_only_verified_owned_snapshots() {
+    let install = Installation::new();
+    successful(&install.install("scheduled", false), "install");
+    let f = install.fixture();
+    assert!(!install.control(&["inspect"]).status.success());
+    assert!(!f.db.exists());
+    install.owner_init();
+    let before = f.count("SELECT count(*) FROM owner_sessions");
+    let inspect = install.control(&["inspect"]);
+    successful(&inspect, "inspect without providers");
+    assert!(String::from_utf8_lossy(&inspect.stdout).contains("mox_configured=false"));
+    assert_eq!(f.count("SELECT count(*) FROM owner_sessions"), before);
+    successful(&install.control(&["storage"]), "storage");
+    let manual = install.prefix.join("backups/manual-test");
+    let upgrade = install.prefix.join("backups/pre-upgrade-test");
+    for dest in [&manual, &upgrade] {
+        successful(
+            &install.control(&["backup", dest.to_str().unwrap()]),
+            "other backup",
+        );
+    }
+    let root = install.prefix.join("backups/automatic");
+    let snapshots = || {
+        let mut paths: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .map(|r| r.unwrap().path())
+            .filter(|p| p.is_dir() && !p.is_symlink())
+            .collect();
+        paths.sort();
+        paths
+    };
+    successful(
+        &install.control(&["auto-backup", "2"]),
+        "first automatic backup",
+    );
+    let first = snapshots().pop().unwrap();
+    let link = root.join("auto-20000101T000000000000000Z-1");
+    std::os::unix::fs::symlink(&manual, &link).unwrap();
+    successful(
+        &install.control(&["auto-backup", "2"]),
+        "second automatic backup",
+    );
+    let prior = snapshots();
+    assert_eq!(prior.len(), 2);
+    f.connection()
+        .execute_batch("CREATE TABLE invalid_schema(x)")
+        .unwrap();
+    assert!(!install.control(&["auto-backup", "1"]).status.success());
+    assert_eq!(snapshots(), prior);
+    f.connection()
+        .execute_batch("DROP TABLE invalid_schema")
+        .unwrap();
+    successful(&install.control(&["auto-backup", "2"]), "rotate");
+    assert!(!first.exists());
+    assert_eq!(snapshots().len(), 2);
+    assert!(link.is_symlink());
+    let latest = snapshots().pop().unwrap();
+    let restored = install.prefix.join("restores/automatic-test");
+    successful(
+        &install.control(&[
+            "restore",
+            latest.to_str().unwrap(),
+            restored.to_str().unwrap(),
+        ]),
+        "restore automatic backup",
+    );
+    assert!(restored.join("database.sqlite3").is_file());
+    for dest in [&manual, &upgrade] {
+        successful(
+            &install.control(&["check", dest.to_str().unwrap()]),
+            "protected backup",
+        );
+    }
+    successful(&install.control(&["diagnose"]), "snapshot metadata");
+    let probe = install.prefix.join("data/probe.sqlite3");
+    fs::write(&probe, b"invalid").unwrap();
+    assert!(!install.control(&["inspect"]).status.success());
+    successful(&install.control(&["storage"]), "independent main database");
+}

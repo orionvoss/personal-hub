@@ -1,0 +1,12 @@
+# Adapt user, group and path to match personal-hub.service.
+[Unit]
+Description=Personal Hub verified business backup
+
+[Service]
+Type=oneshot
+User=personal-hub
+Group=personal-hub
+UMask=0077
+NoNewPrivileges=true
+ExecStart=/srv/personal-hub/bin/personal-hubctl auto-backup 7
+ExecStartPost=/srv/personal-hub/bin/personal-hubctl collect-uploads
