@@ -139,6 +139,87 @@ async function checkFinanceEditor() {
   assert.equal(expense.from.amount, "12.12345678");
 }
 
+async function checkCacheRecovery(activateModule, timeSync) {
+  const db = fakeDatabase(initial());
+  const { io, access } = await localRuntime(initial(), { database: db });
+  let latest = 1, failures = 1, attempts = 0, notifications = 0;
+  const save = access.save;
+  access.save = async (...args) => {
+    attempts++;
+    if (failures > 0) { failures--; throw failure("storage_failed"); }
+    return save(...args);
+  };
+  io.changesApplied = () => { notifications++; };
+  io.api = async (path) => {
+    const after = Number(new URL(path, "https://offline.example").searchParams.get("after"));
+    assert.equal(after, io.session.cursor);
+    const todo = { id: "t", version: latest, deleted: false, title: "task-" + latest, completed: false };
+    return { scope: "time", changes: after === latest ? [] : [{ sequence: latest, entity_type: "todo", todo }],
+      has_more: false, next_cursor: latest, high_watermark: latest };
+  };
+  const own = await activateModule(io, access, initial(), "time", timeSync, failure);
+  await tick();
+  const disk = () => db.values.get("test");
+  const summary = () => ({ attempts, memory: own.cursor, title: own.state.get("todo:t").title,
+    disk: disk().cursor, saved: disk().snapshots[0]?.[1].title ?? null });
+  assert.deepEqual(summary(), { attempts: 1, memory: 1, title: "task-1", disk: 0, saved: null });
+  assert.ok(own.cacheWarning);
+  assert.equal(own.cachedAt, disk().syncedAt);
+  assert.equal(own.offline, false);
+  console.log("cache write failed", summary());
+  await io.sync();
+  console.log("unchanged retry", summary());
+  assert.deepEqual(summary(), { attempts: 2, memory: 1, title: "task-1", disk: 1, saved: "task-1" });
+  assert.ok(!own.cacheWarning);
+  const reopened = await localRuntime(initial(), { database: db });
+  const stored = await reopened.access.load();
+  assert.equal(stored.cursor, 1);
+  assert.equal(stored.syncedAt, own.cachedAt);
+  assert.deepEqual(plain(stored.snapshots), plain([...own.state]));
+  await io.sync();
+  assert.equal(attempts, 2);
+  assert.equal(notifications, 1);
+  console.log("unchanged after recovery", summary());
+
+  latest = 2;
+  failures = 2;
+  await io.sync();
+  await io.sync();
+  assert.deepEqual(summary(), { attempts: 4, memory: 2, title: "task-2", disk: 1, saved: "task-1" });
+  const pending = { path: "/todos/t", method: "PUT", body: { request_id: "retry" }, generation };
+  await save({ pending }, client.id);
+  latest = 3;
+  await io.sync();
+  assert.deepEqual(summary(), { attempts: 5, memory: 3, title: "task-3", disk: 3, saved: "task-3" });
+  assert.deepEqual(plain(disk().pending), pending);
+  assert.ok(!own.cacheWarning);
+  assert.equal(notifications, 3);
+
+  // A queued cache write must still belong to the active generation.
+  const oldSnapshot = { cursor: 4, snapshots: [], syncedAt: own.cachedAt };
+  await access.updateState({ ...initial(), generation: "c".repeat(64) });
+  await assert.rejects(save(oldSnapshot, client.id, own), (e) => e.code === "cancelled");
+  assert.equal(disk().cursor, 0);
+
+  // A shared vault tab must never replace a newer tab's state on retry.
+  const vaultDb = fakeDatabase(initial());
+  const open = () => localRuntime(initial(), { area: "vault", database: vaultDb });
+  const first = await open(), second = await open();
+  const original = first.access.save;
+  first.access.save = async () => { throw failure("storage_failed"); };
+  first.io.api = async () => ({ scope: "vault", changes: [], has_more: false, next_cursor: 7, high_watermark: 7 });
+  const vault = await activateModule(first.io, first.access, initial(), "vault", {}, failure);
+  assert.equal(vault.cursor, 7);
+  assert.equal((await first.access.load()).cursor, 0);
+  assert.ok(vault.cacheWarning);
+  first.access.save = original;
+  await second.access.save({ pending, cursor: 8, snapshots: [["vault:v", { id: "v", version: 2 }]] }, client.id);
+  const newer = clone(vaultDb.values.get("vault"));
+  await first.io.sync();
+  assert.deepEqual(vaultDb.values.get("vault"), newer);
+  assert.ok(vault.cacheWarning);
+}
+
 export async function checkOfflineState() {
   await checkFinanceEditor();
   // Whole-state read/modify/write calls must compose, even before the first transaction completes.
@@ -282,13 +363,7 @@ export async function checkOfflineState() {
   const syncedDetail = await syncing.offline.cachedView(syncing.access, active,
     "/todos/never-opened", "GET", undefined, failure, timeOffline);
   assert.equal(syncedDetail.todo.title, "synced");
-  const retrying = await localRuntime();
-  retrying.access.save = async () => { throw failure("storage_failed"); };
-  retrying.io.api = async () => ({scope:"vault",changes:[],has_more:false,next_cursor:7,high_watermark:7});
-  const vault = await activateModule(retrying.io,retrying.access,initial(),"vault",{},failure);
-  assert.equal(vault.cursor,7);
-  assert.equal((await retrying.access.load()).cursor,0);
-  assert.ok(vault.cacheWarning);
+  await checkCacheRecovery(activateModule, timeSync);
   const home = await localRuntime();
   home.io.api = () => assert.fail("Home activation should never request a change stream");
   await activateModule(home.io,home.access,initial(),null,null,failure);

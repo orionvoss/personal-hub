@@ -18,6 +18,9 @@ export async function activateModule(io, access, saved, scope, schema, failure) 
     if (!Number.isSafeInteger(n) || n < 0) throw failure("invalid_sequence");
     return n;
   }
+  // Online state may advance even when the atomic snapshot write fails.
+  let persistedCursor = saved.syncedAt ? saved.cursor : null;
+  const saveWarning = "本机副本未能保存，在线数据仍可用。";
   async function read() {
     const state = new Map(own.state), changes = [];
     let cursor = own.cursor;
@@ -45,18 +48,21 @@ export async function activateModule(io, access, saved, scope, schema, failure) 
     } while (true);
     if (own !== io.session) throw failure("cancelled");
     for (const check of schema.linkValidators || []) check(state);
-    if (cursor === own.cursor && own.cachedAt) return;
+    if (cursor === persistedCursor) return;
     own.state = state;
     own.cursor = cursor;
-    own.cachedAt = own.cacheAsOf = new Date().toISOString();
+    const syncedAt = new Date().toISOString();
     if (changes.length) {
       io.snapshotsChanged?.(own);
       io.changesApplied?.(changes);
     }
     try {
-      await access.save({ cursor, snapshots: [...state], syncedAt: own.cachedAt }, own.clientId);
+      await access.save({ cursor, snapshots: [...state], syncedAt }, own.clientId, own);
+      persistedCursor = cursor;
+      own.cachedAt = own.cacheAsOf = syncedAt;
+      if (own.cacheWarning === saveWarning) delete own.cacheWarning;
     } catch {
-      own.cacheWarning = "本机副本未能保存，在线数据仍可用。";
+      own.cacheWarning = saveWarning;
     }
   }
   const required = scope === "vault" || scope === "mail";

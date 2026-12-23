@@ -415,8 +415,13 @@ export function createAccess(area) {
     channel?.postMessage({ type: "blocked" });
   }
 
-  async function save(values, clientId) {
-    return updateState(values, clientId);
+  async function save(values, clientId, cacheOwner) {
+    if (!cacheOwner) return updateState(values, clientId);
+    return updateState((saved) => {
+      checkCacheOwner(saved, cacheOwner);
+      if (saved.cursor > values.cursor) throw authFailure("cancelled");
+      return { ...saved, ...values };
+    }, clientId);
   }
 
   function headers(clientId) {
