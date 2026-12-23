@@ -11,8 +11,8 @@ use std::{
 };
 use tokio::task::spawn_blocking;
 
-const PROBE_APP_ID: i32 = 0x5048_5052; // "PHPR"
-const PROBE_SCHEMA_VERSION: i32 = 2;
+pub(crate) const PROBE_APP_ID: i32 = 0x5048_5052; // "PHPR"
+pub(crate) const PROBE_SCHEMA_VERSION: i32 = 2;
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS probe_meta (
@@ -324,7 +324,7 @@ const REQUIRED_TABLES_PROBE_SQL: &[&str] = &[
     "SELECT task_id, server_id, preset, status, download_mbps, upload_mbps, bytes_downloaded, bytes_uploaded, duration_ms, provider, error, created_at FROM speedtest_runs LIMIT 0",
 ];
 
-fn validate_probe_schema(conn: &Connection) -> Result<(), String> {
+pub(crate) fn validate_probe_schema(conn: &Connection) -> Result<(), String> {
     for sql in REQUIRED_TABLES_PROBE_SQL {
         conn.prepare(sql)
             .map_err(|e| format!("probe db schema check failed: {e}"))?;

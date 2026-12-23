@@ -1,5 +1,6 @@
 //! Binary composition: command selection, lifecycle, global HTTP routes and upload admission.
 mod assets;
+mod maintenance;
 mod runtime;
 pub(crate) use runtime::entry;
 
@@ -22,6 +23,9 @@ use std::{ffi::OsString, sync::Arc};
 
 pub(super) enum Command {
     Serve,
+    Storage,
+    Collect,
+    Inspect,
     Entry(Vec<OsString>),
     Owner(identity::Command),
     Backup(backup::Command),
@@ -29,6 +33,14 @@ pub(super) enum Command {
 }
 
 pub(super) fn parse_cli(arguments: Vec<OsString>) -> Result<Command, String> {
+    if let [arg] = arguments.as_slice() {
+        match arg.to_str() {
+            Some("storage") => return Ok(Command::Storage),
+            Some("collect-uploads") => return Ok(Command::Collect),
+            Some("inspect") => return Ok(Command::Inspect),
+            _ => {}
+        }
+    }
     if arguments.first().is_some_and(|a| a == "entry") {
         return Ok(Command::Entry(arguments));
     }

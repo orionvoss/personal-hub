@@ -165,7 +165,7 @@ CREATE TABLE material_entries(id TEXT PRIMARY KEY NOT NULL,kind TEXT NOT NULL CH
 
 CREATE TABLE material_requests(receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL,response_status INTEGER NOT NULL CHECK(response_status IN(200,409)),response_json TEXT NOT NULL,reference_sequence INTEGER NOT NULL CHECK(reference_sequence>=0),PRIMARY KEY(receipt_namespace,request_id)) STRICT;
 
-CREATE TABLE material_blobs(hash TEXT PRIMARY KEY NOT NULL CHECK(length(hash)=64),byte_length INTEGER NOT NULL CHECK(byte_length BETWEEN 0 AND 33554432),bytes BLOB NOT NULL,CHECK(length(bytes)=byte_length)) STRICT;
+CREATE TABLE material_blobs(hash TEXT PRIMARY KEY NOT NULL CHECK(length(hash)=64),byte_length INTEGER NOT NULL CHECK(byte_length BETWEEN 0 AND 33554432),uploaded_at INTEGER NOT NULL DEFAULT (unixepoch()) CHECK(uploaded_at>=0),bytes BLOB NOT NULL,CHECK(length(bytes)=byte_length)) STRICT;
 
 CREATE TABLE "object_changes"(
  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -351,3 +351,15 @@ CREATE INDEX mail_sync_account_history ON mail_sync_runs(account_id, started_at 
 INSERT INTO database_state(singleton,generation) VALUES(1,lower(hex(randomblob(32))));
 INSERT INTO owner_login_limit VALUES(1,0,0);
 INSERT INTO hub_settings VALUES(1,'Asia/Hong_Kong');
+
+-- Successful material requests always have a snapshot. Rejected commands
+-- resolve before blob lookup and do not pin an unused upload.
+CREATE VIEW unused_material_blobs AS
+SELECT hash,byte_length,uploaded_at<=unixepoch()-86400 AS eligible
+FROM material_blobs WHERE hash NOT IN (
+    SELECT json_extract(data,'$.file.hash') FROM material_entries
+    WHERE kind='file' AND deleted=0
+    UNION ALL
+    SELECT json_extract(material_data,'$.data.file.hash') FROM object_changes
+    WHERE entity_type='material' AND json_extract(material_data,'$.data.file.hash') IS NOT NULL
+);

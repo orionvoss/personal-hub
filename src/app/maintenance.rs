@@ -1,0 +1,140 @@
+//! Local administration only. Never create missing databases or run migrations.
+use super::Command;
+use crate::core::{config::Config, storage, sync::Module};
+use crate::modules::{SYNC_ENTITIES, probe::storage as probe};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use serde_json::{Value, json};
+use std::{error::Error, fs, io, path::Path};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+fn size(path: &Path) -> io::Result<u64> {
+    match fs::metadata(path) {
+        Ok(m) if m.is_file() => Ok(m.len()),
+        Ok(_) => Err(io::Error::other("expected a regular database file")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e),
+    }
+}
+
+fn scalar(db: &Connection, sql: &str) -> rusqlite::Result<i64> {
+    db.query_row(sql, [], |r| r.get(0))
+}
+
+fn inspect_probe(path: &Path) -> Result<&'static str> {
+    if !path.try_exists()? {
+        return Ok("not_initialized");
+    }
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    if scalar(&db, "PRAGMA application_id")? != i64::from(probe::PROBE_APP_ID)
+        || scalar(&db, "PRAGMA user_version")? != i64::from(probe::PROBE_SCHEMA_VERSION)
+    {
+        return Err("invalid probe database".into());
+    }
+    probe::validate_probe_schema(&db)?;
+    Ok("ok")
+}
+
+pub(super) fn run(command: Command) -> Result<()> {
+    let cfg = Config::from_env().map_err(|_| "invalid server configuration")?;
+    let write = matches!(command, Command::Collect);
+    let flags = if write {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    };
+    let mut db = Connection::open_with_flags(&cfg.db_path, flags)?;
+    let tx = db.transaction_with_behavior(if write {
+        TransactionBehavior::Immediate
+    } else {
+        TransactionBehavior::Deferred
+    })?;
+    if scalar(&tx, "PRAGMA application_id")? != i64::from(storage::APPLICATION_ID) {
+        return Err("incorrect application id".into());
+    }
+    storage::validate_schema(&tx, scalar(&tx, "PRAGMA user_version")?.try_into()?)?;
+    match command {
+        Command::Collect => {
+            let removed=tx.execute("DELETE FROM material_blobs WHERE hash IN (SELECT hash FROM unused_material_blobs WHERE eligible)",[])?;
+            tx.commit()?;
+            println!("removed={removed}");
+        }
+        Command::Inspect => {
+            println!("database=ok schema={}", storage::SCHEMA_VERSION);
+            let status =
+                inspect_probe(&cfg.probe_db_path).map_err(|_| "probe database unavailable")?;
+            println!("probe_database={status}");
+        }
+        Command::Storage => println!("{}", stats(&tx, &cfg)?),
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
+fn stats(db: &Connection, cfg: &Config) -> Result<Value> {
+    let mut modules = json!({});
+    for &module in Module::ALL {
+        let tables: &[&str] = match module {
+            Module::Time => &[
+                "todos",
+                "events",
+                "calendar_series",
+                "time_projects",
+                "todo_series",
+            ],
+            Module::Finance => &["finance_entries"],
+            Module::Material => &["material_entries"],
+            Module::Mail => &["mail_objects"],
+            Module::Vault => &["vault_objects"],
+        };
+        let (mut active, mut deleted) = (0i64, 0i64);
+        for table in tables {
+            let (all, gone): (i64, i64) = db.query_row(
+                &format!("SELECT count(*),coalesce(sum(deleted),0) FROM {table}"),
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            active += all - gone;
+            deleted += gone;
+        }
+        let mut receipts = 0;
+        for entity in SYNC_ENTITIES.iter().filter(|e| e.scope == module) {
+            receipts += scalar(
+                db,
+                &format!("SELECT count(*) FROM {}", entity.request_table),
+            )?;
+        }
+        modules[module.as_str()] =
+            json!({"active":active,"deleted":deleted,"receipts":receipts,"changes":0});
+    }
+    let mut stmt =
+        db.prepare("SELECT entity_type,count(*) FROM object_changes GROUP BY entity_type")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get(0)?;
+        let name = SYNC_ENTITIES
+            .iter()
+            .find(|e| e.entity_type == kind)
+            .ok_or("unknown history type")?
+            .scope
+            .as_str();
+        let n = modules[name]["changes"].as_i64().unwrap() + row.get::<_, i64>(1)?;
+        modules[name]["changes"] = json!(n);
+    }
+    let unused=db.query_row("SELECT count(*),coalesce(sum(byte_length),0),coalesce(sum(eligible),0),coalesce(sum(eligible*byte_length),0) FROM unused_material_blobs",[],|r|Ok(json!({
+        "count":r.get::<_,i64>(0)?,"bytes":r.get::<_,i64>(1)?,"eligible_count":r.get::<_,i64>(2)?,"eligible_bytes":r.get::<_,i64>(3)?
+    })))?;
+    let page = scalar(db, "PRAGMA page_size")?;
+    let mut wal = cfg.db_path.clone().into_os_string();
+    wal.push("-wal");
+    Ok(json!({
+        "main_bytes":size(&cfg.db_path)?,"wal_bytes":size(Path::new(&wal))?,
+        "allocated_bytes":page*scalar(db,"PRAGMA page_count")?,
+        "reusable_bytes":page*scalar(db,"PRAGMA freelist_count")?,
+        "probe_bytes":size(&cfg.probe_db_path)?,
+        "modules":modules,"unused_uploads":unused,
+        "material_bytes":scalar(db,"SELECT coalesce(sum(byte_length),0) FROM material_blobs")?,
+        "mail_bytes":scalar(db,"SELECT coalesce(sum(byte_length),0) FROM mail_blobs")?,
+        "mail_effect_receipts":scalar(db,"SELECT count(*) FROM mail_effect_receipts")?
+    }))
+}

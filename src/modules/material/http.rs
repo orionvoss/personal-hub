@@ -313,7 +313,7 @@ fn put_blob(tx: &Transaction<'_>, bytes: &[u8]) -> Result<Value, ApiError> {
         return Err(ApiError::bad_request("material_file_too_large"));
     }
     let hash = hash_bytes(bytes);
-    tx.execute("INSERT INTO material_blobs(hash,byte_length,bytes) VALUES(?1,?2,?3) ON CONFLICT(hash) DO NOTHING",(&hash,bytes.len() as i64,bytes))?;
+    tx.execute("INSERT INTO material_blobs(hash,byte_length,bytes) VALUES(?1,?2,?3) ON CONFLICT(hash) DO UPDATE SET uploaded_at=excluded.uploaded_at",(&hash,bytes.len() as i64,bytes))?;
     let n: i64 = tx.query_row(
         "SELECT byte_length FROM material_blobs WHERE hash=?1",
         [&hash],

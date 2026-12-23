@@ -332,3 +332,81 @@ fn material_kinds_conflicts_and_real_file_backup() {
     );
     assert_corruptions_rejected(&f, &artifact, &[("history-damaged", &sql)]);
 }
+
+fn storage_report(f: &Fixture) -> Value {
+    let output = f.admin(&["storage"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn unused_upload_grace_deduplication_and_shared_history() {
+    let f = Fixture::new();
+    let h = f.add("file-owner");
+    let mut s = Server::start(&f);
+    let age = || {
+        f.connection()
+            .execute("UPDATE material_blobs SET uploaded_at=1", [])
+            .unwrap()
+    };
+    let collect = || assert!(f.admin(&["collect-uploads"]).status.success());
+    upload(&f, &s, &h, b"cancel");
+    upload(&f, &s, &h, FILE_BYTES);
+    age();
+    upload(&f, &s, &h, FILE_BYTES);
+    let stats = storage_report(&f);
+    assert_eq!(stats["material_bytes"], FILE_BYTES.len() + 6);
+    assert_eq!(
+        stats["unused_uploads"],
+        json!({"count":2,"bytes":FILE_BYTES.len()+6,"eligible_count":1,"eligible_bytes":6})
+    );
+    collect();
+    assert_eq!(storage_report(&f)["material_bytes"], FILE_BYTES.len());
+    let mut file = data("Shared file", "fixture");
+    file["file"] = json!({"hash":digest(FILE_BYTES),"bytes":FILE_BYTES.len(),"filename":"shared.bin","content_type":"application/octet-stream"});
+    for id in ["a", "b"] {
+        assert_eq!(create(&f, &s, &h, id, "file", file.clone()).status, 200);
+    }
+    age();
+    collect();
+    assert_eq!(storage_report(&f)["unused_uploads"]["count"], 0);
+    for id in ["a", "b"] {
+        assert_eq!(
+            mutate(
+                &f,
+                &s,
+                &h,
+                &format!("del-{id}"),
+                id,
+                1,
+                json!({"type":"delete"})
+            )
+            .status,
+            200
+        );
+    }
+    collect();
+    let stats = storage_report(&f);
+    assert_eq!(stats["material_bytes"], FILE_BYTES.len());
+    assert_eq!(
+        stats["modules"]["material"],
+        json!({"active":0,"deleted":2,"changes":4,"receipts":4})
+    );
+    let dest = f.directory.path().join("collected");
+    let backup = f.admin(&[
+        "backup",
+        "create",
+        f.db.to_str().unwrap(),
+        dest.to_str().unwrap(),
+    ]);
+    assert!(
+        backup.status.success(),
+        "{}",
+        String::from_utf8_lossy(&backup.stderr)
+    );
+    s.stop();
+}
