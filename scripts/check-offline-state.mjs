@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { Script, createContext } from "node:vm";
 import { pathToFileURL } from "node:url";
-import { webcrypto } from "node:crypto";
+import { hkdfSync, webcrypto } from "node:crypto";
 const syntheticKey = "phubk2_" + "01".repeat(32);
 const clone = (value) => structuredClone(value);
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -37,7 +37,6 @@ function fakeDatabase(seed) {
           get(key) { const request = {}; operations.push(() => { request.result = clone(values.get(key)); request.onsuccess?.(); }); return request; },
           getAllKeys() { const request = {}; operations.push(() => { request.result = [...values.keys()]; request.onsuccess?.(); }); return request; },
           getAll() { const request = {}; operations.push(() => { request.result = clone([...values.values()]); request.onsuccess?.(); }); return request; },
-          delete(key) { operations.push(() => values.delete(key)); },
           put(value, key) { const copied = clone(value); operations.push(() => values.set(key, copied)); },
         }),
       };
@@ -45,12 +44,7 @@ function fakeDatabase(seed) {
       return tx;
     },
   };
-  const prefs = new Map();
-  return { values, localStorage: {
-    getItem: (key) => prefs.get(key) ?? null,
-    setItem: (key, value) => prefs.set(key, value),
-    removeItem: (key) => prefs.delete(key),
-  }, indexedDB: { open() {
+  return { values, indexedDB: { open() {
     const request = { result: database };
     queueMicrotask(() => request.onsuccess()); return request;
   } } };
@@ -79,13 +73,13 @@ async function localRuntime(seed = initial(), options = {}) {
   const offline = await module("offline", ["cacheableView", "cachedView", "rememberView", "isNetworkFailure", "offlineChanged"], env);
   const requests = await module("requests", ["requestJSON", "createBinaryApi", "createPendingWrites", "validVersionReceipt", "writeResultUnknown"], { ...env, ...offline,
     fetch: (...args) => env.fetch(...args) });
-  const hubKey = await module("hub-key", ["deriveLoginKeys"]);
+  const hubKey = await module("hub-key", ["deriveLoginKey"]);
   const accessModule = await module("access", ["createAccess"], { ...env, ...offline, ...requests, ...hubKey,
-    readPreference: (_, fallback) => fallback, saveDisplayZone() {}, registerOfflineShell() {} });
+    saveDisplayZone() {}, registerOfflineShell() {} });
   const access = accessModule.createAccess(area); await access.load();
   const own = { clientId: client.id, generation, cursor: 0, state: new Map(), controller: new AbortController(), offline: false };
   const io = { access, session: own, pending: null, busy: false, accessing: false, lock() {} };
-  return { env, io, access, offline, requests, get releases() { return releases; } };
+  return { env, io, access, offline, requests, ...hubKey, get releases() { return releases; } };
 }
 
 async function checkFinanceEditor() {
@@ -200,24 +194,6 @@ async function checkCacheRecovery(activateModule, timeSync) {
   await access.updateState({ ...initial(), generation: "c".repeat(64) });
   await assert.rejects(save(oldSnapshot, client.id, own), (e) => e.code === "cancelled");
   assert.equal(disk().cursor, 0);
-
-  // A shared vault tab must never replace a newer tab's state on retry.
-  const vaultDb = fakeDatabase(initial());
-  const open = () => localRuntime(initial(), { area: "vault", database: vaultDb });
-  const first = await open(), second = await open();
-  const original = first.access.save;
-  first.access.save = async () => { throw failure("storage_failed"); };
-  first.io.api = async () => ({ scope: "vault", changes: [], has_more: false, next_cursor: 7, high_watermark: 7 });
-  const vault = await activateModule(first.io, first.access, initial(), "vault", {}, failure);
-  assert.equal(vault.cursor, 7);
-  assert.equal((await first.access.load()).cursor, 0);
-  assert.ok(vault.cacheWarning);
-  first.access.save = original;
-  await second.access.save({ pending, cursor: 8, snapshots: [["vault:v", { id: "v", version: 2 }]] }, client.id);
-  const newer = clone(vaultDb.values.get("vault"));
-  await first.io.sync();
-  assert.deepEqual(vaultDb.values.get("vault"), newer);
-  assert.ok(vault.cacheWarning);
 }
 
 export async function checkOfflineState() {
@@ -456,45 +432,15 @@ export async function checkOfflineState() {
   const fresh = await localRuntime({ ...initial(), client: null, generation: null });
   fresh.env.fetch = connected;
   const loggedIn = await fresh.access.login(syntheticKey);
-  assert.equal(loggedIn.saved.client.id, client.id);
-  assert.equal(loggedIn.vaultKey, undefined);
-  assert(!JSON.stringify([...fresh.env.values]).includes(syntheticKey));
-  assert.equal(await fresh.access.takeVaultKey(), undefined);
+  assert.equal(loggedIn.client.id, client.id);
+  assert.deepEqual([...fresh.env.values.keys()].sort(), ["shared:access-gate", "test"]);
+  const persisted = JSON.stringify([...fresh.env.values]);
+  assert(!persisted.includes(syntheticKey) && !persisted.includes("phuba1_"));
   assert.deepEqual(calls.slice(2), ["/auth/login", "/auth/session"]);
   assert.equal(shared.database.values.get("shared:access-gate").logoutPending, false);
-  {
-    const browser = { database: fakeDatabase(initial()) };
-    const entry = await localRuntime(initial(), { ...browser, area: "entry" });
-    entry.env.fetch = connected;
-    await entry.access.login(syntheticKey);
-    const openVault = async (fetch = connected) => {
-      const tab = await localRuntime(initial(), { ...browser, area: "vault" });
-      tab.env.fetch = fetch;
-      await tab.access.restore();
-      tab.io.session.state.set("vault:vault-header", {version: 1, data: { vault_id: "v", key_id: "k" }});
-      return tab;
-    };
-    const first = await openVault(), second = await openVault();
-    for (const tab of [first, second]) {
-      const key = await tab.access.takeVaultKey(tab.io.session);
-      assert.equal(key.extractable, false);
-      assert.equal(key.algorithm.name, "PBKDF2");
-    }
-    const changed = await openVault(async () => Response.json({ authenticated: true, csrf: "different", context: {receipt_namespace:client.id, sync_generation:generation} }));
-    assert.equal(await changed.access.takeVaultKey(changed.io.session), undefined);
-    assert.equal(await first.access.takeVaultKey({ ...first.io.session, offline: true }), undefined);
-    second.io.session.state.get("vault:vault-header").version++;
-    assert.equal(await second.access.takeVaultKey(second.io.session), undefined);
-    await first.access.lockVault();
-    const reopened = await openVault();
-    assert.equal(await reopened.access.takeVaultKey(reopened.io.session), undefined);
-    await entry.access.login(syntheticKey);
-    await assert.rejects(openVault(async () => new Response(null, {status:401})), error => error.status === 401);
-    assert(!browser.database.values.has("shared:vault-grant"));
-    await entry.access.login(syntheticKey);
-    await entry.access.logout();
-    assert(!browser.database.values.has("shared:vault-grant"));
-  }
+  const expected = Buffer.from(hkdfSync("sha256", syntheticKey, "", "personal-hub/auth/v1", 32));
+  assert.equal(await fresh.deriveLoginKey(syntheticKey), "phuba1_" + expected.toString("hex"));
+  await assert.rejects(() => fresh.deriveLoginKey("phubk1_" + syntheticKey.slice(7)));
   await time.access.invalidateLocal("sync_generation_mismatch");
   finance.env.fetch = connected; await finance.access.login(syntheticKey);
   await finance.access.assertAccess();

@@ -1,6 +1,6 @@
 // A shared login cookie authenticates all pages. Only read caches and uncertain requests are local.
-import { deriveLoginKeys } from "/assets/shared/hub-key.js";
-import { readPreference, saveDisplayZone } from "/assets/shared/preferences.js";
+import { deriveLoginKey } from "/assets/shared/hub-key.js";
+import { saveDisplayZone } from "/assets/shared/preferences.js";
 import { $ } from "/assets/shared/dom.js";
 import { requestJSON, writeResultUnknown } from "/assets/shared/requests.js";
 import { isNetworkFailure } from "/assets/shared/offline.js";
@@ -28,34 +28,15 @@ function authFailure(code, status = 0) {
   return Object.assign(new Error(text), { status, code });
 }
 
-const grantKey = "shared:vault-grant";
-const leaseKey = "personal-hub-vault-lease";
-
-export function vaultIdleMinutes() {
-  const value = Number(readPreference("vault-idle-minutes", 0));
-  return [5, 15, 30, 60].includes(value) ? value : 0;
-}
-
-function vaultBinding(own) {
-  const header = own.state.get("vault:vault-header");
-  return {
-    device: JSON.stringify([own.clientId, own.generation]),
-    header: header && JSON.stringify([header.version, header.data.vault_id, header.data.key_id]),
-  };
-}
-
 export function createAccess(area) {
   let csrf = null, state = null, release = null, held = false, loading = null, closing = false, writing = 0;
   let blocked = false, blockedHandler = null;
   let updates = Promise.resolve();
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("personal-hub-access") : null;
   function notifyBlocked() {
-    leaseId = null;
-    try { localStorage.removeItem(leaseKey); } catch { /* The gate also deletes the IndexedDB grant. */ }
     blocked = true; csrf = null; blockedHandler?.();
   }
   if (channel) channel.onmessage = (event) => {
-    if (event.data?.type === "vault-lock") { onVaultLock?.(); return; }
     if (event.data?.type !== "blocked") return;
     readGate().then((gate) => {
       if (!gate.blocked) return;
@@ -67,7 +48,7 @@ export function createAccess(area) {
 
   const ready = new Promise((resolve, reject) => {
     if (!navigator.locks) return reject(new Error("浏览器需要支持 Web Locks，才能安全保存待确认操作。"));
-    navigator.locks.request("personal-hub-" + area, { ifAvailable: true, mode: area === "entry" || area === "vault" ? "shared" : "exclusive" }, async (lock) => {
+    navigator.locks.request("personal-hub-" + area, { ifAvailable: true, mode: area === "entry" ? "shared" : "exclusive" }, async (lock) => {
       if (!lock) return reject(new Error("此页面已在其他标签使用。请回到该标签，或先关闭它。"));
       held = true;
       resolve();
@@ -125,7 +106,6 @@ export function createAccess(area) {
           if (gate.format !== 1 || typeof gate.blocked !== "boolean" || typeof gate.logoutPending !== "boolean"
               || !Number.isSafeInteger(gate.revision) || gate.revision < 0) throw new Error("本机访问状态损坏，已停止接入。");
           result = change ? change(gate) : gate;
-          if (change && (result.blocked || gate.blocked)) store.delete(grantKey);
           if (change) store.put(result, gateKey);
         } catch (cause) { error = cause; }
       }
@@ -199,21 +179,9 @@ export function createAccess(area) {
     return enqueueWrite(async () => {
       const saved = await load();
       if (clientId !== undefined && saved.client?.id !== clientId) throw authFailure("cancelled");
-      let next = typeof change === "function" ? change(saved) : { ...saved, ...change };
+      const next = typeof change === "function" ? change(saved) : { ...saved, ...change };
       await transaction("readwrite", (store) => {
-        if (area !== "vault") { store.put(next, area); return; }
-        // Multiple vault tabs may read together. Never overwrite a newer pending write.
-        const request = store.get(area);
-        let stale = false;
-        request.onsuccess = () => {
-          if (request.result?.revision !== saved.revision || request.result?.client?.id !== saved.client?.id) {
-            stale = true;
-            return;
-          }
-          next = { ...next, revision: (saved.revision || 0) + 1 };
-          store.put(next, area);
-        };
-        return () => { if (stale) throw new Error("另一标签页已更新密码库，请刷新后再操作。"); };
+        store.put(next, area);
       });
       state = next;
       return state;
@@ -305,90 +273,15 @@ export function createAccess(area) {
   }
   const restore = (options) => ownerAccess(() => restoreUnlocked(options));
 
-  // A fresh server proof is required on every activation. The lease contains
-  // only a random revocation marker and deadlines, never key material.
-  let leaseId, onVaultLock;
-  function readLease() {
-    try { return JSON.parse(localStorage.getItem(leaseKey)); }
-    catch { return null; }
-  }
-  function updateLease(hiddenUntil = 0, deadline) {
-    const lease = readLease();
-    if (!leaseId || lease?.id !== leaseId) return;
-    const minutes = vaultIdleMinutes();
-    lease.until = minutes ? (deadline ?? Date.now() + minutes * 60000) : 0;
-    lease.hiddenUntil = hiddenUntil;
-    try { localStorage.setItem(leaseKey, JSON.stringify(lease)); }
-    catch { void lockVault().catch(() => onVaultLock?.()); }
-  }
-  function lockVault() {
-    leaseId = null;
-    try { localStorage.removeItem(leaseKey); } catch { /* deletion below remains authoritative */ }
-    channel?.postMessage({ type: "vault-lock" });
-    return enqueueWrite(() => transaction("readwrite", (store) => { store.delete(grantKey); }));
-  }
-  window.addEventListener("storage", (event) => {
-    if (event.key === leaseKey && leaseId && readLease()?.id !== leaseId) onVaultLock?.();
-  });
-  async function sessionTag() {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(csrf));
-    return Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join("");
-  }
-  async function rememberVaultKey(key, own, stillValid = () => true) {
-    if (!csrf || blocked || closing || own?.offline) return;
-    const session = csrf, tag = await sessionTag(), id = crypto.randomUUID();
-    if (session !== csrf || blocked || closing || own?.controller.signal.aborted || !stillValid()) return;
-    try {
-      localStorage.setItem(leaseKey, JSON.stringify({ id }));
-      leaseId = id;
-      updateLease();
-      await enqueueWrite(() => transaction("readwrite", (store) => {
-        if (stillValid() && !blocked && csrf === session && readLease()?.id === id)
-          store.put({ id, tag, key, binding: own && vaultBinding(own) }, grantKey);
-      }));
-    } catch {
-      // CryptoKey cloning/storage is optional. The current page can still unlock manually.
-      leaseId = null;
-      return false;
-    }
-    return true;
-  }
-  async function takeVaultKey(own) {
-    if (area !== "vault" || own.offline || !csrf || blocked || closing) return;
-    const session = csrf, tag = await sessionTag(), binding = vaultBinding(own);
-    const grant = await transaction("readwrite", (store) => {
-      const request = store.get(grantKey);
-      let result;
-      request.onsuccess = () => {
-        const saved = request.result, lease = readLease();
-        if (!saved || saved.tag !== tag || saved.id !== lease?.id || saved.key?.extractable !== false ||
-            (saved.binding && saved.binding.device !== binding.device) ||
-            (saved.binding?.header && saved.binding.header !== binding.header)) return;
-        if ((lease.until && Date.now() >= lease.until) || (lease.hiddenUntil && Date.now() >= lease.hiddenUntil)) {
-          store.delete(grantKey);
-          return;
-        }
-        if (!saved.binding || (!saved.binding.header && binding.header)) store.put({ ...saved, binding }, grantKey);
-        result = saved;
-      };
-      return () => result;
-    });
-    if (!grant || closing || blocked || session !== csrf || readLease()?.id !== grant.id) return;
-    leaseId = grant.id;
-    updateLease();
-    return grant.key;
-  }
-
   async function login(key) {
     return ownerAccess(async () => {
       if (area !== "entry") await load();
       if ((await readGate()).logoutPending) await finishLogout();
       const before = await readGate();
-      const { authKey, vaultKey } = await deriveLoginKeys(key);
+      const authKey = await deriveLoginKey(key);
       key = "";
-      let session;
       try {
-        session = await raw("/auth/login", "POST", { auth_key: authKey });
+        const session = await raw("/auth/login", "POST", { auth_key: authKey });
         useSessionProof(session);
       }
       catch (error) { if (error.status === 401) await blockGate(false); throw error; }
@@ -397,13 +290,8 @@ export function createAccess(area) {
         return { ...current, blocked: false, logoutPending: false, revision: current.revision + 1 };
       });
       blocked = false;
-      await rememberVaultKey(vaultKey);
       if (area === "entry") return;
-      const saved = await restoreUnlocked();
-      if (closing || saved.offline || csrf !== session.csrf) return { saved };
-      // Pass direct login material separately. It must never become part of a saved context.
-      if (area === "vault") return { saved, vaultKey };
-      return { saved };
+      return restoreUnlocked();
     });
   }
 
@@ -450,7 +338,7 @@ export function createAccess(area) {
 
   window.addEventListener("focus", () => { readGate().then((gate) => { if (gate.blocked) notifyBlocked(); }).catch(() => {}); });
   return { restore, login, save, updateState, load, loadCache, updateCache, headers, logout, invalidateLocal,
-    assertAccess, takeVaultKey, rememberVaultKey, lockVault, updateLease, onVaultLock: (handler) => { onVaultLock = handler; }, onBlocked: (handler) => { blockedHandler = handler; } };
+    assertAccess, onBlocked: (handler) => { blockedHandler = handler; } };
 }
 
 export function bindAccessControls(io, access, activate, on, show) {
@@ -510,8 +398,8 @@ export function bindAccessControls(io, access, activate, on, show) {
   }
 
   io.login = (key) => run(async () => {
-    const { saved, vaultKey } = await access.login(key);
-    await activate(saved, vaultKey);
+    const saved = await access.login(key);
+    await activate(saved);
   }, { connecting: true });
   on("login-form", "submit", (event) => {
     event.preventDefault();

@@ -65,7 +65,7 @@ export async function activateModule(io, access, saved, scope, schema, failure) 
       own.cacheWarning = saveWarning;
     }
   }
-  const required = scope === "vault" || scope === "mail";
+  const required = scope === "mail";
   let reading;
   io.sync = async () => {
     if (own !== io.session || own.offline) return;

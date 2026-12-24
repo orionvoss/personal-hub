@@ -1850,7 +1850,7 @@ fn probe_intervals_traffic_heartbeat_speedtest_and_cancellation() {
 }
 
 #[test]
-fn probe_fault_isolation_preserves_five_business_modules() {
+fn probe_fault_isolation_preserves_four_business_modules() {
     // Case A: Corrupt probe.sqlite3 must NOT prevent Personal Hub or 5 business modules from starting.
     let f = Fixture::new();
     let owner_hdr = f.add("fault-owner");
@@ -2188,7 +2188,6 @@ fn probe_independent_https_origin_and_method_boundary() {
             for path in [
                 "/",
                 "/login",
-                "/vault",
                 "/probe/api/servers",
                 "/auth/session",
                 "/health",

@@ -38,7 +38,6 @@ pub(crate) fn request_text(
         || path.starts_with("/todo-series")
         || path.starts_with("/projects")
         || path.starts_with("/finance/")
-        || path.starts_with("/vault/")
         || path.starts_with("/mail/")
         || path.starts_with("/materials/")
         || path.starts_with("/search")
@@ -464,13 +463,7 @@ impl Terminal {
                 assert!(
                     matches!(
                         kind,
-                        "todo"
-                            | "event"
-                            | "series"
-                            | "finance"
-                            | "project"
-                            | "todo_series"
-                            | "vault"
+                        "todo" | "event" | "series" | "finance" | "project" | "todo_series"
                     ),
                     "unsupported business event"
                 );

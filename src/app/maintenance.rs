@@ -127,7 +127,6 @@ fn stats(db: &Connection, cfg: &Config) -> Result<Value> {
             Module::Finance => &["finance_entries"],
             Module::Material => &["material_entries"],
             Module::Mail => &["mail_objects"],
-            Module::Vault => &["vault_objects"],
         };
         let (mut active, mut deleted) = (0i64, 0i64);
         for table in tables {

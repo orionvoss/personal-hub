@@ -3,7 +3,7 @@ use crate::core::{
     http::{SHARED_ASSETS, StaticAsset, asset_routes, cached_asset, etag_for, page_asset},
     storage::Database,
 };
-use crate::modules::{finance, mail, material, probe, time, vault};
+use crate::modules::{finance, mail, material, probe, time};
 use axum::{Router, http::HeaderMap, routing::get};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -33,7 +33,6 @@ const GROUPS: &[&[StaticAsset]] = &[
     finance::page::ASSETS,
     mail::page::ASSETS,
     material::page::ASSETS,
-    vault::page::ASSETS,
     probe::page::ASSETS,
 ];
 
@@ -58,7 +57,6 @@ fn workspace_page(path: &str, source: &str) -> String {
         "/finance" => ("记账", "刷新数据"),
         "/materials" => ("资料", "刷新资料"),
         "/mail" => ("邮件", "刷新 Hub 数据"),
-        "/vault" => ("密码库", "同步密文"),
         "/probe" => ("探针", "刷新数据"),
         _ => unreachable!("workspace page {path}"),
     };

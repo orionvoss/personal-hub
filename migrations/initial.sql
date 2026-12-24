@@ -142,15 +142,6 @@ CREATE TABLE todo_series(id TEXT PRIMARY KEY NOT NULL,version INTEGER NOT NULL C
 
 CREATE TABLE todo_series_requests(receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL,response_status INTEGER NOT NULL CHECK(response_status IN(200,409)),response_json TEXT NOT NULL,reference_sequence INTEGER NOT NULL CHECK(reference_sequence>=0),PRIMARY KEY(receipt_namespace,request_id)) STRICT;
 
-CREATE TABLE vault_objects(
- id TEXT PRIMARY KEY NOT NULL,kind TEXT NOT NULL CHECK(kind IN('header','item')),
- version INTEGER NOT NULL CHECK(version>0),deleted INTEGER NOT NULL CHECK(deleted IN(0,1)),data TEXT,
- CHECK((kind='header' AND id='vault-header' AND deleted=0)OR(kind='item' AND id!='vault-header')),
- CHECK((deleted=0 AND data IS NOT NULL AND json_valid(data) AND json_type(data)='object')OR(deleted=1 AND data IS NULL))
-) STRICT;
-
-CREATE TABLE vault_requests(receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),request_id TEXT NOT NULL,request_json TEXT NOT NULL,response_status INTEGER NOT NULL CHECK(response_status IN(200,409)),response_json TEXT NOT NULL,reference_sequence INTEGER NOT NULL CHECK(reference_sequence>=0),PRIMARY KEY(receipt_namespace,request_id)) STRICT;
-
 CREATE TABLE mail_blobs(hash TEXT PRIMARY KEY NOT NULL CHECK(length(hash)=64),byte_length INTEGER NOT NULL CHECK(byte_length BETWEEN 0 AND 33554432),bytes BLOB NOT NULL,CHECK(length(bytes)=byte_length)) STRICT;
 
 CREATE TABLE mail_remote_ids(account_id TEXT NOT NULL REFERENCES mail_objects(id),kind TEXT NOT NULL CHECK(kind IN('folder','message')),remote_id TEXT NOT NULL CHECK(length(remote_id) BETWEEN 1 AND 4096),object_id TEXT NOT NULL UNIQUE REFERENCES mail_objects(id),PRIMARY KEY(account_id,kind,remote_id)) STRICT;
@@ -171,7 +162,7 @@ CREATE TABLE "object_changes"(
  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
  version INTEGER NOT NULL CHECK(version>0),deleted INTEGER NOT NULL CHECK(deleted IN(0,1)),
  receipt_namespace TEXT NOT NULL REFERENCES receipt_namespaces(id),
- entity_type TEXT NOT NULL CHECK(entity_type IN('todo','event','series','finance','project','todo_series','vault','mail','material')),
+ entity_type TEXT NOT NULL CHECK(entity_type IN('todo','event','series','finance','project','todo_series','mail','material')),
  todo_id TEXT REFERENCES todos(id),title TEXT,completed INTEGER,event_id TEXT REFERENCES events(id),event_data TEXT,
  series_id TEXT REFERENCES calendar_series(id),series_data TEXT,
  deadline TEXT CHECK(deadline IS NULL OR(entity_type='todo' AND deleted=0 AND json_valid(deadline) AND json_type(deadline)='object')),
@@ -184,12 +175,10 @@ CREATE TABLE "object_changes"(
  todo_source TEXT CHECK(todo_source IS NULL OR(entity_type='todo' AND json_valid(todo_source) AND json_type(todo_source)='object')),
  todo_skipped INTEGER CHECK(todo_skipped IS NULL OR(entity_type='todo' AND deleted=0 AND completed=0 AND todo_source IS NOT NULL AND todo_skipped=1)),
  todo_series_id TEXT REFERENCES todo_series(id),todo_series_data TEXT,
- vault_id TEXT REFERENCES vault_objects(id),vault_data TEXT,
  mail_id TEXT REFERENCES mail_objects(id),mail_data TEXT,
  material_id TEXT REFERENCES material_entries(id),material_data TEXT,
  UNIQUE(material_id,version),
  UNIQUE(mail_id,version),
- UNIQUE(vault_id,version),
  UNIQUE(todo_series_id,version),
  UNIQUE(todo_id,version),UNIQUE(event_id,version),UNIQUE(series_id,version),UNIQUE(finance_id,version),UNIQUE(project_id,version),
  CHECK(
@@ -208,13 +197,11 @@ CREATE TABLE "object_changes"(
  OR(entity_type='todo_series' AND todo_series_id IS NOT NULL AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL AND ((deleted=0 AND todo_series_data IS NOT NULL AND json_valid(todo_series_data) AND json_type(todo_series_data)='object')OR(deleted=1 AND todo_series_data IS NULL)))
  OR(entity_type='mail' AND mail_id IS NOT NULL AND mail_data IS NOT NULL AND json_valid(mail_data) AND json_type(mail_data)='object' AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL)
  OR(entity_type='material' AND material_id IS NOT NULL AND material_data IS NOT NULL AND json_valid(material_data) AND json_type(material_data)='object' AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL)
- OR(entity_type='vault' AND vault_id IS NOT NULL AND vault_data IS NOT NULL AND json_valid(vault_data) AND json_type(vault_data)='object' AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL)
  OR(entity_type='project' AND project_id IS NOT NULL AND todo_id IS NULL AND event_id IS NULL AND series_id IS NULL
  AND title IS NULL AND completed IS NULL AND event_data IS NULL AND series_data IS NULL
  AND((deleted=0 AND project_data IS NOT NULL AND json_valid(project_data) AND json_type(project_data)='object')OR(deleted=1 AND project_data IS NULL)))),
  CHECK((entity_type='mail' AND mail_id IS NOT NULL AND mail_data IS NOT NULL)OR(entity_type!='mail' AND mail_id IS NULL AND mail_data IS NULL)),
  CHECK((entity_type='material' AND material_id IS NOT NULL AND material_data IS NOT NULL)OR(entity_type!='material' AND material_id IS NULL AND material_data IS NULL)),
- CHECK((entity_type='vault' AND vault_id IS NOT NULL AND vault_data IS NOT NULL)OR(entity_type!='vault' AND vault_id IS NULL AND vault_data IS NULL)),
  CHECK((entity_type='todo_series' AND todo_series_id IS NOT NULL)OR(entity_type!='todo_series' AND todo_series_id IS NULL AND todo_series_data IS NULL)),
  CHECK((entity_type='project' AND project_id IS NOT NULL)OR(entity_type!='project' AND project_id IS NULL AND project_data IS NULL)),
  CHECK((entity_type='finance' AND finance_id IS NOT NULL AND finance_data IS NOT NULL)OR(entity_type!='finance' AND finance_id IS NULL AND finance_data IS NULL))

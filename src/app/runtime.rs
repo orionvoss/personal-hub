@@ -115,7 +115,7 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
     let result = if let Some(command) = command {
         identity::run(&database, command).await.map_err(Into::into)
     } else {
-        // Isolate probe database faults so the five business modules always remain available.
+        // Isolate probe database faults so the four business modules always remain available.
         let (probe_db, probe_state, probe_runtime) =
             match crate::modules::probe::storage::ProbeDb::open(config.probe_db_path.clone()).await
             {

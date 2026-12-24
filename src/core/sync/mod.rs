@@ -19,17 +19,10 @@ pub(crate) enum Module {
     Finance,
     Material,
     Mail,
-    Vault,
 }
 
 impl Module {
-    pub(crate) const ALL: &[Self] = &[
-        Self::Time,
-        Self::Finance,
-        Self::Material,
-        Self::Mail,
-        Self::Vault,
-    ];
+    pub(crate) const ALL: &[Self] = &[Self::Time, Self::Finance, Self::Material, Self::Mail];
 
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -37,7 +30,6 @@ impl Module {
             Self::Finance => "finance",
             Self::Material => "material",
             Self::Mail => "mail",
-            Self::Vault => "vault",
         }
     }
 }

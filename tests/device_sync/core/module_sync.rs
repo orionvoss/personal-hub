@@ -1,6 +1,5 @@
 //! Independent, durable per-module clients against the normal HTTP service.
 use super::*;
-use base64::{Engine, engine::general_purpose::STANDARD};
 use std::collections::BTreeSet;
 
 fn post(f: &Fixture, s: &Server, h: &Path, path: &str, body: Value) -> Value {
@@ -72,13 +71,6 @@ fn seed_domains(f: &Fixture, s: &Server, h: &Path) {
         f,
         s,
         h,
-        "/vault/header",
-        json!({"request_id":"header","base_version":0,"data":{"format":1,"vault_id":"isolated-vault","key_id":"key","kdf":{"name":"PBKDF2","hash":"SHA-256","iterations":600000,"salt":STANDARD.encode([1u8;16])},"wrap":{"iv":STANDARD.encode([2u8;12]),"ciphertext":STANDARD.encode([3u8;48])}}}),
-    );
-    post(
-        f,
-        s,
-        h,
         "/event-series",
         json!({"request_id":"series","id":"series","base_version":0,"data":event_data(),"rule":{"frequency":"monthly","interval":1,"weekdays":[],"ending":{"type":"count","count":4}}}),
     );
@@ -95,13 +87,6 @@ fn seed_domains(f: &Fixture, s: &Server, h: &Path) {
         h,
         "/mail/accounts",
         json!({"request_id":"second-mailbox","id":"second-mailbox","base_version":0,"provider":"gmail","config_id":"gmail","label":"mail-private-second-account"}),
-    );
-    post(
-        f,
-        s,
-        h,
-        "/vault/items",
-        json!({"request_id":"vault-item","id":"vault-item","base_version":0,"data":{"format":1,"vault_id":"isolated-vault","key_id":"key","revision_id":"revision-one","iv":STANDARD.encode([4u8;12]),"ciphertext":STANDARD.encode([5u8;32])}}),
     );
 }
 
@@ -169,12 +154,7 @@ fn owner_session_reads_all_modules_and_rejects_obsolete_login_fields() {
         200
     );
     let before = f.count("SELECT max(sequence) FROM object_changes");
-    for path in [
-        "/materials/entries",
-        "/finance/accounts",
-        "/mail/accounts",
-        "/vault/status",
-    ] {
+    for path in ["/materials/entries", "/finance/accounts", "/mail/accounts"] {
         assert_eq!(app.request(&f, &s, "GET", path, None).status, 200, "{path}");
     }
     assert_eq!(f.count("SELECT max(sequence) FROM object_changes"), before);
@@ -286,7 +266,7 @@ fn module_sync_stale_writes_search_and_references_respect_the_domain_boundary() 
 }
 
 #[test]
-fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
+fn module_sync_four_durable_clients_store_only_their_domain_across_restart() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let peer = mail_provider::MailProvider::start();
@@ -299,7 +279,7 @@ fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
     let initial_high = f.count("SELECT max(sequence) FROM object_changes");
     let mut apps = Vec::new();
     let mut logins = Vec::new();
-    for scope in ["time", "finance", "material", "mail", "vault"] {
+    for scope in ["time", "finance", "material", "mail"] {
         let login = key_login(&f, &s, &key, None, true);
         let h = program_header(&f, &login);
         let mut app = ModuleReplica::open(&f, &s, h, scope);
@@ -311,7 +291,7 @@ fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
         );
         let expected = match scope {
             "time" => 5,
-            "mail" | "vault" => 2,
+            "mail" => 2,
             _ => 1,
         };
         assert_eq!(app.records().len(), expected);
@@ -358,7 +338,7 @@ fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
     let mut command = f.command();
     peer.configure(&mut command);
     s = Server::start_command(&f, command);
-    for (scope, client) in ["time", "finance", "material", "mail", "vault"]
+    for (scope, client) in ["time", "finance", "material", "mail"]
         .into_iter()
         .zip(logins)
     {
@@ -379,14 +359,14 @@ fn module_sync_five_durable_clients_store_only_their_domain_across_restart() {
     }
     let global = pull(&f, &s, &writer, 0, 200);
     assert_eq!(global.status, 200);
-    assert_eq!(global.body["changes"].as_array().unwrap().len(), 14);
+    assert_eq!(global.body["changes"].as_array().unwrap().len(), 12);
     let kinds: BTreeSet<_> = global.body["changes"]
         .as_array()
         .unwrap()
         .iter()
         .map(|c| c["entity_type"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds.len(), 9);
+    assert_eq!(kinds.len(), 8);
     peer.assert_clean();
     s.stop();
 }

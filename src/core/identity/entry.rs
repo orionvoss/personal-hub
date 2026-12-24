@@ -370,7 +370,7 @@ pub(crate) async fn gate(
     }
     let page = matches!(
         path,
-        "/" | "/calendar" | "/finance" | "/materials" | "/mail" | "/vault" | "/probe"
+        "/" | "/calendar" | "/finance" | "/materials" | "/mail" | "/probe"
     );
     let shell = page
         || path.starts_with("/assets/")

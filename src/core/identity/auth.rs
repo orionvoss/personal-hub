@@ -292,7 +292,7 @@ impl Credential {
             }
             if !bool::from(stored_hash.as_slice().ct_eq(&req_hash)) {
                 // Let entry::gate reject invalid/revoked cookies with 404 while keeping
-                // valid-entry/wrong-session mismatches as 401 (matching GET /vault -> 303).
+                // valid-entry/wrong-session mismatches as 401 (matching GET /mail -> 303).
                 return Err(ApiError::unauthorized());
             }
             Some((eid, req_hash, expires_at))

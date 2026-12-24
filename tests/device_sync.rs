@@ -17,5 +17,3 @@ mod mcp;
 mod probe;
 #[path = "device_sync/time/mod.rs"]
 mod time;
-#[path = "device_sync/vault.rs"]
-mod vault;

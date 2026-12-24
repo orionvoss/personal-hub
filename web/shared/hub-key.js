@@ -13,33 +13,14 @@ async function importRoot(value) {
   }
 }
 
-async function derive(root, purpose) {
-  return new Uint8Array(await crypto.subtle.deriveBits({
-    name: "HKDF", hash: "SHA-256", salt: new Uint8Array(),
-    info: encoder.encode("personal-hub/" + purpose + "/v1"),
-  }, root, 256));
-}
-
-async function vaultMaterial(root) {
-  const bytes = await derive(root, "vault");
-  try {
-    // Feed the existing per-vault, salted wrapping scheme without a second password.
-    return await crypto.subtle.importKey("raw", bytes, "PBKDF2", false, ["deriveKey"]);
-  } finally {
-    bytes.fill(0);
-  }
-}
-
-export async function deriveVaultKey(value) {
-  return vaultMaterial(await importRoot(value));
-}
-
-export async function deriveLoginKeys(value) {
+export async function deriveLoginKey(value) {
   const root = await importRoot(value);
-  const bytes = await derive(root, "auth");
+  const bytes = new Uint8Array(await crypto.subtle.deriveBits({
+    name: "HKDF", hash: "SHA-256", salt: new Uint8Array(),
+    info: encoder.encode("personal-hub/auth/v1"),
+  }, root, 256));
   try {
-    const authKey = "phuba1_" + Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
-    return { authKey, vaultKey: await vaultMaterial(root) };
+    return "phuba1_" + Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
   } finally {
     bytes.fill(0);
   }

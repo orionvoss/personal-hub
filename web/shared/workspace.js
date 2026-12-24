@@ -109,7 +109,7 @@ function mountReadingPosition() {
   });
   window.addEventListener("pagehide", () => {
     leaving = true;
-    if (!ready || path === "/vault") return;
+    if (!ready) return;
     const filtered = panel() === "history" && document.getElementById("active-filters").childElementCount;
     positions[path] = { panel: panel(), y: filtered ? 0 : window.scrollY, list: list?.scrollTop,
       offset: filtered ? 0 : Number(historyPanel?.dataset.offset || 0) };

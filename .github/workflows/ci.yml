@@ -51,7 +51,7 @@ jobs:
                 ;;
             esac
             case "$f" in
-              web/*|scripts/check-web.mjs|scripts/check-offline-*.mjs|scripts/check-vault-crypto.mjs)
+              web/*|scripts/check-web.mjs|scripts/check-offline-*.mjs)
                 web=true
                 ;;
             esac

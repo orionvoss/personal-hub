@@ -4,7 +4,7 @@ const access = createAccess("entry");
 const form = document.querySelector("form"), field = form.querySelector("input");
 const [toggle, submit] = form.querySelectorAll("button"), status = form.querySelector("p");
 const next = new URLSearchParams(location.search).get("next");
-const destinations = ["/", "/calendar", "/finance", "/materials", "/mail", "/vault", "/probe"];
+const destinations = ["/", "/calendar", "/finance", "/materials", "/mail", "/probe"];
 
 toggle.onclick = () => {
   field.type = field.type === "password" ? "text" : "password";

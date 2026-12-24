@@ -181,7 +181,7 @@ impl Replica {
 pub(crate) fn scope_for_kind(kind: &str) -> &str {
     match kind {
         "todo" | "event" | "series" | "project" | "todo_series" => "time",
-        "finance" | "material" | "mail" | "vault" => kind,
+        "finance" | "material" | "mail" => kind,
         _ => panic!("unknown module snapshot kind: {kind}"),
     }
 }

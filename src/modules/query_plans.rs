@@ -8,14 +8,6 @@ fn paged_domain_queries_seek_primary_keys_and_preserve_cursor_boundaries() {
     crate::core::storage::upgrade(&mut c).unwrap();
     let cases = [
         (
-            "vault",
-            super::vault::LIST_SQL,
-            "vault_objects",
-            "item",
-            1,
-            vec![I(0), N, I(4)],
-        ),
-        (
             "material",
             super::material::LIST_SQL,
             "material_entries",

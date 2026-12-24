@@ -7,7 +7,6 @@ pub(crate) mod probe;
 #[cfg(test)]
 mod query_plans;
 pub(crate) mod time;
-pub(crate) mod vault;
 
 pub(crate) const SYNC_ENTITIES: &[&crate::core::sync::EntityAdapter] = &[
     &time::todos::SYNC_ENTITY,
@@ -18,7 +17,6 @@ pub(crate) const SYNC_ENTITIES: &[&crate::core::sync::EntityAdapter] = &[
     &finance::SYNC_ENTITY,
     &material::SYNC_ENTITY,
     &mail::SYNC_ENTITY,
-    &vault::SYNC_ENTITY,
 ];
 
 pub(crate) const SEARCH_SOURCES: &[&crate::core::search::SearchSource] = &[
@@ -34,7 +32,6 @@ pub(crate) const SEARCH_SOURCES: &[&crate::core::search::SearchSource] = &[
 pub(crate) const BACKUP_DOMAINS: &[&crate::core::backup::BackupDomain] = &[
     &time::BACKUP_DOMAIN,
     &finance::BACKUP_DOMAIN,
-    &vault::BACKUP_DOMAIN,
     &material::BACKUP_DOMAIN,
     &mail::BACKUP_DOMAIN,
 ];
@@ -77,7 +74,6 @@ mod tests {
             ("todo_series_requests", "time", ",reference_sequence"),
             ("finance_requests", "finance", ",reference_sequence,as_of"),
             ("material_requests", "material", ",reference_sequence"),
-            ("vault_requests", "vault", ",reference_sequence"),
             ("mail_requests", "mail", ",reference_sequence"),
         ] {
             c.execute_batch("SAVEPOINT activity").unwrap();

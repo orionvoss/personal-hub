@@ -82,7 +82,6 @@ pub(super) fn router(
         .layer(DefaultBodyLimit::max(32 * 1024))
         .merge(crate::modules::mail::http::routes())
         .merge(crate::modules::material::http::routes())
-        .merge(crate::modules::vault::http::routes())
         .merge(crate::modules::probe::http::routes(probe))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&database),

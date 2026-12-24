@@ -20,7 +20,7 @@ hub.example.invalid {
         request_body {
             max_size 33554432
         }
-        @shell path / /login /login.js /login.css /calendar /finance /materials /mail /vault /probe /service-worker.js /assets/*
+        @shell path / /login /login.js /login.css /calendar /finance /materials /mail /probe /service-worker.js /assets/*
         encode @shell zstd gzip
         import backend_proxy
     }

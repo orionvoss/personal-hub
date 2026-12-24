@@ -328,12 +328,7 @@ fn read_requests_throttle_last_seen_refresh_and_honor_revocation() {
             rusqlite::params![within_window, client_id],
         )
         .unwrap();
-    for path in [
-        "/auth/context",
-        "/todos",
-        "/search?kind=todo",
-        "/vault/status",
-    ] {
+    for path in ["/auth/context", "/todos", "/search?kind=todo"] {
         assert_eq!(call(&f, &s, &h, "GET", path, None).status, 200, "{path}");
     }
     let last_seen = |id: &str| -> i64 {
@@ -422,7 +417,6 @@ fn browser_invitation_is_atomic_and_independently_revocable() {
         "/mail",
         "/calendar",
         "/materials",
-        "/vault",
         "/probe",
         "/assets/shared/access.js",
         "/service-worker.js",
@@ -626,7 +620,7 @@ fn browser_invitation_is_atomic_and_independently_revocable() {
     );
     assert_eq!(entry_expires(id), near_expiry);
     assert_eq!(
-        request(&f, &s.address, Some(&first), "GET", "/vault", None).status,
+        request(&f, &s.address, Some(&first), "GET", "/mail", None).status,
         303
     );
     let relog = call(
@@ -683,7 +677,7 @@ fn browser_invitation_is_atomic_and_independently_revocable() {
         .unwrap();
 
     let second = browser(&redeem(&issue()), "second");
-    let visit = |header: &Path| request(&f, &s.address, Some(header), "GET", "/vault", None).status;
+    let visit = |header: &Path| request(&f, &s.address, Some(header), "GET", "/mail", None).status;
     assert_eq!(visit(&first), 303);
     assert_eq!(
         call(&f, &s, &first, "GET", "/auth/session", None).status,

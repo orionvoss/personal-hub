@@ -37,7 +37,6 @@ fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'stati
                 "home/index.html" => "/".to_owned(),
                 "time/index.html" => "/calendar".to_owned(),
                 "finance/index.html" => "/finance".to_owned(),
-                "vault/index.html" => "/vault".to_owned(),
                 "mail/index.html" => "/mail".to_owned(),
                 "material/index.html" => "/materials".to_owned(),
                 "probe/index.html" => "/probe".to_owned(),
@@ -65,7 +64,6 @@ fn expected_workspace_page(path: &str, template: &str, header: &str) -> String {
         "/finance" => ("记账", "刷新数据"),
         "/materials" => ("资料", "刷新资料"),
         "/mail" => ("邮件", "刷新 Hub 数据"),
-        "/vault" => ("密码库", "同步密文"),
         "/probe" => ("探针", "刷新数据"),
         _ => panic!("unreviewed workspace page: {path}"),
     };
@@ -214,7 +212,6 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
                     "/finance",
                     "/mail",
                     "/materials",
-                    "/vault",
                     "/probe"
                 ])
             );
