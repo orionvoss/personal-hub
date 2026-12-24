@@ -1,20 +1,20 @@
 # 运行、页面与备份
 
-当前合同为 schema 29，协议 16、备份格式 1。只对空目录初始化。
+当前合同为 schema 30，协议 16、备份格式 1。只对空目录初始化。
 
 本文件维护当前操作与 API 入口。产品取舍见[产品范围](01-product-scope.md)，数据权威和持久合同见[架构](02-architecture.md)，开发与隔离验证见[开发指南](development.md)。历史报告中的命令与版本代表当时状态。
 
-正式模块名称为**日程、记账、资料、邮件、密码库**。日历是日程的视图。日程已验收日历、待办及项目／子任务等能力，模块整体仍在开发。源码继续使用 `time`、`finance` 等技术标识。[产品范围](01-product-scope.md)
+正式模块名称为**日程、记账、资料、邮件**。日历是日程的视图。日程已验收日历、待办及项目／子任务等能力，模块整体仍在开发。源码继续使用 `time`、`finance` 等技术标识。[产品范围](01-product-scope.md)
 
 网页共享登录。工作台可以查看和撤销登录会话。离线可以查看缓存，提交需要联网。
 
 ## 本地 AI / MCP 接入
 
-本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用访问密钥执行一次 `mcp login`，程序保存程序会话。当前共有 81 个工具，只读配置发现 36 个。[MCP 合同](mcp.md)
+本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用访问密钥执行一次 `mcp login`，程序保存程序会话。当前共有 76 个工具，只读配置发现 33 个。[MCP 合同](mcp.md)
 
 ## Windows 本机试用
 
-以下示例使用 `/root/Project/data/key-preview/personal-hub.sqlite3`，只监听 `127.0.0.1:3001`；不表示该实例当前正在运行。已有此路径时先核对其归属和所有者状态，不覆盖数据。启动后先用下方邀请授权，再从[首页](http://127.0.0.1:3001/)进入五模块，也可直接打开 `/calendar`、`/finance`、`/materials`、`/mail` 或 `/vault`。
+以下示例使用 `/root/Project/data/key-preview/personal-hub.sqlite3`，只监听 `127.0.0.1:3001`；不表示该实例当前正在运行。已有此路径时先核对其归属和所有者状态，不覆盖数据。启动后先用下方邀请授权，再从[首页](http://127.0.0.1:3001/)进入四模块，也可直接打开 `/calendar`、`/finance`、`/materials` 或 `/mail`。
 
 首次使用时，在实例主机的交互式 PowerShell 终端执行以下命令。`owner init` 只用于尚未初始化所有者的库；已按新协议初始化时使用原访问密钥，不重复初始化。若目标服务已运行，不再启动第二个进程。启动前核对端口空闲。
 
@@ -37,10 +37,10 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 |---|---|
 | `owner status` | 查看是否已初始化密钥 |
 | `owner init` | 为尚无所有者的库生成密钥 |
-| `owner rotate` | 更换登录密钥并撤销全部会话。保管原密钥以解密已有密码库，轮换登录密钥不会重包密码库 |
+| `owner rotate` | 更换登录密钥并撤销全部会话 |
 | `owner revoke-all` | 撤销全部会话，继续使用同一密钥登录 |
 
-首次访问和备份恢复见[私人入口管理](deployment.md#https-入口)。所有者各会话对五个模块同权，客户端按模块选取数据。退出登录立即撤销当前会话。下一次成功登录清理所有失效会话，不清除邀请、有效入口或业务回执。网页绝对／闲置期限为 30／7 天，程序为 90／30 天。
+首次访问和备份恢复见[私人入口管理](deployment.md#https-入口)。所有者各会话对四个模块同权，客户端按模块选取数据。退出登录立即撤销当前会话。下一次成功登录清理所有失效会话，不清除邀请、有效入口或业务回执。网页绝对／闲置期限为 30／7 天，程序为 90／30 天。
 
 ## 日程页面实际操作
 
@@ -171,7 +171,7 @@ categories 为逗号分隔的 events、todo_plans、todo_deadlines 任意非重�
 
 网页通过私人入口登录，浏览器自动携带 Cookie。写操作使用会话 CSRF。程序向 `POST /auth/login` 提交 `auth_key` 与 `program:true`，后续携带 Bearer 令牌。参见[认证和读写](26-owner-access-sync-design.md)。
 
-`GET /sync/changes` 的 `limit` 默认 100、范围 1–200，只限制最多条数，不保证固定页长。每页以包含响应外壳和 JSON 转义的 1 MiB 为字节预算；首个历史项单独超过预算时仍完整返回，保证游标可前进。短页仍可能 `has_more:true`，须按返回的 `next_cursor` 继续，直到 `has_more:false`。密码库 `GET /vault/items` 也使用包含外壳的 1 MiB 预算，须按 `has_more`／`next_after` 翻页，密文不截断。
+`GET /sync/changes` 的 `limit` 默认 100、范围 1–200，只限制最多条数，不保证固定页长。每页以包含响应外壳和 JSON 转义的 1 MiB 为字节预算；首个历史项单独超过预算时仍完整返回，保证游标可前进。短页仍可能 `has_more:true`，须按返回的 `next_cursor` 继续，直到 `has_more:false`。
 
 按模块访问 GET /sync/modules/{scope}/changes?current=true&after=0&limit=200，每个对象只取最后一次变化。当前版本模式以本模块的最后变化序号为上限。省略 current 则按全局序号返回本模块各版本，两种读取方式分别维护本地游标。按 next_cursor 继续，落盘时将数据与游标放在同一事务内。遇到 409 后先核对再用新键提交。
 
@@ -192,7 +192,7 @@ bin/personal-hubctl collect-uploads
 - `diagnose` 不打开 SQLite。查看受管进程、必要配置、文件是否存在、升级门禁、数据分区可用字节和备份目录。`latest_snapshot_mtime` 是找到非空主库快照和清单时最新清单的 Unix 修改时间，0 表示未找到。它无法证明可恢复性。
 - `inspect` 只读打开已有主库，核对应用标识、完整结构、版本和世代格式，检查邮件配置、密钥文件类型、归属、长度及权限，并只读核对独立探针库。主库缺失、结构不符、已配置邮箱缺少密钥或已有探针库异常均返回失败。未初始化探针单独标注。仅配置 Gmail 或 Graph 时无需 Mox。此命令不连接邮件服务，不重放历史，不初始化或修复数据库。
 - `storage` 在一次主库读事务中输出 JSON。文件长度 `main_bytes`、`wal_bytes`、`probe_bytes` 为采样值，缺少 WAL 或探针文件记 0。页大小乘总页数和空闲页数分别为 `allocated_bytes` 和 `reusable_bytes`。这些值有重叠，不能相加估算实际磁盘占用。
-- `modules` 按模块统计当前有效对象、删除标记、变化和普通请求回执。日程包含五类权威对象，密码库含加密头和密文条目，邮件含账户、文件夹和邮件。邮件效果回执另计 `mail_effect_receipts`。`material_bytes` 和 `mail_bytes` 分别按各自 BLOB 表中去重后的长度求和。`unused_uploads` 给出无引用数量及字节，其中 `eligible_count`、`eligible_bytes` 为已满 24 小时的子集。以上是逻辑内容量，不读取文件正文。
+- `modules` 按模块统计当前有效对象、删除标记、变化和普通请求回执。日程包含五类权威对象，邮件含账户、文件夹和邮件。邮件效果回执另计 `mail_effect_receipts`。`material_bytes` 和 `mail_bytes` 分别按各自 BLOB 表中去重后的长度求和。`unused_uploads` 给出无引用数量及字节，其中 `eligible_count`、`eligible_bytes` 为已满 24 小时的子集。以上是逻辑内容量，不读取文件正文。
 - `collect-uploads` 是写操作，按[资料规则](material.md)回收无引用上传，报告删除数量。空间可由 SQLite 复用，数据库文件未必缩小。按需执行或使用[可选定时备份](deployment.md#可选定时备份)附带的成功后回收。
 
 ## 本机备份、校验和恢复
@@ -205,7 +205,7 @@ personal-hub backup restore <backup-directory> <new-restore-directory>
 
 | 格式 1 来源 | create / check | restore |
 |---|---|---|
-| schema 29 | 业务数据、BLOB 与引用、变化记录、请求及效果回执、收信状态和开户记录 | 恢复到新目录，分配新世代并撤销旧会话 |
+| schema 30 | 业务数据、BLOB 与引用、变化记录、请求及效果回执、收信状态和开户记录 | 恢复到新目录，分配新世代并撤销旧会话 |
 
 
 SQLite Backup API 包含已提交 WAL 状态；快照时点是首笔成功读取。固定快照之后的写入不在备份内。目录 0700、快照/清单 0600；私有准备、拒绝覆盖的安全发布。check 不修改原件，restore 使用实际校验的同一份私有内容。

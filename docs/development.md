@@ -4,11 +4,11 @@
 
 使用全新隔离库、模拟身份与本地协议对端。当前合同见[运行指南](operations.md)。
 
-正式模块名称为 **日程、记账、资料、邮件、密码库**，技术目录及测试前缀沿用 `time`、`finance`。项目／时期与子任务属于日程的既定内置范围；日程模块整体尚未完成，当前需求与边界见[产品范围](01-product-scope.md)。
+正式模块名称为 **日程、记账、资料、邮件**，技术目录及测试前缀沿用 `time`、`finance`。项目／时期与子任务属于日程的既定内置范围；日程模块整体尚未完成，当前需求与边界见[产品范围](01-product-scope.md)。
 
 ## 正式验收
 
-主库只对空路径或空库初始化 schema 29。用隔离数据库验证登录清理、分模块读取、跨会话回执、资料回收和空间统计。安装夹具覆盖只读诊断、自动备份失败、轮换和恢复，不启用主机定时器。网页辅助检查使用 `node scripts/check-web.mjs`。
+主库只对空路径或空库初始化 schema 30。用隔离数据库验证登录清理、分模块读取、跨会话回执、资料回收和空间统计。安装夹具覆盖只读诊断、自动备份失败、轮换和恢复，不启用主机定时器。网页辅助检查使用 `node scripts/check-web.mjs`。
 
 完整服务端验收入口为 scripts/check-server.sh，涵盖 Shell 语法、格式、严格 Clippy、构建和工作区测试。
 
@@ -35,7 +35,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo test --locked --test device_sync mcp:: -- --nocapture
 ~~~
 
-`tests/device_sync.rs` 只登记模块；`tests/device_sync/{time,finance,mail}/` 及 `material.rs`、`vault.rs` 与五个业务领域对应，`core/` 放公共能力，`mcp/` 放适配集成。`tests/support/` 管理私有目录与模拟会话、受控进程、curl 请求、完整分页终端、SQL 快照、备份及显式旧 schema 夹具；测试支持不依赖生产内部私有模块，也不向生产添加故障或改时入口。
+`tests/device_sync.rs` 只登记模块；`tests/device_sync/{time,finance,mail}/` 及 `material.rs` 与四个业务领域对应，`core/` 放公共能力，`mcp/` 放适配集成。`tests/support/` 管理私有目录与模拟会话、受控进程、curl 请求、完整分页终端、SQL 快照、备份及显式旧 schema 夹具；测试支持不依赖生产内部私有模块，也不向生产添加故障或改时入口。
 
 | 场景位置（tests/device_sync/） | 覆盖 |
 |---|---|
@@ -44,13 +44,12 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 | core/module_sync.rs | 模块访问边界、分页、独立游标和恢复 |
 | material.rs | 三类资料 CRUD、实际文件、组合搜索、字节预算分页、版本冲突、历史文件备份／损坏拒绝 |
 | core/install.rs | 私有前缀全新安装、初始化／启动／登录、实际备份恢复、停机升级与配置密钥保留 |
-| core/search.rs、mcp/domains.rs | 六类原权威只读搜索／引用；资料/邮件/密码库真实 SDK 输出 Schema、长正文、写入回执 |
+| core/search.rs、mcp/domains.rs | 六类原权威只读搜索／引用；资料/邮件真实 SDK 输出 Schema、长正文、写入回执 |
 | core/owner_access.rs | CLI 密钥、Cookie、CSRF、同源、退出、到期、限速、轮换和撤销 |
 | core/reconciliation.rs | 版本冲突、业务约束、回执回放和事务回滚 |
 | core/backup_{baselines,io}.rs | 恢复身份/完整副本、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
 | core/{startup,assets}.rs | 默认/显式配置、路径与退出、新库初始化、停机排空及上传准入；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
 | mail/{mod,providers,gmail,hosted,hosted_resources}.rs | Graph/Gmail 只读协议、OAuth/PKCE、分页、退役入口拒绝和隔离 Mox 收件及恢复 |
-| vault.rs | 密文头/条目、AES-GCM 密文与加密头重包历史和密文备份恢复；仅模拟秘密 |
 | time/projects.rs、time/todo_series.rs | 项目/时期与子任务日期/归属/循环/冲突 与备份恢复；重复待办生命周期、物化/跳过/结束及历史恢复 |
 | time/todos/{mod,recovery,execution,deadlines,planning}.rs | 待办权威、严格门禁、版本/幂等/删除、多执行时段、截止/计划筛选与冲突、SQL 回滚、10×8 keep-alive 排空、新进程、恢复 |
 | time/events.rs、time/{recurrence,recurrence_recovery}.rs | 单次/重复的生命周期、时间边界、查询、门禁/限额、并发回滚、WAL 快照与严格损坏拒绝 |
@@ -83,13 +82,13 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 ## 原生前端维护
 
-`web/time/`、`web/finance/`、`web/material/`、`web/mail/`、`web/vault/` 是五个领域主目录，页面/样式和功能实现集中于各自目录；通用浏览器能力在 `web/shared/`。根目录两个 `*.js` 只启动 `page.js`；`finance-snapshot.js` 保留原 URL 的显式导出。无包管理清单、前端构建系统或运行时依赖；修改内置资源后须正常 `cargo build` 并重启隔离夹具再重新加载浏览器（服务不从磁盘热读 `web/`）。
+`web/time/`、`web/finance/`、`web/material/`、`web/mail/` 是四个领域主目录，页面/样式和功能实现集中于各自目录；通用浏览器能力在 `web/shared/`。根目录两个 `*.js` 只启动 `page.js`；`finance-snapshot.js` 保留原 URL 的显式导出。无包管理清单、前端构建系统或运行时依赖；修改内置资源后须正常 `cargo build` 并重启隔离夹具再重新加载浏览器（服务不从磁盘热读 `web/`）。
 
 各领域的 `session.js` 拥有连接、编辑票据和界面锁，业务写入都走 `commit`/`sendPending`。`shared/access.js` 管理 Cookie 登录、每页独立 IndexedDB 与 Web Locks；`shared/requests.js` 统一请求发送、回执分类及持久槽更新；`shared/sync.js` 按整页验证、持久保存、确认顺序恢复。新增领域资源只登记对应领域 Rust `page.rs` 的 `ASSETS`；首页与公共资源分别登记 `app/assets.rs`、`core/http/assets.rs`，`app/assets.rs` 为路由与离线 manifest 共用组装入口。`core/assets` 测试遍历 `web` 文件与 import，验证 MIME、安全头及缓存。
 
 UI 使用锁定版本的 `web/shared/basecoat-1.1.0.min.css`、共享 `workspace.css` 和原生 `shell.js`，CSS 加载顺序为 Basecoat → 共享工作区 → 领域布局；颜色使用共享设计变量。Basecoat 许可在 `licenses/basecoat-1.1.0.txt`，升级须同步核对上游版本、许可、CSP 兼容及资源大小。
 
-日常快捷入口与偏好在 `time/todos/quick.js`、`time/preferences.js`、`finance/entry-defaults.js`、`mail/message-order.js` 和 `shared/preferences.js`：待办快捷动作须携带查看版本并保留完整计划／关系，重复发生项保持稳定身份，记账默认值须检查账户有效性并清空金额／备注，页面加载与偏好恢复不得自动写入。共享外壳只控制侧栏、顶部状态和页签可见性；打开折叠区或隐藏视图调用 `revealPanel()`，保留原对象 ID、表单事件与提交锁；密码库锁定回调仍须清除明文。首页 `home/dashboard.js` 只做只读组合，不得新建业务权威或跨币种相加。
+日常快捷入口与偏好在 `time/todos/quick.js`、`time/preferences.js`、`finance/entry-defaults.js`、`mail/message-order.js` 和 `shared/preferences.js`：待办快捷动作须携带查看版本并保留完整计划／关系，重复发生项保持稳定身份，记账默认值须检查账户有效性并清空金额／备注，页面加载与偏好恢复不得自动写入。共享外壳只控制侧栏、顶部状态和页签可见性；打开折叠区或隐藏视图调用 `revealPanel()`，保留原对象 ID、表单事件与提交锁。首页 `home/dashboard.js` 只做只读组合，不得新建业务权威或跨币种相加。
 
 按一项功能组织单个文件，复杂功能再拆子文件，边界见[架构](02-architecture.md#文件组织与阅读顺序)。后续维护优先使用现有 Rust／PowerShell 工具，不新增 Python／Node 构建或运行依赖；`scripts/check-web.mjs` 等历史辅助检查仅作开发参考，不作为安装或发布门禁。
 
@@ -101,9 +100,9 @@ UI 工作区改动可使用下列入口同时启动正常服务和本机模拟�
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PHUB_UI_PORT=3391 /root/Project/scripts/ui-browser-fixture.sh
 ~~~
 
-该入口调用 `mail_workspace_browser_fixture`，预置 Graph/Gmail 模拟邮件及 `tests/support/ui_browser_seed.rs` 构造的日程、记账、资料与冲突样例；密码库由验收者使用夹具的同一把模拟访问密钥初始化。严禁使用真实邮箱、密码、数据库或已有用户浏览器状态；终止后脚本通过停止文件回收进程、对端和临时目录。**重编译正常二进制前须先停止夹具**，避免替换运行中的可执行文件而触发退出身份保护。
+该入口调用 `mail_workspace_browser_fixture`，预置 Graph/Gmail 模拟邮件及 `tests/support/ui_browser_seed.rs` 构造的日程、记账、资料与冲突样例。严禁使用真实邮箱、密码、数据库或已有用户浏览器状态；终止后脚本通过停止文件回收进程、对端和临时目录。**重编译正常二进制前须先停止夹具**，避免替换运行中的可执行文件而触发退出身份保护。
 
-桌面与手机宽度分别核对共享登录、导航、编辑、离线只读、原请求重试、版本冲突、退出和密码库锁定。邮件使用隔离模拟服务验证正文、附件、整理及分页。
+桌面与手机宽度分别核对共享登录、导航、编辑、离线只读、原请求重试、版本冲突、退出。邮件使用隔离模拟服务验证正文、附件、整理及分页。
 
 真实 Hosted 的功能回归需要私有 Mox 与回环 DNS/SMTP 接收端（默认 `cargo test` 忽略，仅使用 `/tmp/personal-hub-hosted.*` 与 `mailbox-fixture.test`）：
 
@@ -133,13 +132,12 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-basel
 
 ## 安全边界与数据保护
 
-- 当前源码已完成五模块云服务器＋网页范围及隔离验收；未实施真实生产部署，不能把测试结果当作目标主机的网络、安全、长期运行和备份保障。
-- 不打印、保存、上传用户私钥、API 密钥、邮箱凭证、密码库、真实财务资料。
+- 当前源码包含四个业务模块的服务端与网页实现；未实施真实生产部署，不能把测试结果当作目标主机的网络、安全、长期运行和备份保障。
+- 不打印、保存、上传用户私钥、API 密钥、邮箱凭证、真实财务资料。
 - `.env`、SSH 身份、数据库、备份、编译产物及临时日志应受到合理忽略与目录权限保护。
 - 未经授权不修改宿主 Windows 配置、Windows 代理应用、其他 WSL 发行版、其他磁盘分区或用户原有项目。
 - 不随意更改模板网络、systemd、locale 或包管理器策略；若确认问题，优先最小修正且保留回退方式。
 - 不将临时实验行为记录为“已验证可靠的长期系统能力”。
-- 密码库已按[安全模型](vault.md#安全算法与威胁边界)在浏览器加解密，服务器只保存密文和有限元数据；开发验证仅使用模拟秘密，不导入真实密码。
 - Gmail／Outlook／自建 Mox 正式只读适配器及授权入口已实现并经隔离协议验证；开发任务不因此获准连接真实邮箱、读取真实邮件或变更真实邮箱部署。部署配置与能力差异见[邮件合同](mail.md)。
 
 开发验证与清理使用私有临时库和模拟凭据。源码交付按[Git 工作流](10-git-workflow.md)核对文件。初始环境验收记录保存在本地忽略的 `docs/environment-report-2026-10-23.md` 与 `docs/environment-evidence-2026-10-23/`。

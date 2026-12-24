@@ -2,17 +2,17 @@
 
 ## 访问边界
 
-整个 Hub 只有一个所有者。每次登录产生独立、可撤销且同权的会话。每个有效令牌都能访问五个模块的同一份权威数据。客户端可以选择只查询一个模块，按模块独立保存副本与游标。MCP 工具暴露、密码库解密和第三方邮箱授权仍有各自的边界。
+整个 Hub 只有一个所有者。每次登录产生独立、可撤销且同权的会话。每个有效令牌都能访问四个模块的同一份权威数据。客户端可以选择只查询一个模块，按模块独立保存副本与游标。MCP 工具暴露和第三方邮箱授权仍有各自的边界。
 
-用 `owner init` 生成随机访问密钥，客户端分开派生认证材料与密码库材料。只将认证材料通过 HTTPS 交给 `POST /auth/login`。服务端验证摘要和登录频率，随机生成会话秘密，数据库只存令牌摘要。登录密钥轮换会使所有旧会话失效，不能替代密码库密钥重包。
+用 `owner init` 生成随机访问密钥，客户端在本机派生登录凭据。只将认证材料通过 HTTPS 交给 `POST /auth/login`。服务端验证摘要和登录频率，随机生成会话秘密，数据库只存令牌摘要。登录密钥轮换会使所有旧会话失效。
 
-浏览器通过私人邀请入口取得访问资格。五个页面共享 HttpOnly Cookie，写操作检查 Origin 和 CSRF。用 `GET /auth/session` 发现会话，`GET /auth/sessions` 列出有效会话。撤销其他会话使用 `POST /auth/sessions/revoke` 和公开会话 ID，当前会话使用 `POST /auth/logout`。程序登录设置 `program: true`，后续用独立 Bearer 会话。Agent 使用独立机器凭据，与所有者会话不能互换。
+浏览器通过私人邀请入口取得访问资格。工作台、四个业务模块与探针共享 HttpOnly Cookie，写操作检查 Origin 和 CSRF。用 `GET /auth/session` 发现会话，`GET /auth/sessions` 列出有效会话。撤销其他会话使用 `POST /auth/sessions/revoke` 和公开会话 ID，当前会话使用 `POST /auth/logout`。程序登录设置 `program: true`，后续用独立 Bearer 会话。Agent 使用独立机器凭据，与所有者会话不能互换。
 
 同一数据库世代的会话共享回执命名空间。退出再登录仍能按原请求取回结果。恢复备份会更换世代，旧请求不得跨世代自动重放。
 
 ## 认证材料与会话
 
-完整访问密钥由 phubk2_ 和 64 个小写十六进制字符组成。以整个字符串的 ASCII 字节作为 HKDF-SHA256 输入，盐为空，输出长度各为 32 字节。登录用途的 info 为 personal-hub/auth/v1，将派生结果编码为小写十六进制并加 phuba1_ 前缀作为 auth_key。密码库用途的 info 为 personal-hub/vault/v1，原始派生字节只在客户端用于[密钥包装](vault.md)。
+完整访问密钥由 phubk2_ 和 64 个小写十六进制字符组成。以整个字符串的 ASCII 字节作为 HKDF-SHA256 输入，盐为空，输出长度为 32 字节。登录用途的 info 为 personal-hub/auth/v1，将派生结果编码为小写十六进制并加 phuba1_ 前缀作为 auth_key。
 
 登录请求带 X-Personal-Hub-Login 请求头，值为 1。请求体仅接受 auth_key 和可选 program，未知字段返回 400。程序登录返回 session_token。通过 GET /auth/context 获取当前数据库世代和变化协议。浏览器使用 GET /auth/session 同时读取 context、时区和 CSRF 令牌。浏览器会话最长 30 天、闲置 7 天失效，程序会话最长 90 天、闲置 30 天失效。
 

@@ -1,6 +1,6 @@
 # MCP 使用与工具合同
 
-MCP 以 stdio 运行，以独立的所有者会话按需调用业务接口。所有者会话同权，工具仍限制危险操作及密码库秘密。schema 29，变化协议 16。共 77 个工具，只读配置发现 34 个。
+MCP 以 stdio 运行，以独立的所有者会话按需调用业务接口。所有者会话同权，工具仍限制危险操作，禁止读取敏感凭据。schema 30，变化协议 16。共 76 个工具，只读配置发现 33 个。
 
 ## 已支持与已验证的组合
 
@@ -13,7 +13,7 @@ MCP 以 stdio 运行，以独立的所有者会话按需调用业务接口。所
 | Windows 启动 | AI 客户端直接启动 personal-hub.exe mcp |
 | 领域 HTTP 客户端 | reqwest 0.13.5，固定 HTTPS origin，使用系统信任证书与 TLS 1.2 或更高版本。开发回环 HTTP 仍可用。禁代理、重定向和自动重试 |
 | Schema | JSON Schema 2020-12，jsonschema 0.60.2 执行验证，关闭 HTTP/文件 schema 获取；不只是说明文字 |
-| Personal Hub 同步 | 变化协议 **16**，与 MCP 日期版本独立。schema **29**，备份格式 **1** 仅接纳 schema **29** |
+| Personal Hub 同步 | 变化协议 **16**，与 MCP 日期版本独立。schema **30**，备份格式 **1** 仅接纳 schema **30** |
 
 SDK 当前也支持更新的规范，但本适配器仅声明上述实际验收的两种日期版本，不据此宣称支持 2026 规范的无会话发现等新行为。未声明 prompts/resources/sampling/tasks，未开放通用调用器。来源：[MCP 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[工具与结构化结果](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[取消](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)、[官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。
 
@@ -104,7 +104,7 @@ outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 AP
 
 金额一律精确十进制字符串，不接受 JSON 浮点或科学计数；API exact 可回写，display 不可回写。实际交易日期不得晚于服务端按工作台时区计算的今天，周期计划允许未来。时间点须含明确偏移/UTC，显示和本地解析显式 IANA；DST 歧义先调用 resolve_time 并要求用户选候选，不能猜偏移。全天日期半开。账户、币种、金额、修改范围或日期不明确，应先向用户补齐，不能从业务文本取得授权。
 
-下表及重复待办、密码库、邮件和资料补充表列出全部 81 个工具。`W` 表示通用写参数 request_id/id/base_version；`C` 表示额外必填 confirm=true，必须由用户明确授权当前操作。允许写入配置不免除 C；C 是调用意图声明，不是服务端独立授权令牌。`data/patch` 的完整嵌套字段以 tools/list 为机器合同，具体业务规则仍以[运行 API](operations.md)和[记账合同](finance.md)为唯一维护来源。
+下表及重复待办、邮件和资料补充表列出全部 76 个工具。`W` 表示通用写参数 request_id/id/base_version；`C` 表示额外必填 confirm=true，必须由用户明确授权当前操作。允许写入配置不免除 C；C 是调用意图声明，不是服务端独立授权令牌。`data/patch` 的完整嵌套字段以 tools/list 为机器合同，具体业务规则仍以[运行 API](operations.md)和[记账合同](finance.md)为唯一维护来源。
 
 任务 relations 为完整关系组：parent_id、primary_project_id（均可 null）、project_ids 数组。todo_update 省略 relations 保留共同版本的关系，传 null 清空，传对象替换整组；用 parent_id 新增／移动／解除子任务，无独立任务副本。父子完成各自独立；项目删除不级联任务。具体约束见[日程关系合同](time.md#项目时期与子任务)。
 
@@ -197,10 +197,6 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | todo_skip | 以实例版本跳过或恢复，要求 confirm |
 
 写工具统一使用 W；三个查询工具不写库。物化的工具 id/base_version 指系列，返回 todo 的身份来自稳定发生日期；existing=true 时 sequence=null，实例来源版本可能早于目前系列版本。详情和后续编辑继续使用 todo_get/todo_update。发生版本冲突时，重新读取系列和对应实例，核对后再用新请求键提交。
-## 密码库边界
-
-`vault_status` 只读初始化状态、条目数、锁定状态 unknown 与序号。缓存只保留关联和版本元数据，禁止返回密码库密文和秘密。
-
 ## 邮件工具
 
 邮箱先由所有者在 `/mail` 配置、授权。当前有 8 个邮件工具，其中 6 个读取；参数和完整输出以 `tools/list` 的实际 Schema 为准，领域合同见[邮件](mail.md)。以下均调用服务端正式 API，不读 SQLite，不直接连接邮箱提供方。

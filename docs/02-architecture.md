@@ -4,11 +4,10 @@
 
 一个所有者，一把访问密钥，多个独立且同权的会话。浏览器共享 Cookie，MCP 使用自己的会话。所有客户端通过同一业务 API 访问同一份数据。
 
-Rust 模块化单体使用 Axum、Tokio 和 rusqlite。五个业务模块共享一个 SQLite 主库。探针采集与机器凭据保持隔离。仅在自建域名邮箱时使用 Mox 处理入站。
+Rust 模块化单体使用 Axum、Tokio 和 rusqlite。四个业务模块共享一个 SQLite 主库。探针采集与机器凭据保持隔离。仅在自建域名邮箱时使用 Mox 处理入站。
 网页入口由 `core/identity/entry.rs` 控制（22 位无填充 Base64URL 邀请凭证、180 天滑动授权），业务鉴权在原事务中复查会话有效性。Caddy 在同一回环服务前分隔工作台与 Agent，单机与双机模板见[HTTPS 入口](deployment.md#https-入口)。
 
 
-产品模块名称为 **日程、记账、资料、邮件、密码库**。源码目录、路由和持久标识沿用 `time`、`finance`、`material`、`mail`、`vault` 技术名称。日程模块包含独立计划／截止／完成时间的待办、单次及基础重复事件、项目／时期、层次结构、任务主要归属／多关联和子任务（见[日程合同](time.md)）。产品完成边界维护在[产品范围](01-product-scope.md)，历史演进报告归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
 ~~~text
 src/
@@ -16,7 +15,7 @@ src/
   app/                     # 命令分流、生命周期、路由组装与统一静态资源表
     maintenance.rs         # 本机只读检查、存储统计、无引用上传回收
     mod.rs                 # 应用启动、路由组装与公共状态
-    assets.rs              # 首页、共享与五领域资源清单及离线 Shell manifest
+    assets.rs              # 首页、共享与四领域资源清单及离线 Shell manifest
     runtime.rs             # 服务生命周期、单连接准入、SIGINT/SIGTERM 停机与阻塞排空
   mcp/                     # stdio/工具 Schema、固定 HTTP、基线、私有日志及写入协调
     mod.rs, config.rs      # MCP 命令入口、协议周期与配置校验
@@ -48,7 +47,6 @@ src/
       validation/          # mod、calendar、tasks 日程历史与收据核对
     finance/               # mod、money、rules、storage、queries、validation、http、page
       bills/               # 月计划与账期处理事实；mod、http、tests
-    vault/                 # 密文头/条目、有限外壳、历史核对与页面；mod、validation、http、page
     material/              # 笔记/文件/书签、不可变 BLOB、历史核对与页面；mod、validation、http、page
     mail/                  # mod、config、secrets、storage、effects、rules、commands、queries、oauth、hosted_auth、http、page
       driver/              # 同步、动作分派与来源驱动：mod、actions、sync、gmail、hosted
@@ -66,9 +64,8 @@ web/
     templates/source/      # 页面主体与各编辑对话框，编译期拼成原 HTML 响应
   finance/                 # 页面/样式、账户、交易、预算、会话、统一模态框
     bills/                 # 计划管理、账期处理与分页
-  vault/                   # Web Crypto、内存密钥与密文提交
   material/                # 三类资料编辑及文件上传下载
-  home/                    # 实际工作台、五模块入口与有限全局搜索
+  home/                    # 实际工作台、四模块入口与有限全局搜索
     dashboard.js           # 现有待办查询与最近五笔记账查询的只读展示
   mail/                    # 连接、收信记录、阅读、本地整理和正文缓存
   probe/                   # 探针面板：page.js、tasks.js、detail.js、detail-checks.js、settings.js 等
@@ -85,7 +82,6 @@ tests/device_sync/
   finance/                 # mod、entries、recovery、bills、bills_recovery
   material.rs              # 笔记/文件/书签、分页及实际字节恢复
   mail/                    # mod、providers、gmail、hosted、hosted_resources
-  vault.rs                 # 密文外壳、AES-GCM 历史与备份恢复
 tests/support/             # mod、backup、http、mcp、process、replica、ui_browser_seed 及 mail_provider/{mod,providers}
 examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具、HTTP、样本与统计分离
 probe-core/                # 共享采集、协议、TCPing 与服务检测（services/{mod,rules}.rs）
@@ -97,15 +93,15 @@ deploy/dual-vps/           # 双机（A 中转 + B 主控）WireGuard、nftables
 
 ## 文件组织与阅读顺序
 
-从 `src/app/mod.rs` 看服务组装，再进入对应 `src/modules/<领域>/` 的入口、HTTP、规则和存储；网页在同名 `web/<领域>/`，真实进程场景在同名 `tests/device_sync/`。日程的时期、项目、子任务和重复待办均留在 `time` 内；MCP 是薄适配层，不保存第二份领域权威，其工具合同和请求准备同样按五领域归类。
+从 `src/app/mod.rs` 看服务组装，再进入对应 `src/modules/<领域>/` 的入口、HTTP、规则和存储；网页在同名 `web/<领域>/`，真实进程场景在同名 `tests/device_sync/`。日程的时期、项目、子任务和重复待办均留在 `time` 内；MCP 是薄适配层，不保存第二份领域权威，其工具合同和请求准备同样按四领域归类。
 
-依赖严格单向：通用认证、存储、HTTP、日期解析、同步、搜索、备份协调放在 `src/core/`（不导入具体业务领域，通过编译期静态适配描述介入各领域）；共享网页访问状态、请求和 DOM 工具放在 `web/shared/`（不导入业务目录或硬编码领域路由），由 `web/domains.js` 静态组装五领域前端适配；测试夹具放在 `tests/support/`。同级领域间不直接横向导入，跨模块的固定查询／一致性适配由 `core` 中明确命名的静态适配接口协调。
+依赖严格单向：通用认证、存储、HTTP、日期解析、同步、搜索、备份协调放在 `src/core/`（不导入具体业务领域，通过编译期静态适配描述介入各领域）；共享网页访问状态、请求和 DOM 工具放在 `web/shared/`（不导入业务目录或硬编码领域路由），由 `web/domains.js` 静态组装四领域前端适配；测试夹具放在 `tests/support/`。同级领域间不直接横向导入，跨模块的固定查询／一致性适配由 `core` 中明确命名的静态适配接口协调。
 
 单个文件尽量承担所属模块的一项完整职责或完整业务流，避免过碎子目录跳转或将整个模块塞进单个大文件。入口文件负责组装和导出，领域特有规则留在领域内部，不为了缩短文件放入公共工具。测试按行为分类，共用夹具只保留一份，完整业务场景不拆碎断言。网页 HTML/CSS 片段可在 Rust 编译期拼接，保持原 URL、内容顺序和请求数；JavaScript 使用原生 ES 模块，无前端构建服务或运行时依赖。
 
 ## MCP 适配边界
 
-MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新局部字段时先取当前值并核对版本。请求在发出前写入私有日志，结果不明时重试原文。分页缓存是可选能力。密码库只暴露非秘密状态。
+MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新局部字段时先取当前值并核对版本。请求在发出前写入私有日志，结果不明时重试原文。分页缓存是可选能力。
 
 ## 数据权威和依赖方向
 
@@ -131,11 +127,11 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 业务命令在同一事务内完成授权、版本校验、写入与幂等回执。更新或删除冲突返回 409，用户核对后通过普通接口提交新请求。客户端在保存完整页后自行推进游标。服务端保留变化记录及必要业务审计，不维护客户端进度。
 
-`migrations/initial.sql` 是主库唯一初始结构（schema 29）。新库原子创建，启动检查结构和约束。仅支持当前结构的备份，恢复到新路径，变更世代并撤销会话。恢复后重新登录，不跨世代重放待核对请求。
+`migrations/initial.sql` 是主库唯一初始结构（schema 30）。新库原子创建，启动检查结构和约束。变化页和备份清单的字段格式不变，沿用变化协议 16 和备份格式 1。仅支持当前结构的备份，恢复到新路径，变更世代并撤销会话。恢复后重新登录，不跨世代重放待核对请求。
 
 ## 页面模块、统一工作区与优雅停机
 
-`/assets/calendar.js`、`/assets/finance.js` 仅启动所属领域的 `page.js`；各页面通过工厂组装功能，不把状态放入全局对象。五领域及探针各自在 `src/modules/*/page.rs` 维护一份 `ASSETS` 清单，与 `core/http/assets.rs`（`SHARED_ASSETS`）和 `src/app/assets.rs`（`HOME_ASSETS`）共同构成唯一资产源，同时生成 HTTP 路由（统一安全头）和 `/service-worker.js` 的 SHA-256 `SHELL_MANIFEST`。HTML 页面保持 `Cache-Control: no-store`；JS/CSS/Service Worker 返回 `Cache-Control: private, no-cache`、`Vary: Cookie` 与 `ETag` 支持 `304` 协商缓存，浏览器入口授权被撤销后，即使携带 `If-None-Match` 也立即返回 `404`。资源变更自动更新离线壳版本。
+`/assets/calendar.js`、`/assets/finance.js` 仅启动所属领域的 `page.js`；各页面通过工厂组装功能，不把状态放入全局对象。四领域及探针各自在 `src/modules/*/page.rs` 维护一份 `ASSETS` 清单，与 `core/http/assets.rs`（`SHARED_ASSETS`）和 `src/app/assets.rs`（`HOME_ASSETS`）共同构成唯一资产源，同时生成 HTTP 路由（统一安全头）和 `/service-worker.js` 的 SHA-256 `SHELL_MANIFEST`。HTML 页面保持 `Cache-Control: no-store`；JS/CSS/Service Worker 返回 `Cache-Control: private, no-cache`、`Vary: Cookie` 与 `ETag` 支持 `304` 协商缓存，浏览器入口授权被撤销后，即使携带 `If-None-Match` 也立即返回 `404`。资源变更自动更新离线壳版本。
 
 工作区使用本地 Basecoat、原生控件和共享外壳。页面保存直接请求领域接口，各模块负责自身表单状态。会话、待核对请求和缓存由共享代码管理。
 
@@ -151,10 +147,6 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 `finance_entries` 承载 `account`、`transaction`、`budget`、`bill_plan`、`bill_period` 五种有限聚合；`finance_endpoints`（永久端点注册）与 `finance_postings`（分录索引投影）同事务更新，当前余额始终由开账与有效交易派生。`finance/{money,mod,rules}.rs` 持有定点 `i64` 金额与纯规则，`finance/storage.rs` 负责 JSON/行编解码与 SQL Book 接口，`queries.rs` 与 `validation.rs` 共用该层（历史日末余额重放使用 1–9999 年固定范围前缀极值树，单次变更 O(log 3652059)）。周期账单未处理期按稳定月份键只读推导，`confirm` 在同一公共认证事务内原子提交交易与账期两条连续全局序号。完整合同见[记账合同](finance.md)。
 
-## 密码库架构边界
-
-密码库保存加密头、独立版本的密文条目和幂等回执。浏览器在客户端加密，服务端检查密文外壳和版本。
-
 ## 邮件架构边界
 
 `mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。Graph 按无失败文件夹即时落盘游标并隔离单封非致命错误，任务结束时在同一事务提交账户状态与任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，Mox 用回环 IMAP 拉取。Hub 使用独立本地已读、标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件。网页正文缓存使用绑定回执命名空间和世代的独立 IndexedDB 记录。[邮件合同](mail.md) · [OAuth 说明](mail.md#gmail-与-outlook-oauth-只读授权) · [自建邮箱](selfhost-mail.md)
@@ -165,8 +157,8 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 database_state 只有一行，记录世代、恢复来源和恢复时的序号。owner_sessions 管理会话。receipt_namespaces 给当前和已恢复世代的回执提供外键，重新登录沿用同一命名空间。各领域在同一个事务内修改权威对象、追加 object_changes 并记录请求及其结果。保留版本快照用于验证历史关系、账单与交易的一致性、文件历史和备份完整性。
 
-网页通过业务查询读取当前视图。模块变化页带 current=true 时只返回每个对象的最新版本，含删除标记。完整变化页用于显式增量读取和 MCP 可选副本。详见[读写约定](26-owner-access-sync-design.md)。
+网页通过业务查询读取当前视图。四个模块 time、finance、material、mail 各自查询变化。模块变化页带 current=true 时只返回每个对象的最新版本，含删除标记。完整变化页用于显式增量读取和 MCP 可选副本。详见[读写约定](26-owner-access-sync-design.md)。
 
 ## 未来原生客户端
 
-未来五个独立 Android 应用各自登录，使用通用 HTTP 业务接口和模块变化分页。各应用自行保存本地数据、待提交操作与游标，原子更新副本与游标，恢复后按世代重新读取。
+未来四个独立 Android 应用各自登录，使用通用 HTTP 业务接口和模块变化分页。各应用自行保存本地数据、待提交操作与游标，原子更新副本与游标，恢复后按世代重新读取。

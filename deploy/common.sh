@@ -133,7 +133,7 @@ phub_payload() {
         install -m 600 "$source/deploy/mail/$doc" "$dest/deploy/mail/$doc"
     done
     # Current-document allowlist: never package ignored environment reports/data.
-    for doc in 01-product-scope.md 02-architecture.md 26-owner-access-sync-design.md selfhost-mail.md operations.md development.md deployment.md performance.md mcp.md mail.md material.md vault.md web.md time.md finance.md probe.md; do
+    for doc in 01-product-scope.md 02-architecture.md 26-owner-access-sync-design.md selfhost-mail.md operations.md development.md deployment.md performance.md mcp.md mail.md material.md web.md time.md finance.md probe.md; do
         [[ ! -f $source/docs/$doc ]] || install -m 600 "$source/docs/$doc" "$dest/docs/$doc"
     done
     # Required notices travel with the styles embedded in the executable.

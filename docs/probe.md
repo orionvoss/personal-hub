@@ -4,7 +4,7 @@
 
 ## 架构与数据隔离
 
-- **主服务器（Personal Hub）**：内置 `src/modules/probe/`（按职责拆分为 `storage.rs`、`ingest.rs`、`ip_quality/`、`runtime/`、`http/`、`queries/`）管理面板与本机采集器，复用 `probe-core/`（含 `services/{mod,rules}.rs`）与核心 `SqliteWorker`。所有探针数据保存在独立的 **`probe.sqlite3`** 中（打开时校验 `application_id`、迁移版本与必需表/列结构，不做日常全库完整性扫描），不进入五业务模块的设备同步游标与业务备份流。
+- **主服务器（Personal Hub）**：内置 `src/modules/probe/`（按职责拆分为 `storage.rs`、`ingest.rs`、`ip_quality/`、`runtime/`、`http/`、`queries/`）管理面板与本机采集器，复用 `probe-core/`（含 `services/{mod,rules}.rs`）与核心 `SqliteWorker`。所有探针数据保存在独立的 **`probe.sqlite3`** 中（打开时校验 `application_id`、迁移版本与必需表/列结构，不做日常全库完整性扫描），不进入四业务模块的设备同步游标与业务备份流。
 - **远程 VPS（`personal-hub-agent`）**：单可执行文件、单线程 Tokio 运行时，无公网监听端口，仅主动通过 HTTPS 向主服务器上报数据与轮询预定义任务。HTTP 传输与状态机分离于 `agent/src/transport.rs` 和 `runner.rs`；离线队列 `spool.rs` 采用单次序列化、按项计数淘汰及 `O_NOFOLLOW | O_CLOEXEC` 原子替换写入。
 - **请求体上限**：Agent 专用域名按接口独立限制请求体（注册 `16 KiB`、上报 `512 KiB`、拉取任务 `1 KiB`），不复用主站 `32 MiB` 限制。
 - **凭据隔离**：首次接入使用 10 分钟安装凭证（`phubi_`）或备用的 24 小时手动注册令牌（`phubr_`），注册后换取独立设备凭据（`phubp.`），服务端仅存储 SHA-256 摘要。当前版本移除了风险查询配置，升级时请先更新独立 Agent，再更新 Hub，避免旧 Agent 解析新配置失败。
@@ -29,7 +29,7 @@
 
 - 2 分钟原始指标：7 天；15 分钟汇总：30 天；1 小时汇总：1 年（图表按全时间范围分桶聚合，绝不截断最新数据）。
 - 三网测量原始记录：90 天；每日汇总与每日流量：长期；服务检测：90 天；IP 属性变更记录：长期。
-- 故障隔离：若 `probe.sqlite3` 损坏或无法打开，Personal Hub 会明确记录错误日志并将探针路由降级为 `503 probe_db_unavailable`，**其余五个业务模块照常启动运行**。旧库中已有的凭据、快照与旧密钥文件保留，服务不再读取第三方密钥。
+- 故障隔离：若 `probe.sqlite3` 损坏或无法打开，Personal Hub 会明确记录错误日志并将探针路由降级为 `503 probe_db_unavailable`，**其余四个业务模块照常启动运行**。旧库中已有的凭据、快照与旧密钥文件保留，服务不再读取第三方密钥。
 - 备份、恢复与清理（不干扰主业务库）：
 
 ```sh

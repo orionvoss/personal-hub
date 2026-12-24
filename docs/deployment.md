@@ -55,7 +55,7 @@ prefix/
 /absolute/private/personal-hub/bin/personal-hubctl start
 ```
 
-新版本的访问密钥以 `phubk2_` 开头。旧版校验值和密码库没有自动迁移路径，请先核对[版本限制](operations.md#本机密钥与会话管理)。访问密钥只显示一次，由所有者单独保管，不能重定向到普通日志。`mail-key` 使用系统随机源生成 32 个原始字节，以 0600 安全发布；已有文件时拒绝覆盖，也不显示字节。邮件密钥独立于访问密钥和密码库派生材料；不启用邮件可暂不生成它，其他模块仍可运行。Graph/Gmail 应用注册、只读权限与合法回调见[邮件配置](mail.md)和[OAuth说明](mail.md#gmail-与-outlook-oauth-只读授权)。该 key 还保护自建开户恢复凭据，须单独安全备份。网页入口为同一服务的 `/`，从首页进入各模块。
+新版本的访问密钥以 `phubk2_` 开头。仅支持全新初始化，请先核对[版本限制](operations.md#本机密钥与会话管理)。访问密钥只显示一次，由所有者单独保管，不能重定向到普通日志。`mail-key` 使用系统随机源生成 32 个原始字节，以 0600 安全发布；已有文件时拒绝覆盖，也不显示字节。邮件密钥独立于访问密钥；不启用邮件可暂不生成它，其他模块仍可运行。Graph/Gmail 应用注册、只读权限与合法回调见[邮件配置](mail.md)和[OAuth说明](mail.md#gmail-与-outlook-oauth-只读授权)。该 key 还保护自建开户恢复凭据，须单独安全备份。网页入口为同一服务的 `/`，从首页进入各模块。
 
 ## 启停、诊断与身份管理
 
@@ -184,7 +184,7 @@ update-personal-hub
 
 ## 可选定时备份
 
-主库使用 schema 29，只初始化空库。安装和升级不会启用计划任务。使用服务账号执行 `bin/personal-hubctl auto-backup 7` 可单次验证。命令与其他管理操作共用排他锁，冲突时失败退出。自动备份存放在私有 `backups/automatic/auto-…`，保留次数可指定 1–999，默认 7。创建命令在发布前校验清单、快照和业务历史。创建或校验失败时不会先删除旧副本。
+主库使用 schema 30，只初始化空库。安装和升级不会启用计划任务。使用服务账号执行 `bin/personal-hubctl auto-backup 7` 可单次验证。命令与其他管理操作共用排他锁，冲突时失败退出。自动备份存放在私有 `backups/automatic/auto-…`，保留次数可指定 1–999，默认 7。创建命令在发布前校验清单、快照和业务历史。创建或校验失败时不会先删除旧副本。
 
 按以下步骤选择启用系统级 timer。
 
@@ -207,7 +207,7 @@ update-personal-hub
 
 backup 可在服务运行时使用 SQLite Backup API，包括已提交 WAL；随后执行严格 check。备份／恢复目标必须是新路径，脚本不覆盖已有目标，不激活恢复副本。恢复成功后，先停止服务，再明确将私有配置的数据库路径改为返回的 `新的目录/database.sqlite3`，使用对应程序版本启动。恢复产生新世代并撤销旧会话；网页重新接入，MCP 使用新状态目录，旧未知请求仅供核对，不在新世代重发。
 
-数据库备份包含资料实际文件、邮件实际 BLOB、密码库密文和业务历史，不只是路径。备份容器本身未加密，必须按敏感数据保管。邮件凭据保持加密，但 `config/mail.key` **不在数据库备份内**，须单独安全备份；缺失时仍可读已存邮件，复用旧凭据需要对应密钥。密码库使用创建该库时的 Hub 访问密钥；服务端不保存其明文密钥。备份不包含安装配置、Microsoft 应用 secret 或其它主机配置，这些也须按独立机密材料保管。
+数据库备份包含资料实际文件、邮件实际 BLOB和业务历史，不只是路径。备份容器本身未加密，必须按敏感数据保管。邮件凭据保持加密，但 `config/mail.key` **不在数据库备份内**，须单独安全备份；缺失时仍可读已存邮件，复用旧凭据需要对应密钥。备份不包含安装配置、Microsoft 应用 secret 或其它主机配置，这些也须按独立机密材料保管。
 
 ## 隔离安装验收
 
@@ -224,7 +224,7 @@ cargo test --locked --test device_sync \
 
 ## 探针与远程 Agent
 
-主服务升级保留 `personal-hub-<标签>.tar.gz` 与 `personal-hub-linux-x86_64.sha256` 约定不变，升级时如存在 `probe.sqlite3` 会额外创建 `backups/pre-upgrade-probe-*.sqlite3` 备份。探针数据库异常时，主服务仍会隔离故障并继续运行其余五个业务模块（探针接口返回 `503`）。本次升级应先更新独立 Agent，再更新主服务。远程 VPS 使用独立的 `personal-hub-agent-<标签>.tar.gz` 与 `personal-hub-agent-linux-x86_64.sha256`（专用普通用户 `personal-hub-agent`，`/etc/personal-hub-agent` 与 `/var/lib/personal-hub-agent` 均为 `0700`），安装、升级、卸载与 systemd 状态检查详见[探针文档](probe.md#发布升级与-agent-部署)。
+主服务升级保留 `personal-hub-<标签>.tar.gz` 与 `personal-hub-linux-x86_64.sha256` 约定不变，升级时如存在 `probe.sqlite3` 会额外创建 `backups/pre-upgrade-probe-*.sqlite3` 备份。探针数据库异常时，主服务仍会隔离故障并继续运行其余四个业务模块（探针接口返回 `503`）。本次升级应先更新独立 Agent，再更新主服务。远程 VPS 使用独立的 `personal-hub-agent-<标签>.tar.gz` 与 `personal-hub-agent-linux-x86_64.sha256`（专用普通用户 `personal-hub-agent`，`/etc/personal-hub-agent` 与 `/var/lib/personal-hub-agent` 均为 `0700`），安装、升级、卸载与 systemd 状态检查详见[探针文档](probe.md#发布升级与-agent-部署)。
 
 ## 目标环境上线验收
 
