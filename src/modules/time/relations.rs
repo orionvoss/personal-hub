@@ -151,6 +151,46 @@ pub(crate) fn live_series_error(
     Ok(None)
 }
 
+pub(crate) fn live_project_error(
+    c: &Connection,
+    project: &Project,
+) -> rusqlite::Result<Option<String>> {
+    if project.deleted {
+        return c.query_row(
+            "SELECT CASE
+              WHEN EXISTS(SELECT 1 FROM time_projects WHERE deleted=0 AND json_extract(data,'$.parent_id')=?1)
+                THEN 'project_has_children'
+              WHEN EXISTS(SELECT 1 FROM todos WHERE deleted=0 AND
+                (json_extract(relations,'$.primary_project_id')=?1 OR
+                 EXISTS(SELECT 1 FROM json_each(relations,'$.project_ids') WHERE value=?1)))
+                THEN 'project_has_tasks'
+              WHEN EXISTS(SELECT 1 FROM todo_series WHERE deleted=0 AND
+                (json_extract(data,'$.relations.primary_project_id')=?1 OR
+                 EXISTS(SELECT 1 FROM json_each(data,'$.relations.project_ids') WHERE value=?1)))
+                THEN 'project_has_todo_series'
+            END", [&project.id], |r| r.get(0));
+    }
+    let Some(parent) = project.data.as_ref().and_then(|d| d.parent_id.as_ref()) else {
+        return Ok(None);
+    };
+    // UNION bounds traversal even if the stored chain already contains a cycle.
+    c.query_row(
+        "WITH RECURSIVE ancestors(id) AS (
+           SELECT ?2 UNION
+           SELECT json_extract(p.data,'$.parent_id') FROM ancestors a
+           JOIN time_projects p ON p.id=a.id AND p.deleted=0
+           WHERE a.id<>?1 AND json_extract(p.data,'$.parent_id') IS NOT NULL
+         )
+         SELECT CASE
+           WHEN max(a.id=?1) THEN 'project_cycle'
+           WHEN max(p.id IS NULL) THEN 'project_parent_not_found'
+           WHEN NOT max(json_extract(p.data,'$.parent_id') IS NULL) THEN 'project_cycle'
+         END FROM ancestors a LEFT JOIN time_projects p ON p.id=a.id AND p.deleted=0",
+        [&project.id, parent],
+        |r| r.get(0),
+    )
+}
+
 #[derive(Default)]
 pub(crate) struct Graph {
     pub(crate) projects: BTreeMap<String, Option<String>>,
@@ -159,42 +199,6 @@ pub(crate) struct Graph {
     pub(crate) todo_series_ids: BTreeSet<String>,
 }
 impl Graph {
-    pub(crate) fn load(c: &Connection) -> rusqlite::Result<Self> {
-        let mut graph = Self::default();
-        for row in c
-            .prepare(
-                "SELECT id,json_extract(data,'$.parent_id') FROM time_projects WHERE deleted=0",
-            )?
-            .query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-            })?
-        {
-            let (id, parent) = row?;
-            graph.projects.insert(id, parent);
-        }
-        for row in c
-            .prepare("SELECT id,relations FROM todos WHERE deleted=0")?
-            .query_map([], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-            })?
-        {
-            let (id, encoded) = row?;
-            graph.todos.insert(
-                id,
-                encoded
-                    .map(|s| serde_json::from_str(&s).map_err(|_| rusqlite::Error::InvalidQuery))
-                    .transpose()?
-                    .unwrap_or_default(),
-            );
-        }
-        for row in c
-            .prepare("SELECT id,version,deleted,data FROM todo_series")?
-            .query_map([], super::todo_series::TodoSeries::from_row)?
-        {
-            graph.put_todo_series(&row?);
-        }
-        Ok(graph)
-    }
     pub(crate) fn check_project(&self, p: &Project) -> Result<(), &'static str> {
         if p.deleted {
             if self

@@ -140,8 +140,8 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
         &f,
         &s,
         &a,
-        "PUT",
-        &format!("/todos/{open_id}/plan"),
+        "PATCH",
+        &format!("/todos/{open_id}"),
         json!({"request_id":"move-once","base_version":1,"plan":plan}),
     );
     assert_eq!(edited["todo"]["source"], opened["todo"]["source"]);
@@ -150,8 +150,8 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
         &f,
         &s,
         &a,
-        "PUT",
-        &format!("/todos/{open_id}/skip"),
+        "PATCH",
+        &format!("/todos/{open_id}"),
         json!({"request_id":"skip-opened","base_version":2,"skipped":true}),
     );
     assert_eq!(paused["todo"]["skipped"], true);
@@ -159,8 +159,8 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
         &f,
         &s,
         &a,
-        "PUT",
-        &format!("/todos/{open_id}/skip"),
+        "PATCH",
+        &format!("/todos/{open_id}"),
         json!({"request_id":"reopen","base_version":3,"skipped":false}),
     );
     assert_eq!(edited["todo"]["plan"], plan);
@@ -171,8 +171,8 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
             &f,
             &s,
             &a,
-            "PUT",
-            &format!("/todos/{skip_id}/completion"),
+            "PATCH",
+            &format!("/todos/{skip_id}"),
             Some(&json!({"request_id":"skip-cannot-complete","base_version":1,"completed":true}))
         )
         .body["error"],
@@ -270,8 +270,8 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
         &f,
         &s,
         &b,
-        "PUT",
-        &format!("/todos/{cid}/title"),
+        "PATCH",
+        &format!("/todos/{cid}"),
         json!({"request_id":"c-remote-first","base_version":1,"title":"remote at conflict"}),
     );
     let refused = call(
@@ -291,16 +291,16 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
         &f,
         &s,
         &b,
-        "PUT",
-        &format!("/todos/{cid}/title"),
+        "PATCH",
+        &format!("/todos/{cid}"),
         json!({"request_id":"c-remote-later","base_version":2,"title":"newer remote title"}),
     );
     let current = ok(
         &f,
         &s,
         &b,
-        "PUT",
-        &format!("/todos/{cid}/skip"),
+        "PATCH",
+        &format!("/todos/{cid}"),
         json!({"request_id":"c-remote-skip","base_version":3,"skipped":true}),
     );
     let c_high = f.count("SELECT max(sequence) FROM object_changes");
@@ -312,8 +312,8 @@ fn recurring_todos_preserve_independent_history_sync_and_verified_restore() {
         &f,
         &s,
         &a,
-        "PUT",
-        &format!("/todos/{actual_id}/title"),
+        "PATCH",
+        &format!("/todos/{actual_id}"),
         json!({"request_id":"c-edit-actual","base_version":4,"title":"explicit actual edit"}),
     );
     assert_eq!(edited_c["todo"]["source"], c_opened["todo"]["source"]);

@@ -1,4 +1,4 @@
-//! Sixth built-in module: 「探针」 multi-VPS server monitoring & network quality panel.
+//! 「探针」 multi-VPS server monitoring & network quality panel.
 //!
 //! Uses a completely separate `probe.sqlite3` database so high-frequency monitoring
 //! telemetry never enters the four business modules' device sync streams or backup cursor.

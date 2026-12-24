@@ -16,9 +16,15 @@ fn event_at(c: &Connection, id: &str, version: i64) -> Result<Event, String> {
 }
 
 pub(super) fn validate_events(c: &Connection) -> Result<(), String> {
+    super::check_json_pairs(
+        c,
+        "SELECT c.event_data,e.data FROM events e
+        JOIN object_changes c ON c.event_id=e.id AND c.version=e.version
+        WHERE c.event_data IS NOT e.data",
+    )?;
     for sql in [
         "SELECT count(*) FROM events e LEFT JOIN object_changes c ON c.event_id=e.id AND c.version=e.version
-         WHERE c.sequence IS NULL OR c.deleted IS NOT e.deleted OR c.event_data IS NOT e.data
+         WHERE c.sequence IS NULL OR c.deleted IS NOT e.deleted
          OR e.version!=(SELECT max(version) FROM object_changes WHERE event_id=e.id)",
         "SELECT count(*) FROM (SELECT event_id FROM object_changes WHERE entity_type='event' GROUP BY event_id HAVING min(version)!=1 OR max(version)!=count(*))",
         "SELECT count(*) FROM object_changes c JOIN events e ON e.id=c.event_id WHERE c.deleted=1 AND (c.version=1 OR c.version!=e.version)",
@@ -56,8 +62,10 @@ pub(super) fn validate_events(c: &Connection) -> Result<(), String> {
         if !valid_id(&device)
             || request.request_id != key
             || request.normalize().is_err()
-            || serde_json::to_string(&request).context("cannot normalize event request")?
-                != canonical
+            || !crate::core::storage::same_json(
+                &canonical,
+                &serde_json::to_string(&request).context("cannot normalize event request")?,
+            )
         {
             return Err("invalid event idempotency fields".to_owned());
         }
@@ -120,9 +128,15 @@ fn series_at(c: &Connection, id: &str, version: i64) -> Result<Series, String> {
 }
 
 pub(super) fn validate_recurrence(c: &Connection) -> Result<(), String> {
+    super::check_json_pairs(
+        c,
+        "SELECT c.series_data,e.data FROM calendar_series e
+        JOIN object_changes c ON c.series_id=e.id AND c.version=e.version
+        WHERE c.series_data IS NOT e.data",
+    )?;
     for sql in [
         "SELECT count(*) FROM calendar_series e LEFT JOIN object_changes c ON c.series_id=e.id AND c.version=e.version
-         WHERE c.sequence IS NULL OR c.deleted IS NOT e.deleted OR c.series_data IS NOT e.data
+         WHERE c.sequence IS NULL OR c.deleted IS NOT e.deleted
          OR e.version!=(SELECT max(version) FROM object_changes WHERE series_id=e.id)",
         "SELECT count(*) FROM (SELECT series_id FROM object_changes WHERE entity_type='series' GROUP BY series_id HAVING min(version)!=1 OR max(version)!=count(*))",
         "SELECT count(*) FROM object_changes c JOIN calendar_series e ON e.id=c.series_id WHERE c.deleted=1 AND (c.version=1 OR c.version!=e.version)",
@@ -158,8 +172,10 @@ pub(super) fn validate_recurrence(c: &Connection) -> Result<(), String> {
         if !valid_id(&device)
             || request.request_id != key
             || request.normalize().is_err()
-            || serde_json::to_string(&request).context("cannot normalize series request")?
-                != canonical
+            || !crate::core::storage::same_json(
+                &canonical,
+                &serde_json::to_string(&request).context("cannot normalize series request")?,
+            )
         {
             return Err("invalid series idempotency fields".to_owned());
         }

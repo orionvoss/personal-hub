@@ -21,8 +21,8 @@ fn spec(kind: &str, id: &str, key: &str, version: i64, text: &str) -> (String, S
                 )
             } else {
                 (
-                    "PUT",
-                    format!("/todos/{id}/details"),
+                    "PATCH",
+                    format!("/todos/{id}"),
                     json!({"request_id":key,"base_version":version,"title":text,"completed":false,"deadline":null,"plan":null}),
                 )
             }

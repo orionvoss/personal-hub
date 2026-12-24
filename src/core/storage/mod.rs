@@ -331,3 +331,12 @@ pub(crate) fn no_violations(connection: &Connection, sql: &str) -> Result<(), St
 
 #[cfg(test)]
 mod tests;
+
+/// Persisted JSON may differ in key order or whitespace after a restore.
+pub(crate) fn same_json(left: &str, right: &str) -> bool {
+    left == right
+        || matches!(
+            (serde_json::from_str::<serde_json::Value>(left), serde_json::from_str::<serde_json::Value>(right)),
+            (Ok(a),Ok(b)) if a == b
+        )
+}

@@ -1,4 +1,4 @@
-//! Comprehensive end-to-end integration tests for the sixth module 「探针」:
+//! Comprehensive end-to-end integration tests for 「探针」:
 //! - Main server self-collection
 //! - Multi-agent registration, reporting, cross-agent isolation, revocation
 //! - Deduplication, traffic continuity across restart & counter resets
@@ -779,7 +779,7 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
             Some(&owner_hdr),
             "POST",
             "/probe/api/servers/edge-01/tasks",
-            Some(&json!({"task":"service_check","service_id":"copilot"}))
+            Some(&json!({"task":"service_check","service_id":"unknown-service"}))
         )
         .status,
         400
@@ -799,7 +799,20 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
     cfg["enabled_services"]
         .as_array_mut()
         .unwrap()
-        .push(json!("copilot"));
+        .push(json!("unknown-service"));
+    assert_eq!(
+        request(
+            &f,
+            &s.address,
+            Some(&owner_hdr),
+            "PUT",
+            "/probe/api/settings",
+            Some(&cfg)
+        )
+        .status,
+        400
+    );
+    cfg["enabled_services"].as_array_mut().unwrap().pop();
     cfg["intervals"]["resource_interval_secs"] = json!(30);
     let put_cfg = request(
         &f,
@@ -1851,7 +1864,7 @@ fn probe_intervals_traffic_heartbeat_speedtest_and_cancellation() {
 
 #[test]
 fn probe_fault_isolation_preserves_four_business_modules() {
-    // Case A: Corrupt probe.sqlite3 must NOT prevent Personal Hub or 5 business modules from starting.
+    // Case A: Corrupt probe.sqlite3 must NOT prevent Personal Hub or the core modules from starting.
     let f = Fixture::new();
     let owner_hdr = f.add("fault-owner");
     let probe_db = f.db.parent().unwrap().join("probe.sqlite3");

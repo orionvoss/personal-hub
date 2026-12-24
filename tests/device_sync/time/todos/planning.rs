@@ -33,7 +33,7 @@ fn change(key: &str, version: i64, plan: Value) -> Value {
 }
 
 fn set(f: &Fixture, s: &Server, h: &Path, id: &str, body: &Value) -> Response {
-    call(f, s, h, "PUT", &format!("/todos/{id}/plan"), Some(body))
+    call(f, s, h, "PATCH", &format!("/todos/{id}"), Some(body))
 }
 
 fn projection_ids(r: &Response, key: &str) -> Vec<String> {
@@ -92,26 +92,26 @@ fn planning_lifecycle_concurrency_sql_rollback_and_restart() {
         ["one"]
     );
     let old = json!({"request_id":"old-details","base_version":2,"title":"legacy edit","deadline":null,"completed":true});
-    let edited = call(&f, &s, &a, "PUT", "/todos/one", Some(&old));
+    let edited = call(&f, &s, &a, "PATCH", "/todos/one", Some(&old));
     assert_eq!(edited.status, 200);
     assert!(edited.body["todo"]["plan"] == moved.body["todo"]["plan"]);
     assert!(edited.body["todo"].get("deadline").is_none());
     let mut current = edited.body["todo"].clone();
     for (path, body) in [
         (
-            "/todos/one/completion",
+            "/todos/one",
             json!({"request_id":"undo","base_version":3,"completed":false}),
         ),
         (
-            "/todos/one/title",
+            "/todos/one",
             json!({"request_id":"title","base_version":4,"title":"title"}),
         ),
         (
-            "/todos/one/deadline",
+            "/todos/one",
             json!({"request_id":"due","base_version":5,"deadline":{"type":"date","date":"2026-10-28"}}),
         ),
     ] {
-        let next = call(&f, &s, &a, "PUT", path, Some(&body));
+        let next = call(&f, &s, &a, "PATCH", path, Some(&body));
         assert_eq!(next.status, 200);
         assert!(next.body["todo"]["plan"] == current["plan"]);
         current = next.body["todo"].clone();
@@ -128,7 +128,7 @@ fn planning_lifecycle_concurrency_sql_rollback_and_restart() {
         .is_empty()
     );
     let full = json!({"request_id":"full","base_version":7,"title":"complete","completed":true,"deadline":null,"plan":date("2026-10-29")});
-    let next = call(&f, &s, &a, "PUT", "/todos/one/details", Some(&full));
+    let next = call(&f, &s, &a, "PATCH", "/todos/one", Some(&full));
     assert_eq!(next.status, 200);
     assert!(next.body["todo"].get("deadline").is_none());
     assert_eq!(next.body["todo"]["completed"], true);
@@ -156,18 +156,17 @@ fn planning_lifecycle_concurrency_sql_rollback_and_restart() {
     tb.sync(&f, &s);
     assert!(tb.item("todo", "one") == &del.body["todo"]);
     assert!(call(&f, &s, &a, "POST", "/todos", Some(&original)).body == first.body);
-    assert!(call(&f, &s, &a, "PUT", "/todos/one", Some(&old)).body == edited.body);
+    assert!(call(&f, &s, &a, "PATCH", "/todos/one", Some(&old)).body == edited.body);
 
-    for (i, (method, suffix, fields)) in [
-        ("PUT", "/title", json!({"title":"other"})),
-        ("PUT", "/completion", json!({"completed":true})),
-        ("PUT", "/deadline", json!({"deadline":null})),
+    for (i, (method, fields)) in [
+        ("PATCH", json!({"title":"other"})),
+        ("PATCH", json!({"completed":true})),
+        ("PATCH", json!({"deadline":null})),
         (
-            "PUT",
-            "",
+            "PATCH",
             json!({"title":"old","completed":true,"deadline":null}),
         ),
-        ("DELETE", "", json!({})),
+        ("DELETE", json!({})),
     ]
     .into_iter()
     .enumerate()
@@ -191,16 +190,7 @@ fn planning_lifecycle_concurrency_sql_rollback_and_restart() {
         let p = change(&format!("plan-{i}"), 1, date("2026-10-27"));
         let results = thread::scope(|scope| {
             let x = scope.spawn(|| set(&f, &s, &a, &id, &p));
-            let y = scope.spawn(|| {
-                call(
-                    &f,
-                    &s,
-                    &b,
-                    method,
-                    &format!("/todos/{id}{suffix}"),
-                    Some(&other),
-                )
-            });
+            let y = scope.spawn(|| call(&f, &s, &b, method, &format!("/todos/{id}"), Some(&other)));
             (x.join().unwrap(), y.join().unwrap())
         });
         assert!(matches!(
@@ -227,18 +217,18 @@ fn planning_lifecycle_concurrency_sql_rollback_and_restart() {
             create("fail-create", "new", date("2026-10-26")),
         ),
         (
-            "PUT",
-            "/todos/retry/plan",
+            "PATCH",
+            "/todos/retry",
             change("fail-set", 1, date("2026-10-27")),
         ),
         (
-            "PUT",
-            "/todos/retry/details",
+            "PATCH",
+            "/todos/retry",
             json!({"request_id":"fail-full","base_version":2,"title":"all","completed":true,"deadline":null,"plan":date("2026-10-28")}),
         ),
         (
-            "PUT",
-            "/todos/retry/plan",
+            "PATCH",
+            "/todos/retry",
             change("fail-clear", 3, Value::Null),
         ),
         (
@@ -321,25 +311,13 @@ fn planning_inputs_gates_overlap_filters_and_limits() {
             400
         );
     }
-    for (path, body) in [
-        (
-            "/todos/one/plan",
-            json!({"request_id":"missing","base_version":1}),
-        ),
-        (
-            "/todos/one/details",
-            json!({"request_id":"missing","base_version":1,"title":"x","completed":false,"deadline":null}),
-        ),
-        (
-            "/todos/one/details",
-            json!({"request_id":"missing","base_version":1,"title":"x","completed":false,"plan":null}),
-        ),
-        (
-            "/todos/one",
-            json!({"request_id":"old-with-new","base_version":1,"title":"x","completed":false,"deadline":null,"plan":null}),
-        ),
+    for body in [
+        json!({"request_id":"missing","base_version":1}),
+        json!({"request_id":"invalid","base_version":1,"title":null}),
+        json!({"request_id":"invalid","base_version":1,"unknown":null}),
     ] {
-        assert_eq!(call(&f, &s, &a, "PUT", path, Some(&body)).status, 400);
+        let path = "/todos/one";
+        assert_eq!(call(&f, &s, &a, "PATCH", path, Some(&body)).status, 400);
     }
     assert!(f.snapshot() == before);
     assert_http_gates(
@@ -347,8 +325,8 @@ fn planning_inputs_gates_overlap_filters_and_limits() {
         &s,
         &a,
         &[
-            ("PUT", "/todos/one/plan", Some("{")),
-            ("PUT", "/todos/one/details", Some("{")),
+            ("PATCH", "/todos/one", Some("{")),
+            ("PATCH", "/todos/one", Some("{")),
         ],
     );
     assert_eq!(
@@ -564,8 +542,8 @@ fn planning_inputs_gates_overlap_filters_and_limits() {
             &f,
             &s,
             &a,
-            "PUT",
-            "/todos/z2/completion",
+            "PATCH",
+            "/todos/z2",
             Some(&json!({"request_id":"done","base_version":1,"completed":true}))
         )
         .status,

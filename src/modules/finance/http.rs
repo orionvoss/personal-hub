@@ -116,7 +116,7 @@ pub(super) fn mutate(
     let cached=tx.query_row("SELECT request_json,response_status,response_json FROM finance_requests WHERE receipt_namespace=?1 AND request_id=?2",
   (&device.receipt_namespace,&r.request_id),|row|Ok((row.get::<_,String>(0)?,row.get::<_,u16>(1)?,row.get::<_,String>(2)?))).optional()?;
     if let Some((prior, status, body)) = cached {
-        if prior != canonical {
+        if !crate::core::storage::same_json(&prior, &canonical) {
             return Err(ApiError::conflict("idempotency_key_reused"));
         }
         return Reply::from_cached(status, &body);

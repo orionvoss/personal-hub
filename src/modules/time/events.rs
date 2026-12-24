@@ -273,7 +273,7 @@ fn mutate(
     let cached=tx.query_row("SELECT request_json,response_status,response_json FROM event_requests WHERE receipt_namespace=?1 AND request_id=?2",
         (&device.receipt_namespace,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
     if let Some((prior, status, body)) = cached {
-        if prior != canonical {
+        if !crate::core::storage::same_json(&prior, &canonical) {
             return Err(ApiError::conflict("idempotency_key_reused"));
         }
         return Reply::from_cached(status, &body);
@@ -458,7 +458,7 @@ async fn resolve_handler(
     body: Result<Json<dates::Resolve>, JsonRejection>,
 ) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
-    auth::authorized(db, credential, move |_, device| {
+    auth::authorized_read(db, credential, move |_, device| {
         sync::check_generation(&headers, &device)?;
         let Json(r) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         let candidates = dates::resolve(&r).map_err(ApiError::bad_request)?;

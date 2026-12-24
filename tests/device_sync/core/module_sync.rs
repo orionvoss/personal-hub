@@ -185,8 +185,8 @@ fn module_sync_stale_writes_search_and_references_respect_the_domain_boundary() 
             &f,
             &s,
             &writer,
-            "PUT",
-            "/todos/task/details",
+            "PATCH",
+            "/todos/task",
             Some(&edit("remote", "time-private-remote"))
         )
         .status,
@@ -195,8 +195,8 @@ fn module_sync_stale_writes_search_and_references_respect_the_domain_boundary() 
     let conflict = app.request(
         &f,
         &s,
-        "PUT",
-        "/todos/task/details",
+        "PATCH",
+        "/todos/task",
         Some(&edit("local-time", "time-private-local")),
     );
     assert_eq!(conflict.status, 409);

@@ -147,19 +147,12 @@ X-Personal-Hub-Sync-Protocol: 16
 | DELETE /events/{id} | request_id、base_version |
 | GET /events | start_date、end_date、time_zone；半开日期范围 1–366 天；新增可选 categories/q（详见下文）；events 保持事件数组，todos 保持截止投影，todo_plans 为独立计划区间投影 |
 | POST /calendar/resolve-time | local、time_zone；返回一个或两个明确偏移候选，缺口拒绝 |
-| POST /todos | request_id、id、base_version=0、title；可选 deadline、plan、relations（省略/null 表示无），一次原子创建 |
+| POST /todos | request_id、id、base_version=0、title；可选 deadline、plan、extra_plans、relations、completed、completed_at |
 | GET /todos | 保留 status=all/incomplete/completed、due=all/today/overdue/future/none；plan=all/today/none，可选 project_id/parent_id；使用 due 或 plan 须显式 time_zone，返回同一 reference |
 | GET /todos/{id} | 当前完整待办权威；未知或已删除为 404 todo_not_found |
-| PUT /todos/{id} | 旧 request_id、base_version、title、completed、deadline（必填，可 null）；保留当前计划，拒绝 plan 字段 |
-| PUT /todos/{id}/details | request_id、base_version、title、completed、deadline、plan；后二者必填、可 null，完整原子编辑 |
-| PUT /todos/{id}/plan | request_id、base_version、plan（必填，可 null）；设置、改期或清除一个定时计划 |
-| PUT /todos/{id}/deadline | request_id、base_version、deadline（必填，可 null）；设置、转换或清除 |
-| PUT /todos/{id}/title | request_id、base_version、title |
-| PUT /todos/{id}/completion | request_id、base_version、completed: true/false |
+| PATCH /todos/{id} | request_id、base_version 和至少一个待修改字段。一次提交共享一个版本，省略字段保留，清除规则见[待办写入](time.md#执行时段数据与-api) |
 | DELETE /todos/{id} | request_id、base_version；有子任务时阻止 |
 | GET/POST /projects、GET/PUT/DELETE /projects/{id} | 项目／时期的日期、父级与详情管理，见[日程关系合同](time.md#项目时期与子任务) |
-| PUT /todos/{id}/relations | request_id、base_version、完整 relations（可 null） |
-| PUT /todos/{id}/organized-details | 完整待办详情及 relations（必填、可 null），同一版本原子保存 |
 
 事件 data 为 title、可选 description/location、带类型的 time。定时使用明确偏移/Z，持久化和返回统一为纳秒位固定 9 位的 UTC Z；事件时区用于本地输入/编辑，显示时区用于投影。关键节点使用 `date`（`date` 字段）或 `instant`（`at`、`time_zone` 字段）。全天事件独立保存 [start_date,end_date)，不伪装为 UTC 零点。查询包含单次与重复的全部实际重叠项；最多 1000 活系列、50000 候选/例外检查，以及事件、截止投影和计划投影合计 10000 项（同一待办双角色计两项）；待办清单也最多 10000 项，超限明确报错，无隐式截断。早期重复事件交付报告归档在 Git 标签 `archive/milestone-reports-2026-11`。截止严格形状为 {"type":"date","date":"2026-10-26"} 或 {"type":"instant","at":"2026-10-26T10:00:00.123456789Z","time_zone":"UTC"}；清除后快照省略 deadline，以保留旧历史形状。新筛选排序为显示日期、日期型先于时间点、规范 UTC 时间点、ID BINARY，无截止最后；旧 status-only 查询继续按 ID 排序。计划严格形状为 {"start_at":"2026-10-26T09:00:00.000000000Z","end_at":"2026-10-26T10:00:00.000000000Z","time_zone":"UTC"}；固定纳秒、UTC 结束严格晚于开始、真实重叠查询。plan=today 优先按开始 UTC、结束 UTC、ID BINARY 排序，其他筛选保留原排序。多时段与计划边界见[日程合同](time.md#执行时段与完成时间)，早期计划交付报告归档在 Git 标签 `archive/milestone-reports-2026-11`。
 

@@ -24,11 +24,8 @@ export function createQuickTodoActions(io) {
   function completionButton(todo) {
     if (todo.skipped) return null;
     return actionButton(todo.completed ? "取消完成" : "完成", todo.title, () =>
-      io.commit("/todos/" + todo.id + "/scheduled-details", "PUT", {
+      io.commit("/todos/" + todo.id, "PATCH", {
         request_id: crypto.randomUUID(), base_version: todo.version,
-        title: todo.title, deadline: structuredClone(todo.deadline ?? null),
-        plan: structuredClone(todo.plan ?? null), extra_plans: structuredClone(todo.extra_plans || []),
-        relations: structuredClone(todo.relations ?? null),
         completed: !todo.completed,
         completed_at: todo.completed ? null : new Date().toISOString(),
       }));

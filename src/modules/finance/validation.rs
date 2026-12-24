@@ -227,7 +227,10 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         while next.as_ref().is_some_and(|(seq, _)| *seq <= reference) {
             let (_, data) = next.take().unwrap();
             let s = storage::decode_snapshot(&data).map_err(error)?;
-            if storage::encode_snapshot(&s).map_err(error)? != data {
+            if !crate::core::storage::same_json(
+                &data,
+                &storage::encode_snapshot(&s).map_err(error)?,
+            ) {
                 return Err("noncanonical finance history".into());
             }
             replay.advance(s)?;
@@ -240,7 +243,12 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         }
         let mut request: Mutation = serde_json::from_str(&encoded).map_err(error)?;
         request.normalize().map_err(error)?;
-        if request.request_id != key || serde_json::to_string(&request).map_err(error)? != encoded {
+        if request.request_id != key
+            || !crate::core::storage::same_json(
+                &encoded,
+                &serde_json::to_string(&request).map_err(error)?,
+            )
+        {
             return Err("noncanonical finance request".into());
         }
         let response: Value = serde_json::from_str(&response).map_err(error)?;
@@ -260,7 +268,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
                         || version != s.version
                         || deleted != s.deleted
                         || id != s.id
-                        || data != storage::encode_snapshot(&s).map_err(error)?
+                        || storage::decode_snapshot(&data).map_err(error)? != s
                     {
                         return Err("finance receipt disagrees with history".into());
                     }
@@ -282,7 +290,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
     // All histories must have one success receipt (the core coverage pass enforces uniqueness).
     while let Some((_, data)) = next.take() {
         let s = storage::decode_snapshot(&data).map_err(error)?;
-        if storage::encode_snapshot(&s).map_err(error)? != data {
+        if !crate::core::storage::same_json(&data, &storage::encode_snapshot(&s).map_err(error)?) {
             return Err("noncanonical finance history".into());
         }
         replay.advance(s)?;
@@ -305,12 +313,10 @@ fn validate_projections(c: &Connection, replay: &Replay) -> Result<(), String> {
         .map_err(error)?;
     for entry in stmt.query_map([], storage::row_with_raw).map_err(error)? {
         let (s, raw) = entry.map_err(error)?;
-        canonical &= raw
-            == s.data
-                .as_ref()
-                .map(storage::storage_data)
-                .transpose()
-                .map_err(error)?;
+        if let (Some(raw), Some(data)) = (raw, &s.data) {
+            canonical &=
+                crate::core::storage::same_json(&raw, &storage::storage_data(data).map_err(error)?);
+        }
         actual.insert(s.id.clone(), s);
     }
     if actual != replay.entries {

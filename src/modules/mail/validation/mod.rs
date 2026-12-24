@@ -91,8 +91,11 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
             let account: String = row.get(7).context("invalid mail observation account")?;
             if observation.id != key
                 || observation.account_id != account
-                || serde_json::to_string(&observation).context("cannot encode mail observation")?
-                    != encoded
+                || !crate::core::storage::same_json(
+                    &encoded,
+                    &serde_json::to_string(&observation)
+                        .context("cannot encode mail observation")?,
+                )
             {
                 return Err("noncanonical or inconsistent mail observation".into());
             }
@@ -105,7 +108,10 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
                 serde_json::from_str(&encoded).context("invalid mail request")?;
             request.normalize().map_err(|_| "invalid mail command")?;
             if request.request_id != key
-                || serde_json::to_string(&request).context("cannot encode mail request")? != encoded
+                || !crate::core::storage::same_json(
+                    &encoded,
+                    &serde_json::to_string(&request).context("cannot encode mail request")?,
+                )
             {
                 return Err("noncanonical mail request".into());
             }
@@ -147,17 +153,8 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
     let mut objects = objects.query([]).context("cannot read mail objects")?;
     while let Some(row) = objects.next().context("cannot read mail object")? {
         let snapshot = Snapshot::from_row(row).context("invalid mail stored object")?;
-        let raw: Option<String> = row.get(4).context("invalid mail stored data")?;
-        if !snapshot.valid()
-            || raw
-                != snapshot
-                    .data
-                    .as_ref()
-                    .map(serde_json::to_string)
-                    .transpose()
-                    .context("cannot encode mail object")?
-        {
-            return Err("noncanonical mail stored object".into());
+        if !snapshot.valid() {
+            return Err("invalid stored snapshot".into());
         }
         actual.insert(snapshot.id.clone(), snapshot);
     }
@@ -180,7 +177,10 @@ fn decode_change(row: &Row<'_>) -> Result<Change, String> {
         || snapshot.id != id
         || snapshot.version != version
         || snapshot.deleted != deleted
-        || serde_json::to_string(&snapshot).context("cannot encode mail history")? != encoded
+        || !crate::core::storage::same_json(
+            &encoded,
+            &serde_json::to_string(&snapshot).context("cannot encode mail history")?,
+        )
     {
         return Err("inconsistent mail history snapshot".into());
     }

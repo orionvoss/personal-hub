@@ -7,7 +7,7 @@ use crate::{
         storage::Database,
         sync,
     },
-    modules::time::{dates, relations::Graph, valid_title},
+    modules::time::{dates, relations::live_project_error, valid_title},
 };
 use axum::{
     Json, Router,
@@ -229,7 +229,7 @@ fn mutate(
     let cached=tx.query_row("SELECT request_json,response_status,response_json FROM project_requests WHERE receipt_namespace=?1 AND request_id=?2",
         (&device.receipt_namespace,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
     if let Some((prior, status, body)) = cached {
-        if prior != canonical {
+        if !crate::core::storage::same_json(&prior, &canonical) {
             return Err(ApiError::conflict("idempotency_key_reused"));
         }
         return Reply::from_cached(status, &body);
@@ -246,11 +246,13 @@ fn mutate(
         [],
         |r| r.get(0),
     )?;
-    let graph = Graph::load(tx)?;
-    let reply = match request.apply(current.as_ref()).and_then(|p| {
-        graph.check_project(&p)?;
-        Ok(p)
-    }) {
+    let mut effect = request.apply(current.as_ref()).map_err(str::to_owned);
+    if let Ok(project) = &effect
+        && let Some(code) = live_project_error(tx, project)?
+    {
+        effect = Err(code);
+    }
+    let reply = match effect {
         Ok(project) => {
             let data = project
                 .data
@@ -264,7 +266,9 @@ fn mutate(
                 (&project.id,project.version,project.deleted,&data,&device.receipt_namespace))?;
             Reply::ok(json!({"project":project,"sequence":tx.last_insert_rowid()}))
         }
-        Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
+        Err(code) if code == "version_exhausted" => {
+            return Err(ApiError::conflict("version_exhausted"));
+        }
         Err(code) => Reply::conflict(json!({"error":code,"current":current})),
     };
     tx.execute("INSERT INTO project_requests(receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence) VALUES(?1,?2,?3,?4,?5,?6)",

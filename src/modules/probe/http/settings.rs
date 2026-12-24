@@ -41,7 +41,6 @@ pub(super) async fn put_settings_handler(
             return Err(ApiError::bad_request("unknown_net_target"));
         }
     }
-    cfg.enabled_services.retain(|s| s != "copilot");
     for svc in &cfg.enabled_services {
         if find_service(svc).is_none() {
             return Err(ApiError::bad_request("unknown_service_id"));

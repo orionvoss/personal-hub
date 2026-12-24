@@ -485,8 +485,8 @@ pub(crate) fn ingest_report_items_in_tx(
         }
 
         tx.execute(
-            "UPDATE servers SET last_seen_at=?2, agent_version=?3, last_boot_id=?4, updated_at=?5 WHERE id=?1",
-            params![server_id, seen_at, agent_version, &item.boot_id, now],
+            "UPDATE servers SET last_seen_at=?2, agent_version=?3, updated_at=?4 WHERE id=?1",
+            params![server_id, seen_at, agent_version, now],
         )?;
     }
 

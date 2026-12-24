@@ -111,8 +111,8 @@ personal-hub-invite revoke-all
 
 仓库 `deploy/dual-vps/` 提供后续双机切换所需的配置模板（本次仅在仓库内准备，不会修改真实 VPS、WireGuard、DNS、证书或线上 Caddy）。现有单机 `deploy/Caddyfile` 继续保留并可用。
 
-- **机器 A（优化线路 VPS）**：`hub.8444444.xyz` 指向 A；仅建立 WireGuard（`10.66.0.1/30`，`MTU=1380`）并用内核 nftables 做 TCP 80/443 四层转发，不安装 Personal Hub、不保存 Hub 密钥与 TLS 私钥、不做 HTTPS 解密。
-- **机器 B（当前主 VPS）**：`agent.8444444.xyz` 直接指向 B；运行 Personal Hub、Caddy 和数据库，负责 HTTPS 证书申请与自动续签，通过 WireGuard（`10.66.0.2/30`）接收 Hub 流量。根域名不指向任何服务。
+- **机器 A（优化线路 VPS）**：`hub.example.invalid` 指向 A；仅建立 WireGuard（`10.66.0.1/30`，`MTU=1380`）并用内核 nftables 做 TCP 80/443 四层转发，不安装 Personal Hub、不保存 Hub 密钥与 TLS 私钥、不做 HTTPS 解密。
+- **机器 B（当前主 VPS）**：`agent.example.invalid` 直接指向 B；运行 Personal Hub、Caddy 和数据库，负责 HTTPS 证书申请与自动续签，通过 WireGuard（`10.66.0.2/30`）接收 Hub 流量。根域名不指向任何服务。
 - **应用配置不变**：`PERSONAL_HUB_PUBLIC_ORIGIN` 与 `PERSONAL_HUB_AGENT_ORIGIN` 保持原用途，应用程序不硬编码 A 的公网 IP。
 
 | 模板文件 | 部署位置与用途 |

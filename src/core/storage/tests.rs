@@ -174,3 +174,24 @@ fn failure_rolls_back_schema_and_identity() {
     migrations::upgrade(&mut db).unwrap();
     migrations::upgrade(&mut db).unwrap();
 }
+
+#[test]
+fn schema_accepts_layout_changes_but_requires_constraints_and_index_expressions() {
+    let mut db = Connection::open_in_memory().unwrap();
+    let equivalent = migrations::INITIAL
+        .replace("CHECK (singleton = 1)", "check/* identity */(singleton=1)")
+        .replace("CREATE TABLE todos", "CREATE TABLE \"todos\"");
+    migrations::initialize(&mut db, &equivalent).unwrap();
+    for broken in [
+        migrations::INITIAL.replacen("CHECK (singleton = 1)", "", 1),
+        migrations::INITIAL.replace("generation TEXT NOT NULL", "generation TEXT"),
+        migrations::INITIAL.replace(
+            "finance_budget ON finance_entries(json_extract(data,'$.month')",
+            "finance_budget ON finance_entries(json_extract(data,'$.date')",
+        ),
+    ] {
+        assert!(
+            migrations::initialize(&mut Connection::open_in_memory().unwrap(), &broken).is_err()
+        );
+    }
+}

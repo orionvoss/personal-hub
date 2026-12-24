@@ -243,8 +243,8 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
         throw new ApiFailure("cancelled");
       io.preparing = false;
       await io.commit(
-        rule ? "/todo-series" : todoEdit ? "/todos/" + todoEdit.id + "/scheduled-details" : "/todos",
-        todoEdit ? "PUT" : "POST",
+        rule ? "/todo-series" : todoEdit ? "/todos/" + todoEdit.id : "/todos",
+        todoEdit ? "PATCH" : "POST",
         body,
         async (_result, refreshViews) => {
           $("todo-dialog").close();
@@ -387,8 +387,8 @@ export function createTodoEditor({ io, time, calendar, projects, getRepeats }) {
       if (!todoEdit?.source || todoEdit.completed) return;
       const own = io.session;
       await io.commit(
-        "/todos/" + todoEdit.id + "/skip",
-        "PUT",
+        "/todos/" + todoEdit.id,
+        "PATCH",
         {
           request_id: uid(),
           base_version: todoEdit.version,

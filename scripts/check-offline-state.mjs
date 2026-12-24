@@ -180,7 +180,7 @@ async function checkCacheRecovery(activateModule, timeSync) {
   await io.sync();
   await io.sync();
   assert.deepEqual(summary(), { attempts: 4, memory: 2, title: "task-2", disk: 1, saved: "task-1" });
-  const pending = { path: "/todos/t", method: "PUT", body: { request_id: "retry" }, generation };
+  const pending = { path: "/todos/t", method: "PATCH", body: { request_id: "retry" }, generation };
   await save({ pending }, client.id);
   latest = 3;
   await io.sync();
@@ -218,7 +218,7 @@ export async function checkOfflineState() {
 
   await Promise.all([
     serial.access.save({ cursor: 1, snapshots: [["todo:t", { id: "t", version: 1 }]] }, client.id),
-    serial.access.save({ pending: { path: "/todos/t", method: "PUT", body: {}, generation } }, client.id),
+    serial.access.save({ pending: { path: "/todos/t", method: "PATCH", body: {}, generation } }, client.id),
   ]);
   let saved = await serial.access.load();
   assert.equal(saved.cursor, 1); assert.equal(saved.pending.path, "/todos/t");
@@ -244,8 +244,8 @@ export async function checkOfflineState() {
     },
     rejected() {}, show() {}, disconnect() {},
   }));
-  const body = { id: "todo-p", base_version: 3, request_id: "request-p", title: "original" };
-  await pio.commit("/todos/todo-p", "PUT", body);
+  const body = { base_version: 3, request_id: "request-p", title: "original" };
+  await pio.commit("/todos/todo-p", "PATCH", body);
   assert.equal(pending.requests.writeResultUnknown(pio), true, "Only a settled attempt without a receipt is unknown");
   body.title = "later";
   assert.equal((await pending.access.load()).pending.body.title, "original");
@@ -262,7 +262,7 @@ export async function checkOfflineState() {
   synchronized(); await retry;
   assert.equal(confirmed, 1); assert.equal((await pending.access.load()).pending, null);
   pio.sync = async () => { throw failure("network"); };
-  await pio.commit("/todos/todo-p", "PUT", frozen);
+  await pio.commit("/todos/todo-p", "PATCH", frozen);
   assert.deepEqual(refreshSyncs, [false, true], "Only a failed confirmation sync keeps the refresh recovery path");
 
   // A truncated successful mail response must retain the frozen request.

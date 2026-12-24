@@ -53,7 +53,10 @@ fn decode_change(row: &Row<'_>) -> Result<Change, String> {
         || snapshot.id != id
         || snapshot.version != version
         || snapshot.deleted != deleted
-        || serde_json::to_string(&snapshot).context("cannot encode material history")? != encoded
+        || !crate::core::storage::same_json(
+            &encoded,
+            &serde_json::to_string(&snapshot).context("cannot encode material history")?,
+        )
     {
         return Err("material history snapshot and metadata disagree".into());
     }
@@ -150,7 +153,10 @@ pub(crate) fn validate(connection: &Connection) -> Result<(), String> {
             .normalize()
             .map_err(|_| "invalid material request")?;
         if request.request_id != key
-            || serde_json::to_string(&request).context("cannot encode material request")? != encoded
+            || !crate::core::storage::same_json(
+                &encoded,
+                &serde_json::to_string(&request).context("cannot encode material request")?,
+            )
         {
             return Err("noncanonical material request".into());
         }
@@ -199,15 +205,8 @@ pub(crate) fn validate(connection: &Connection) -> Result<(), String> {
         .context("cannot read material entries")?;
     while let Some(row) = entries.next().context("cannot read material entry")? {
         let snapshot = Snapshot::from_row(row).context("invalid stored material snapshot")?;
-        let raw: Option<String> = row.get(4).context("invalid material stored data")?;
-        let canonical = snapshot
-            .data
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .context("cannot encode material data")?;
-        if !snapshot.valid() || raw != canonical {
-            return Err("noncanonical material stored data".into());
+        if !snapshot.valid() {
+            return Err("invalid stored snapshot".into());
         }
         actual.insert(snapshot.id.clone(), snapshot);
     }

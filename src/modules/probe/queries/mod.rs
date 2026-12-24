@@ -503,7 +503,7 @@ pub(crate) async fn get_server_detail(
                SELECT service_id, ip_version, MAX(checked_at) AS max_ts
                FROM service_checks WHERE server_id=?1 GROUP BY service_id, ip_version
              ) latest ON sc.service_id=latest.service_id AND sc.ip_version=latest.ip_version AND sc.checked_at=latest.max_ts
-             WHERE sc.server_id=?1 AND sc.service_id!='copilot'
+             WHERE sc.server_id=?1
              AND sc.checked_at >= COALESCE((SELECT CASE sc.ip_version WHEN 4 THEN ipv4_changed_at ELSE ipv6_changed_at END FROM servers WHERE id=?1),0)
              ORDER BY sc.category, sc.service_id, sc.ip_version, sc.id DESC",
         )?;
@@ -564,7 +564,7 @@ pub(crate) async fn get_server_detail(
         let read_tasks = |conn: &Connection, server_id: &str| -> rusqlite::Result<(Vec<Value>, bool)> {
             let mut stmt_tasks = conn.prepare_cached(
                 "SELECT task_id, task_json, state, message, created_at, updated_at
-                 FROM probe_tasks WHERE server_id=?1 AND json_extract(task_json,'$.service_id') IS NOT 'copilot' ORDER BY created_at DESC LIMIT 15",
+                 FROM probe_tasks WHERE server_id=?1 ORDER BY created_at DESC LIMIT 15",
             )?;
             let mut has_active = false;
             let list = stmt_tasks

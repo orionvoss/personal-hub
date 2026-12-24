@@ -103,8 +103,8 @@ fn projects_and_subtasks_preserve_single_authority_and_explicit_lifecycle_rules(
         &f,
         &s,
         &a,
-        "PUT",
-        "/todos/task/completion",
+        "PATCH",
+        "/todos/task",
         json!({"request_id":"done","base_version":1,"completed":true}),
     );
     assert_eq!(done["todo"]["plan"], plan);
@@ -138,14 +138,14 @@ fn projects_and_subtasks_preserve_single_authority_and_explicit_lifecycle_rules(
             &f,
             &s,
             &a,
-            "PUT",
-            "/todos/task/relations",
+            "PATCH",
+            "/todos/task",
             Some(&json!({"request_id":key,"base_version":2,"relations":relation})),
         );
         assert_eq!(r.status, 409);
         assert_eq!(r.body["error"], error);
     }
-    assert_eq!(call(&f,&s,&a,"PUT","/todos/task/relations",Some(&json!({"request_id":"duplicate","base_version":2,"relations":links(None,None,&["root","root"])}))).status,400);
+    assert_eq!(call(&f,&s,&a,"PATCH","/todos/task",Some(&json!({"request_id":"duplicate","base_version":2,"relations":links(None,None,&["root","root"])}))).status,400);
     for (path, version, error) in [
         ("/projects/root", 1, "project_has_children"),
         ("/projects/start", 1, "project_has_tasks"),
@@ -174,8 +174,8 @@ fn projects_and_subtasks_preserve_single_authority_and_explicit_lifecycle_rules(
         &f,
         &s,
         &a,
-        "PUT",
-        "/todos/task/relations",
+        "PATCH",
+        "/todos/task",
         json!({"request_id":"move","base_version":2,"relations":links(None,Some("end"),&["end"])}),
     );
     assert_eq!(moved["todo"]["plan"], plan);
@@ -206,8 +206,8 @@ fn projects_and_subtasks_preserve_single_authority_and_explicit_lifecycle_rules(
         &f,
         &s,
         &a,
-        "PUT",
-        "/todos/sub/relations",
+        "PATCH",
+        "/todos/sub",
         json!({"request_id":"detach","base_version":1,"relations":null}),
     );
     ok(
@@ -263,16 +263,16 @@ fn projects_relations_conflict_sync_and_restore_preserve_links() {
     replica.queue(
         "todo",
         "task",
-        "PUT",
-        "/todos/task/relations",
+        "PATCH",
+        "/todos/task",
         json!({"request_id":"offline","base_version":1,"relations":local}),
     );
     ok(
         &f,
         &s,
         &a,
-        "PUT",
-        "/todos/task/title",
+        "PATCH",
+        "/todos/task",
         json!({"request_id":"remote","base_version":1,"title":"remote title"}),
     );
     assert_eq!(replica.send(&f, &s, "offline", false), 409);
@@ -286,8 +286,8 @@ fn projects_relations_conflict_sync_and_restore_preserve_links() {
         &f,
         &s,
         &b,
-        "PUT",
-        "/todos/task/relations",
+        "PATCH",
+        "/todos/task",
         json!({"request_id":"chosen","base_version":2,"relations":local}),
     );
     assert_eq!(applied["todo"]["relations"], local);
@@ -329,8 +329,8 @@ fn projects_relations_conflict_sync_and_restore_preserve_links() {
         &restored,
         &rs,
         &h,
-        "PUT",
-        "/todos/task/relations",
+        "PATCH",
+        "/todos/task",
         json!({"request_id":"after-restore","base_version":3,"relations":null}),
     );
     rs.stop();

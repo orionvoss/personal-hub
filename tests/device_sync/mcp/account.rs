@@ -111,8 +111,8 @@ async fn mcp_account_login_stale_edit_and_unknown_result_resume_after_relogin() 
             &f,
             &s,
             &other,
-            "PUT",
-            "/todos/manual-todo/completion",
+            "PATCH",
+            "/todos/manual-todo",
             Some(&json!({"request_id":"remote-completion","base_version":1,"completed":true}))
         )
         .status,
@@ -123,8 +123,8 @@ async fn mcp_account_login_stale_edit_and_unknown_result_resume_after_relogin() 
             &f,
             &s,
             &other,
-            "PUT",
-            "/todos/manual-todo/title",
+            "PATCH",
+            "/todos/manual-todo",
             Some(&json!({"request_id":"partial-title","base_version":1,"title":"chosen"}))
         )
         .status,
@@ -140,8 +140,8 @@ async fn mcp_account_login_stale_edit_and_unknown_result_resume_after_relogin() 
             &f,
             &s,
             &other,
-            "PUT",
-            "/todos/manual-todo/completion",
+            "PATCH",
+            "/todos/manual-todo",
             Some(&json!({"request_id":"completed-todo","base_version":3,"completed":true}))
         )
         .status,
@@ -164,8 +164,8 @@ async fn mcp_account_login_stale_edit_and_unknown_result_resume_after_relogin() 
             &f,
             &s,
             &other,
-            "PUT",
-            "/todos/manual-todo/title",
+            "PATCH",
+            "/todos/manual-todo",
             Some(
                 &json!({"request_id":"deleted-edit","base_version":4,"title":"retain completion"})
             )

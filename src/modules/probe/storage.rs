@@ -12,7 +12,7 @@ use std::{
 use tokio::task::spawn_blocking;
 
 pub(crate) const PROBE_APP_ID: i32 = 0x5048_5052; // "PHPR"
-pub(crate) const PROBE_SCHEMA_VERSION: i32 = 2;
+pub(crate) const PROBE_SCHEMA_VERSION: i32 = 3;
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS probe_meta (
@@ -32,21 +32,19 @@ CREATE TABLE IF NOT EXISTS servers (
     name TEXT NOT NULL,
     region_code TEXT NOT NULL DEFAULT '',
     region_label TEXT NOT NULL DEFAULT '',
-    group_name TEXT NOT NULL DEFAULT '',
-    provider TEXT NOT NULL DEFAULT '',
-    plan_name TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
     is_local INTEGER NOT NULL DEFAULT 0,
     enabled INTEGER NOT NULL DEFAULT 1,
     sort_order INTEGER NOT NULL DEFAULT 0,
     -- Enrollment & device auth (SHA-256 digests only; plaintext never persisted)
+    install_hash BLOB,
+    install_expires_at INTEGER,
     enrollment_token_hash BLOB,
     enrollment_expires_at INTEGER,
     device_token_hash BLOB,
     revoked INTEGER NOT NULL DEFAULT 0,
     agent_version TEXT,
     last_seen_at INTEGER,
-    last_boot_id TEXT NOT NULL DEFAULT '',
     -- Static hardware/OS snapshot
     static_info_json TEXT,
     -- Cached latest snapshot for instant overview card reads
@@ -56,6 +54,8 @@ CREATE TABLE IF NOT EXISTS servers (
     -- Public IPs
     ipv4 TEXT,
     ipv6 TEXT,
+    ipv6_local_json TEXT,
+    ipv6_source TEXT,
     ipv4_error TEXT,
     ipv6_error TEXT,
     ipv4_changed_at INTEGER,
@@ -65,14 +65,10 @@ CREATE TABLE IF NOT EXISTS servers (
     traffic_reset_day INTEGER NOT NULL DEFAULT 1,
     traffic_mode TEXT NOT NULL DEFAULT 'both' CHECK (traffic_mode IN ('outbound', 'inbound', 'both')),
     -- Billing fields (exact integer scaled by 10,000; never float)
-    purchase_price_scaled INTEGER,
     renewal_price_scaled INTEGER,
     currency TEXT NOT NULL DEFAULT 'USD',
     billing_cycle TEXT,
-    purchased_at TEXT,
     expires_at TEXT,
-    auto_renew INTEGER NOT NULL DEFAULT 0,
-    billing_notes TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -192,23 +188,6 @@ CREATE TABLE IF NOT EXISTS net_quality_samples (
 CREATE INDEX IF NOT EXISTS idx_net_quality_server_ts ON net_quality_samples(server_id, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_net_quality_lookup ON net_quality_samples(server_id, carrier, ts DESC);
 
-CREATE TABLE IF NOT EXISTS net_quality_daily (
-    server_id TEXT NOT NULL,
-    day TEXT NOT NULL,
-    carrier TEXT NOT NULL,
-    region TEXT NOT NULL,
-    ip_version INTEGER NOT NULL,
-    samples INTEGER NOT NULL,
-    ok_samples INTEGER NOT NULL,
-    median_ms_avg REAL,
-    loss_pct_avg REAL,
-    jitter_ms_avg REAL,
-    peak_median_ms_avg REAL,
-    offpeak_median_ms_avg REAL,
-    PRIMARY KEY (server_id, day, carrier, region, ip_version),
-    FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
-);
-
 CREATE TABLE IF NOT EXISTS service_checks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     server_id TEXT NOT NULL,
@@ -245,6 +224,7 @@ CREATE TABLE IF NOT EXISTS probe_tasks (
     task_id TEXT PRIMARY KEY,
     server_id TEXT NOT NULL,
     task_json TEXT NOT NULL,
+    result_json TEXT,
     state TEXT NOT NULL, -- pending | dispatched | running | completed | failed | cancelled
     message TEXT,
     created_at INTEGER NOT NULL,
@@ -309,7 +289,7 @@ impl ProbeDb {
 const REQUIRED_TABLES_PROBE_SQL: &[&str] = &[
     "SELECT key, value FROM probe_meta LIMIT 0",
     "SELECT singleton, config_version, config_json, updated_at FROM probe_settings LIMIT 0",
-    "SELECT id, name, region_code, region_label, group_name, provider, plan_name, notes, is_local, enabled, sort_order, enrollment_token_hash, enrollment_expires_at, device_token_hash, revoked, agent_version, last_seen_at, last_boot_id, static_info_json, latest_metrics_json, latest_rates_json, latest_disk_json, install_hash, install_expires_at, ipv4, ipv6, ipv4_error, ipv6_error, ipv4_changed_at, ipv6_changed_at, ipv6_local_json, ipv6_source, traffic_quota_bytes, traffic_reset_day, traffic_mode, purchase_price_scaled, renewal_price_scaled, currency, billing_cycle, purchased_at, expires_at, auto_renew, billing_notes, created_at, updated_at FROM servers LIMIT 0",
+    "SELECT id, name, region_code, region_label, notes, is_local, enabled, sort_order, enrollment_token_hash, enrollment_expires_at, device_token_hash, revoked, agent_version, last_seen_at, static_info_json, latest_metrics_json, latest_rates_json, latest_disk_json, install_hash, install_expires_at, ipv4, ipv6, ipv4_error, ipv6_error, ipv4_changed_at, ipv6_changed_at, ipv6_local_json, ipv6_source, traffic_quota_bytes, traffic_reset_day, traffic_mode, renewal_price_scaled, currency, billing_cycle, expires_at, created_at, updated_at FROM servers LIMIT 0",
     "SELECT server_id, report_id, received_at FROM agent_reports_dedup LIMIT 0",
     "SELECT server_id, ts, cpu_pct, cpu_steal_pct, load1, load5, load15, mem_total_bytes, mem_avail_bytes, mem_used_bytes, mem_used_pct, swap_total_bytes, swap_used_bytes, swap_used_pct, disk_total_bytes, disk_used_bytes, disk_avail_bytes, disk_used_pct, rx_bps, tx_bps, uptime_secs FROM metrics_raw LIMIT 0",
     "SELECT server_id, bucket_ts, samples, cpu_avg, cpu_max, steal_avg, mem_avg, mem_max, swap_avg, disk_avg, load1_avg, rx_bps_avg, tx_bps_avg FROM metrics_15m LIMIT 0",
@@ -317,7 +297,6 @@ const REQUIRED_TABLES_PROBE_SQL: &[&str] = &[
     "SELECT server_id, nic_name, last_ts, last_rx, last_tx, boot_id FROM traffic_state LIMIT 0",
     "SELECT server_id, day, rx_bytes, tx_bytes FROM traffic_daily LIMIT 0",
     "SELECT id, server_id, ts, target_id, carrier, region, ip_version, method, status, sent, received, loss_pct, min_ms, avg_ms, median_ms, p95_ms, max_ms, jitter_ms, error FROM net_quality_samples LIMIT 0",
-    "SELECT server_id, day, carrier, region, ip_version, samples, ok_samples, median_ms_avg, loss_pct_avg, jitter_ms_avg, peak_median_ms_avg, offpeak_median_ms_avg FROM net_quality_daily LIMIT 0",
     "SELECT id, server_id, service_id, category, ip_version, status, region, http_status, detail, checked_at FROM service_checks LIMIT 0",
     "SELECT id, server_id, ip_version, ip, kind, source, status, is_current, checked_at, payload_json, error FROM ip_quality_snapshots LIMIT 0",
     "SELECT task_id, server_id, task_json, state, message, result_json, created_at, updated_at FROM probe_tasks LIMIT 0",
@@ -384,152 +363,105 @@ fn open_probe_file(path: &Path) -> Result<Connection, String> {
     if app_id != 0 && app_id != PROBE_APP_ID {
         return Err("probe db path belongs to a different SQLite application".to_owned());
     }
-    if !(0..=PROBE_SCHEMA_VERSION).contains(&user_ver) {
-        return Err(format!(
-            "probe db schema version {user_ver} is unsupported (expected 0..={PROBE_SCHEMA_VERSION})"
-        ));
-    }
     if app_id == PROBE_APP_ID && user_ver == PROBE_SCHEMA_VERSION {
         validate_probe_schema(&conn)?;
         return Ok(conn);
     }
-    if app_id == 0 && user_ver == 0 {
-        let existing_tables: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(|e| format!("cannot inspect probe sqlite_master: {e}"))?;
-        if existing_tables > 0 {
-            let recognized: bool = conn
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='servers')
-                        AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='probe_settings')",
-                    [],
-                    |r| r.get(0),
-                )
-                .map_err(|e| format!("cannot inspect probe tables: {e}"))?;
-            if !recognized {
-                return Err("probe db contains an unrecognized existing schema".to_owned());
-            }
-        }
-    }
-
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| format!("cannot start probe schema tx: {e}"))?;
-    tx.execute_batch(SCHEMA_SQL)
-        .map_err(|e| format!("cannot initialize probe schema: {e}"))?;
-    let has_latest_disk: bool = tx
-        .prepare("PRAGMA table_info(servers)")
-        .and_then(|mut stmt| {
-            let cols = stmt
-                .query_map([], |r| r.get::<_, String>(1))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(cols.iter().any(|c| c == "latest_disk_json"))
-        })
-        .map_err(|e| format!("cannot inspect servers columns: {e}"))?;
-    if !has_latest_disk {
-        tx.execute("ALTER TABLE servers ADD COLUMN latest_disk_json TEXT", [])
-            .map_err(|e| format!("cannot add latest_disk_json column: {e}"))?;
-    }
-    let now = unix_now_secs();
-    let default_cfg = serde_json::to_string(&AgentConfig::default())
-        .map_err(|e| format!("cannot encode default probe config: {e}"))?;
-    tx.execute(
-        "INSERT OR IGNORE INTO probe_settings(singleton, config_version, config_json, updated_at)
-         VALUES(1, 1, ?1, ?2)",
-        params![default_cfg, now],
-    )
-    .map_err(|e| format!("cannot seed probe settings: {e}"))?;
-    tx.execute(
-        "INSERT OR IGNORE INTO probe_meta(key, value) VALUES('created_at', ?1)",
-        [now.to_string()],
-    )
-    .map_err(|e| format!("cannot seed probe meta: {e}"))?;
-    if user_ver < 2 {
+    if app_id == PROBE_APP_ID && user_ver == 2 {
+        validate_probe_schema(&tx)?;
         tx.execute_batch(
-            "ALTER TABLE servers ADD COLUMN install_hash BLOB;
-             ALTER TABLE servers ADD COLUMN install_expires_at INTEGER;
-             ALTER TABLE servers ADD COLUMN ipv6_local_json TEXT;
-             ALTER TABLE servers ADD COLUMN ipv6_source TEXT;
-             ALTER TABLE probe_tasks ADD COLUMN result_json TEXT;
-             UPDATE servers SET renewal_price_scaled=COALESCE(renewal_price_scaled,purchase_price_scaled),
-                notes=CASE WHEN billing_notes='' OR notes=billing_notes THEN notes
-                           WHEN notes='' THEN billing_notes ELSE notes || char(10,10) || billing_notes END;
-             UPDATE probe_tasks SET state='cancelled', message='服务已移除'
-                WHERE state IN ('pending','dispatched','running') AND json_extract(task_json,'$.service_id')='copilot';"
-        ).map_err(|e| format!("cannot migrate probe profiles: {e}"))?;
-        let mut cfg = load_agent_config(&tx).map_err(|e| e.to_string())?;
-        if cfg.enabled_services.iter().any(|s| s == "copilot") {
-            cfg.enabled_services.retain(|s| s != "copilot");
-            cfg.config_version += 1;
-            tx.execute("UPDATE probe_settings SET config_json=?1, config_version=?2, updated_at=?3 WHERE singleton=1",
-                params![serde_json::to_string(&cfg).map_err(|e|e.to_string())?, cfg.config_version, now]).map_err(|e|e.to_string())?;
+            "DROP TABLE net_quality_daily;
+            ALTER TABLE servers DROP COLUMN group_name;
+            ALTER TABLE servers DROP COLUMN provider;
+            ALTER TABLE servers DROP COLUMN plan_name;
+            ALTER TABLE servers DROP COLUMN last_boot_id;
+            ALTER TABLE servers DROP COLUMN purchase_price_scaled;
+            ALTER TABLE servers DROP COLUMN purchased_at;
+            ALTER TABLE servers DROP COLUMN auto_renew;
+            ALTER TABLE servers DROP COLUMN billing_notes;",
+        )
+        .map_err(|e| format!("cannot retire unused probe storage: {e}"))?;
+    } else if app_id == 0 && user_ver == 0 {
+        let occupied: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("cannot inspect probe schema: {e}"))?;
+        if occupied {
+            return Err("probe db contains an unrecognized existing schema".into());
         }
+        tx.execute_batch(SCHEMA_SQL)
+            .map_err(|e| format!("cannot initialize probe schema: {e}"))?;
+        let now = unix_now_secs();
+        let default_cfg = serde_json::to_string(&AgentConfig::default())
+            .map_err(|e| format!("cannot encode default probe config: {e}"))?;
+        tx.execute(
+            "INSERT INTO probe_settings(singleton, config_version, config_json, updated_at)
+             VALUES(1, 1, ?1, ?2)",
+            params![default_cfg, now],
+        )
+        .map_err(|e| format!("cannot seed probe settings: {e}"))?;
+        tx.execute(
+            "INSERT INTO probe_meta(key, value) VALUES('created_at', ?1)",
+            [now.to_string()],
+        )
+        .map_err(|e| format!("cannot seed probe meta: {e}"))?;
+    } else {
+        return Err(format!("unsupported probe schema version {user_ver}"));
     }
+    validate_probe_schema(&tx)?;
     tx.pragma_update(None, "application_id", PROBE_APP_ID)
         .map_err(|e| format!("cannot set probe application_id: {e}"))?;
     tx.pragma_update(None, "user_version", PROBE_SCHEMA_VERSION)
         .map_err(|e| format!("cannot set probe user_version: {e}"))?;
     tx.commit()
         .map_err(|e| format!("cannot commit probe schema: {e}"))?;
-    validate_probe_schema(&conn)?;
     Ok(conn)
 }
 
 #[test]
-fn legacy_probe_profile_and_schedule_upgrade_once() {
+fn upgrade_v2_preserves_node_and_traffic() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("probe.sqlite3");
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(SCHEMA_SQL).unwrap();
-    conn.execute_batch("PRAGMA user_version=1;
-        INSERT INTO servers(id,name,notes,billing_notes,purchase_price_scaled,renewal_price_scaled,created_at,updated_at)
-        VALUES('a','a','one','two',900,0,1,1),('b','b','same','same',1234,NULL,1,1),
-        ('c','c','','only',NULL,555,1,1);
-        INSERT INTO probe_tasks(task_id,server_id,task_json,state,created_at,updated_at)
-        VALUES('t','a','{\"type\":\"service_check\",\"service_id\":\"copilot\"}','pending',1,1);").unwrap();
-    let mut cfg = AgentConfig {
-        enabled_services: vec!["copilot".into(), "google".into()],
-        ..AgentConfig::default()
-    };
-    cfg.intervals.resource_interval_secs = 300;
-    conn.execute(
-        "INSERT INTO probe_settings VALUES(1,7,?1,1)",
-        [serde_json::to_string(&cfg).unwrap()],
+    let c = open_probe_file(&path).unwrap();
+    ensure_local_server(&c).unwrap();
+    c.execute_batch(
+        "PRAGMA user_version=2;
+        CREATE TABLE net_quality_daily(day TEXT);
+        INSERT INTO traffic_daily VALUES('local-hub','2026-01-01',123,456);",
     )
     .unwrap();
-    drop(conn);
-    for _ in 0..2 {
-        let conn = open_probe_file(&path).unwrap();
-        let cfg = load_agent_config(&conn).unwrap();
-        assert_eq!(cfg.config_version, 8);
-        assert_eq!(cfg.enabled_services, ["google"]);
-        assert_eq!(cfg.intervals.resource_interval_secs, 300);
-        assert_eq!(
-            conn.query_row("SELECT state FROM probe_tasks WHERE task_id='t'", [], |r| r
-                .get::<_, String>(0))
-                .unwrap(),
-            "cancelled"
-        );
-        for (id, notes, price) in [
-            ("a", "one\n\ntwo", 0),
-            ("b", "same", 1234),
-            ("c", "only", 555),
-        ] {
-            assert_eq!(
-                conn.query_row(
-                    "SELECT notes,renewal_price_scaled FROM servers WHERE id=?1",
-                    [id],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-                )
-                .unwrap(),
-                (notes.to_owned(), price)
-            );
-        }
+    for col in [
+        "group_name",
+        "provider",
+        "plan_name",
+        "last_boot_id",
+        "purchase_price_scaled",
+        "purchased_at",
+        "auto_renew",
+        "billing_notes",
+    ] {
+        c.execute_batch(&format!("ALTER TABLE servers ADD COLUMN {col} TEXT"))
+            .unwrap();
     }
+    drop(c);
+    let c = open_probe_file(&path).unwrap();
+    assert_eq!(
+        c.query_row(
+            "SELECT rx_bytes FROM traffic_daily JOIN servers ON id=server_id",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        123
+    );
+    assert!(c.prepare("SELECT * FROM net_quality_daily").is_err());
+    assert!(c.prepare("SELECT billing_notes FROM servers").is_err());
 }
 
 pub(crate) fn load_agent_config(conn: &Connection) -> rusqlite::Result<AgentConfig> {
@@ -555,17 +487,17 @@ pub(crate) fn ensure_local_server(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR IGNORE INTO servers(
             id, name, region_code, region_label, notes,
-            is_local, enabled, sort_order, revoked, currency, auto_renew, created_at, updated_at
+            is_local, enabled, sort_order, revoked, currency, created_at, updated_at
         ) VALUES(
             'local-hub', '主服务器 (本机)', '', '本机', 'Personal Hub 主节点自身采集',
-            1, 1, -100, 0, 'USD', 0, ?1, ?1
+            1, 1, -100, 0, 'USD', ?1, ?1
         )",
         [now],
     )?;
     Ok(())
 }
 
-/// Roll up raw metrics to both resolutions and net quality to daily, then prune expired history.
+/// Roll up raw metrics to both resolutions, then prune expired history.
 pub(crate) fn rollup_and_prune(
     conn: &mut Connection,
     now_secs: i64,
@@ -595,54 +527,6 @@ pub(crate) fn rollup_and_prune(
         );
         tx.execute(&sql, [seconds])?;
     }
-
-    // Daily net quality rollups (using UTC day for rollup bucket stability; peak hours 12:00-16:00 UTC = 20:00-24:00 CST).
-    // Weight attempts only within target rounds with successful handshakes.
-    tx.execute(
-        "INSERT OR REPLACE INTO net_quality_daily(
-            server_id, day, carrier, region, ip_version, samples, ok_samples,
-            median_ms_avg, loss_pct_avg, jitter_ms_avg, peak_median_ms_avg, offpeak_median_ms_avg
-        )
-        SELECT
-            server_id,
-            strftime('%Y-%m-%d', ts, 'unixepoch') AS day,
-            carrier, region, ip_version,
-            COUNT(*),
-            SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END),
-            ROUND(
-                SUM(CASE WHEN status = 'ok' AND received > 0 AND median_ms IS NOT NULL THEN median_ms * received ELSE 0.0 END)
-                / NULLIF(SUM(CASE WHEN status = 'ok' AND received > 0 AND median_ms IS NOT NULL THEN received ELSE 0 END), 0),
-                2
-            ),
-            CASE
-                WHEN SUM(CASE WHEN status = 'ok' AND received > 0 AND sent > 0 THEN sent ELSE 0 END) > 0 THEN
-                    ROUND(
-                        SUM(CASE WHEN status = 'ok' AND received > 0 AND sent > 0 THEN MAX(sent - received, 0) ELSE 0 END) * 100.0
-                        / SUM(CASE WHEN status = 'ok' AND received > 0 AND sent > 0 THEN sent ELSE 0 END),
-                        2
-                    )
-                ELSE NULL
-            END,
-            ROUND(
-                SUM(CASE WHEN status = 'ok' AND received > 0 AND jitter_ms IS NOT NULL THEN jitter_ms * received ELSE 0.0 END)
-                / NULLIF(SUM(CASE WHEN status = 'ok' AND received > 0 AND jitter_ms IS NOT NULL THEN received ELSE 0 END), 0),
-                2
-            ),
-            ROUND(
-                SUM(CASE WHEN status = 'ok' AND received > 0 AND median_ms IS NOT NULL AND CAST(strftime('%H', ts, 'unixepoch') AS INTEGER) BETWEEN 12 AND 15 THEN median_ms * received ELSE 0.0 END)
-                / NULLIF(SUM(CASE WHEN status = 'ok' AND received > 0 AND median_ms IS NOT NULL AND CAST(strftime('%H', ts, 'unixepoch') AS INTEGER) BETWEEN 12 AND 15 THEN received ELSE 0 END), 0),
-                2
-            ),
-            ROUND(
-                SUM(CASE WHEN status = 'ok' AND received > 0 AND median_ms IS NOT NULL AND CAST(strftime('%H', ts, 'unixepoch') AS INTEGER) NOT BETWEEN 12 AND 15 THEN median_ms * received ELSE 0.0 END)
-                / NULLIF(SUM(CASE WHEN status = 'ok' AND received > 0 AND median_ms IS NOT NULL AND CAST(strftime('%H', ts, 'unixepoch') AS INTEGER) NOT BETWEEN 12 AND 15 THEN received ELSE 0 END), 0),
-                2
-            )
-        FROM net_quality_samples
-        WHERE target_id NOT IN ('ct-sh','cm-sh')
-        GROUP BY server_id, day, carrier, region, ip_version",
-        [],
-    )?;
 
     // Retention windows per specification (hour-aligned so pruning never splits a 15m/1h bucket)
     let raw_cutoff = ((now_secs - 7 * 86_400) / 3600) * 3600;

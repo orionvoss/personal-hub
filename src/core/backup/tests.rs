@@ -490,7 +490,7 @@ fn inconsistent_records_changes_receipts_are_rejected_even_with_recomputed_check
         connection
             .execute("INSERT INTO time_projects VALUES('one',1,0,?1)", [encoded])
             .unwrap();
-        connection.execute("INSERT INTO object_changes(entity_type,project_id,version,deleted,project_data,receipt_namespace) VALUES('project','one',1,0,?1,'A')",[encoded]).unwrap();
+        connection.execute("INSERT INTO object_changes(entity_type,project_id,version,deleted,project_data,receipt_namespace) VALUES('project','one',1,0,?1,'A')",[serde_json::to_string_pretty(&data).unwrap()]).unwrap();
         let request = format!(
             r#"{{"request_id":"first","project_id":"one","base_version":0,"operation":{{"type":"create","data":{encoded}}}}}"#
         );
@@ -498,7 +498,7 @@ fn inconsistent_records_changes_receipts_are_rejected_even_with_recomputed_check
         connection
             .execute(
                 "INSERT INTO project_requests VALUES('A','first',?1,200,?2,0)",
-                (&request, response.to_string()),
+                (format!("  {request}  "), response.to_string()),
             )
             .unwrap();
         connection.close().unwrap();

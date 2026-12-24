@@ -30,7 +30,7 @@ fn todo_ids(r: &Response) -> Vec<String> {
 }
 
 fn set(f: &Fixture, s: &Server, h: &Path, id: &str, body: &Value) -> Response {
-    call(f, s, h, "PUT", &format!("/todos/{id}/deadline"), Some(body))
+    call(f, s, h, "PATCH", &format!("/todos/{id}"), Some(body))
 }
 
 fn open_keepalive_streams(f: &Fixture, s: &Server, a: &Path) -> Vec<TcpStream> {
@@ -124,15 +124,15 @@ fn deadlines_lifecycle_concurrency_sql_rollback_and_keepalive_drain() {
     );
     assert!(todo_ids(&query(&f, &s, &a, "2026-10-27", "2026-10-28", "UTC")).is_empty());
     let details = json!({"request_id":"details","base_version":3,"title":"updated","completed":true,"deadline":r.body["todo"]["deadline"]});
-    let r = call(&f, &s, &a, "PUT", "/todos/one", Some(&details));
+    let r = call(&f, &s, &a, "PATCH", "/todos/one", Some(&details));
     assert_eq!(r.status, 200);
     assert_eq!(r.body["todo"]["completed"], true);
     let r = call(
         &f,
         &s,
         &a,
-        "PUT",
-        "/todos/one/completion",
+        "PATCH",
+        "/todos/one",
         Some(&json!({"request_id":"undo","base_version":4,"completed":false})),
     );
     assert_eq!(r.status, 200);
@@ -141,8 +141,8 @@ fn deadlines_lifecycle_concurrency_sql_rollback_and_keepalive_drain() {
         &f,
         &s,
         &a,
-        "PUT",
-        "/todos/one/title",
+        "PATCH",
+        "/todos/one",
         Some(&json!({"request_id":"title","base_version":5,"title":"renamed"})),
     );
     assert_eq!(r.status, 200);
@@ -205,10 +205,10 @@ fn deadlines_lifecycle_concurrency_sql_rollback_and_keepalive_drain() {
     assert!(tb.item("todo", "one") == &deleted.body["todo"]);
     assert_eq!(f.count("SELECT count(*) FROM todos"), 1);
 
-    for (i, (method, path, op)) in [
-        ("PUT", "title", json!({"title":"racing"})),
-        ("PUT", "completion", json!({"completed":true})),
-        ("DELETE", "", json!({})),
+    for (i, (method, op)) in [
+        ("PATCH", json!({"title":"racing"})),
+        ("PATCH", json!({"completed":true})),
+        ("DELETE", json!({})),
     ]
     .into_iter()
     .enumerate()
@@ -230,11 +230,7 @@ fn deadlines_lifecycle_concurrency_sql_rollback_and_keepalive_drain() {
         let mut op = op;
         op["request_id"] = json!(format!("other-{i}"));
         op["base_version"] = json!(1);
-        let path = if path.is_empty() {
-            format!("/todos/{id}")
-        } else {
-            format!("/todos/{id}/{path}")
-        };
+        let path = format!("/todos/{id}");
         let (one, two) = thread::scope(|scope| {
             let one = scope.spawn(|| set(&f, &s, &a, &id, &d));
             let two = scope.spawn(|| call(&f, &s, &b, method, &path, Some(&op)));
@@ -265,18 +261,18 @@ fn deadlines_lifecycle_concurrency_sql_rollback_and_keepalive_drain() {
             create("fail-create", "new", date("2026-10-26")),
         ),
         (
-            "PUT",
-            "/todos/retry/deadline".to_owned(),
+            "PATCH",
+            "/todos/retry".to_owned(),
             change("fail-set", 1, point("2026-10-26T12:00:00.123456789Z")),
         ),
         (
-            "PUT",
+            "PATCH",
             "/todos/retry".to_owned(),
             json!({"request_id":"fail-details","base_version":2,"title":"full","completed":true,"deadline":date("2026-10-28")}),
         ),
         (
-            "PUT",
-            "/todos/retry/deadline".to_owned(),
+            "PATCH",
+            "/todos/retry".to_owned(),
             change("fail-clear", 3, Value::Null),
         ),
         (
@@ -368,21 +364,13 @@ fn deadlines_inputs_gates_filters_ranges_and_limits() {
         .body["error"],
         "idempotency_key_reused"
     );
-    for (path, body) in [
-        (
-            "/todos/one/deadline",
-            json!({"request_id":"missing","base_version":1}),
-        ),
-        (
-            "/todos/one",
-            json!({"request_id":"missing","base_version":1,"title":"x","completed":false}),
-        ),
-        (
-            "/todos/one",
-            json!({"request_id":"missing","base_version":1,"title":"x","deadline":null}),
-        ),
+    for body in [
+        json!({"request_id":"missing","base_version":1}),
+        json!({"request_id":"invalid","base_version":1,"title":null}),
+        json!({"request_id":"invalid","base_version":1,"unknown":null}),
     ] {
-        assert_eq!(call(&f, &s, &a, "PUT", path, Some(&body)).status, 400);
+        let path = "/todos/one";
+        assert_eq!(call(&f, &s, &a, "PATCH", path, Some(&body)).status, 400);
     }
     let duplicate = r#"{"request_id":"dupe","base_version":1,"deadline":{"type":"date","date":"2026-10-26","date":"2026-10-27"}}"#;
     assert_eq!(
@@ -390,8 +378,8 @@ fn deadlines_inputs_gates_filters_ranges_and_limits() {
             &f,
             &s.address,
             Some(&a),
-            "PUT",
-            "/todos/one/deadline",
+            "PATCH",
+            "/todos/one",
             Some(duplicate)
         )
         .status,
@@ -404,7 +392,7 @@ fn deadlines_inputs_gates_filters_ranges_and_limits() {
         &[
             ("GET", "/todos", None),
             ("GET", "/todos/one", None),
-            ("PUT", "/todos/one/deadline", Some("{")),
+            ("PATCH", "/todos/one", Some("{")),
             ("GET", "/events?start_date=bad", None),
         ],
     );
@@ -497,8 +485,8 @@ fn deadlines_inputs_gates_filters_ranges_and_limits() {
             &f,
             &s,
             &a,
-            "PUT",
-            "/todos/b/completion",
+            "PATCH",
+            "/todos/b",
             Some(&json!({"request_id":"done","base_version":1,"completed":true}))
         )
         .status,
@@ -531,8 +519,8 @@ fn deadlines_inputs_gates_filters_ranges_and_limits() {
             &f,
             &s,
             &a,
-            "PUT",
-            "/todos/b/completion",
+            "PATCH",
+            "/todos/b",
             Some(&json!({"request_id":"undone","base_version":2,"completed":false}))
         )
         .status,

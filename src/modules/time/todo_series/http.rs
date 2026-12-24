@@ -278,7 +278,7 @@ pub(super) fn mutate(
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
     let prior=tx.query_row("SELECT request_json,response_status,response_json FROM todo_series_requests WHERE receipt_namespace=?1 AND request_id=?2",(&device.receipt_namespace,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
     if let Some((original, status, body)) = prior {
-        if original != canonical {
+        if !crate::core::storage::same_json(&original, &canonical) {
             return Err(ApiError::conflict("idempotency_key_reused"));
         }
         return Reply::from_cached(status, &body);

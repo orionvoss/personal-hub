@@ -43,19 +43,13 @@ fn execution_http_keeps_one_authority_and_validates_complete_atomic_details() {
     }
     assert_eq!(f.count("SELECT count(*) FROM todos"), 1);
     assert_eq!(f.count("SELECT count(*) FROM events"), 0);
-    for field in ["extra_plans", "completed_at"] {
-        let mut missing = details("missing", 1);
-        missing.as_object_mut().unwrap().remove(field);
+    for invalid in [
+        json!({"request_id":"bad","base_version":1,"extra_plans":null}),
+        json!({"request_id":"bad","base_version":1,"completed_at":false}),
+        json!({"request_id":"bad","base_version":1,"source":null}),
+    ] {
         assert_eq!(
-            call(
-                &f,
-                &s,
-                &a,
-                "PUT",
-                "/todos/task/scheduled-details",
-                Some(&missing)
-            )
-            .status,
+            call(&f, &s, &a, "PATCH", "/todos/task", Some(&invalid)).status,
             400
         );
     }
@@ -74,14 +68,7 @@ fn execution_http_keeps_one_authority_and_validates_complete_atomic_details() {
     ] {
         let mut invalid = details("invalid", 1);
         invalid[field] = value;
-        let response = call(
-            &f,
-            &s,
-            &a,
-            "PUT",
-            "/todos/task/scheduled-details",
-            Some(&invalid),
-        );
+        let response = call(&f, &s, &a, "PATCH", "/todos/task", Some(&invalid));
         assert_eq!(response.status, 400);
         assert_eq!(response.body["error"], code);
     }
@@ -91,8 +78,8 @@ fn execution_http_keeps_one_authority_and_validates_complete_atomic_details() {
         &f,
         &s,
         &a,
-        "PUT",
-        "/todos/task/title",
+        "PATCH",
+        "/todos/task",
         &title("rename", 1, "renamed"),
     );
     assert_eq!(
@@ -102,14 +89,7 @@ fn execution_http_keeps_one_authority_and_validates_complete_atomic_details() {
     let mut complete = details("done", 2);
     complete["completed"] = json!(true);
     complete["completed_at"] = json!("2026-11-10T22:04:05.123456789+08:00");
-    let completed = accepted(
-        &f,
-        &s,
-        &a,
-        "PUT",
-        "/todos/task/scheduled-details",
-        &complete,
-    );
+    let completed = accepted(&f, &s, &a, "PATCH", "/todos/task", &complete);
     assert_eq!(
         completed["todo"]["completed_at"],
         "2026-11-10T14:04:05.123456789Z"
@@ -120,7 +100,7 @@ fn execution_http_keeps_one_authority_and_validates_complete_atomic_details() {
         &f,
         &s,
         &a,
-        "PUT",
+        "PATCH",
         "/todos/task",
         &json!({"request_id":"legacy","base_version":3,"title":"legacy title","completed":true,"deadline":null}),
     );
@@ -136,8 +116,8 @@ fn execution_http_keeps_one_authority_and_validates_complete_atomic_details() {
         &f,
         &s,
         &a,
-        "PUT",
-        "/todos/task/completion",
+        "PATCH",
+        "/todos/task",
         &json!({"request_id":"reopen","base_version":4,"completed":false}),
     );
     assert!(reopened["todo"].get("completed_at").is_none());
@@ -149,23 +129,15 @@ fn execution_http_keeps_one_authority_and_validates_complete_atomic_details() {
         &f,
         &s,
         &a,
-        "PUT",
-        "/todos/task/plan",
+        "PATCH",
+        "/todos/task",
         &json!({"request_id":"clear","base_version":5,"plan":null}),
     );
     assert!(cleared["todo"].get("plan").is_none() && cleared["todo"].get("extra_plans").is_none());
     f.connection().execute_batch("CREATE TRIGGER execution_failure BEFORE INSERT ON object_changes WHEN NEW.entity_type='todo' BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
     let retry = details("rollback", 6);
     assert_eq!(
-        call(
-            &f,
-            &s,
-            &a,
-            "PUT",
-            "/todos/task/scheduled-details",
-            Some(&retry)
-        )
-        .status,
+        call(&f, &s, &a, "PATCH", "/todos/task", Some(&retry)).status,
         500
     );
     assert_eq!(
@@ -180,7 +152,7 @@ fn execution_http_keeps_one_authority_and_validates_complete_atomic_details() {
     f.connection()
         .execute_batch("DROP TRIGGER execution_failure")
         .unwrap();
-    accepted(&f, &s, &a, "PUT", "/todos/task/scheduled-details", &retry);
+    accepted(&f, &s, &a, "PATCH", "/todos/task", &retry);
     let backup = f.directory.path().join("execution-lifecycle");
     backup_ok(&f, "create", &f.db, Some(&backup));
     backup_ok(&f, "check", &backup, None);
@@ -215,19 +187,13 @@ fn execution_conflicts_sync_and_restore_keep_slots_and_completion_time() {
     local["completed"] = json!(true);
     local["completed_at"] = json!("2026-11-10T16:00:00.000000001Z");
     local["relations"] = original["relations"].clone();
-    replica.queue(
-        "todo",
-        "task",
-        "PUT",
-        "/todos/task/scheduled-details",
-        local.clone(),
-    );
+    replica.queue("todo", "task", "PATCH", "/todos/task", local.clone());
     let remote = accepted(
         &f,
         &s,
         &a,
-        "PUT",
-        "/todos/task/title",
+        "PATCH",
+        "/todos/task",
         &title("remote", 1, "remote choice"),
     );
     assert_eq!(replica.send(&f, &s, "offline", false), 409);
@@ -243,7 +209,7 @@ fn execution_conflicts_sync_and_restore_keep_slots_and_completion_time() {
     local["base_version"] = json!(2);
     s.stop();
     s = Server::start(&f);
-    let applied = accepted(&f, &s, &b, "PUT", "/todos/task/scheduled-details", &local);
+    let applied = accepted(&f, &s, &b, "PATCH", "/todos/task", &local);
     let expected = applied["todo"].clone();
     assert_eq!(expected["extra_plans"], local["extra_plans"]);
     assert_eq!(expected["completed_at"], local["completed_at"]);
@@ -271,14 +237,7 @@ fn execution_conflicts_sync_and_restore_keep_slots_and_completion_time() {
     let mut change = local;
     change["request_id"] = json!("after-restore");
     change["base_version"] = json!(3);
-    accepted(
-        &restored,
-        &rs,
-        &h,
-        "PUT",
-        "/todos/task/scheduled-details",
-        &change,
-    );
+    accepted(&restored, &rs, &h, "PATCH", "/todos/task", &change);
     rs.stop();
     s.stop();
 }

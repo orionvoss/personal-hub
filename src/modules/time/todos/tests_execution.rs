@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 fn execution_details_validate_and_preserve_partial_updates_without_inventing_completion_time() {
     let plan = json!({"start_at":"2026-11-10T09:00:00+08:00","end_at":"2026-11-10T10:00:00+08:00","time_zone":"Asia/Hong_Kong"});
     let extra = json!({"start_at":"2026-11-11T09:00:00Z","end_at":"2026-11-11T10:00:00Z","time_zone":"UTC"});
-    let operation = json!({"type":"create_scheduled","title":"work","deadline":{"type":"date","date":"2026-11-12"},"plan":plan,"extra_plans":[extra],"completed":true,"completed_at":"2026-11-11T10:01:00.123456789+08:00","relations":null});
+    let operation = json!({"type":"create","title":"work","deadline":{"type":"date","date":"2026-11-12"},"plan":plan,"extra_plans":[extra],"completed":true,"completed_at":"2026-11-11T10:01:00.123456789+08:00","relations":null});
     let parse = |operation: Value, base_version| -> Mutation {
         serde_json::from_value(json!({"request_id":"execution","todo_id":"t","base_version":base_version,"operation":operation})).unwrap()
     };
@@ -22,25 +22,25 @@ fn execution_details_validate_and_preserve_partial_updates_without_inventing_com
         Some("2026-11-11T02:01:00.123456789Z")
     );
     for op in [
-        json!({"type":"set_title","title":"renamed"}),
-        json!({"type":"set_completed","completed":true}),
+        json!({"type":"update","title":"renamed"}),
+        json!({"type":"update","completed":true}),
     ] {
         let updated = parse(op, 1).apply(Some(&original)).unwrap();
         assert_eq!(updated.extra_plans, original.extra_plans);
         assert_eq!(updated.completed_at, original.completed_at);
     }
-    let cleared = parse(json!({"type":"set_plan","plan":null}), 1)
+    let cleared = parse(json!({"type":"update","plan":null}), 1)
         .apply(Some(&original))
         .unwrap();
     assert!(cleared.plan.is_none() && cleared.extra_plans.is_empty());
     assert_eq!(cleared.completed_at, original.completed_at);
     assert_eq!(cleared.deadline, original.deadline);
-    let reopened = parse(json!({"type":"set_completed","completed":false}), 1)
+    let reopened = parse(json!({"type":"update","completed":false}), 1)
         .apply(Some(&original))
         .unwrap();
     assert!(reopened.completed_at.is_none());
     assert_eq!(reopened.extra_plans, original.extra_plans);
-    let completed_again = parse(json!({"type":"set_completed","completed":true}), 2)
+    let completed_again = parse(json!({"type":"update","completed":true}), 2)
         .apply(Some(&reopened))
         .unwrap();
     assert!(completed_again.completed_at.is_none());
@@ -65,7 +65,7 @@ fn execution_details_validate_and_preserve_partial_updates_without_inventing_com
     let mut bounded = operation;
     bounded["extra_plans"] = json!(vec![extra; 31]);
     assert!(parse(bounded, 0).normalize().is_ok());
-    assert!(parse(json!({"type":"create_scheduled","title":"legacy completed","deadline":null,"plan":null,"extra_plans":[],"completed":true,"completed_at":null,"relations":null}), 0).normalize().is_ok());
+    assert!(parse(json!({"type":"create","title":"legacy completed","deadline":null,"plan":null,"extra_plans":[],"completed":true,"completed_at":null,"relations":null}), 0).normalize().is_ok());
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn recurring_full_decision_explicitly_replaces_skipped_without_changing_source()
         "id":id,"version":2,"deleted":false,"title":"base","completed":false,
         "source":{"series_id":"series","nominal_date":"2026-11-10","series_version":1},"skipped":true
     })).unwrap();
-    let full = json!({"type":"set_recurring_details","title":"local title","deadline":null,"plan":null,"extra_plans":[],"completed":false,"completed_at":null,"relations":null,"skipped":false});
+    let full = json!({"type":"update","title":"local title","deadline":null,"plan":null,"extra_plans":[],"completed":false,"completed_at":null,"relations":null,"skipped":false});
     let parse = |operation: Value| -> Mutation {
         serde_json::from_value(
             json!({"request_id":"decision","todo_id":id,"base_version":2,"operation":operation}),
@@ -139,10 +139,9 @@ fn recurring_full_decision_explicitly_replaces_skipped_without_changing_source()
     assert_eq!(chosen.title.as_deref(), Some("local title"));
     assert_eq!(chosen.source, remote.source);
     assert!(chosen.valid_recurrence());
-    let mut legacy = full.clone();
-    legacy["type"] = json!("set_scheduled_details");
-    legacy.as_object_mut().unwrap().remove("skipped");
-    assert!(parse(legacy).apply(Some(&remote)).unwrap().skipped);
+    let mut partial = full.clone();
+    partial.as_object_mut().unwrap().remove("skipped");
+    assert!(parse(partial).apply(Some(&remote)).unwrap().skipped);
     let mut invalid = full.clone();
     invalid["skipped"] = json!(true);
     invalid["completed"] = json!(true);

@@ -158,7 +158,7 @@ export function createAccess(area) {
     if (state.format !== 2 || !Number.isSafeInteger(state.cursor) || state.cursor < 0
         || !Array.isArray(state.snapshots) || (state.client !== null && !validClient(state.client))
         || (pending !== null && (!state.client || typeof pending?.path !== "string"
-          || !pending.path.startsWith("/") || !["POST", "PUT", "DELETE"].includes(pending.method)
+          || !pending.path.startsWith("/") || !["POST", "PUT", "PATCH", "DELETE"].includes(pending.method)
           || typeof pending.generation !== "string" || !pending.body || typeof pending.body !== "object"))) {
       throw new Error("本地同步状态损坏。请恢复原状态或核对未确认操作，不能猜测继续。");
     }

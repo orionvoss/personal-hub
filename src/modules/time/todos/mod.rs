@@ -70,7 +70,7 @@ pub(crate) enum Deadline {
     Instant { at: String, time_zone: String },
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Mutation {
     pub(crate) request_id: String,
@@ -79,93 +79,92 @@ pub(crate) struct Mutation {
     pub(crate) operation: Operation,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Operation {
-    SetSkipped {
-        skipped: bool,
-    },
-    SetRecurringDetails {
-        title: String,
-        deadline: Option<Deadline>,
-        plan: Option<Plan>,
-        extra_plans: Vec<Plan>,
-        completed: bool,
-        completed_at: Option<String>,
-        relations: Option<Relations>,
-        skipped: bool,
-    },
-    CreateScheduled {
-        title: String,
-        deadline: Option<Deadline>,
-        plan: Option<Plan>,
-        extra_plans: Vec<Plan>,
-        completed: bool,
-        completed_at: Option<String>,
-        relations: Option<Relations>,
-    },
-    SetScheduledDetails {
-        title: String,
-        deadline: Option<Deadline>,
-        plan: Option<Plan>,
-        extra_plans: Vec<Plan>,
-        completed: bool,
-        completed_at: Option<String>,
-        relations: Option<Relations>,
-    },
-    CreateOrganized {
-        title: String,
-        deadline: Option<Deadline>,
-        plan: Option<Plan>,
-        relations: Relations,
-    },
-    SetRelations {
-        relations: Option<Relations>,
-    },
-    SetOrganizedDetails {
-        title: String,
-        deadline: Option<Deadline>,
-        completed: bool,
-        plan: Option<Plan>,
-        relations: Option<Relations>,
-    },
-    // Command tags and field order are part of canonical request encoding.
-    Create {
-        title: String,
-    },
-    SetTitle {
-        title: String,
-    },
-    SetCompleted {
-        completed: bool,
-    },
-    Delete {},
-    CreateWithDeadline {
-        title: String,
-        deadline: Deadline,
-    },
-    SetDeadline {
-        deadline: Option<Deadline>,
-    },
-    SetDetails {
-        title: String,
-        deadline: Option<Deadline>,
-        completed: bool,
-    },
-    CreateWithPlan {
-        title: String,
-        deadline: Option<Deadline>,
-        plan: Plan,
-    },
-    SetPlan {
-        plan: Option<Plan>,
-    },
-    SetPlannedDetails {
-        title: String,
-        deadline: Option<Deadline>,
-        completed: bool,
-        plan: Option<Plan>,
-    },
+    // Schema 30 receipts may still carry the former operation tags.
+    #[serde(
+        alias = "create_with_deadline",
+        alias = "create_with_plan",
+        alias = "create_organized",
+        alias = "create_scheduled"
+    )]
+    Create(Changes),
+    #[serde(
+        alias = "set_title",
+        alias = "set_deadline",
+        alias = "set_completed",
+        alias = "set_plan",
+        alias = "set_relations",
+        alias = "set_skipped",
+        alias = "set_details",
+        alias = "set_planned_details",
+        alias = "set_organized_details",
+        alias = "set_scheduled_details",
+        alias = "set_recurring_details"
+    )]
+    Update(Changes),
+    Delete,
+}
+
+// The outer Option records presence. Only nullable fields accept an explicit null.
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Changes {
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    title: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    deadline: Option<Option<Deadline>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    plan: Option<Option<Plan>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    extra_plans: Option<Vec<Plan>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    completed: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    completed_at: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    relations: Option<Option<Relations>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    skipped: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -363,7 +362,10 @@ fn mutate(
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, u16>(1)?, row.get::<_, String>(2)?)),
     ).optional()?;
     if let Some((prior, status, body)) = cached {
-        if prior != canonical {
+        if prior != canonical
+            && serde_json::from_str::<Mutation>(&prior).map_err(|_| ApiError::internal())?
+                != request
+        {
             return Err(ApiError::conflict("idempotency_key_reused"));
         }
         return Reply::from_cached(status, &body);
@@ -394,6 +396,9 @@ fn mutate(
         Ok(todo) => {
             let sequence = store(transaction, &device.receipt_namespace, &todo)?;
             Reply::ok(json!({"todo":todo,"sequence":sequence}))
+        }
+        Err(code @ ("invalid_completion_time" | "invalid_todo_plans")) => {
+            return Err(ApiError::bad_request(code));
         }
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error": code, "current": current})),

@@ -116,16 +116,11 @@ def seed(db, profile):
             title = None if deleted else "synthetic"
             done = None if deleted else completed
             if version == 1:
-                if plan is not None:
-                    operation = {"type": "create_with_plan", "title": title, "deadline": deadline, "plan": plan}
-                elif deadline is not None:
-                    operation = {"type": "create_with_deadline", "title": title, "deadline": deadline}
-                else:
-                    operation = {"type": "create", "title": title}
+                operation = {"type": "create", "title": title, "deadline": deadline, "plan": plan}
             elif deleted:
                 operation = {"type": "delete"}
             else:
-                operation = {"type": "set_planned_details", "title": title, "deadline": current,
+                operation = {"type": "update", "title": title, "deadline": current,
                              "completed": completed, "plan": planned}
             snapshot = {"id": id_, "version": version, "deleted": deleted, "title": title, "completed": done}
             if current is not None:
@@ -485,7 +480,7 @@ def profile(binary, plan_helper, name, args):
             version = 1
             def write():
                 nonlocal version
-                api("/todos/writer/plan", "PUT", {"request_id": f"writer-{version}",
+                api("/todos/writer", "PATCH", {"request_id": f"writer-{version}",
                     "base_version": version, "plan": {
                         "start_at": "2026-10-26T09:00:00.000000000Z",
                         "end_at": "2026-10-26T10:00:00.000000000Z", "time_zone": "UTC"}})

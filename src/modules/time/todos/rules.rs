@@ -11,189 +11,58 @@ impl Mutation {
         if !valid_id(&self.request_id) || !valid_id(&self.todo_id) || self.base_version < 0 {
             return Err("invalid_todo_mutation");
         }
-        if matches!(
-            self.operation,
-            Operation::SetRecurringDetails {
-                skipped: true,
-                completed: true,
-                ..
-            }
-        ) {
+        let create = matches!(self.operation, Operation::Create(_));
+        let changes = match &mut self.operation {
+            Operation::Create(c) | Operation::Update(c) => c,
+            Operation::Delete => return Ok(()),
+        };
+        if (create
+            && (self.base_version != 0 || changes.title.is_none() || changes.skipped.is_some()))
+            || *changes == super::Changes::default()
+            || changes
+                .title
+                .as_ref()
+                .is_some_and(|title| !valid_title(title))
+        {
+            return Err("invalid_todo_mutation");
+        }
+        if changes.skipped == Some(true) && changes.completed == Some(true) {
             return Err("todo_skipped");
         }
-        let title = match &mut self.operation {
-            Operation::CreateScheduled {
-                title,
-                deadline,
-                plan,
-                extra_plans,
-                completed,
-                completed_at,
-                relations,
+        if let Some(Some(r)) = &mut changes.relations {
+            r.normalize()?;
+        }
+        if let Some(Some(d)) = &mut changes.deadline {
+            d.normalize()?;
+        }
+        if let Some(Some(p)) = &mut changes.plan {
+            p.normalize()?;
+        }
+        if let Some(extra) = &mut changes.extra_plans {
+            if extra.len() > 31
+                || (!extra.is_empty()
+                    && (changes.plan == Some(None) || (create && changes.plan.is_none())))
+            {
+                return Err("invalid_todo_plans");
             }
-            | Operation::SetScheduledDetails {
-                title,
-                deadline,
-                plan,
-                extra_plans,
-                completed,
-                completed_at,
-                relations,
-            }
-            | Operation::SetRecurringDetails {
-                title,
-                deadline,
-                plan,
-                extra_plans,
-                completed,
-                completed_at,
-                relations,
-                ..
-            } => {
-                if extra_plans.len() > 31 || (plan.is_none() && !extra_plans.is_empty()) {
+            for p in extra {
+                if !matches!(p, Plan::Timed { .. }) {
                     return Err("invalid_todo_plans");
                 }
-                if let Some(r) = relations {
-                    r.normalize()?;
-                }
-                if let Some(d) = deadline {
-                    d.normalize()?;
-                }
-                if let Some(p) = plan {
-                    p.normalize()?;
-                }
-                for p in extra_plans {
-                    if !matches!(p, Plan::Timed { .. }) {
-                        return Err("invalid_todo_plans");
-                    }
-                    p.normalize()?;
-                }
-                if let Some(at) = completed_at {
-                    if !*completed {
-                        return Err("invalid_completion_time");
-                    }
-                    *at = dates::utc(dates::instant(at)?);
-                }
-                Some(title)
+                p.normalize()?;
             }
-            Operation::CreateOrganized {
-                title,
-                deadline,
-                plan,
-                relations,
-            } => {
-                if self.base_version != 0 {
-                    return Err("invalid_todo_mutation");
-                }
-                relations.normalize()?;
-                if let Some(d) = deadline {
-                    d.normalize()?;
-                }
-                if let Some(p) = plan {
-                    p.normalize()?;
-                }
-                Some(title)
-            }
-            Operation::SetRelations { relations } => {
-                if let Some(r) = relations {
-                    r.normalize()?;
-                }
-                None
-            }
-            Operation::SetOrganizedDetails {
-                title,
-                deadline,
-                plan,
-                relations,
-                ..
-            } => {
-                if let Some(r) = relations {
-                    r.normalize()?;
-                }
-                if let Some(d) = deadline {
-                    d.normalize()?;
-                }
-                if let Some(p) = plan {
-                    p.normalize()?;
-                }
-                Some(title)
-            }
-            Operation::Create { title } => {
-                if self.base_version != 0 {
-                    return Err("invalid_todo_mutation");
-                }
-                Some(title)
-            }
-            Operation::CreateWithDeadline { title, deadline } => {
-                if self.base_version != 0 {
-                    return Err("invalid_todo_mutation");
-                }
-                deadline.normalize()?;
-                Some(title)
-            }
-            Operation::CreateWithPlan {
-                title,
-                deadline,
-                plan,
-            } => {
-                if self.base_version != 0 {
-                    return Err("invalid_todo_mutation");
-                }
-                plan.normalize()?;
-                if let Some(deadline) = deadline {
-                    deadline.normalize()?;
-                }
-                Some(title)
-            }
-            Operation::SetPlan { plan } => {
-                if let Some(plan) = plan {
-                    plan.normalize()?;
-                }
-                None
-            }
-            Operation::SetPlannedDetails {
-                title,
-                deadline,
-                plan,
-                ..
-            } => {
-                if let Some(plan) = plan {
-                    plan.normalize()?;
-                }
-                if let Some(deadline) = deadline {
-                    deadline.normalize()?;
-                }
-                Some(title)
-            }
-            Operation::SetTitle { title } => Some(title),
-            Operation::SetDetails {
-                title, deadline, ..
-            } => {
-                if let Some(deadline) = deadline {
-                    deadline.normalize()?;
-                }
-                Some(title)
-            }
-            Operation::SetDeadline { deadline } => {
-                if let Some(deadline) = deadline {
-                    deadline.normalize()?;
-                }
-                None
-            }
-            _ => None,
-        };
-        if title.is_some_and(|title| !valid_title(title)) {
-            return Err("invalid_todo_mutation");
         }
-        if matches!(self.operation, Operation::CreateScheduled { .. }) && self.base_version != 0 {
-            return Err("invalid_todo_mutation");
+        if let Some(Some(at)) = &mut changes.completed_at {
+            if changes.completed == Some(false) || (create && changes.completed.is_none()) {
+                return Err("invalid_completion_time");
+            }
+            *at = dates::utc(dates::instant(at)?);
         }
         Ok(())
     }
     pub(crate) fn valid(&self) -> bool {
         let mut copy = self.clone();
-        copy.normalize().is_ok()
-            && serde_json::to_string(&copy).ok() == serde_json::to_string(self).ok()
+        copy.normalize().is_ok() && copy == *self
     }
 
     // Apply a command against one version while preserving unrelated todo state.
@@ -202,14 +71,7 @@ impl Mutation {
         if current.is_some_and(|todo| todo.deleted) {
             return Err("todo_deleted");
         }
-        let create = matches!(
-            self.operation,
-            Operation::Create { .. }
-                | Operation::CreateWithDeadline { .. }
-                | Operation::CreateWithPlan { .. }
-                | Operation::CreateOrganized { .. }
-                | Operation::CreateScheduled { .. }
-        );
+        let create = matches!(self.operation, Operation::Create(_));
         if current.map_or(0, |todo| todo.version) != self.base_version
             || (current.is_none() && !create)
             || (current.is_some() && create)
@@ -235,116 +97,45 @@ impl Mutation {
             skipped: current.is_some_and(|t| t.skipped),
         };
         match &self.operation {
-            Operation::SetSkipped { skipped } => {
-                if todo.source.is_none() {
-                    return Err("todo_not_recurring");
+            Operation::Create(c) | Operation::Update(c) => {
+                if let Some(title) = &c.title {
+                    todo.title = Some(title.clone());
                 }
-                if *skipped && todo.completed == Some(true) {
-                    return Err("todo_already_completed");
+                if let Some(deadline) = &c.deadline {
+                    todo.deadline = deadline.clone();
                 }
-                todo.skipped = *skipped;
+                if let Some(plan) = &c.plan {
+                    todo.plan = plan.clone();
+                }
+                if let Some(relations) = &c.relations {
+                    todo.relations = relations.clone();
+                }
+                if let Some(completed) = c.completed {
+                    todo.completed = Some(completed);
+                }
+                if let Some(at) = &c.completed_at {
+                    if at.is_some() && todo.completed != Some(true) {
+                        return Err("invalid_completion_time");
+                    }
+                    todo.completed_at = at.clone();
+                }
+                if let Some(extra) = &c.extra_plans {
+                    if !extra.is_empty() && todo.plan.is_none() {
+                        return Err("invalid_todo_plans");
+                    }
+                    todo.extra_plans = extra.clone();
+                }
+                if let Some(skipped) = c.skipped {
+                    if todo.source.is_none() {
+                        return Err("todo_not_recurring");
+                    }
+                    if skipped && c.completed.is_none() && todo.completed == Some(true) {
+                        return Err("todo_already_completed");
+                    }
+                    todo.skipped = skipped;
+                }
             }
-            Operation::CreateScheduled {
-                title,
-                deadline,
-                plan,
-                extra_plans,
-                completed,
-                completed_at,
-                relations,
-            }
-            | Operation::SetScheduledDetails {
-                title,
-                deadline,
-                plan,
-                extra_plans,
-                completed,
-                completed_at,
-                relations,
-            }
-            | Operation::SetRecurringDetails {
-                title,
-                deadline,
-                plan,
-                extra_plans,
-                completed,
-                completed_at,
-                relations,
-                ..
-            } => {
-                todo.title = Some(title.clone());
-                todo.deadline = deadline.clone();
-                todo.plan = plan.clone();
-                todo.extra_plans = extra_plans.clone();
-                todo.completed = Some(*completed);
-                todo.completed_at = completed_at.clone();
-                todo.relations = relations.clone();
-            }
-            Operation::CreateOrganized {
-                title,
-                deadline,
-                plan,
-                relations,
-            } => {
-                todo.title = Some(title.clone());
-                todo.deadline = deadline.clone();
-                todo.plan = plan.clone();
-                todo.relations = Some(relations.clone());
-            }
-            Operation::SetRelations { relations } => todo.relations = relations.clone(),
-            Operation::SetOrganizedDetails {
-                title,
-                deadline,
-                plan,
-                completed,
-                relations,
-            } => {
-                todo.title = Some(title.clone());
-                todo.deadline = deadline.clone();
-                todo.plan = plan.clone();
-                todo.completed = Some(*completed);
-                todo.relations = relations.clone();
-            }
-            Operation::Create { title } | Operation::SetTitle { title } => {
-                todo.title = Some(title.clone())
-            }
-            Operation::CreateWithDeadline { title, deadline } => {
-                todo.title = Some(title.clone());
-                todo.deadline = Some(deadline.clone());
-            }
-            Operation::CreateWithPlan {
-                title,
-                deadline,
-                plan,
-            } => {
-                todo.title = Some(title.clone());
-                todo.deadline = deadline.clone();
-                todo.plan = Some(plan.clone());
-            }
-            Operation::SetPlan { plan } => todo.plan = plan.clone(),
-            Operation::SetPlannedDetails {
-                title,
-                deadline,
-                completed,
-                plan,
-            } => {
-                todo.title = Some(title.clone());
-                todo.deadline = deadline.clone();
-                todo.completed = Some(*completed);
-                todo.plan = plan.clone();
-            }
-            Operation::SetDetails {
-                title,
-                deadline,
-                completed,
-            } => {
-                todo.completed = Some(*completed);
-                todo.title = Some(title.clone());
-                todo.deadline = deadline.clone();
-            }
-            Operation::SetDeadline { deadline } => todo.deadline = deadline.clone(),
-            Operation::SetCompleted { completed } => todo.completed = Some(*completed),
-            Operation::Delete {} => {
+            Operation::Delete => {
                 todo.skipped = false;
                 todo.deleted = true;
                 todo.title = None;
@@ -353,12 +144,6 @@ impl Mutation {
                 todo.plan = None;
                 todo.relations = None;
             }
-        }
-        if let Operation::SetRecurringDetails { skipped, .. } = &self.operation {
-            if todo.source.is_none() {
-                return Err("todo_not_recurring");
-            }
-            todo.skipped = *skipped;
         }
         if todo.plan.is_none() {
             todo.extra_plans.clear();

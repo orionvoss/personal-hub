@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 pub(super) fn validate_todos(connection: &Connection) -> Result<(), String> {
     for sql in [
         "SELECT count(*) FROM todos t LEFT JOIN object_changes c ON c.todo_id=t.id AND c.version=t.version
-         WHERE c.sequence IS NULL OR c.deleted IS NOT t.deleted OR c.title IS NOT t.title OR c.completed IS NOT t.completed
+         WHERE c.sequence IS NULL OR c.deleted IS NOT t.deleted OR c.title IS NOT t.title OR c.completed IS NOT t.completed OR c.todo_completed_at IS NOT t.completed_at OR c.todo_skipped IS NOT t.skipped
          OR t.version!=(SELECT max(version) FROM object_changes WHERE todo_id=t.id)",
         "SELECT count(*) FROM (SELECT todo_id FROM object_changes WHERE entity_type='todo' GROUP BY todo_id
          HAVING min(version)!=1 OR max(version)!=count(*))",
@@ -35,16 +35,16 @@ pub(super) fn validate_todos(connection: &Connection) -> Result<(), String> {
         connection,
         "SELECT count(*) FROM object_changes WHERE entity_type='todo' AND version=1 AND deleted!=0",
     )?;
-    no_violations(
+    super::check_json_pairs(
         connection,
-        "SELECT count(*) FROM todos t JOIN object_changes c ON c.todo_id=t.id AND c.version=t.version
+        "SELECT c.deadline,t.deadline,c.plan,t.plan,c.relations,t.relations,c.todo_extra_plans,t.extra_plans,c.todo_source,t.source FROM todos t JOIN object_changes c ON c.todo_id=t.id AND c.version=t.version
          WHERE c.deadline IS NOT t.deadline OR c.plan IS NOT t.plan OR c.relations IS NOT t.relations
-            OR c.todo_extra_plans IS NOT t.extra_plans OR c.todo_completed_at IS NOT t.completed_at
-            OR c.todo_source IS NOT t.source OR c.todo_skipped IS NOT t.skipped",
+            OR c.todo_extra_plans IS NOT t.extra_plans
+            OR c.todo_source IS NOT t.source",
     )?;
-    no_violations(
+    super::check_json_pairs(
         connection,
-        "SELECT count(*) FROM object_changes c JOIN object_changes p ON p.todo_id=c.todo_id AND p.version=c.version-1
+        "SELECT c.todo_source,p.todo_source FROM object_changes c JOIN object_changes p ON p.todo_id=c.todo_id AND p.version=c.version-1
          WHERE c.entity_type='todo' AND c.todo_source IS NOT p.todo_source",
     )?;
     // Rust Unicode whitespace validation is deliberately the same as the HTTP rule.
@@ -58,79 +58,19 @@ pub(super) fn validate_todos(connection: &Connection) -> Result<(), String> {
         .context("cannot inspect todo history")?;
     let todos = statement
         .query_map([], |row| {
-            Ok((
-                Todo::from_row(row)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<String>>(7)?,
-                row.get::<_, Option<String>>(8)?,
-                row.get::<_, Option<String>>(10)?,
-                row.get::<_, Option<bool>>(11)?,
-            ))
+            Ok((Todo::from_row(row)?, row.get::<_, Option<bool>>(11)?))
         })
         .context("cannot read todo history")?;
     for todo in todos {
-        let (
-            todo,
-            encoded,
-            encoded_plan,
-            encoded_relations,
-            encoded_extra_plans,
-            encoded_source,
-            encoded_skipped,
-        ) = todo.context("invalid todo snapshot")?;
+        let (todo, encoded_skipped) = todo.context("invalid todo snapshot")?;
         if todo.deadline.as_ref().is_some_and(|d| !d.valid())
-            || todo
-                .deadline
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()
-                .context("invalid deadline encoding")?
-                != encoded
-        {
-            return Err("invalid canonical todo deadline".to_owned());
-        }
-        if todo.plan.as_ref().is_some_and(|p| !p.valid())
-            || todo
-                .plan
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()
-                .context("invalid plan encoding")?
-                != encoded_plan
-        {
-            return Err("invalid canonical todo plan".to_owned());
-        }
-        if todo.relations.as_ref().is_some_and(|r| !r.valid())
-            || todo
-                .relations
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()
-                .context("invalid relations encoding")?
-                != encoded_relations
-        {
-            return Err("invalid canonical todo relations".into());
-        }
-        let canonical_extra_plans = if todo.extra_plans.is_empty() {
-            None
-        } else {
-            Some(serde_json::to_string(&todo.extra_plans).context("invalid extra plans encoding")?)
-        };
-        if !todo.valid_execution() || canonical_extra_plans != encoded_extra_plans {
-            return Err("invalid canonical todo execution".into());
-        }
-        if !todo.valid_recurrence()
-            || todo
-                .source
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()
-                .context("invalid todo source encoding")?
-                != encoded_source
+            || todo.plan.as_ref().is_some_and(|p| !p.valid())
+            || todo.relations.as_ref().is_some_and(|r| !r.valid())
+            || !todo.valid_execution()
+            || !todo.valid_recurrence()
             || encoded_skipped != todo.skipped.then_some(true)
         {
-            return Err("invalid canonical todo recurrence".into());
+            return Err("invalid todo history fields".into());
         }
         if !valid_id(&todo.id)
             || todo.version < 1
@@ -231,13 +171,25 @@ impl State {
 }
 
 pub(super) fn validate_projects(c: &Connection) -> Result<(), String> {
-    no_violations(
+    super::check_json_pairs(
         c,
-        "SELECT count(*) FROM time_projects p LEFT JOIN object_changes s ON s.project_id=p.id AND s.version=p.version WHERE s.sequence IS NULL OR s.project_data IS NOT p.data OR s.deleted IS NOT p.deleted OR p.version!=(SELECT max(version) FROM object_changes WHERE project_id=p.id)",
+        "SELECT s.todo_series_data,t.data FROM todo_series t
+        JOIN object_changes s ON s.todo_series_id=t.id AND s.version=t.version
+        WHERE s.todo_series_data IS NOT t.data",
+    )?;
+    super::check_json_pairs(
+        c,
+        "SELECT s.project_data,p.data FROM time_projects p
+        JOIN object_changes s ON s.project_id=p.id AND s.version=p.version
+        WHERE s.project_data IS NOT p.data",
     )?;
     no_violations(
         c,
-        "SELECT count(*) FROM todo_series t LEFT JOIN object_changes s ON s.todo_series_id=t.id AND s.version=t.version WHERE s.sequence IS NULL OR s.todo_series_data IS NOT t.data OR s.deleted IS NOT t.deleted OR t.version!=(SELECT max(version) FROM object_changes WHERE todo_series_id=t.id)",
+        "SELECT count(*) FROM time_projects p LEFT JOIN object_changes s ON s.project_id=p.id AND s.version=p.version WHERE s.sequence IS NULL OR s.deleted IS NOT p.deleted OR p.version!=(SELECT max(version) FROM object_changes WHERE project_id=p.id)",
+    )?;
+    no_violations(
+        c,
+        "SELECT count(*) FROM todo_series t LEFT JOIN object_changes s ON s.todo_series_id=t.id AND s.version=t.version WHERE s.sequence IS NULL OR s.deleted IS NOT t.deleted OR t.version!=(SELECT max(version) FROM object_changes WHERE todo_series_id=t.id)",
     )?;
     no_violations(
         c,
@@ -250,12 +202,10 @@ pub(super) fn validate_projects(c: &Connection) -> Result<(), String> {
             let encoded:Option<String>=r.get(11)?;
             let snapshot=if kind=="project" {
                 let data:Option<ProjectData>=encoded.as_deref().map(serde_json::from_str).transpose().map_err(|_|rusqlite::Error::InvalidQuery)?;
-                if data.as_ref().map(serde_json::to_string).transpose().map_err(|_|rusqlite::Error::InvalidQuery)?!=encoded {return Err(rusqlite::Error::InvalidQuery);}
                 json!(Project{id:r.get(2)?,version:r.get(4)?,deleted:r.get(5)?,data})
             } else if kind=="todo_series" {
                 let encoded:Option<String> = r.get(16)?;
                 let data:Option<SeriesData>=encoded.as_deref().map(serde_json::from_str).transpose().map_err(|_|rusqlite::Error::InvalidQuery)?;
-                if data.as_ref().map(serde_json::to_string).transpose().map_err(|_|rusqlite::Error::InvalidQuery)?!=encoded {return Err(rusqlite::Error::InvalidQuery);}
                 json!(TodoSeries{id:r.get(2)?,version:r.get(4)?,deleted:r.get(5)?,data})
             } else {
                 let parse=|i|->rusqlite::Result<Value>{
@@ -306,7 +256,10 @@ pub(super) fn validate_projects(c: &Connection) -> Result<(), String> {
                 serde_json::from_str(&canonical).context("invalid todo series request")?;
             if !request.valid()
                 || request.request_id != key
-                || serde_json::to_string(&request).context("invalid command")? != canonical
+                || !crate::core::storage::same_json(
+                    &canonical,
+                    &serde_json::to_string(&request).context("invalid command")?,
+                )
             {
                 return Err("invalid todo series request".into());
             }
@@ -376,7 +329,10 @@ pub(super) fn validate_projects(c: &Connection) -> Result<(), String> {
                 serde_json::from_str(&canonical).context("invalid project request")?;
             if !request.valid()
                 || request.request_id != key
-                || serde_json::to_string(&request).context("invalid command")? != canonical
+                || !crate::core::storage::same_json(
+                    &canonical,
+                    &serde_json::to_string(&request).context("invalid command")?,
+                )
             {
                 return Err("invalid project request".into());
             }
@@ -389,10 +345,7 @@ pub(super) fn validate_projects(c: &Connection) -> Result<(), String> {
         } else {
             let request: TodoMutation =
                 serde_json::from_str(&canonical).context("invalid todo request")?;
-            if !request.valid()
-                || request.request_id != key
-                || serde_json::to_string(&request).context("invalid command")? != canonical
-            {
+            if !request.valid() || request.request_id != key {
                 return Err("invalid todo request".into());
             }
             let current = state.todos.get(&request.todo_id);

@@ -70,6 +70,7 @@ Thumbs.db
 # Machine-specific bootstrap documents and raw environment evidence stay local.
 /docs/environment-evidence-*/
 /docs/environment-report-*.md
+/docs/archive/bootstrap/
 /docs/03-wsl-template.md
 /docs/04-environment-discovery.md
 /docs/05-environment-setup.md

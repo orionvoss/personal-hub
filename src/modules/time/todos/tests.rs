@@ -40,8 +40,8 @@ pub(super) fn plan_ids(c: &mut Connection, value: Value, at: &str) -> (Vec<Strin
 fn canonical_requests_and_absent_deadline_snapshots_keep_exact_bytes() {
     for original in [
         r#"{"request_id":"key","todo_id":"t","base_version":0,"operation":{"type":"create","title":"test"}}"#,
-        r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"set_title","title":"test"}}"#,
-        r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"set_completed","completed":true}}"#,
+        r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"update","title":"test"}}"#,
+        r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"update","completed":true}}"#,
         r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"delete"}}"#,
     ] {
         let m: Mutation = serde_json::from_str(original).unwrap();
@@ -55,11 +55,11 @@ fn canonical_requests_and_absent_deadline_snapshots_keep_exact_bytes() {
 #[test]
 fn planning_operations_snapshots_and_receipt_shapes_are_unchanged() {
     for original in [
-        r#"{"request_id":"key","todo_id":"t","base_version":0,"operation":{"type":"create_with_deadline","title":"test","deadline":{"type":"date","date":"2026-10-26"}}}"#,
-        r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"set_deadline","deadline":null}}"#,
-        r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"set_deadline","deadline":{"type":"instant","at":"2026-10-26T10:00:00.123456789Z","time_zone":"UTC"}}}"#,
-        r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"set_details","title":"test","deadline":null,"completed":false}}"#,
-        r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"set_details","title":"test","deadline":{"type":"date","date":"2026-10-26"},"completed":true}}"#,
+        r#"{"request_id":"key","todo_id":"t","base_version":0,"operation":{"type":"create","title":"test","deadline":{"type":"date","date":"2026-10-26"}}}"#,
+        r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"update","deadline":null}}"#,
+        r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"update","deadline":{"type":"instant","at":"2026-10-26T10:00:00.123456789Z","time_zone":"UTC"}}}"#,
+        r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"update","title":"test","deadline":null,"completed":false}}"#,
+        r#"{"request_id":"key","todo_id":"t","base_version":1,"operation":{"type":"update","title":"test","deadline":{"type":"date","date":"2026-10-26"},"completed":true}}"#,
     ] {
         let m: Mutation = serde_json::from_str(original).unwrap();
         assert!(m.valid());
@@ -92,7 +92,7 @@ fn ids(c: &mut Connection, due: &str, status: &str, zone: &str, at: &str) -> Vec
 #[test]
 fn deadline_types_normalize_nanoseconds_validate_and_preserve_other_state() {
     let mut m: Mutation = serde_json::from_value(json!({"request_id":"a","todo_id":"t","base_version":0,
-        "operation":{"type":"create_with_deadline","title":"test","deadline":{"type":"instant","at":"2026-10-26T10:00:00.123456789+08:00","time_zone":"Asia/Hong_Kong"}}})).unwrap();
+        "operation":{"type":"create","title":"test","deadline":{"type":"instant","at":"2026-10-26T10:00:00.123456789+08:00","time_zone":"Asia/Hong_Kong"}}})).unwrap();
     m.normalize().unwrap();
     let t = m.apply(None).unwrap();
     assert_eq!(
@@ -100,8 +100,8 @@ fn deadline_types_normalize_nanoseconds_validate_and_preserve_other_state() {
         "2026-10-26T02:00:00.123456789Z"
     );
     for operation in [
-        json!({"type":"set_title","title":"changed"}),
-        json!({"type":"set_completed","completed":true}),
+        json!({"type":"update","title":"changed"}),
+        json!({"type":"update","completed":true}),
     ] {
         let m: Mutation = serde_json::from_value(
             json!({"request_id":"b","todo_id":"t","base_version":1,"operation":operation}),
@@ -385,7 +385,7 @@ fn time_query_midnight_scope_ignores_instants_excluded_by_project_parent_or_plan
 #[test]
 fn planning_transitions_preserve_independent_authority_and_old_details_never_clear_plan() {
     let mut m: Mutation = serde_json::from_value(json!({"request_id":"c","todo_id":"t","base_version":0,
-        "operation":{"type":"create_with_plan","title":"test","deadline":{"type":"date","date":"2024-02-28"},
+        "operation":{"type":"create","title":"test","deadline":{"type":"date","date":"2024-02-28"},
         "plan":{"start_at":"2024-02-29T23:00:00.123456789+08:00","end_at":"2024-03-01T02:00:00.987654321+08:00","time_zone":"Asia/Hong_Kong"}}})).unwrap();
     m.normalize().unwrap();
     let original = m.apply(None).unwrap();
@@ -394,10 +394,10 @@ fn planning_transitions_preserve_independent_authority_and_old_details_never_cle
         "2024-02-29T15:00:00.123456789Z"
     );
     for op in [
-        json!({"type":"set_title","title":"changed"}),
-        json!({"type":"set_completed","completed":true}),
-        json!({"type":"set_deadline","deadline":null}),
-        json!({"type":"set_details","title":"old client","deadline":null,"completed":true}),
+        json!({"type":"update","title":"changed"}),
+        json!({"type":"update","completed":true}),
+        json!({"type":"update","deadline":null}),
+        json!({"type":"update","title":"old client","deadline":null,"completed":true}),
     ] {
         let mutation: Mutation = serde_json::from_value(
             json!({"request_id":"u","todo_id":"t","base_version":1,"operation":op}),
@@ -406,8 +406,8 @@ fn planning_transitions_preserve_independent_authority_and_old_details_never_cle
         assert_eq!(mutation.apply(Some(&original)).unwrap().plan, original.plan);
     }
     for op in [
-        json!({"type":"set_plan","plan":null}),
-        json!({"type":"set_planned_details","title":"full","deadline":{"type":"date","date":"2024-02-28"},"completed":true,"plan":null}),
+        json!({"type":"update","plan":null}),
+        json!({"type":"update","title":"full","deadline":{"type":"date","date":"2024-02-28"},"completed":true,"plan":null}),
     ] {
         let mutation: Mutation = serde_json::from_value(
             json!({"request_id":"u","todo_id":"t","base_version":1,"operation":op}),
@@ -651,4 +651,21 @@ fn planning_controlled_display_zone_leap_year_dst_days_and_midnight_rejection() 
         )
         .is_err()
     );
+}
+
+#[test]
+fn prior_receipts_decode_to_the_same_update_and_keep_explicit_clears() {
+    let request = |operation: Value| {
+        serde_json::from_value::<Mutation>(json!({
+            "request_id":"edit","todo_id":"task","base_version":1,"operation":operation
+        }))
+        .unwrap()
+    };
+    let cleared =
+        request(json!({"type":"set_details","title":"task","completed":false,"deadline":null}));
+    assert!(
+        cleared
+            == request(json!({"type":"update","completed":false,"title":"task","deadline":null}))
+    );
+    assert!(cleared != request(json!({"type":"update","completed":false,"title":"task"})));
 }

@@ -78,7 +78,7 @@ stdio 的 stdout 仅输出 MCP 协议，诊断写入 stderr。启动子进程后
 
 `connection_status` 返回连接状态和参考日期。业务命令直接在线执行。`baseline_sync` 可选，通过 `/sync/changes` 更新本地缓存。分页进度由 MCP 在本地保存，无需向服务器确认。page_size 默认 100、上限 200，max_pages 默认 100、上限 1000。页面受字节预算限制。缓存与游标一并持久化后再读取下一页，complete=false 表示仍有后续页。
 
-业务写入需要稳定的 request_id 和对象 ID。创建用 base_version=0，修改和删除使用读取到的版本。局部更新根据当前对象构建完整请求，版本变化时返回冲突与重读工具。请先核对当前状态再执行新命令。
+业务写入需要稳定的 request_id 和对象 ID。创建用 base_version=0，修改和删除使用读取到的版本。待办更新核对版本后直接提交变更字段，其他需要完整对象的更新依据当前版本合并，版本变化时返回冲突与重读工具。请先核对当前状态再执行新命令。
 
 发送前把工具名、原参数、HTTP 方法/路径、完整字符串正文、键、版本和原世代写入私有日志。500、超时、网络失败、响应解析失败、取消或响应丢失全部保留为 unknown；同一上下文禁止其他业务写入。用 `operation_status(request_id)` 查询，用 `retry_operation(request_id)` 按原正文最多重试一次，不重新取今天、重新解析自然语言或合并网页的新状态。成功记录原响应；同键异义拒绝。客户端未收到成功响应时再次用相同工具/原参数调用也会命中同一冻结请求或原已确认结果。
 
@@ -124,8 +124,8 @@ outcome 为 read、confirmed、failed、unknown、blocked。data 保留正式 AP
 | event_delete | W、C，永久删除 | DELETE /events/{id}；tombstone/sequence |
 | todo_list | 可选 status/due/plan/time_zone/project_id/parent_id | GET /todos；完整 todos/reference，超限失败 |
 | todo_get | id | GET /todos/{id}；todo |
-| todo_create | W(0)、data：title、可选 plan/deadline/relations | POST /todos；todo/sequence |
-| todo_update | W、patch：title/completed/plan/deadline/relations | PUT /todos/{id}/organized-details；原子完整 todo/sequence |
+| todo_create | W(0)、data：title、可选 plan/extra_plans/deadline/relations/completed/completed_at | POST /todos；todo/sequence |
+| todo_update | W、patch：title/completed/completed_at/plan/extra_plans/deadline/relations | PATCH /todos/{id}；原子完整 todo/sequence |
 | todo_delete | W、C | DELETE /todos/{id}；有子任务时阻止，否则永久 tombstone |
 | project_list | 无参数 | GET /projects；完整 projects 含父级与可选日期 |
 | project_get | id | GET /projects/{id}；project |
@@ -194,7 +194,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | todo_series_create / todo_series_update | 创建模板或按共同旧值修改；已物化后起始／规则锁定 |
 | todo_series_end / todo_series_delete | 明确结束／删除模板，保留已有任务，要求 confirm |
 | todo_series_materialize | 按日期和系列版本明确 open／complete／skip，完成需 completed_at |
-| todo_skip | 以实例版本跳过或恢复，要求 confirm |
+| todo_skip | PATCH /todos/{id}，以实例版本提交 skipped，跳过或恢复，要求 confirm |
 
 写工具统一使用 W；三个查询工具不写库。物化的工具 id/base_version 指系列，返回 todo 的身份来自稳定发生日期；existing=true 时 sequence=null，实例来源版本可能早于目前系列版本。详情和后续编辑继续使用 todo_get/todo_update。发生版本冲突时，重新读取系列和对应实例，核对后再用新请求键提交。
 ## 邮件工具

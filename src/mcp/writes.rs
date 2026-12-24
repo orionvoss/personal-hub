@@ -226,42 +226,19 @@ impl Session {
                     }
                 }
             }
-            "event_update" | "todo_update" | "series_update" | "project_update"
-            | "todo_series_update" => {
+            "todo_update" => {
+                self.current(&target, field, a).await?;
+                method = "PATCH";
+                path = target;
+                for (key, value) in a["patch"].as_object().unwrap() {
+                    body[key] = value.clone();
+                }
+            }
+            "event_update" | "series_update" | "project_update" | "todo_series_update" => {
                 let current = self.current(&target, field, a).await?;
                 method = "PUT";
-                path = if tool == "todo_update" {
-                    format!("{target}/scheduled-details")
-                } else {
-                    target
-                };
-                if tool == "todo_update" {
-                    let mut details = schema::merge(&current, &a["patch"]);
-                    // Explicit clears also clear the dependent part; never invent a completion instant.
-                    if a["patch"]["completed"] == false && a["patch"].get("completed_at").is_none()
-                    {
-                        details["completed_at"] = Value::Null;
-                    }
-                    if a["patch"].get("plan").is_some_and(Value::is_null)
-                        && a["patch"].get("extra_plans").is_none()
-                    {
-                        details["extra_plans"] = json!([]);
-                    }
-                    for key in [
-                        "title",
-                        "completed",
-                        "completed_at",
-                        "plan",
-                        "deadline",
-                        "relations",
-                    ] {
-                        body[key] = details[key].clone();
-                    }
-                    body["extra_plans"] = details
-                        .get("extra_plans")
-                        .cloned()
-                        .unwrap_or_else(|| json!([]));
-                } else if matches!(
+                path = target;
+                if matches!(
                     tool,
                     "event_update" | "project_update" | "todo_series_update"
                 ) {
@@ -316,8 +293,8 @@ impl Session {
                 body["date"] = a["date"].clone();
             }
             "todo_skip" => {
-                method = "PUT";
-                path = format!("{target}/skip");
+                method = "PATCH";
+                path = target;
                 body["skipped"] = a["skipped"].clone();
             }
             "event_delete" | "todo_delete" | "series_delete" | "project_delete"

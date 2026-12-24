@@ -121,7 +121,7 @@ pub(super) fn add_tools(c: &mut Catalog) {
     write(
         c,
         "transaction_create",
-        "创建普通收入/支出/同币种或跨币种转账；精确金额字符串，实际日期不得晚于香港今天。",
+        "创建普通收入/支出/同币种或跨币种转账；精确金额字符串，实际日期不得晚于服务端按工作台时区计算的今天。",
         json!({"data":transaction(false)}),
         &["data"],
         false,

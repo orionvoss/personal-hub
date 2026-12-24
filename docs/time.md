@@ -35,11 +35,10 @@
 | `GET /projects/{id}` | 返回完整 `project`；未知或已删为 `404 project_not_found` |
 | `PUT /projects/{id}` | `request_id`、`base_version`、完整 `data`；返回 `project/sequence` |
 | `DELETE /projects/{id}` | `request_id`、`base_version`；返回 `tombstone/sequence` |
-| `POST /todos` | 原字段外可带 `relations`；同一事务创建任务及关系 |
+| `POST /todos` | 可带 `relations`；同一事务创建任务及关系 |
 | `GET /todos?project_id=ID` | 主要归属或关联的直接任务，去重，不递归汇总下级项目 |
 | `GET /todos?parent_id=ID` | 直接子任务，不递归展开；可与 `project_id`、`status`、`due`、`plan`、`time_zone` 作 AND 筛选 |
-| `PUT /todos/{id}/relations` | `request_id`、`base_version`、`relations`（必填，可 `null`）；只替换关系组 |
-| `PUT /todos/{id}/organized-details` | `request_id`、`base_version`、`title`、`completed`、`deadline`、`plan`、`relations`；后三项必填，可 `null`，原子保存完整详情 |
+| `PATCH /todos/{id}` | 传 relations 替换整组，传 null 清除；可与其他字段原子更新 |
 
 项目 `data` 形状：
 
@@ -55,7 +54,7 @@
 {"parent_id":"task-parent","primary_project_id":"project-main","project_ids":["period-review","project-main"]}
 ~~~
 
-`parent_id` 和 `primary_project_id` 可 `null`；`project_ids` 必须为数组。清除整个关系组传 `null`，快照省略 `relations`。旧任务继续省略该字段；旧 `/details`、`/plan`、`/deadline`、`/title`、`/completion` 等操作自动保留已有关系，不隐式清空。
+`parent_id` 和 `primary_project_id` 可 `null`；`project_ids` 必须为数组。清除整个关系组传 `null`，快照省略 `relations`。更新时省略关系字段会保留已有关系。
 
 主要约束错误：`project_cycle`、`todo_cycle`、`project_parent_not_found`、`todo_parent_not_found`、`project_not_found`、`project_has_children`、`project_has_tasks`、`todo_has_children`。请求形状、日期、ID 和重复关联等输入问题为 400；版本／引用状态约束为持久 409。
 
@@ -91,21 +90,21 @@
 
 Todo 的 `plan` 是首段。全天使用 `{"date":"2026-11-10"}`，按显示时区的公历日期查询，独立于 `deadline`。定时使用 `{start_at,end_at,time_zone}`。`extra_plans` 数组最多 31 项，空数组在快照中省略，没有首段时禁止额外段。`completed_at` 为规范 UTC 纳秒时间，未知／未完成时省略，未完成且带时间拒绝。删除标记不带额外时段或完成时间字段。
 
-`POST /todos` 保留旧正文，包含可选 `completed`、`completed_at`、`extra_plans`。显式使用任一新字段时保存 `create_scheduled` 操作；旧请求仍按原编码重放。
+创建使用 `POST /todos`，必填 `request_id`、`id`、`base_version=0`、`title`，可选 `deadline`、`plan`、`extra_plans`、`completed`、`completed_at`、`relations`。删除使用 `DELETE /todos/{id}`，提交 `request_id` 和 `base_version`。
 
-`PUT /todos/{id}/scheduled-details` 原子保存完整详情：
+更新统一使用 `PATCH /todos/{id}`，提交 `request_id`、`base_version` 和至少一项变更。省略字段保留当前值。标题和完成状态可单独更新，也可一次原子保存完整详情。
 
 ~~~json
 {"request_id":"stable-operation-id","base_version":1,"title":"完成报告","completed":true,"completed_at":"2026-11-10T09:30:00.123456789Z","deadline":{"type":"date","date":"2026-11-12"},"plan":{"start_at":"2026-11-10T01:00:00Z","end_at":"2026-11-10T02:00:00Z","time_zone":"Asia/Hong_Kong"},"extra_plans":[{"start_at":"2026-11-11T06:00:00Z","end_at":"2026-11-11T07:00:00Z","time_zone":"Asia/Hong_Kong"}],"relations":null}
 ~~~
 
-以上字段必填，`deadline`、`plan`、`completed_at`、`relations` 可 `null`；额外段用 `[]` 清空。允许 `completed=true,completed_at=null` 表达旧时间未知。输入可有明确偏移，统一规范化；未完成带时间、超过 32 段、无首段却有额外段返回 400。
+`deadline`、`plan`、`completed_at`、`relations` 可 `null`；额外段用 `[]` 清空。允许 `completed=true,completed_at=null` 表达旧时间未知。输入可有明确偏移，统一规范化；未完成带时间、超过 32 段、无首段却有额外段返回 400。
 
-旧标题、关系和截止操作保留额外时段与完成时间字段；旧完成操作不伪造时间，取消完成则清除。旧完整详情保留额外段；显式 `plan=null` 同时清除额外段。完整编辑一次替换所有时段。
+设置完成不会自动生成时间，取消完成则清除完成时间。显式 `plan=null` 同时清除额外段。完整编辑一次替换所有时段。
 
 日历 `todo_plans` 每项保留完整 Todo，另带 `plan_index`（0 为首段）和 `execution_plan`（本投影时段）。不能用投影覆盖 Todo 的 `plan`。各投影分别计入原 10000 项总量上限，不截断结果。
 
-MCP `todo_create` / `todo_update` 支持多时段与完成时间字段，更新在精确共同版本上展开，省略字段保留。明确清空首段／取消完成且未提供依赖字段时清除旧依赖；明确提供不一致字段则由正式 API 拒绝，不静默吞掉。`calendar_query` 返回各段投影。
+MCP `todo_create` / `todo_update` 支持多时段与完成时间字段，更新先核对版本，再提交变更字段，省略字段保留。明确清空首段／取消完成且未提供依赖字段时清除旧依赖；明确提供不一致字段则由正式 API 拒绝，不静默吞掉。`calendar_query` 返回各段投影。
 
 ### 执行时段同步、冲突与备份
 
@@ -145,8 +144,7 @@ MCP `todo_create` / `todo_update` 支持多时段与完成时间字段，更新�
 - `POST /todo-series/{id}/end`：`request_id`、`base_version`、`date`。
 - `GET /todo-series/occurrences?start_date=...&end_date=...`：只读范围预览。
 - `POST /todo-series/{id}/occurrences/{date}/materialize`：`request_id`、查看时的 `series_version`、`action=open|complete|skip`、`completed_at`。完成必须提供明确时间；其他动作不带完成时间。
-- `PUT /todos/{id}/skip`：`request_id`、`base_version`、`skipped`。
-- `PUT /todos/{id}/recurring-details`：重复实例的完整字段决定，包括 `skipped`。更新时明确处理跳过状态，不从远端隐式继承；来源不可改。
+- `PATCH /todos/{id}` 提交 `skipped` 跳过或恢复重复实例，也可同时修改其他字段。已完成实例不能跳过，已跳过实例不能完成，来源不可改。
 - 日历增加 `todo_occurrences`；待办列表在 `include_recurring=true` 且有明确日期范围时增加 `occurrences`。
 
 物化使用查看时的精确系列版本；系列并发修改返回版本冲突。重复打开已存在的同来源任务返回当前任务、`existing=true`、`sequence=null`，不推进版本；再次完成或跳过已存在实例不能偷偷覆盖，须按真实任务版本操作。请求冻结、幂等、认证事务、恢复世代及冲突机制沿用公共合同。

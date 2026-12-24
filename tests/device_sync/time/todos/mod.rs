@@ -27,18 +27,11 @@ fn post(f: &Fixture, s: &Server, h: &Path, body: &Value) -> Response {
 }
 
 fn edit(f: &Fixture, s: &Server, h: &Path, id: &str, body: &Value) -> Response {
-    call(f, s, h, "PUT", &format!("/todos/{id}/title"), Some(body))
+    call(f, s, h, "PATCH", &format!("/todos/{id}"), Some(body))
 }
 
 fn complete(f: &Fixture, s: &Server, h: &Path, id: &str, body: &Value) -> Response {
-    call(
-        f,
-        s,
-        h,
-        "PUT",
-        &format!("/todos/{id}/completion"),
-        Some(body),
-    )
+    call(f, s, h, "PATCH", &format!("/todos/{id}"), Some(body))
 }
 
 fn drop_todo(f: &Fixture, s: &Server, h: &Path, id: &str, body: &Value) -> Response {
@@ -142,16 +135,8 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
             "/todos",
             create("recreate", "one", "no resurrection"),
         ),
-        (
-            "PUT",
-            "/todos/one/title",
-            title("old", 1, "old offline state"),
-        ),
-        (
-            "PUT",
-            "/todos/one/completion",
-            completed("latest", 6, false),
-        ),
+        ("PATCH", "/todos/one", title("old", 1, "old offline state")),
+        ("PATCH", "/todos/one", completed("latest", 6, false)),
         ("DELETE", "/todos/one", remove("again", 6)),
     ] {
         let response = call(&f, &s, &a, method, path, Some(&body));
@@ -262,13 +247,13 @@ fn two_terminals_use_formal_todos_filters_explicit_targets_and_typed_shared_hist
             create("conc-fail-create", "conc-new", "rollback"),
         ),
         (
-            "PUT",
-            "/todos/conc-edit/title",
+            "PATCH",
+            "/todos/conc-edit",
             title("conc-fail-title", 1, "rollback"),
         ),
         (
-            "PUT",
-            "/todos/conc-complete/completion",
+            "PATCH",
+            "/todos/conc-complete",
             completed("conc-fail-complete", 1, true),
         ),
         (
@@ -377,33 +362,33 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
     }
     for (method, path, body) in [
         (
-            "PUT",
-            "/todos/one/title",
+            "PATCH",
+            "/todos/one",
             json!({"request_id":"bad","base_version":1,"title":" " }),
         ),
         (
-            "PUT",
-            "/todos/one/title",
+            "PATCH",
+            "/todos/one",
             json!({"request_id":"bad","base_version":1,"title":false}),
         ),
         (
-            "PUT",
-            "/todos/one/title",
+            "PATCH",
+            "/todos/one",
             json!({"request_id":"bad","base_version":1,"title":"ok","id":"other"}),
         ),
         (
-            "PUT",
-            "/todos/one/completion",
+            "PATCH",
+            "/todos/one",
             json!({"request_id":"bad","base_version":1,"completed":"true"}),
         ),
         (
-            "PUT",
-            "/todos/one/completion",
+            "PATCH",
+            "/todos/one",
             json!({"request_id":"bad","base_version":1,"completed":null}),
         ),
         (
-            "PUT",
-            "/todos/one/completion",
+            "PATCH",
+            "/todos/one",
             json!({"request_id":"bad","base_version":-1,"completed":true}),
         ),
         (
@@ -445,13 +430,13 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
                 Some(&create("forbidden", "new", "blocked").to_string()),
             ),
             (
-                "PUT",
-                "/todos/one/title",
+                "PATCH",
+                "/todos/one",
                 Some(&title("forbidden", 1, "blocked").to_string()),
             ),
             (
-                "PUT",
-                "/todos/one/completion",
+                "PATCH",
+                "/todos/one",
                 Some(&completed("forbidden", 1, true).to_string()),
             ),
             (
@@ -475,15 +460,15 @@ fn titles_unicode_byte_boundaries_strict_inputs_authentication_and_protocol_gate
         "invalid_sync_generation"
     );
     for (path, body) in [
-        ("/todos/%FF/title", title("bad-path", 1, "valid")),
-        ("/todos/%FF/completion", completed("bad-path", 1, true)),
+        ("/todos/%FF", title("bad-path", 1, "valid")),
+        ("/todos/%FF", completed("bad-path", 1, true)),
     ] {
         assert_eq!(
-            call(&f, &s, &a, "PUT", path, Some(&body)).body["error"],
+            call(&f, &s, &a, "PATCH", path, Some(&body)).body["error"],
             "invalid_todo_id"
         );
         assert_eq!(
-            request_headers(&f, &s.address, None, "PUT", path, None, (None, None)).status,
+            request_headers(&f, &s.address, None, "PATCH", path, None, (None, None)).status,
             401
         );
     }

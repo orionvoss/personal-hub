@@ -144,7 +144,7 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
                     error!(
                         path = %config.probe_db_path.display(),
                         %err,
-                        "probe database failed to open; starting Personal Hub in degraded probe mode while preserving all 5 business modules"
+                        "probe database failed to open; starting Personal Hub in degraded probe mode while preserving the core modules"
                     );
                     let state = Arc::new(crate::modules::probe::ProbeState::degraded(
                         Arc::clone(&database),

@@ -674,14 +674,7 @@ mod tests {
     fn rollup_db() -> Connection {
         let conn = mem_db();
         conn.execute_batch(
-            "CREATE TABLE net_quality_daily (
-               server_id TEXT NOT NULL, day TEXT NOT NULL, carrier TEXT NOT NULL,
-               region TEXT NOT NULL, ip_version INTEGER NOT NULL, samples INTEGER NOT NULL,
-               ok_samples INTEGER NOT NULL, median_ms_avg REAL, loss_pct_avg REAL,
-               jitter_ms_avg REAL, peak_median_ms_avg REAL, offpeak_median_ms_avg REAL,
-               PRIMARY KEY (server_id, day, carrier, region, ip_version)
-             );
-             CREATE TABLE service_checks (
+            "CREATE TABLE service_checks (
                id INTEGER PRIMARY KEY AUTOINCREMENT, server_id TEXT NOT NULL,
                service_id TEXT NOT NULL, category TEXT NOT NULL, ip_version INTEGER NOT NULL,
                status TEXT NOT NULL, region TEXT, http_status INTEGER, detail TEXT,
@@ -702,7 +695,7 @@ mod tests {
 
     #[test]
     fn timeout_is_excluded_per_round_until_recovery() {
-        let mut conn = rollup_db();
+        let conn = mem_db();
         let now = 1_766_102_400i64 / 86400 * 86400 + 13 * 3600;
         for (offset, status, sent, received) in
             [(120, "timeout", 20, 0), (60, "ok", 5, 4), (0, "ok", 15, 15)]
@@ -720,13 +713,6 @@ mod tests {
         let peak = &q["peak_comparison"][0];
         assert_eq!(peak["peak_fail_rate_pct"], 5.0);
         assert!(peak["offpeak_fail_rate_pct"].is_null());
-        crate::modules::probe::storage::rollup_and_prune(&mut conn, now).unwrap();
-        let daily: f64 = conn
-            .query_row("SELECT loss_pct_avg FROM net_quality_daily", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert_eq!(daily, 5.0);
     }
 
     #[test]

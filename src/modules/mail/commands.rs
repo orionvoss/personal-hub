@@ -23,7 +23,7 @@ pub(crate) fn mutate(
         )
         .optional()?;
     if let Some((old, status, body)) = prior {
-        if old != canonical {
+        if !crate::core::storage::same_json(&old, &canonical) {
             return Err(ApiError::conflict("idempotency_key_reused"));
         }
         return Reply::from_cached(status, &body);

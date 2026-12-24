@@ -1,6 +1,6 @@
 # Dual-VPS Caddyfile example for Machine B (main VPS).
-# - Hub domain (e.g. hub.8444444.xyz) resolves to Machine A and reaches B ONLY via WireGuard (10.66.0.2).
-# - Agent domain (e.g. agent.8444444.xyz) resolves directly to Machine B (<B_PUBLIC_IPV4>).
+# - Hub domain (e.g. hub.example.invalid) resolves to Machine A and reaches B ONLY via WireGuard (10.66.0.2).
+# - Agent domain (e.g. agent.example.invalid) resolves directly to Machine B (<B_PUBLIC_IPV4>).
 # - Root domain does not point to any service.
 # - Replace placeholders before deploying.
 

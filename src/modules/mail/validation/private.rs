@@ -242,8 +242,8 @@ fn validate_provisions(c: &Connection, objects: &BTreeMap<String, Snapshot>) -> 
                     return Err("inconsistent hosted provisioning receipt".into());
                 }
                 let (history, owner): (String, String) = c.query_row("SELECT mail_data,receipt_namespace FROM object_changes WHERE sequence=?1 AND entity_type='mail'", [sequence], |r| Ok((r.get(0)?,r.get(1)?))).context("missing hosted provisioning history")?;
-                if history
-                    != serde_json::to_string(&snapshot).context("cannot encode hosted receipt")?
+                if serde_json::from_str::<Snapshot>(&history).context("invalid hosted history")?
+                    != snapshot
                     || owner != actor
                 {
                     return Err("hosted provisioning receipt differs from history".into());

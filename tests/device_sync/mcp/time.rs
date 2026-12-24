@@ -409,8 +409,8 @@ async fn mcp_sdk_time_projects_subtasks_and_recurring_todos() {
             &f,
             &server,
             &web,
-            "PUT",
-            &format!("/todos/{id}/skip"),
+            "PATCH",
+            &format!("/todos/{id}"),
             Some(&json!({"request_id":"remote-skip","base_version":4,"skipped":true}))
         )
         .status,

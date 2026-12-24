@@ -228,8 +228,8 @@ fn calendar_two_terminals_crud_moves_conversions_conflicts_and_three_type_isolat
             &f,
             &s,
             &a,
-            "PUT",
-            "/todos/shared/title",
+            "PATCH",
+            "/todos/shared",
             Some(&json!({"request_id":"todo-modify","base_version":1,"title":"独立待办"}))
         )
         .status,
@@ -563,6 +563,9 @@ fn calendar_strict_inputs_gates_and_range_queries() {
         assert_eq!(call(&f, &s, &a, "GET", path, None).status, 400);
     }
     // A DST day is 23/25 hours; explicit offsets remain distinct time points.
+    // Time resolution must still work while another connection owns the write lock.
+    let writer = rusqlite::Connection::open(&f.db).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     let gap = call(
         &f,
         &s,
@@ -580,6 +583,7 @@ fn calendar_strict_inputs_gates_and_range_queries() {
         "/calendar/resolve-time",
         Some(&json!({"local":"2026-11-01T01:30","time_zone":"America/New_York"})),
     );
+    writer.execute_batch("ROLLBACK").unwrap();
     assert_eq!(fold.status, 200);
     assert_eq!(fold.body["candidates"].as_array().unwrap().len(), 2);
     let time = timed(
