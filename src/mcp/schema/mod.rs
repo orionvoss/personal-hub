@@ -1,4 +1,4 @@
-//! Discoverable task tools, connection/conflict/vault schemas, and output contracts.
+//! Discoverable task tools, connection/conflict schemas, and output contracts.
 use rmcp::model::{Tool, ToolAnnotations};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, sync::Arc};
@@ -154,26 +154,6 @@ fn add_common_tools(c: &mut Catalog) {
     }
 }
 
-// Non-secret vault status only; cryptography remains in the browser.
-fn add_vault_tools(c: &mut Catalog) {
-    add(
-        c,
-        "vault_status",
-        "只读密码库是否初始化、密文条目数量；网页锁定状态不可从服务端获知。不返回密文正文或秘密。",
-        false,
-        object(json!({}), &[]),
-    );
-}
-
-fn vault_success() -> Value {
-    let seq = integer(0, i64::MAX);
-    let boolean = json!({"type":"boolean"});
-    object(
-        json!({"initialized":boolean,"item_count":seq,"lock_state":{"const":"unknown"},"sequence":seq}),
-        &["initialized", "item_count", "lock_state", "sequence"],
-    )
-}
-
 fn common_special(name: &str) -> Option<Value> {
     let any_object = json!({"type":"object"});
     if matches!(name, "operation_status" | "retry_operation") {
@@ -224,9 +204,6 @@ fn success_data(name: &str, writes: bool) -> Value {
     if name.starts_with("material_") {
         return material::success(name, writes);
     }
-    if name == "vault_status" {
-        return vault_success();
-    }
     if let Some(data) = common_special(name) {
         return data;
     }
@@ -256,7 +233,6 @@ pub(super) fn catalog() -> Catalog {
     finance::add_tools(&mut c);
     material::add_tools(&mut c);
     mail::add_tools(&mut c);
-    add_vault_tools(&mut c);
     c
 }
 

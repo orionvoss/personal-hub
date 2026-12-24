@@ -130,7 +130,6 @@ pub(super) fn read_request(name: &str, a: &Value) -> Result<ReadRequest, Fault> 
         "mail_sync_status" => format!("/mail/accounts/{id}/sync"),
         "mail_get" => format!("/mail/objects/{id}"),
         "mail_message_content" => format!("/mail/messages/{id}/content"),
-        "vault_status" => "/vault/status".into(),
         "event_get" => format!("/events/{id}"),
         "todo_get" => format!("/todos/{id}"),
         "todo_series_get" => format!("/todo-series/{id}"),

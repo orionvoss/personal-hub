@@ -89,7 +89,7 @@ async fn mcp_sdk_protocol_discovery_strict_schemas_and_runtime_readonly() {
         ProtocolVersion::V_2025_06_18
     );
     let tools = m.service.as_ref().unwrap().list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 34);
+    assert_eq!(tools.len(), 33);
     for tool in &tools {
         assert_eq!(tool.input_schema["additionalProperties"], false);
         assert!(tool.output_schema.is_some());
@@ -165,7 +165,14 @@ fn mcp_wire_lifecycle_stdout_purity_and_no_default_database() {
     assert_eq!(raw.receive()["result"], json!({}));
     raw.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
     let list = raw.receive();
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 77);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 76);
+    assert!(
+        !list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| matches!(tool["name"].as_str(), Some("execute" | "http" | "sql")))
+    );
     assert!(
         list["result"]["tools"]
             .as_array()
