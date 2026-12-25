@@ -184,16 +184,18 @@ update-personal-hub
 
 ## 可选定时备份
 
-主库使用 schema 30，只初始化空库。安装和升级不会启用计划任务。使用服务账号执行 `bin/personal-hubctl auto-backup 7` 可单次验证。命令与其他管理操作共用排他锁，冲突时失败退出。自动备份存放在私有 `backups/automatic/auto-…`，保留次数可指定 1–999，默认 7。创建命令在发布前校验清单、快照和业务历史。创建或校验失败时不会先删除旧副本。
+主库当前为 schema 31，支持从版本 30 前向迁移。安装和升级不会启用计划任务。使用服务账号执行 `bin/personal-hubctl auto-backup 7` 可单次验证。命令与其他管理操作共用排他锁，冲突时失败退出。自动备份存放在私有 `backups/automatic/auto-…`，保留次数可指定 1–999，默认 7。创建命令在发布前校验清单、快照和业务历史。创建或校验失败时不会先删除旧副本。
 
 按以下步骤选择启用系统级 timer。
 
 1. 从 `current/deploy/` 复制 `personal-hub-backup.service` 和 `personal-hub-backup.timer` 到 `/etc/systemd/system/`。修改服务账号、组、两处控制脚本绝对路径和保留次数，确保与主服务使用相同私有安装目录。默认每天主机时间 03:15 运行，错过后补跑。备份成功后单独执行资料回收。无需回收时去掉 `ExecStartPost`。
 2. 管理员执行 `systemctl daemon-reload` 和 `systemctl enable --now personal-hub-backup.timer`。用 `systemctl list-timers personal-hub-backup.timer` 查看计划，用 `journalctl -u personal-hub-backup.service` 核查结果。备份或后续回收失败均使单元失败，回收失败不会撤回成功备份。停用用 `systemctl disable --now personal-hub-backup.timer`。
-3. 轮换仅处理带同名旁置 `.ok` 标记且目录、快照、清单身份与私有权限符合要求的自动副本。按 UTC 创建名从旧到新清理，保护刚完成的副本。不要改名、替换内容或混放文件。缺标记、异常权限、链接或意外文件需要人工核查。手动、升级前、探针备份和恢复目录独立保留。
+3. 轮换仅处理带同名旁置 `.ok` 标记且目录、快照、清单身份与私有权限符合要求的自动副本。按 UTC 创建名从旧到新清理，保护刚完成的副本。不要改名、替换内容或混放文件。缺标记、异常权限、链接或意外文件需要人工核查。手动、升级前、单独执行的探针备份和恢复目录独立保留。
 4. 定期用下节的 `check`、`restore` 验证选定的自动备份目录，传入目录而非旁置标记。计数轮换不保证磁盘永远充足，也无法防止整盘损坏。
 
-定时任务只备份主库。独立探针库用 `bin/personal-hubctl probe-backup` 和 `probe-restore 备份文件 新文件`。邮件密钥、Hub 访问密钥、运行配置、OAuth 凭据、Agent 本地凭据分别安全保管。启用 Mox 时另按[自建邮箱指南](selfhost-mail.md)备份原件、配置和证书。仅使用 Gmail 或 Microsoft Graph 时无需安装 Mox。受管配置遇到未知键直接报错，按当前模板核对。
+已初始化探针时，定时任务依次创建同名旁置 `.probe.sqlite3` 和主库目录，两库分别取一致快照，时点可能略有差异。双方验证成功后写入 `.ok`，作为一组轮换。首次未启用探针时只创建主库备份。已有探针副本后源库缺失或损坏则拒绝轮换。
+
+恢复时按下节恢复主库，再执行 `bin/personal-hubctl probe-restore /绝对路径/auto-时间戳-进程号.probe.sqlite3 /新恢复目录/probe.sqlite3`。核对两库路径后再切换，显式配置探针路径时需一同更新。探针副本包含账单和 Agent 凭据哈希，按敏感数据保管。独立探针库用 `bin/personal-hubctl probe-backup` 和 `probe-restore 备份文件 新文件`。邮件密钥、Hub 访问密钥、运行配置、OAuth 凭据、Agent 本地凭据分别安全保管。启用 Mox 时另按[自建邮箱指南](selfhost-mail.md)备份原件、配置和证书。仅使用 Gmail 或 Microsoft Graph 时无需安装 Mox。受管配置遇到未知键直接报错，按当前模板核对。
 
 ## 一致备份与新路径恢复
 
@@ -205,7 +207,7 @@ update-personal-hub
   /absolute/private/personal-hub/restores/新的目录
 ```
 
-backup 可在服务运行时使用 SQLite Backup API，包括已提交 WAL；随后执行严格 check。备份／恢复目标必须是新路径，脚本不覆盖已有目标，不激活恢复副本。恢复成功后，先停止服务，再明确将私有配置的数据库路径改为返回的 `新的目录/database.sqlite3`，使用对应程序版本启动。恢复产生新世代并撤销旧会话；网页重新接入，MCP 使用新状态目录，旧未知请求仅供核对，不在新世代重发。
+backup 可在服务运行时使用 SQLite Backup API，包括已提交 WAL；发布前执行严格校验。备份／恢复目标必须是新路径，脚本不覆盖已有目标，不激活恢复副本。恢复成功后，先停止服务，再明确将私有配置的数据库路径改为返回的 `新的目录/database.sqlite3`，使用对应程序版本启动。恢复产生新世代并撤销旧会话；网页重新接入，MCP 使用新状态目录，旧未知请求仅供核对，不在新世代重发。
 
 数据库备份包含资料实际文件、邮件实际 BLOB和业务历史，不只是路径。备份容器本身未加密，必须按敏感数据保管。邮件凭据保持加密，但 `config/mail.key` **不在数据库备份内**，须单独安全备份；缺失时仍可读已存邮件，复用旧凭据需要对应密钥。备份不包含安装配置、Microsoft 应用 secret 或其它主机配置，这些也须按独立机密材料保管。
 

@@ -112,7 +112,7 @@ pub(crate) fn apply_effect(
         }
         for r in s.blob_refs() {
             let n: i64 = tx.query_row(
-                "SELECT byte_length FROM mail_blobs WHERE hash=?1",
+                "SELECT byte_length FROM mail_blobs WHERE hash=?1 UNION ALL SELECT byte_length FROM mail_parts WHERE hash=?1",
                 [&r.hash],
                 |row| row.get(0),
             )?;
@@ -213,7 +213,10 @@ pub(crate) async fn message(
         let mime=remote.mime.as_ref().map(|bytes|storage::put_blob(tx,bytes)).transpose()?;
         let mut attachments = Vec::with_capacity(remote.attachments.len());
         for a in remote.attachments {
-            let blob = a.bytes.as_ref().map(|b| storage::put_blob(tx, b)).transpose()?;
+            let blob = a.bytes.as_ref().map(|b| match (&mime,a.mime_index) {
+                (Some(source),Some(index)) => storage::put_part(tx,source,index,b),
+                _=>storage::put_blob(tx,b)
+            }).transpose()?;
             attachments.push(Attachment {
                 remote_id: a.remote_id,
                 name: a.name,

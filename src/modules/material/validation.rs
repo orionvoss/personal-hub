@@ -104,11 +104,35 @@ impl Replay {
 }
 
 pub(crate) fn validate(connection: &Connection) -> Result<(), String> {
+    let floor =
+        crate::core::storage::checkpoint(connection).context("cannot read material checkpoint")?;
     let mut replay = Replay {
         objects: BTreeMap::new(),
         blobs: blobs(connection)?,
         sequences: BTreeSet::new(),
     };
+    if connection
+        .pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))
+        .context("cannot inspect schema")?
+        > 30
+    {
+        crate::core::storage::no_violations(connection,"SELECT count(*) FROM material_entries e LEFT JOIN material_blobs b ON b.hash=json_extract(e.data,'$.file.hash')
+            WHERE e.kind='file' AND e.deleted=0 AND b.byte_length IS NOT json_extract(e.data,'$.file.bytes')")?;
+        let mut retired = connection
+            .prepare("SELECT hash,byte_length FROM collected_files")
+            .context("cannot read collected files")?;
+        for row in retired
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)? as u64))
+            })
+            .context("cannot read collected files")?
+        {
+            let (hash, len) = row.context("invalid collected file")?;
+            if replay.blobs.insert(hash, len).is_some_and(|old| old != len) {
+                return Err("inconsistent collected file".into());
+            }
+        }
+    }
     let high: i64 = connection
         .query_row(
             "SELECT coalesce(max(sequence),0) FROM object_changes",
@@ -123,6 +147,20 @@ pub(crate) fn validate(connection: &Connection) -> Result<(), String> {
         .query([])
         .context("cannot read material history")?;
     let mut next = next_change(&mut history)?;
+    while next.as_ref().is_some_and(|n| n.sequence <= floor) {
+        let change = next.take().unwrap();
+        let s = change.snapshot;
+        if !valid_id(&change.device)
+            || s.data
+                .as_ref()
+                .and_then(|d| d.file.as_ref())
+                .is_some_and(|f| replay.blobs.get(&f.hash) != Some(&f.bytes))
+            || replay.objects.insert(s.id.clone(), s).is_some()
+        {
+            return Err("invalid material baseline".into());
+        }
+        next = next_change(&mut history)?;
+    }
     let mut covered = BTreeSet::new();
     let mut statement = connection.prepare(
         "SELECT receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence FROM material_requests ORDER BY reference_sequence,receipt_namespace,request_id",
@@ -137,7 +175,7 @@ pub(crate) fn validate(connection: &Connection) -> Result<(), String> {
         let status: u16 = row.get(3).context("invalid material response status")?;
         let response: String = row.get(4).context("invalid material response encoding")?;
         let reference: i64 = row.get(5).context("invalid material reference sequence")?;
-        if !valid_id(&device) || !(0..=high).contains(&reference) {
+        if !valid_id(&device) || !(floor..=high).contains(&reference) {
             return Err("invalid material request reference".into());
         }
         while next

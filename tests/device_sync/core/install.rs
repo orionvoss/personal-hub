@@ -445,6 +445,12 @@ fn scheduled_backups_rotate_only_verified_owned_snapshots() {
             "other backup",
         );
     }
+    let mut server = Server::start(f);
+    let probe_path = install.prefix.join("data/probe.sqlite3");
+    rusqlite::Connection::open(&probe_path)
+        .unwrap()
+        .execute("INSERT INTO probe_meta VALUES('backup-test','persist')", [])
+        .unwrap();
     let root = install.prefix.join("backups/automatic");
     let snapshots = || {
         let mut paths: Vec<_> = fs::read_dir(&root)
@@ -478,6 +484,7 @@ fn scheduled_backups_rotate_only_verified_owned_snapshots() {
         .unwrap();
     successful(&install.control(&["auto-backup", "2"]), "rotate");
     assert!(!first.exists());
+    assert!(!first.with_extension("probe.sqlite3").exists());
     assert_eq!(snapshots().len(), 2);
     assert!(link.is_symlink());
     let latest = snapshots().pop().unwrap();
@@ -491,6 +498,27 @@ fn scheduled_backups_rotate_only_verified_owned_snapshots() {
         "restore automatic backup",
     );
     assert!(restored.join("database.sqlite3").is_file());
+    let output = restored.join("probe.sqlite3");
+    successful(
+        &install.control(&[
+            "probe-restore",
+            latest.with_extension("probe.sqlite3").to_str().unwrap(),
+            output.to_str().unwrap(),
+        ]),
+        "restore scheduled probe",
+    );
+    assert_eq!(
+        rusqlite::Connection::open(output)
+            .unwrap()
+            .query_row(
+                "SELECT value FROM probe_meta WHERE key='backup-test'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+        "persist"
+    );
+    server.stop();
     for dest in [&manual, &upgrade] {
         successful(
             &install.control(&["check", dest.to_str().unwrap()]),
@@ -500,6 +528,9 @@ fn scheduled_backups_rotate_only_verified_owned_snapshots() {
     successful(&install.control(&["diagnose"]), "snapshot metadata");
     let probe = install.prefix.join("data/probe.sqlite3");
     fs::write(&probe, b"invalid").unwrap();
+    let prior = snapshots();
+    assert!(!install.control(&["auto-backup", "1"]).status.success());
+    assert_eq!(snapshots(), prior);
     assert!(!install.control(&["inspect"]).status.success());
     successful(&install.control(&["storage"]), "independent main database");
 }

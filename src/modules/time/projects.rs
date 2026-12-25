@@ -226,6 +226,12 @@ fn mutate(
 ) -> Result<Reply, ApiError> {
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
+    crate::core::sync::check_receipt(
+        tx,
+        "project",
+        &device.receipt_namespace,
+        &request.request_id,
+    )?;
     let cached=tx.query_row("SELECT request_json,response_status,response_json FROM project_requests WHERE receipt_namespace=?1 AND request_id=?2",
         (&device.receipt_namespace,&request.request_id),|r|Ok((r.get::<_,String>(0)?,r.get::<_,u16>(1)?,r.get::<_,String>(2)?))).optional()?;
     if let Some((prior, status, body)) = cached {

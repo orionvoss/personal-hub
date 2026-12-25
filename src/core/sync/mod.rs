@@ -103,3 +103,15 @@ pub(crate) fn check_generation(
     }
     Ok(())
 }
+
+pub(crate) fn check_receipt(
+    tx: &rusqlite::Transaction<'_>,
+    kind: &str,
+    owner: &str,
+    key: &str,
+) -> Result<(), ApiError> {
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM expired_requests WHERE domain=?1 AND receipt_namespace=?2 AND request_id=?3)",(kind,owner,key),|r|r.get::<_,bool>(0))? {
+        return Err(ApiError::conflict("receipt_expired"));
+    }
+    Ok(())
+}

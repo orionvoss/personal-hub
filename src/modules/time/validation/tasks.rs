@@ -23,7 +23,7 @@ pub(super) fn validate_todos(connection: &Connection) -> Result<(), String> {
          WHERE c.sequence IS NULL OR c.deleted IS NOT t.deleted OR c.title IS NOT t.title OR c.completed IS NOT t.completed OR c.todo_completed_at IS NOT t.completed_at OR c.todo_skipped IS NOT t.skipped
          OR t.version!=(SELECT max(version) FROM object_changes WHERE todo_id=t.id)",
         "SELECT count(*) FROM (SELECT todo_id FROM object_changes WHERE entity_type='todo' GROUP BY todo_id
-         HAVING min(version)!=1 OR max(version)!=count(*))",
+         HAVING max(version)-min(version)+1!=count(*))",
         "SELECT count(*) FROM object_changes c JOIN todos t ON t.id=c.todo_id
          WHERE c.deleted=1 AND (c.version=1 OR c.version!=t.version)",
         "SELECT count(*) FROM object_changes c WHERE c.entity_type='todo' AND c.version>1 AND c.sequence<=
@@ -229,7 +229,38 @@ pub(super) fn validate_projects(c: &Connection) -> Result<(), String> {
         )
         .context("invalid high watermark")?;
     let mut state = State::default();
+    let floor = crate::core::storage::checkpoint(c).context("cannot inspect schedule baseline")?;
     let mut offset = 0;
+    // A sealed baseline is simultaneous. Parents may have been edited after their children.
+    for change in changes.iter().take_while(|change| change.sequence <= floor) {
+        match change.kind.as_str() {
+            "project" => {
+                let p: Project = serde_json::from_value(change.snapshot.clone())
+                    .context("invalid baseline project")?;
+                if !p.valid() {
+                    return Err("invalid baseline project".into());
+                }
+                state.graph.put_project(&p);
+                state.projects.insert(p.id.clone(), p);
+            }
+            "todo_series" => {
+                let s: TodoSeries = serde_json::from_value(change.snapshot.clone())
+                    .context("invalid baseline series")?;
+                if !s.valid() {
+                    return Err("invalid baseline series".into());
+                }
+                state.graph.put_todo_series(&s);
+                state.todo_series.insert(s.id.clone(), s);
+            }
+            _ => {
+                let t: Todo = serde_json::from_value(change.snapshot.clone())
+                    .context("invalid baseline todo")?;
+                state.graph.put_todo(&t);
+                state.todos.insert(t.id.clone(), t);
+            }
+        }
+        offset += 1;
+    }
     let mut stmt=c.prepare("SELECT 'project',receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence FROM project_requests
         UNION ALL SELECT 'todo',receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence FROM todo_requests
         UNION ALL SELECT 'todo_series',receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence FROM todo_series_requests ORDER BY 7").context("cannot inspect relation receipts")?;
@@ -244,7 +275,7 @@ pub(super) fn validate_projects(c: &Connection) -> Result<(), String> {
             serde_json::from_str(&row.get::<_, String>(5).context("invalid response")?)
                 .context("invalid response JSON")?;
         let reference: i64 = row.get(6).context("invalid reference")?;
-        if !valid_id(&device) || !(0..=high).contains(&reference) {
+        if !valid_id(&device) || !(floor..=high).contains(&reference) {
             return Err("invalid relation reference sequence".into());
         }
         while offset < changes.len() && changes[offset].sequence <= reference {

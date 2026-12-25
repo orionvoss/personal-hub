@@ -25,6 +25,7 @@ pub(super) enum Command {
     Serve,
     Storage,
     Collect,
+    Prune(i64),
     Inspect,
     Entry(Vec<OsString>),
     Owner(identity::Command),
@@ -33,6 +34,16 @@ pub(super) enum Command {
 }
 
 pub(super) fn parse_cli(arguments: Vec<OsString>) -> Result<Command, String> {
+    if let [cmd, n] = arguments.as_slice()
+        && cmd == "prune-history"
+    {
+        let keep = n
+            .to_str()
+            .and_then(|s| s.parse::<i64>().ok())
+            .filter(|n| *n >= 0)
+            .ok_or("expected nonnegative number of recent changes to keep")?;
+        return Ok(Command::Prune(keep));
+    }
     if let [arg] = arguments.as_slice() {
         match arg.to_str() {
             Some("storage") => return Ok(Command::Storage),

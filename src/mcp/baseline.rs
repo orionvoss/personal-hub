@@ -92,6 +92,13 @@ fn stage(state: &State, page: &Value) -> Result<Page, Fault> {
         applied: changes.len(),
         has_more: page["has_more"] == true,
     };
+    let floor = match page.get("compacted_through") {
+        None => 0,
+        Some(value) => value
+            .as_i64()
+            .filter(|v| *v >= 0 && page["high_watermark"].as_i64().is_some_and(|h| *v <= h))
+            .ok_or_else(|| Fault::local("invalid_baseline"))?,
+    };
     for change in changes {
         let sequence = change["sequence"]
             .as_i64()
@@ -100,7 +107,10 @@ fn stage(state: &State, page: &Value) -> Result<Page, Fault> {
             .as_str()
             .ok_or_else(|| Fault::local("invalid_baseline"))?;
         let snapshot = &change[kind];
-        if Some(sequence) != staged.cursor.checked_add(1) || !valid(kind, snapshot) {
+        if sequence <= staged.cursor
+            || (sequence > floor && Some(sequence) != staged.cursor.checked_add(1))
+            || !valid(kind, snapshot)
+        {
             return Err(Fault::local("invalid_baseline"));
         }
         let key = format!("{kind}:{}", snapshot["id"].as_str().unwrap());
@@ -111,7 +121,11 @@ fn stage(state: &State, page: &Value) -> Result<Page, Fault> {
             .and_then(|v| v["version"].as_i64())
             .unwrap_or(0)
             .checked_add(1);
-        if snapshot["version"].as_i64() != expected {
+        if !expected.is_some_and(|v| {
+            snapshot["version"]
+                .as_i64()
+                .is_some_and(|n| n == v || (sequence <= floor && n > v))
+        }) {
             return Err(Fault::local("invalid_baseline_version"));
         }
         staged.snapshots.insert(key, snapshot.clone());
@@ -316,6 +330,13 @@ mod tests {
             {"sequence":3,"entity_type":"project","project":{"id":"new","version":2,"deleted":false,"data":{"kind":"project","title":"latest"}}},
             {"sequence":4,"entity_type":"project","project":{"id":"old","version":2,"deleted":true,"data":null}}
         ],"next_cursor":4,"has_more":false,"high_watermark":4});
+        let mut compact = page.clone();
+        compact["changes"].as_array_mut().unwrap().remove(0);
+        assert!(stage(&state, &compact).is_err());
+        compact["compacted_through"] = json!(3);
+        assert!(stage(&state, &compact).is_ok());
+        compact["changes"][1]["project"]["version"] = json!(4);
+        assert!(stage(&state, &compact).is_err());
         page["changes"][1]["project"]["version"] = json!(3);
         assert_eq!(
             stage(&state, &page).err().unwrap().code,

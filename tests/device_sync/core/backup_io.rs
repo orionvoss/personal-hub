@@ -63,11 +63,14 @@ fn real_io_lock_interruption_and_invalid_cli_environment_leave_sources_and_stagi
     );
     assert!(fs::read(&existing).unwrap() == b"keep existing contents");
 
-    let lock = fixture.connection();
+    // WAL writers do not block snapshot readers. Use a standalone rollback-mode
+    // snapshot to exercise a real exclusive read lock and interruption.
+    let locked = artifact.join("database.sqlite3");
+    let lock = rusqlite::Connection::open(&locked).unwrap();
     lock.execute_batch("BEGIN EXCLUSIVE").unwrap();
     let target = fixture.directory.path().join("locked-backup");
     let started = Instant::now();
-    let output = backup_command(&fixture, "create", &fixture.db, Some(&target))
+    let output = backup_command(&fixture, "create", &locked, Some(&target))
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -80,7 +83,7 @@ fn real_io_lock_interruption_and_invalid_cli_environment_leave_sources_and_stagi
 
     // Interruption (SIGKILL) while blocked on the exclusive lock leaves private unpublished staging.
     let interrupted_target = fixture.directory.path().join("interrupted");
-    let mut child = backup_command(&fixture, "create", &fixture.db, Some(&interrupted_target))
+    let mut child = backup_command(&fixture, "create", &locked, Some(&interrupted_target))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -217,6 +220,13 @@ fn live_http_writes_and_uncheckpointed_wal_are_captured_as_one_committed_state()
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    fixture
+        .connection()
+        .execute(
+            "UPDATE owner_sessions SET last_seen=last_seen-600,created_at=created_at-600",
+            [],
+        )
+        .unwrap();
     let mut concurrent = 0;
     let deadline = Instant::now() + Duration::from_secs(10);
     while child.try_wait().unwrap().is_none() {
@@ -233,6 +243,7 @@ fn live_http_writes_and_uncheckpointed_wal_are_captured_as_one_committed_state()
             ),
         );
         assert_eq!(response.status, 200);
+        assert_eq!(pull(&fixture, &server, &headers[0], 0, 1).status, 200);
         concurrent += 1;
     }
     let output = child.wait_with_output().unwrap();

@@ -78,7 +78,7 @@ pub(super) fn check_browser_shell(
     credential: Option<Credential>,
 ) -> rusqlite::Result<ShellState> {
     let current = now();
-    let tx = conn.transaction()?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let entry: Option<(i64, i64)> = tx
         .query_row(
             "SELECT id, expires_at FROM browser_entries WHERE token_hash=?1 AND agent IS NOT NULL AND expires_at>?2",
@@ -214,11 +214,12 @@ impl Credential {
         })
     }
 
-    pub(super) fn authenticate(
+    fn authenticate(
         &self,
         transaction: &Transaction<'_>,
         allow_entry_renewal: bool,
-    ) -> Result<(OwnerContext, bool), ApiError> {
+        can_write: bool,
+    ) -> Result<Option<(OwnerContext, bool)>, ApiError> {
         let current = now();
         // Cache the compiled SQL only. Each execution rebinds this request and
         // reads current session/revocation state in the authorized transaction.
@@ -309,6 +310,15 @@ impl Credential {
             return Err(ApiError::unauthorized());
         }
         let refresh_cutoff = current.saturating_sub(LAST_SEEN_REFRESH_SECONDS);
+        if !can_write
+            && (last_seen <= refresh_cutoff
+                || (allow_entry_renewal
+                    && verified_entry.is_some_and(|(_, _, expires)| {
+                        expires < current.saturating_add(super::entry::RENEW_WINDOW)
+                    })))
+        {
+            return Ok(None);
+        }
         if last_seen <= refresh_cutoff {
             transaction
                 .prepare_cached(
@@ -326,14 +336,14 @@ impl Credential {
             } else {
                 false
             };
-        Ok((
+        Ok(Some((
             OwnerContext {
                 csrf: self.discovery.then_some(csrf),
                 receipt_namespace: self.receipt_namespace.clone(),
                 sync_generation: generation,
             },
             renewed,
-        ))
+        )))
     }
 }
 
@@ -387,10 +397,22 @@ where
     let is_browser = !credential.program;
     let outcome = database
         .call("authenticated request", move |connection| {
-            let transaction = connection.transaction_with_behavior(behavior)?;
-            let result = credential
-                .authenticate(&transaction, allow_entry_renewal)
-                .and_then(|(device, renewed)| action(&transaction, device).map(|v| (v, renewed)));
+            let mut behavior = behavior;
+            let (transaction, device, renewed) = loop {
+                let writable = !matches!(behavior, TransactionBehavior::Deferred);
+                let tx = connection.transaction_with_behavior(behavior)?;
+                match credential.authenticate(&tx, allow_entry_renewal, writable) {
+                    Err(e) => return Ok(Err(e)),
+                    Ok(Some((device, renewed))) => break (tx, device, renewed),
+                    // Never upgrade a WAL read snapshot. Recheck all credentials
+                    // under the writer lock before running the action exactly once.
+                    Ok(None) => {
+                        tx.rollback()?;
+                        behavior = TransactionBehavior::Immediate;
+                    }
+                }
+            };
+            let result = action(&transaction, device).map(|v| (v, renewed));
             match result {
                 Ok((value, renewed)) => {
                     transaction.commit()?;
@@ -447,8 +469,7 @@ where
     .await
 }
 
-/// Read-only endpoints start a deferred transaction, avoiding write locks and
-/// journal fsyncs unless `last_seen` throttling triggers an atomic refresh.
+/// Reserve the writer only when authentication requires a refresh.
 pub(crate) async fn authorized_read<T, F>(
     database: Arc<Database>,
     credential: Credential,

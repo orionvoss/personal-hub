@@ -78,7 +78,7 @@ fn addresses(value: &Value) -> Vec<Address> {
         .unwrap_or_default()
 }
 
-fn parse_message(raw: Value, folder: Option<&str>) -> Result<RemoteMessage> {
+fn parse_message(mut raw: Value, folder: Option<&str>) -> Result<RemoteMessage> {
     let id = remote_id(&raw, "id")?;
     let folder_id = raw["parentFolderId"]
         .as_str()
@@ -89,6 +89,10 @@ fn parse_message(raw: Value, folder: Option<&str>) -> Result<RemoteMessage> {
     let html = raw["body"]["contentType"]
         .as_str()
         .is_some_and(|s| s.eq_ignore_ascii_case("html"));
+    // The normalized body already preserves this content.
+    if let Some(body) = raw.get_mut("body").and_then(Value::as_object_mut) {
+        body.remove("content");
+    }
     Ok(RemoteMessage {
         id,
         folder_id,
@@ -132,6 +136,7 @@ fn parse_attachment(mut raw: Value) -> Result<RemoteAttachment> {
         object.remove("contentBytes");
     }
     Ok(RemoteAttachment {
+        mime_index: None,
         remote_id,
         name: text(&raw, "name"),
         content_type: text(&raw, "contentType"),
@@ -541,7 +546,30 @@ impl Graph {
             }
             match raw["@odata.nextLink"].as_str() {
                 Some(next) => url = next_url(&self.config.base, next, &expected)?,
-                None => return Ok(message),
+                None => {
+                    // Graph exposes MIME and attachment bytes independently. Only
+                    // derive parts whose decoded bytes match the downloaded file.
+                    if let Some(raw) = &message.mime
+                        && let Some(parsed) = mail_parser::MessageParser::default().parse(raw)
+                    {
+                        for (index, (a, part)) in message
+                            .attachments
+                            .iter_mut()
+                            .zip(parsed.attachments())
+                            .enumerate()
+                        {
+                            if let Some(bytes) = &a.bytes
+                                && part.decoded_len() <= MAX_ATTACHMENT_BYTES
+                            {
+                                let (decoded, errors) = part.decoded_checked();
+                                if errors.is_empty() && decoded.as_ref() == bytes.as_slice() {
+                                    a.mime_index = Some(index);
+                                }
+                            }
+                        }
+                    }
+                    return Ok(message);
+                }
             }
         }
         Err(ProviderError::new("mail_remote_page_limit"))

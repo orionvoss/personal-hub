@@ -53,7 +53,7 @@ src/
       providers/           # 来源协议与 MIME：mod、cloud、gmail、graph、hosted、hosted_imap、mime
       validation/          # mod、private、tests 邮件历史与 BLOB/搜索核对
     probe/                 # 独立监控模块：page、storage、ingest、secrets、ip_quality/、runtime/、http/、queries/
-migrations/initial.sql     # 直接创建当前版本，不执行历史迁移
+migrations/initial.sql     # 版本 30 基线，随后执行 031.sql 等增量脚本
 web/
   calendar.js, finance.js   # 旧脚本 URL 的两行模块启动入口
   domains.js               # 变化校验、离线读取、引用
@@ -127,7 +127,7 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 业务命令在同一事务内完成授权、版本校验、写入与幂等回执。更新或删除冲突返回 409，用户核对后通过普通接口提交新请求。客户端在保存完整页后自行推进游标。服务端保留变化记录及必要业务审计，不维护客户端进度。
 
-`migrations/initial.sql` 是主库唯一初始结构（schema 30）。新库原子创建，启动检查结构和约束。变化页和备份清单的字段格式不变，沿用变化协议 16 和备份格式 1。仅支持当前结构的备份，恢复到新路径，变更世代并撤销会话。恢复后重新登录，不跨世代重放待核对请求。
+`migrations/initial.sql` 定义主库基线（schema 30）。在立即写事务中校验原结构，逐版执行增量脚本、更新版本号、与内存新库比较结构，任一步失败均回滚。主库启用 WAL 和 FULL 同步。需要刷新活跃时间或续期的读取会释放旧快照，在立即事务内重新鉴权后执行操作。变化协议 16 在裁剪后附带 compacted_through。备份格式 1 支持版本 30 到当前版本，恢复到新路径，变更世代并撤销会话。恢复后重新登录，不跨世代重放待核对请求。
 
 ## 页面模块、统一工作区与优雅停机
 

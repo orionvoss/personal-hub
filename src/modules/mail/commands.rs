@@ -15,6 +15,7 @@ pub(crate) fn mutate(
 ) -> Result<Reply, ApiError> {
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
+    crate::core::sync::check_receipt(tx, "mail", &device.receipt_namespace, &request.request_id)?;
     let prior = tx
         .query_row(
             "SELECT request_json,response_status,response_json FROM mail_requests WHERE receipt_namespace=?1 AND request_id=?2",
@@ -68,7 +69,7 @@ pub(crate) fn mutate(
                     [&next.id],
                 )?;
             }
-            let sequence = storage::store(tx, &device.receipt_namespace, &next)?;
+            let sequence = storage::store_metadata(tx, &device.receipt_namespace, &next)?;
             Reply::ok(json!({"mail":next,"sequence":sequence}))
         }
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),

@@ -3,14 +3,14 @@ use rusqlite::{Connection, TransactionBehavior};
 
 pub(super) const INITIAL: &str = include_str!("../../../migrations/initial.sql");
 
+pub(super) const STEPS: &[&str] = &[include_str!("../../../migrations/031.sql")];
+
 pub(crate) fn upgrade(connection: &mut Connection) -> Result<(), String> {
     initialize(connection, INITIAL)
 }
 
 pub(super) fn old_schema_error(version: i32) -> String {
-    format!(
-        "unsupported database version {version}; initialize schema {SCHEMA_VERSION} at a new path"
-    )
+    format!("unsupported database version {version}; supported versions are 30..={SCHEMA_VERSION}")
 }
 
 pub(super) fn initialize(connection: &mut Connection, sql: &str) -> Result<(), String> {
@@ -22,18 +22,25 @@ pub(super) fn initialize(connection: &mut Connection, sql: &str) -> Result<(), S
         "SELECT application_id,user_version,EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*')
          FROM pragma_application_id,pragma_user_version", [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))
         .map_err(|e| format!("cannot inspect database: {e}"))?;
-    match (app, version, populated) {
+    let start = match (app, version, populated) {
         (0, 0, false) => {
             tx.execute_batch(sql)
                 .and_then(|()| tx.pragma_update(None, "application_id", APPLICATION_ID))
-                .and_then(|()| tx.pragma_update(None, "user_version", SCHEMA_VERSION))
+                .and_then(|()| tx.pragma_update(None, "user_version", 30))
                 .map_err(|e| format!("cannot initialize database: {e}"))?;
+            30
         }
-        (APPLICATION_ID, SCHEMA_VERSION, _) => (),
+        (APPLICATION_ID, v @ 30..=SCHEMA_VERSION, _) => v,
         (APPLICATION_ID, v, _) if v != 0 => return Err(old_schema_error(v)),
         _ => return Err("unrecognized database identity/schema".into()),
+    };
+    validate_schema(&tx, start)?;
+    for version in start + 1..=SCHEMA_VERSION {
+        tx.execute_batch(STEPS[(version - 31) as usize])
+            .and_then(|()| tx.pragma_update(None, "user_version", version))
+            .map_err(|e| format!("migration to {version} failed: {e}"))?;
+        validate_schema(&tx, version)?;
     }
-    validate_schema(&tx, SCHEMA_VERSION)?;
     tx.commit()
         .map_err(|e| format!("cannot commit database initialization: {e}"))
 }

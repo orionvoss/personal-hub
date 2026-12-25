@@ -602,39 +602,34 @@ pub(crate) fn backup_probe_db(source: &Path, dest: &Path) -> Result<(), String> 
     }
     let parent = dest.parent().ok_or("backup destination missing parent")?;
     fs::create_dir_all(parent).map_err(|e| format!("cannot create backup dir: {e}"))?;
-    let src = Connection::open_with_flags(
-        source,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| format!("cannot open probe db for backup: {e}"))?;
-    let app_id: i32 = src
-        .pragma_query_value(None, "application_id", |r| r.get(0))
-        .map_err(|e| format!("cannot read probe backup application_id: {e}"))?;
-    if app_id != PROBE_APP_ID {
-        return Err("source database is not a valid probe database".to_owned());
+    let stage = tempfile::tempdir_in(parent).map_err(|e| e.to_string())?;
+    let path = stage.path().join("probe.sqlite3");
+    crate::core::backup::snapshot(source, &path)?;
+    let dst = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| e.to_string())?;
+    let (app, version): (i32, i32) = dst
+        .query_row(
+            "SELECT application_id,user_version FROM pragma_application_id,pragma_user_version",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    if app != PROBE_APP_ID || version != PROBE_SCHEMA_VERSION {
+        return Err("invalid probe backup identity or version".into());
     }
-    validate_probe_schema(&src)?;
-    let mut dst = Connection::open_with_flags(
-        dest,
-        OpenFlags::SQLITE_OPEN_READ_WRITE
-            | OpenFlags::SQLITE_OPEN_CREATE
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| format!("cannot create backup db file: {e}"))?;
-    {
-        let backup = rusqlite::backup::Backup::new(&src, &mut dst)
-            .map_err(|e| format!("cannot initialize sqlite backup: {e}"))?;
-        backup
-            .run_to_completion(64, Duration::from_millis(10), None)
-            .map_err(|e| format!("probe backup failed: {e}"))?;
-    }
+    validate_probe_schema(&dst)?;
     let check: String = dst
-        .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
-        .map_err(|e| format!("cannot verify probe backup: {e}"))?;
+        .query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
     if check != "ok" {
-        let _ = fs::remove_file(dest);
-        return Err("probe backup failed integrity check".to_owned());
+        return Err("probe backup failed integrity check".into());
     }
+    crate::core::storage::no_violations(&dst, "SELECT count(*) FROM pragma_foreign_key_check")?;
+    drop(dst);
+    fs::hard_link(&path, dest).map_err(|e| format!("cannot publish probe snapshot: {e}"))?;
+    fs::File::open(parent)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 

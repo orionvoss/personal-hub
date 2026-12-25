@@ -65,7 +65,20 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
     };
     let mut history=c.prepare("SELECT sequence,receipt_namespace,mail_id,version,deleted,mail_data FROM object_changes WHERE entity_type='mail' ORDER BY sequence").context("cannot inspect mail history")?;
     let mut history = history.query([]).context("cannot read mail history")?;
+    let floor = crate::core::storage::checkpoint(c).context("cannot inspect mail baseline")?;
     let mut next = next_change(&mut history)?;
+    while next.as_ref().is_some_and(|n| n.sequence <= floor) {
+        let change = next.take().unwrap();
+        let s = change.snapshot;
+        if !valid_id(&change.device) {
+            return Err("invalid mail baseline actor".into());
+        }
+        replay.objects.insert(s.id.clone(), s);
+        next = next_change(&mut history)?;
+    }
+    for snapshot in replay.objects.values() {
+        replay.references(snapshot)?;
+    }
     // Conflicts at a given reference observe the same pre-state as a successful
     // command at that reference. Never advance state merely by reading a receipt.
     let mut receipts=c.prepare("SELECT reference_sequence,0,receipt_namespace,request_id,request_json,response_status,response_json,NULL FROM mail_requests UNION ALL SELECT reference_sequence,1,actor_receipt_namespace,id,observation_json,200,response_json,account_id FROM mail_effect_receipts ORDER BY 1,2,3,4").context("cannot inspect mail receipts")?;
@@ -78,7 +91,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         let encoded: String = row.get(4).context("invalid mail request encoding")?;
         let status: u16 = row.get(5).context("invalid mail response status")?;
         let response: String = row.get(6).context("invalid mail response encoding")?;
-        if !valid_id(&device) || !valid_id(&key) || !(0..=high).contains(&reference) {
+        if !valid_id(&device) || !valid_id(&key) || !(floor..=high).contains(&reference) {
             return Err("invalid mail receipt identity or reference".into());
         }
         while next.as_ref().is_some_and(|n| n.sequence <= reference) {
@@ -297,6 +310,46 @@ fn validate_blobs(c: &Connection) -> Result<BTreeMap<String, u64>, String> {
         }
         result.insert(key, length);
     }
+    if c.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))
+        .context("cannot inspect mail schema")?
+        > 30
+    {
+        let mut sources=c.prepare("SELECT hash,bytes FROM mail_blobs WHERE hash IN (SELECT mime_hash FROM mail_parts)").context("cannot inspect MIME sources")?;
+        let mut parts = c
+            .prepare("SELECT hash,byte_length,part_index FROM mail_parts WHERE mime_hash=?1")
+            .context("cannot inspect MIME references")?;
+        let mut sources = sources.query([]).context("cannot read MIME sources")?;
+        while let Some(row) = sources.next().context("cannot read MIME source")? {
+            let raw = row
+                .get_ref(1)
+                .context("missing MIME")?
+                .as_blob()
+                .context("invalid MIME")?;
+            let message = mail_parser::MessageParser::default()
+                .parse(raw)
+                .ok_or("invalid MIME source")?;
+            let attachments = message.attachments().collect::<Vec<_>>();
+            let mut rows = parts
+                .query([row.get::<_, String>(0).context("invalid MIME hash")?])
+                .context("cannot read MIME references")?;
+            while let Some(row) = rows.next().context("cannot read MIME reference")? {
+                let key: String = row.get(0).context("invalid part hash")?;
+                let length = row.get::<_, u32>(1).context("invalid part length")? as u64;
+                let index = row.get::<_, u32>(2).context("invalid part index")? as usize;
+                let (bytes, errors) = attachments
+                    .get(index)
+                    .ok_or("missing MIME part")?
+                    .decoded_checked();
+                if !errors.is_empty()
+                    || bytes.len() as u64 != length
+                    || mail::storage::hash_bytes(&bytes) != key
+                {
+                    return Err("invalid derived attachment".into());
+                }
+                result.insert(key, length);
+            }
+        }
+    }
     Ok(result)
 }
 
@@ -386,7 +439,8 @@ fn validate_search(c: &Connection, objects: &BTreeMap<String, Snapshot>) -> Resu
             .context("invalid mail search text")?
             .as_str()
             .context("invalid mail search text")?;
-        if actual_id != id || actual_text != search_projection(&mut bodies, message)? {
+        let expected = search_projection(&mut bodies, message)?;
+        if actual_id != id || actual_text != expected {
             return Err(SEARCH_MISMATCH.into());
         }
     }

@@ -49,7 +49,7 @@ async fn initializes_an_empty_file_database_and_parent_directories() {
             assert_eq!(
                 connection
                     .pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))?,
-                "delete"
+                "wal"
             );
             Ok(())
         })
@@ -194,4 +194,29 @@ fn schema_accepts_layout_changes_but_requires_constraints_and_index_expressions(
             migrations::initialize(&mut Connection::open_in_memory().unwrap(), &broken).is_err()
         );
     }
+}
+
+#[test]
+fn populated_v30_upgrades_and_reopens_with_exact_fresh_schema() {
+    let (_dir, path) = fixture();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(migrations::INITIAL).unwrap();
+    db.pragma_update(None, "application_id", APPLICATION_ID)
+        .unwrap();
+    db.execute_batch(
+        "PRAGMA user_version=30; INSERT INTO receipt_namespaces(id) VALUES('existing')",
+    )
+    .unwrap();
+    drop(db);
+    drop(open_file(&path).unwrap());
+    let db = open_file(&path).unwrap();
+    assert_eq!(version(&db), SCHEMA_VERSION);
+    validate_schema(&db, SCHEMA_VERSION).unwrap();
+    assert_eq!(
+        db.query_row("SELECT id FROM receipt_namespaces", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "existing"
+    );
 }

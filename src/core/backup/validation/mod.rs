@@ -8,13 +8,13 @@ use crate::core::{
 };
 use rusqlite::Connection;
 
-pub(in crate::core::backup) struct State {
-    pub(in crate::core::backup) version: i32,
-    pub(in crate::core::backup) generation: String,
-    pub(in crate::core::backup) high: i64,
+pub(crate) struct State {
+    pub(crate) version: i32,
+    pub(crate) generation: String,
+    pub(crate) high: i64,
 }
 
-pub(in crate::core::backup) fn database(
+pub(crate) fn database(
     connection: &Connection,
     entities: &'static [&'static EntityAdapter],
     domains: &'static [&'static BackupDomain],
@@ -28,7 +28,7 @@ pub(in crate::core::backup) fn database(
     if identity != storage::APPLICATION_ID {
         return Err("snapshot belongs to another application".to_owned());
     }
-    if version != storage::SCHEMA_VERSION {
+    if !(30..=storage::SCHEMA_VERSION).contains(&version) {
         return Err(format!(
             "unsupported snapshot schema version; use schema {} or the matching old release",
             storage::SCHEMA_VERSION,
@@ -97,7 +97,7 @@ pub(in crate::core::backup) fn database(
     )?;
     for sql in [
         "SELECT count(*) FROM object_changes WHERE sequence<=0",
-        "SELECT abs(coalesce(max(sequence), 0) - count(*)) FROM object_changes",
+
         "SELECT abs(coalesce((SELECT seq FROM sqlite_sequence WHERE name='object_changes'),0)
          - coalesce((SELECT max(sequence) FROM object_changes),0))",
             "SELECT count(*) FROM sqlite_sequence WHERE name NOT IN ('object_changes','browser_entries')
@@ -107,11 +107,34 @@ pub(in crate::core::backup) fn database(
         no_violations(connection, sql)?;
     }
 
+    let floor = storage::checkpoint(connection).context("cannot inspect retention")?;
+    for kind in ["todo", "event", "series"] {
+        no_violations(
+            connection,
+            &format!(
+                "SELECT count(*) FROM (SELECT {kind}_id FROM object_changes WHERE entity_type='{kind}' GROUP BY {kind}_id HAVING min(sequence)>{floor} AND min(version)!=1)"
+            ),
+        )?;
+    }
+    let removed = storage::verify_checkpoint(connection, floor)?;
+    let count: i64 = connection
+        .query_row("SELECT count(*) FROM object_changes", [], |r| r.get(0))
+        .context("cannot count changes")?;
+    let suffix: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM object_changes WHERE sequence>?1",
+            [floor],
+            |r| r.get(0),
+        )
+        .context("cannot count retained changes")?;
+    if high - count != removed || floor > high || high - floor != suffix {
+        return Err("invalid retained sequence range".into());
+    }
     for domain in domains {
         (domain.validate)(connection)?;
     }
     access::validate(connection)?;
-    // Every committed change and its one success receipt belong to the same transaction.
+    // Every post-checkpoint change and its one success receipt belong to the same transaction.
     // Aggregate once. A correlated receipt scan for every historical change
     // was quadratic (measured by scripts/performance-baseline.sh). The domain
     // adapters above still validate every request, transition and response.
@@ -136,7 +159,7 @@ pub(in crate::core::backup) fn database(
     let selects = select_parts.join(" UNION ALL ");
     let receipts = format!(
         "WITH receipts AS ({selects})
-        SELECT count(*) FROM (SELECT sequence FROM object_changes EXCEPT
+        SELECT count(*) FROM (SELECT sequence FROM object_changes WHERE sequence>{floor} EXCEPT
         SELECT sequence FROM receipts GROUP BY sequence HAVING count(*)=1)"
     );
     no_violations(connection, &receipts)?;

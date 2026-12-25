@@ -55,7 +55,10 @@ pub(crate) async fn entry(arguments: Vec<OsString>) -> ExitCode {
 
 async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
     let command = match selected {
-        super::Command::Storage | super::Command::Collect | super::Command::Inspect => {
+        super::Command::Prune(_)
+        | super::Command::Storage
+        | super::Command::Collect
+        | super::Command::Inspect => {
             return super::maintenance::run(selected);
         }
         super::Command::Backup(command) => {

@@ -7,7 +7,7 @@ prefix=$(dirname -- "$(dirname -- "$payload")")
 if [[ ${1:-} == --prefix ]]; then (($# >= 3)) || phub_die 'missing prefix or command'; prefix=$2; shift 2; fi
 command=${1:-help}; (($# == 0)) || shift
 if [[ $command == help ]]; then
-    printf '%s\n' 'personal-hubctl [--prefix ABS] start|stop|serve|status|diagnose|inspect|storage|collect-uploads|auto-backup [KEEP]' \
+    printf '%s\n' 'personal-hubctl [--prefix ABS] start|stop|serve|status|diagnose|inspect|storage|collect-uploads|prune-history KEEP|auto-backup [KEEP]' \
         '  owner init|rotate|status|revoke-all' '  entry invite|list|revoke ID|revoke-all' '  mail-key' \
         '  backup [NEW_ABSOLUTE_DIRECTORY] | check BACKUP | restore BACKUP NEW_DIRECTORY' \
         '  probe-backup [NEW_ABSOLUTE_FILE] | probe-restore BACKUP_FILE NEW_FILE | probe-prune DAYS' \
@@ -35,6 +35,9 @@ case $command in
         (($# <= 1)) || phub_die 'auto-backup takes an optional retention count'
         source "$payload/scripts/auto-backup.sh"
         auto_backup "${1-7}" ;;
+    prune-history)
+        (($# == 1)) && [[ ! -e $prefix/run/upgrade-blocked ]] || phub_die 'expected retention count and completed upgrade'
+        "$binary" prune-history "$1" ;;
     inspect|storage|collect-uploads)
         (($# == 0)) || phub_die 'maintenance commands take no arguments'
         if [[ $command == collect-uploads && -e $prefix/run/upgrade-blocked ]]; then
@@ -130,8 +133,7 @@ case $command in
         [[ -f $PERSONAL_HUB_DB_PATH ]] || phub_die 'database is not initialized';
         destination=${1:-$prefix/backups/manual-$(date -u +%Y%m%dT%H%M%SZ)-$$}
         phub_absolute "$destination"
-        "$binary" backup create "$PERSONAL_HUB_DB_PATH" "$destination"
-        "$binary" backup check "$destination" ;;
+        "$binary" backup create "$PERSONAL_HUB_DB_PATH" "$destination" ;;
     check)
         (($# == 1)) || phub_die 'check requires a backup directory'; phub_absolute "$1"
         "$binary" backup check "$1" ;;

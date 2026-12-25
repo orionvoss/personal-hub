@@ -1,8 +1,10 @@
 //! Owner-only backups: private snapshot, strict verification and safe new-path restore.
 mod storage;
+pub(crate) use storage::snapshot;
 #[cfg(test)]
 mod tests;
 mod validation;
+pub(crate) use validation::database as validate_history;
 
 use crate::core::{
     storage::{self as db_storage, ErrorContext as Context},
@@ -20,7 +22,7 @@ use std::{
 use storage::{
     APPLICATION, FORMAT, LOCK_TIMEOUT, MANIFEST, Manifest, PENDING, SNAPSHOT, backup_directory,
     digest, immutable, new_file, open_regular, output_path, publish, random_id, read_manifest,
-    snapshot, stage_in, utc_now,
+    stage_in, utc_now,
 };
 use tempfile::Builder;
 use tokio::task::spawn_blocking;
@@ -105,7 +107,7 @@ fn create(
     let schema_version = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .context("cannot read candidate schema version")?;
-    if schema_version != db_storage::SCHEMA_VERSION {
+    if !(30..=db_storage::SCHEMA_VERSION).contains(&schema_version) {
         return Err(format!(
             "unsupported snapshot schema version {schema_version}"
         ));
@@ -159,12 +161,9 @@ fn validate_files(
     domains: &'static [&'static BackupDomain],
 ) -> Result<(), String> {
     let path = directory.join(SNAPSHOT);
-    let mut file = open_regular(&path)?;
+    let file = open_regular(&path)?;
     if file.metadata().context("cannot inspect snapshot")?.len() != manifest.snapshot_bytes {
         return Err("snapshot size differs from manifest".to_owned());
-    }
-    if digest(&mut file)? != manifest.snapshot_sha256 {
-        return Err("snapshot checksum differs from manifest".to_owned());
     }
     let connection = immutable(&path)?;
     let time: Option<String> = connection
@@ -176,6 +175,12 @@ fn validate_files(
         .context("cannot validate creation time")?;
     if time.as_deref() != Some(&manifest.created_at_utc) {
         return Err("invalid UTC creation time".to_owned());
+    }
+    let actual: i32 = connection
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .context("cannot read schema version")?;
+    if actual != manifest.schema_version {
+        return Err("manifest schema mismatch".into());
     }
     let state = validation::database(&connection, entities, domains)?;
     if state.version != manifest.schema_version
@@ -226,6 +231,9 @@ fn verified_copy(
         .sync_all()
         .context("cannot sync private snapshot copy")?;
     drop(output);
+    if digest(&mut open_regular(&stage.join(SNAPSHOT))?)? != manifest.snapshot_sha256 {
+        return Err("snapshot checksum differs from manifest".to_owned());
+    }
     validate_files(stage, &manifest, entities, domains)?;
     Ok(manifest)
 }
@@ -298,9 +306,25 @@ fn restore(
         .close()
         .map_err(|_| "cannot close restored database")?;
     let connection = immutable(&path)?;
-    let state = validation::database(&connection, entities, domains)?;
-    if state.generation != generation || state.high != manifest.high_watermark {
-        return Err("restored history verification failed".to_owned());
+    // The private copy already passed full replay. Only restore metadata and
+    // access state changed after that check.
+    let valid: bool = connection
+        .query_row(
+            "SELECT generation=?1 AND restored_from_generation=?2
+        AND restored_from_backup=?3 AND restored_through=?4
+        AND NOT EXISTS(SELECT 1 FROM owner_sessions WHERE revoked=0)
+        AND NOT EXISTS(SELECT 1 FROM browser_entries) FROM database_state WHERE singleton=1",
+            (
+                &generation,
+                &manifest.sync_generation,
+                &manifest.backup_id,
+                manifest.high_watermark,
+            ),
+            |r| r.get(0),
+        )
+        .context("cannot verify restored state")?;
+    if !valid {
+        return Err("restored history verification failed".into());
     }
     connection
         .close()

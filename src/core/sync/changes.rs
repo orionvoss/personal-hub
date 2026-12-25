@@ -118,6 +118,10 @@ pub(super) fn pull(
     let mut body = json!({
         "next_cursor": next_cursor, "has_more": has_more, "high_watermark": high
     });
+    let floor = crate::core::storage::checkpoint(transaction)?;
+    if floor > 0 {
+        body["compacted_through"] = json!(floor);
+    }
     body["changes"] = Value::Array(changes);
     Ok(Reply::ok(body))
 }
@@ -173,6 +177,10 @@ pub(super) fn module_pull(
         "scope":scope,
         "next_cursor":next, "has_more":next<upper, "high_watermark":upper
     });
+    let floor = crate::core::storage::checkpoint(tx)?;
+    if !query.current && floor > 0 {
+        body["compacted_through"] = json!(floor);
+    }
     body["changes"] = Value::Array(changes);
     Ok(Reply::ok(body))
 }

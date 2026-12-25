@@ -1,5 +1,7 @@
 //! SQLite workers, atomic initialization and schema inspection.
 mod migrations;
+mod retention;
+pub(crate) use retention::{boundary, checkpoint, prune, verify_checkpoint};
 mod schema;
 mod worker;
 
@@ -98,6 +100,12 @@ fn open_file(path: &Path) -> Result<Connection, String> {
         return Err(context("SQLite integrity check failed".to_owned()));
     }
     migrations::upgrade(&mut connection).map_err(context)?;
+    let mode: String = connection
+        .query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))
+        .map_err(|e| context(e.to_string()))?;
+    if mode != "wal" {
+        return Err(context("cannot enable WAL".into()));
+    }
     Ok(connection)
 }
 
@@ -112,7 +120,10 @@ fn reject_previous_generation(path: &Path) -> Result<(), String> {
     if file.read_exact(&mut header).is_ok() && &header[..16] == b"SQLite format 3\0" {
         let version = i32::from_be_bytes(header[60..64].try_into().unwrap());
         let application = i32::from_be_bytes(header[68..72].try_into().unwrap());
-        if application == schema::APPLICATION_ID && version != 0 && version != SCHEMA_VERSION {
+        if application == schema::APPLICATION_ID
+            && version != 0
+            && !(30..=SCHEMA_VERSION).contains(&version)
+        {
             return Err(migrations::old_schema_error(version));
         }
     }

@@ -74,7 +74,7 @@ fn inspect_probe(path: &Path) -> Result<&'static str> {
 
 pub(super) fn run(command: Command) -> Result<()> {
     let cfg = Config::from_env().map_err(|_| "invalid server configuration")?;
-    let write = matches!(command, Command::Collect);
+    let write = matches!(command, Command::Collect | Command::Prune(_));
     let flags = if write {
         OpenFlags::SQLITE_OPEN_READ_WRITE
     } else {
@@ -90,14 +90,43 @@ pub(super) fn run(command: Command) -> Result<()> {
         return Err("incorrect application id".into());
     }
     storage::validate_schema(&tx, scalar(&tx, "PRAGMA user_version")?.try_into()?)?;
+    if write && scalar(&tx, "PRAGMA user_version")? != i64::from(storage::SCHEMA_VERSION) {
+        return Err("upgrade database before maintenance".into());
+    }
     match command {
+        Command::Prune(keep) => {
+            let high = scalar(&tx, "SELECT coalesce(max(sequence),0) FROM object_changes")?;
+            let through = storage::boundary(&tx, high - keep)?;
+            if through <= storage::checkpoint(&tx)? {
+                println!("removed=0");
+                return Ok(());
+            }
+            crate::core::backup::validate_history(
+                &tx,
+                SYNC_ENTITIES,
+                crate::modules::BACKUP_DOMAINS,
+            )?;
+            let removed = storage::prune(&tx, through)?;
+            crate::modules::mail::storage::collect_unreferenced(&tx)?;
+            tx.commit()?;
+            println!("through={through} removed={removed}");
+        }
         Command::Collect => {
+            tx.execute("INSERT OR REPLACE INTO collected_files SELECT hash,byte_length FROM unused_material_blobs
+              WHERE eligible AND hash IN (SELECT json_extract(material_data,'$.data.file.hash') FROM object_changes WHERE entity_type='material')",[])?;
             let removed = tx.execute(
                 "DELETE FROM material_blobs WHERE hash IN
                     (SELECT hash FROM unused_material_blobs WHERE eligible)",
                 [],
             )?;
             tx.commit()?;
+            if removed > 0 {
+                db.execute_batch("VACUUM")?;
+                let busy = scalar(&db, "PRAGMA wal_checkpoint(TRUNCATE)")?;
+                if busy != 0 {
+                    return Err("collection committed; WAL checkpoint still pending".into());
+                }
+            }
             println!("removed={removed}");
         }
         Command::Inspect => {

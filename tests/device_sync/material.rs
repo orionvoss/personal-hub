@@ -410,3 +410,89 @@ fn unused_upload_grace_deduplication_and_shared_history() {
     );
     s.stop();
 }
+
+#[test]
+fn replaced_and_deleted_files_release_disk_and_checkpoint_restores() {
+    let f = Fixture::new();
+    let h = f.add("file-owner");
+    let mut s = Server::start(&f);
+    let mut file = data("Large file", "fixture");
+    for version in 0..2 {
+        let bytes = vec![version as u8; 2 * 1024 * 1024];
+        upload(&f, &s, &h, &bytes);
+        file["file"] = json!({"hash":digest(&bytes),"bytes":bytes.len(),"filename":"file.bin","content_type":"application/octet-stream"});
+        let response = if version == 0 {
+            create(&f, &s, &h, "big", "file", file.clone())
+        } else {
+            mutate(
+                &f,
+                &s,
+                &h,
+                "swap",
+                "big",
+                1,
+                json!({"type":"replace","data":file}),
+            )
+        };
+        assert_eq!(response.status, 200, "{}", response.body);
+    }
+    let run = |args: &[&str]| {
+        let out = f.admin(args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    let collect = || {
+        let db = f.connection();
+        db.execute_batch(
+            "UPDATE material_blobs SET uploaded_at=1; PRAGMA wal_checkpoint(TRUNCATE)",
+        )
+        .unwrap();
+        drop(db);
+        let before = f.db.metadata().unwrap().len();
+        run(&["collect-uploads"]);
+        assert!(before > f.db.metadata().unwrap().len() + 1024 * 1024);
+    };
+    collect();
+    assert_eq!(f.count("SELECT count(*) FROM material_blobs"), 1);
+    run(&["prune-history", "0"]);
+    assert_eq!(f.count("SELECT count(*) FROM material_requests"), 0);
+    assert_eq!(f.count("SELECT count(*) FROM object_changes"), 1);
+    assert_eq!(
+        mutate(
+            &f,
+            &s,
+            &h,
+            "swap",
+            "big",
+            1,
+            json!({"type":"replace","data":file})
+        )
+        .body["error"],
+        "receipt_expired"
+    );
+    assert_eq!(
+        mutate(&f, &s, &h, "delete-big", "big", 2, json!({"type":"delete"})).status,
+        200
+    );
+    collect();
+    assert_eq!(f.count("SELECT count(*) FROM material_blobs"), 0);
+    let dest = f.directory.path().join("checkpoint");
+    let restored = f.directory.path().join("restored");
+    run(&[
+        "backup",
+        "create",
+        f.db.to_str().unwrap(),
+        dest.to_str().unwrap(),
+    ]);
+    run(&[
+        "backup",
+        "restore",
+        dest.to_str().unwrap(),
+        restored.to_str().unwrap(),
+    ]);
+    run(&["prune-history", "0"]);
+    s.stop();
+}

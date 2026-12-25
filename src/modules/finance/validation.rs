@@ -71,7 +71,7 @@ impl Book for Replay {
     }
 }
 impl Replay {
-    fn advance(&mut self, s: Snapshot) -> Result<(), String> {
+    fn advance(&mut self, s: Snapshot, baseline: bool) -> Result<(), String> {
         if !valid_id(&s.id)
             || s.version <= 0
             || s.deleted != s.data.is_none()
@@ -98,10 +98,11 @@ impl Replay {
             {
                 return Err("invalid bill period identity or transition".into());
             }
-            if let bills::Handling::Confirmed {
-                transaction_id,
-                actual,
-            } = &period.handling
+            if !baseline
+                && let bills::Handling::Confirmed {
+                    transaction_id,
+                    actual,
+                } = &period.handling
                 && self
                     .entries
                     .get(transaction_id)
@@ -119,7 +120,7 @@ impl Replay {
             {
                 return Err("invalid finance history transition".into());
             }
-        } else if s.version != 1 || s.deleted || s.created_at != s.updated_at {
+        } else if !baseline && (s.version != 1 || s.deleted || s.created_at != s.updated_at) {
             return Err("invalid first finance history".into());
         }
         let old = self.entries.get(&s.id).cloned();
@@ -196,6 +197,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         )
         .map_err(error)?;
     let mut replay = Replay::default();
+    let floor = crate::core::storage::checkpoint(c).map_err(error)?;
     let mut history=c.prepare("SELECT sequence,finance_data FROM object_changes WHERE entity_type='finance' ORDER BY sequence").map_err(error)?;
     let mut rows = history.query([]).map_err(error)?;
     let mut next = rows
@@ -217,7 +219,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         let response: String = row.get(4).map_err(error)?;
         let reference: i64 = row.get(5).map_err(error)?;
         let at: String = row.get(6).map_err(error)?;
-        if reference < 0
+        if reference < floor
             || reference > high
             || !valid_id(&device)
             || dates::instant(&at).map(dates::utc).as_ref() != Ok(&at)
@@ -225,7 +227,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
             return Err("invalid finance receipt reference".into());
         }
         while next.as_ref().is_some_and(|(seq, _)| *seq <= reference) {
-            let (_, data) = next.take().unwrap();
+            let (seq, data) = next.take().unwrap();
             let s = storage::decode_snapshot(&data).map_err(error)?;
             if !crate::core::storage::same_json(
                 &data,
@@ -233,7 +235,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
             ) {
                 return Err("noncanonical finance history".into());
             }
-            replay.advance(s)?;
+            replay.advance(s, seq <= floor)?;
             next = rows
                 .next()
                 .map_err(error)?
@@ -288,12 +290,12 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         }
     }
     // All histories must have one success receipt (the core coverage pass enforces uniqueness).
-    while let Some((_, data)) = next.take() {
+    while let Some((seq, data)) = next.take() {
         let s = storage::decode_snapshot(&data).map_err(error)?;
         if !crate::core::storage::same_json(&data, &storage::encode_snapshot(&s).map_err(error)?) {
             return Err("noncanonical finance history".into());
         }
-        replay.advance(s)?;
+        replay.advance(s, seq <= floor)?;
         next = rows
             .next()
             .map_err(error)?

@@ -97,6 +97,7 @@ pub(crate) struct RemoteFolder {
 
 #[derive(Clone)]
 pub(crate) struct RemoteAttachment {
+    pub(crate) mime_index: Option<usize>,
     pub(crate) remote_id: String,
     pub(crate) name: String,
     pub(crate) content_type: String,

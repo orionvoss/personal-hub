@@ -518,8 +518,10 @@ fn calendar_restore_wal_backup_recovery_full_baselines_and_strict_damage_rejecti
     let wal = f.connection();
     wal.pragma_update(None, "journal_mode", "WAL").unwrap();
     wal.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
-    wal.execute_batch("BEGIN; SELECT count(*) FROM calendar_series")
-        .unwrap();
+    wal.execute_batch(
+        "PRAGMA wal_checkpoint(TRUNCATE); BEGIN; SELECT count(*) FROM calendar_series",
+    )
+    .unwrap();
     let request = op("wal-restore", 3);
     let success = restore(&f, &s, &a, "one", 0, &request);
     assert_eq!(success.status, 200);
@@ -601,6 +603,7 @@ fn calendar_restore_wal_backup_recovery_full_baselines_and_strict_damage_rejecti
         ],
     );
     new.stop();
+    check_pruned_backup(&f);
     s.stop();
 }
 

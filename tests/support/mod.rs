@@ -17,7 +17,7 @@ pub(crate) use sha2::{Digest, Sha256};
 pub(crate) use tempfile::{NamedTempFile, TempDir};
 
 pub(crate) const BINARY: &str = env!("CARGO_BIN_EXE_personal-hub");
-pub(crate) const SCHEMA_VERSION: i64 = 30;
+pub(crate) const SCHEMA_VERSION: i64 = 31;
 pub(crate) const SYNC_PROTOCOL: &str = "16";
 
 #[path = "../../src/core/identity/key.rs"]

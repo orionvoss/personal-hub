@@ -81,6 +81,7 @@ pub(crate) fn hydrate(bytes: &[u8], output: &mut RemoteMessage) -> Result<()> {
             .map(str::to_owned)
             .unwrap_or_else(|| format!("attachment-{}", index + 1));
         attachments.push(RemoteAttachment {
+            mime_index: Some(index),
             remote_id: format!("mime-part-{}", part.id()),
             name: name.clone(),
             content_type: content_type.clone(),

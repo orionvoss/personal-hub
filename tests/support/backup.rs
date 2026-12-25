@@ -166,3 +166,26 @@ pub(crate) fn todo_history(connection: &Connection) -> Vec<Vec<String>> {
     }
     history
 }
+
+pub(crate) fn check_pruned_backup(f: &Fixture) {
+    for keep in ["2", "0"] {
+        let output = f.admin(&["prune-history", keep]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let path = f.directory.path().join(format!("pruned-{keep}"));
+        backup_ok(f, "create", &f.db, Some(&path));
+        if keep == "0" {
+            assert_corruptions_rejected(
+                f,
+                &path,
+                &[(
+                    "bad-checkpoint",
+                    "UPDATE history_checkpoint SET digest=lower(hex(randomblob(32)))",
+                )],
+            );
+        }
+    }
+}

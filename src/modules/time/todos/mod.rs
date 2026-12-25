@@ -356,6 +356,12 @@ fn mutate(
     // Typed serialization preserves text exactly, normalizes JSON property order,
     // and cannot replay a title response as a completion or delete response.
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
+    crate::core::sync::check_receipt(
+        transaction,
+        "todo",
+        &device.receipt_namespace,
+        &request.request_id,
+    )?;
     let cached = transaction.query_row(
         "SELECT request_json, response_status, response_json FROM todo_requests WHERE receipt_namespace=?1 AND request_id=?2",
         (&device.receipt_namespace, &request.request_id),

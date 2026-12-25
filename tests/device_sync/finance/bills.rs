@@ -350,6 +350,7 @@ fn finance_bills_reads_edits_skip_end_delete_and_linked_transactions() {
     let backup = f.directory.path().join("link");
     backup_ok(&f, "create", &f.db, Some(&backup));
     backup_ok(&f, "check", &backup, None);
+    check_pruned_backup(&f);
     s.stop();
 }
 

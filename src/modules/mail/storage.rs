@@ -54,7 +54,11 @@ pub(crate) fn high(c: &Connection) -> Result<i64, ApiError> {
         |r| r.get(0),
     )?)
 }
-pub(crate) fn store(tx: &Transaction<'_>, actor: &str, s: &Snapshot) -> Result<i64, ApiError> {
+pub(crate) fn store_metadata(
+    tx: &Transaction<'_>,
+    actor: &str,
+    s: &Snapshot,
+) -> Result<i64, ApiError> {
     let kind = serde_json::to_value(s.kind).map_err(|_| ApiError::internal())?;
     let data = s
         .data
@@ -65,22 +69,18 @@ pub(crate) fn store(tx: &Transaction<'_>, actor: &str, s: &Snapshot) -> Result<i
     tx.execute("INSERT INTO mail_objects(id,kind,version,deleted,data) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,version=excluded.version,deleted=excluded.deleted,data=excluded.data",(&s.id,kind.as_str(),s.version,s.deleted,data))?;
     tx.execute("INSERT INTO object_changes(entity_type,mail_id,version,deleted,mail_data,receipt_namespace) VALUES('mail',?1,?2,?3,?4,?5)",(&s.id,s.version,s.deleted,serde_json::to_string(s).map_err(|_|ApiError::internal())?,actor))?;
     let sequence = tx.last_insert_rowid();
+    Ok(sequence)
+}
+
+// Local commands only change metadata. Searchable tags live in mail_objects.
+pub(crate) fn store(tx: &Transaction<'_>, actor: &str, s: &Snapshot) -> Result<i64, ApiError> {
+    let sequence = store_metadata(tx, actor, s)?;
     match &s.data {
         Some(Data::Folder(d)) => {
             tx.execute("INSERT INTO mail_remote_ids(account_id,kind,remote_id,object_id) VALUES(?1,'folder',?2,?3) ON CONFLICT(account_id,kind,remote_id) DO NOTHING",(&d.account_id,&d.remote_id,&s.id))?;
         }
         Some(Data::Message(d)) => {
             tx.execute("INSERT INTO mail_remote_ids(account_id,kind,remote_id,object_id) VALUES(?1,'message',?2,?3) ON CONFLICT(account_id,kind,remote_id) DO NOTHING",(&d.account_id,&d.remote_id,&s.id))?;
-            let body = d
-                .body
-                .as_ref()
-                .map(|r| blob(tx, &r.hash))
-                .transpose()?
-                .unwrap_or_default();
-            let body: serde_json::Value =
-                serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
-            let search = search_text(d, &body);
-            tx.execute("INSERT INTO mail_message_search(object_id,text) VALUES(?1,?2) ON CONFLICT(object_id) DO UPDATE SET text=excluded.text",(&s.id,search))?;
         }
         _ => {}
     }
@@ -102,11 +102,41 @@ pub(crate) fn search_text(d: &MessageData, body: &serde_json::Value) -> String {
     fields.join("\n").to_ascii_lowercase()
 }
 pub(crate) fn blob(c: &Connection, hash: &str) -> Result<Vec<u8>, ApiError> {
-    c.query_row("SELECT bytes FROM mail_blobs WHERE hash=?1", [hash], |r| {
-        r.get(0)
+    if let Some(bytes) = c
+        .query_row("SELECT bytes FROM mail_blobs WHERE hash=?1", [hash], |r| {
+            r.get(0)
+        })
+        .optional()?
+    {
+        return Ok(bytes);
+    }
+    let (raw,index):(Vec<u8>,i64)=c.query_row("SELECT b.bytes,p.part_index FROM mail_parts p JOIN mail_blobs b ON b.hash=p.mime_hash WHERE p.hash=?1",[hash],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or_else(||ApiError::not_found("mail_blob_not_found"))?;
+    let message = mail_parser::MessageParser::default()
+        .parse(&raw)
+        .ok_or_else(ApiError::internal)?;
+    let part = message
+        .attachments()
+        .nth(index as usize)
+        .ok_or_else(ApiError::internal)?;
+    let (bytes, errors) = part.decoded_checked();
+    if !errors.is_empty() || hash_bytes(&bytes) != hash {
+        return Err(ApiError::internal());
+    }
+    Ok(bytes.into_owned())
+}
+
+pub(crate) fn put_part(
+    tx: &Transaction<'_>,
+    mime: &BlobRef,
+    index: usize,
+    bytes: &[u8],
+) -> Result<BlobRef, ApiError> {
+    let hash = hash_bytes(bytes);
+    tx.execute("INSERT INTO mail_parts SELECT ?1,?2,?3,?4 WHERE NOT EXISTS(SELECT 1 FROM mail_blobs WHERE hash=?1) ON CONFLICT(hash) DO NOTHING",(&hash,bytes.len() as i64,&mime.hash,index as i64))?;
+    Ok(BlobRef {
+        hash,
+        bytes: bytes.len() as u64,
     })
-    .optional()?
-    .ok_or_else(|| ApiError::not_found("mail_blob_not_found"))
 }
 pub(crate) fn put_blob(tx: &Transaction<'_>, bytes: &[u8]) -> Result<BlobRef, ApiError> {
     if bytes.len() > 32 * 1024 * 1024 {
@@ -135,4 +165,26 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+// Run only after history validation and compaction, in the same write transaction.
+pub(crate) fn collect_unreferenced(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "CREATE TEMP TABLE retained_mail_hashes(hash TEXT PRIMARY KEY) WITHOUT ROWID",
+    )?;
+    {
+        let mut rows =
+            tx.prepare("SELECT mail_data FROM object_changes WHERE entity_type='mail'")?;
+        let mut keep = tx.prepare("INSERT OR IGNORE INTO retained_mail_hashes VALUES(?1)")?;
+        for row in rows.query_map([], |r| r.get::<_, String>(0))? {
+            let snapshot: Snapshot =
+                serde_json::from_str(&row?).map_err(|_| rusqlite::Error::InvalidQuery)?;
+            for blob in snapshot.blob_refs() {
+                keep.execute([blob.hash])?;
+            }
+        }
+    }
+    tx.execute_batch("DELETE FROM mail_parts WHERE hash NOT IN retained_mail_hashes;
+        DELETE FROM mail_blobs WHERE hash NOT IN retained_mail_hashes AND hash NOT IN (SELECT mime_hash FROM mail_parts);
+        DROP TABLE temp.retained_mail_hashes")
 }

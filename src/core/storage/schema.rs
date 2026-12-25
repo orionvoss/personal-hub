@@ -2,16 +2,21 @@ use rusqlite::Connection;
 
 // "PHUB": local file-format marker, not an authentication or encryption boundary.
 pub(crate) const APPLICATION_ID: i32 = 0x5048_5542;
-pub(crate) const SCHEMA_VERSION: i32 = 30;
+pub(crate) const SCHEMA_VERSION: i32 = 30 + super::migrations::STEPS.len() as i32;
 
 pub(crate) fn validate_schema(connection: &Connection, version: i32) -> Result<(), String> {
     let expected = Connection::open_in_memory().map_err(|e| e.to_string())?;
     expected
         .execute_batch(super::migrations::INITIAL)
         .map_err(|e| e.to_string())?;
-    if version != SCHEMA_VERSION
-        || structure(connection).map_err(|e| e.to_string())?
-            != structure(&expected).map_err(|e| e.to_string())?
+    if !(30..=SCHEMA_VERSION).contains(&version) {
+        return Err(super::migrations::old_schema_error(version));
+    }
+    for step in &super::migrations::STEPS[..(version - 30) as usize] {
+        expected.execute_batch(step).map_err(|e| e.to_string())?;
+    }
+    if structure(connection).map_err(|e| e.to_string())?
+        != structure(&expected).map_err(|e| e.to_string())?
     {
         return Err(format!("schema does not match database version {version}"));
     }

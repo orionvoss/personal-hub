@@ -56,7 +56,6 @@ if [[ $upgrade == true && -e $PERSONAL_HUB_DB_PATH ]]; then
     [[ -f $PERSONAL_HUB_DB_PATH ]] || phub_die 'database path is not a regular file';
     backup=$prefix/backups/pre-upgrade-$(date -u +%Y%m%dT%H%M%SZ)-$$
     "$old_binary" backup create "$PERSONAL_HUB_DB_PATH" "$backup"
-    "$old_binary" backup check "$backup"
     "$new_binary" backup check "$backup"
     printf 'Upgrade backup: %s\n' "$backup"
     # Even an interrupted upgrade must not silently launch the older binary on

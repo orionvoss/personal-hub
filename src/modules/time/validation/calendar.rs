@@ -26,7 +26,7 @@ pub(super) fn validate_events(c: &Connection) -> Result<(), String> {
         "SELECT count(*) FROM events e LEFT JOIN object_changes c ON c.event_id=e.id AND c.version=e.version
          WHERE c.sequence IS NULL OR c.deleted IS NOT e.deleted
          OR e.version!=(SELECT max(version) FROM object_changes WHERE event_id=e.id)",
-        "SELECT count(*) FROM (SELECT event_id FROM object_changes WHERE entity_type='event' GROUP BY event_id HAVING min(version)!=1 OR max(version)!=count(*))",
+        "SELECT count(*) FROM (SELECT event_id FROM object_changes WHERE entity_type='event' GROUP BY event_id HAVING max(version)-min(version)+1!=count(*))",
         "SELECT count(*) FROM object_changes c JOIN events e ON e.id=c.event_id WHERE c.deleted=1 AND (c.version=1 OR c.version!=e.version)",
         "SELECT count(*) FROM object_changes c WHERE c.entity_type='event' AND c.version>1 AND c.sequence<=
          (SELECT p.sequence FROM object_changes p WHERE p.event_id=c.event_id AND p.version=c.version-1)",
@@ -138,7 +138,7 @@ pub(super) fn validate_recurrence(c: &Connection) -> Result<(), String> {
         "SELECT count(*) FROM calendar_series e LEFT JOIN object_changes c ON c.series_id=e.id AND c.version=e.version
          WHERE c.sequence IS NULL OR c.deleted IS NOT e.deleted
          OR e.version!=(SELECT max(version) FROM object_changes WHERE series_id=e.id)",
-        "SELECT count(*) FROM (SELECT series_id FROM object_changes WHERE entity_type='series' GROUP BY series_id HAVING min(version)!=1 OR max(version)!=count(*))",
+        "SELECT count(*) FROM (SELECT series_id FROM object_changes WHERE entity_type='series' GROUP BY series_id HAVING max(version)-min(version)+1!=count(*))",
         "SELECT count(*) FROM object_changes c JOIN calendar_series e ON e.id=c.series_id WHERE c.deleted=1 AND (c.version=1 OR c.version!=e.version)",
         "SELECT count(*) FROM object_changes c WHERE c.entity_type='series' AND c.version>1 AND c.sequence<=
          (SELECT p.sequence FROM object_changes p WHERE p.series_id=c.series_id AND p.version=c.version-1)",

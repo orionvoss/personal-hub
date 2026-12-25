@@ -93,7 +93,17 @@ fn mail_gmail_oauth_pagination_labels_raw_and_history_recovery() {
         .as_str()
         .unwrap()
         .to_owned();
-    assert_eq!(bytes(&f, &hash), GMAIL_ATTACHMENT);
+    assert_eq!(f.count("SELECT count(*) FROM mail_parts"), 1);
+    assert_eq!(
+        f.connection()
+            .query_row(
+                "SELECT count(*) FROM mail_blobs WHERE hash=?1",
+                [&hash],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
     assert_eq!(
         call(&f, &s, &h, "GET", &format!("/mail/blobs/{hash}"), None).bytes,
         GMAIL_ATTACHMENT
@@ -185,7 +195,22 @@ fn mail_gmail_oauth_pagination_labels_raw_and_history_recovery() {
     backup_ok(&f, "check", &backup, None);
     let restored = restore_fixture(&backup, "gmail-restored");
     assert_eq!(mail_rows(&restored), before);
-    assert_eq!(bytes(&restored, &hash), GMAIL_ATTACHMENT);
+    let owner = restored.add("download");
+    let mut server = Server::start(&restored);
+    assert_eq!(
+        call(
+            &restored,
+            &server,
+            &owner,
+            "GET",
+            &format!("/mail/blobs/{hash}"),
+            None
+        )
+        .bytes,
+        GMAIL_ATTACHMENT
+    );
+    server.stop();
+    check_pruned_backup(&f);
     peer.assert_clean();
 }
 

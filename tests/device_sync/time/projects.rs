@@ -230,6 +230,7 @@ fn projects_and_subtasks_preserve_single_authority_and_explicit_lifecycle_rules(
     assert_eq!(f.count("SELECT count(*) FROM todos"), 2);
     let artifact = f.directory.path().join("lifecycle-backup");
     backup_ok(&f, "create", &f.db, Some(&artifact));
+    check_pruned_backup(&f);
     s.stop();
 }
 

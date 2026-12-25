@@ -29,7 +29,6 @@ pub(super) const MANIFEST: &str = "manifest.json";
 const MANIFEST_LIMIT: u64 = 16 * 1024;
 
 pub(super) const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
-const COPY_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) fn open_regular(path: &Path) -> Result<File, String> {
     let fd = open(
@@ -219,7 +218,7 @@ pub(super) fn read_manifest(source: &Path) -> Result<Manifest, String> {
     {
         return Err("backup belongs to another application".to_owned());
     }
-    if manifest.schema_version != storage::SCHEMA_VERSION {
+    if !(30..=storage::SCHEMA_VERSION).contains(&manifest.schema_version) {
         return Err("unsupported backup schema version".to_owned());
     }
     if !sync::valid_generation(&manifest.backup_id)
@@ -256,7 +255,7 @@ pub(super) fn immutable(path: &Path) -> Result<Connection, String> {
     Ok(connection)
 }
 
-pub(super) fn snapshot(source: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn snapshot(source: &Path, target: &Path) -> Result<(), String> {
     // Verify existence/type without CREATE; no migration, mode change or repair on source.
     let _file = open_regular(source)?;
     let source = Connection::open_with_flags(
@@ -287,21 +286,17 @@ pub(super) fn snapshot(source: &Path, target: &Path) -> Result<(), String> {
     destination
         .busy_timeout(Duration::from_millis(100))
         .context("cannot bound destination lock wait")?;
-    let deadline = Instant::now() + COPY_TIMEOUT;
-    let busy_deadline = Instant::now() + LOCK_TIMEOUT;
+    let mut busy_deadline = Instant::now() + LOCK_TIMEOUT;
     {
         let backup = Backup::new(&transaction, &mut destination)
             .context("cannot initialize SQLite Backup API")?;
         loop {
-            if Instant::now() >= deadline {
-                return Err("snapshot copy exceeded 30 second limit".to_owned());
-            }
             match backup
                 .step(128)
                 .context("SQLite snapshot copy failed; artifact not published")?
             {
                 StepResult::Done => break,
-                StepResult::More => {}
+                StepResult::More => busy_deadline = Instant::now() + LOCK_TIMEOUT,
                 StepResult::Busy | StepResult::Locked => {
                     if Instant::now() >= busy_deadline {
                         return Err("snapshot lock retry exceeded 5 second limit".to_owned());
