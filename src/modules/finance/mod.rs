@@ -2,7 +2,6 @@
 mod bills;
 pub(crate) mod http;
 mod money;
-pub(crate) mod page;
 mod queries;
 mod rules;
 mod storage;

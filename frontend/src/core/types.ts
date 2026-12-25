@@ -272,9 +272,20 @@ export interface PendingWriteItem extends PendingWriteRecord {
   success?: () => void | Promise<void>;
 }
 
+export type WriteSettlementStage = "receipt" | "sync" | "views";
+
+export interface WriteCompletion {
+  result: Record<string, unknown>;
+  item: PendingWriteItem;
+  stage: "sync" | "views";
+  receiptApplied: boolean;
+  errorMessage?: string;
+}
+
 export interface WorkspaceIO {
   session: SyncSession | null;
   pending: PendingWriteItem | null;
+  completion?: WriteCompletion | null;
   busy: boolean;
   accessing: boolean;
   preparing: boolean;

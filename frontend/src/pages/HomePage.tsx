@@ -474,13 +474,13 @@ export function HomePage() {
                 <Badge variant="warning">离线副本</Badge>
               ) : null}
             </CardTitle>
-            <a
+            <AppLink
               href="/finance"
               className="inline-flex items-center gap-1 text-xs font-medium text-accent transition-colors hover:text-accent-hover"
             >
               <span>全部流水</span>
               <ArrowRight className="size-3.5" />
-            </a>
+            </AppLink>
           </CardHeader>
           <CardContent>
             {recentState.loading ? (
@@ -503,7 +503,7 @@ export function HomePage() {
                 action={
                   recentState.offline ? (
                     <Button variant="outline" size="sm" asChild>
-                      <a href="/finance">打开记账副本</a>
+                      <AppLink href="/finance">打开记账副本</AppLink>
                     </Button>
                   ) : (
                     <Button variant="outline" size="sm" onClick={triggerRefresh}>
@@ -527,7 +527,7 @@ export function HomePage() {
                     const href = referenceHref("finance", entry.id) ?? "/finance";
                     return (
                       <li key={entry.id} className="py-3 first:pt-0 last:pb-0">
-                        <a
+                        <AppLink
                           href={href}
                           className="group -mx-2 flex flex-wrap items-start justify-between gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-surface-hover"
                         >
@@ -558,7 +558,7 @@ export function HomePage() {
                               </span>
                             ) : null}
                           </div>
-                        </a>
+                        </AppLink>
                       </li>
                     );
                   })}

@@ -226,3 +226,63 @@ progress.hub-progress::-moz-progress-bar {
   background-color: var(--accent-primary);
   border-radius: 9999px;
 }
+
+/* Native budget progress bar — zero inline width styles under strict CSP */
+progress.hub-budget-progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  border-radius: 9999px;
+  overflow: hidden;
+  border: 0;
+  background-color: var(--bg-input);
+  accent-color: var(--accent-primary);
+}
+
+progress.hub-budget-progress::-webkit-progress-bar {
+  background-color: var(--bg-input);
+  border-radius: 9999px;
+}
+
+progress.hub-budget-progress::-webkit-progress-value {
+  background-color: var(--accent-primary);
+  border-radius: 9999px;
+}
+
+progress.hub-budget-progress::-moz-progress-bar {
+  background-color: var(--accent-primary);
+  border-radius: 9999px;
+}
+
+progress.hub-budget-normal {
+  accent-color: var(--status-success);
+}
+progress.hub-budget-normal::-webkit-progress-value {
+  background-color: var(--status-success);
+}
+progress.hub-budget-normal::-moz-progress-bar {
+  background-color: var(--status-success);
+}
+
+progress.hub-budget-near,
+progress.hub-budget-exhausted {
+  accent-color: var(--status-warning);
+}
+progress.hub-budget-near::-webkit-progress-value,
+progress.hub-budget-exhausted::-webkit-progress-value {
+  background-color: var(--status-warning);
+}
+progress.hub-budget-near::-moz-progress-bar,
+progress.hub-budget-exhausted::-moz-progress-bar {
+  background-color: var(--status-warning);
+}
+
+progress.hub-budget-over {
+  accent-color: var(--status-danger);
+}
+progress.hub-budget-over::-webkit-progress-value {
+  background-color: var(--status-danger);
+}
+progress.hub-budget-over::-moz-progress-bar {
+  background-color: var(--status-danger);
+}

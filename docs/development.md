@@ -84,13 +84,13 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 ## 原生前端维护
 
-`web/time/`、`web/finance/`、`web/mail/`、`web/probe/` 为尚未迁移的旧版模块目录，页面/样式和功能实现集中于各自目录；通用浏览器能力在 `web/shared/`。根目录两个 `*.js` 只启动 `page.js`；`finance-snapshot.js` 保留原 URL 的显式导出。无包管理清单、前端构建系统或运行时依赖；修改内置资源后须正常 `cargo build` 并重启隔离夹具再重新加载浏览器（服务不从磁盘热读 `web/`）。资料模块（`/materials`）已迁入 `frontend/` 并移除 `web/material/`。
+`web/time/`、`web/mail/`、`web/probe/` 为尚未迁移的旧版模块目录，页面/样式和功能实现集中于各自目录；通用浏览器能力在 `web/shared/`。根目录 `calendar.js` 只启动 `time/page.js`。无包管理清单、前端构建系统或运行时依赖；修改内置资源后须正常 `cargo build` 并重启隔离夹具再重新加载浏览器（服务不从磁盘热读 `web/`）。资料模块（`/materials`）与记账模块（`/finance`）已迁入 `frontend/`，旧 `web/material/`、`web/finance/`、`web/finance.js` 与 `web/finance-snapshot.js` 已移除。
 
 各领域的 `session.js` 拥有连接、编辑票据和界面锁，业务写入都走 `commit`/`sendPending`。`shared/access.js` 管理 Cookie 登录、每页独立 IndexedDB 与 Web Locks；`shared/requests.js` 统一请求发送、回执分类及持久槽更新；`shared/sync.js` 按整页验证、持久保存、确认顺序恢复。新增领域资源只登记对应领域 Rust `page.rs` 的 `ASSETS`；首页与公共资源分别登记 `app/assets.rs`、`core/http/assets.rs`，`app/assets.rs` 为路由与离线 manifest 共用组装入口。`core/assets` 测试遍历 `web` 文件与 import，验证 MIME、安全头及缓存。
 
 UI 使用锁定版本的 `web/shared/basecoat-1.1.0.min.css`、共享 `workspace.css` 和原生 `shell.js`，CSS 加载顺序为 Basecoat → 共享工作区 → 领域布局；颜色使用共享设计变量。Basecoat 许可在 `licenses/basecoat-1.1.0.txt`，升级须同步核对上游版本、许可、CSP 兼容及资源大小。
 
-日常快捷入口与偏好在 `time/todos/quick.js`、`time/preferences.js`、`finance/entry-defaults.js`、`mail/message-order.js` 和 `shared/preferences.js`：待办快捷动作须携带查看版本并保留完整计划／关系，重复发生项保持稳定身份，记账默认值须检查账户有效性并清空金额／备注，页面加载与偏好恢复不得自动写入。共享外壳只控制侧栏、顶部状态和页签可见性；打开折叠区或隐藏视图调用 `revealPanel()`，保留原对象 ID、表单事件与提交锁。首页 `home/dashboard.js` 只做只读组合，不得新建业务权威或跨币种相加。
+日常快捷入口与偏好在 `time/todos/quick.js`、`time/preferences.js`、`frontend/src/modules/finance/entry-defaults.ts`、`mail/message-order.js` 和 `shared/preferences.js`：待办快捷动作须携带查看版本并保留完整计划／关系，重复发生项保持稳定身份，记账默认值须检查账户有效性并清空金额／备注，页面加载与偏好恢复不得自动写入。共享外壳只控制侧栏、顶部状态和页签可见性；打开折叠区或隐藏视图调用 `revealPanel()`，保留原对象 ID、表单事件与提交锁。首页只做只读组合，不得新建业务权威或跨币种相加。
 
 按一项功能组织单个文件，复杂功能再拆子文件，边界见[架构](02-architecture.md#文件组织与阅读顺序)。后续维护优先使用现有 Rust／PowerShell 工具，不新增 Python／Node 构建或运行依赖；`scripts/check-web.mjs` 等历史辅助检查仅作开发参考，不作为安装或发布门禁。
 

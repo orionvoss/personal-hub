@@ -15,8 +15,10 @@ import type {
   HubError,
   PendingWriteItem,
   StoredAreaState,
+  SyncChange,
   SyncSession,
   WorkspaceIO,
+  WriteSettlementStage,
 } from "./types";
 import type { ActiveModuleHandle, WorkbenchStore } from "./workbench-store";
 
@@ -25,10 +27,23 @@ export interface ModulePendingWriteConfig {
     item: PendingWriteItem,
     result: Record<string, unknown>,
   ) => Promise<boolean> | boolean;
-  confirmed: (
+  confirmed?: (
     result: Record<string, unknown>,
     item: PendingWriteItem,
     reload: () => Promise<void> | void,
+  ) => Promise<void> | void;
+  onReceipt?: (
+    result: Record<string, unknown>,
+    item: PendingWriteItem,
+  ) => void;
+  refreshAfterWrite?: (
+    own: SyncSession,
+    result: Record<string, unknown>,
+    item: PendingWriteItem,
+  ) => Promise<void>;
+  onSettled?: (
+    result: Record<string, unknown>,
+    item: PendingWriteItem,
   ) => Promise<void> | void;
   rejected?: (
     error: HubError,
@@ -58,6 +73,7 @@ export interface ModuleRuntimeOptions {
   onRefreshed?: (own: SyncSession) => Promise<void> | void;
   onDisconnected?: () => void;
   onSnapshotsChanged?: (own: SyncSession) => void;
+  onChangesApplied?: (changes: SyncChange[], own: SyncSession) => void;
 }
 
 export interface ModuleRuntimeSnapshot {
@@ -66,6 +82,8 @@ export interface ModuleRuntimeSnapshot {
   statusMessage: string;
   isError: boolean;
   isPendingWrite: boolean;
+  settlementStage: WriteSettlementStage | null;
+  settlementError: string | null;
   busy: boolean;
   accessing: boolean;
   preparing: boolean;
@@ -87,6 +105,7 @@ export interface ModuleRuntime {
     success?: () => void | Promise<void>,
   ) => Promise<Record<string, unknown> | undefined> | undefined;
   readonly sendPending: () => Promise<Record<string, unknown> | undefined>;
+  readonly retrySettlement: () => Promise<void>;
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => ModuleRuntimeSnapshot;
   readonly setStatus: (message: string, isError?: boolean) => void;
@@ -112,6 +131,7 @@ function createModuleRuntime(
   let runEpoch = 0;
   let statusMessage = "正在接入…";
   let isError = false;
+  let settlementErrorText: string | null = null;
   let unregisterHandle: (() => void) | null = null;
   let cleanupEvents: (() => void)[] = [];
   let version = 0;
@@ -154,6 +174,8 @@ function createModuleRuntime(
     statusMessage,
     isError: false,
     isPendingWrite: false,
+    settlementStage: null,
+    settlementError: null,
     busy: false,
     accessing: false,
     preparing: false,
@@ -171,6 +193,12 @@ function createModuleRuntime(
     if (!started) return;
     const own = io.session;
     const pending = writeResultUnknown(io);
+    const settlementStage: WriteSettlementStage | null = io.pending?.result
+      ? "receipt"
+      : (io.completion?.stage ?? null);
+    const settlementError = io.pending?.result
+      ? settlementErrorText
+      : (io.completion?.errorMessage ?? null);
     const mode: ConnectionMode = own?.offline
       ? "offline"
       : restoring || io.accessing
@@ -183,13 +211,16 @@ function createModuleRuntime(
       !io.busy &&
       !io.accessing &&
       !io.preparing &&
-      !io.pending;
+      !io.pending &&
+      !io.completion;
     snapshot = {
       session: own,
       mode,
       statusMessage,
       isError,
       isPendingWrite: pending,
+      settlementStage,
+      settlementError,
       busy: io.busy,
       accessing: io.accessing,
       preparing: io.preparing,
@@ -212,6 +243,8 @@ function createModuleRuntime(
     io.session?.controller.abort();
     io.session = null;
     io.pending = null;
+    io.completion = null;
+    settlementErrorText = null;
     io.busy = false;
     io.preparing = false;
     io.writeProgress = "";
@@ -226,6 +259,7 @@ function createModuleRuntime(
   const io: WorkspaceIO = {
     session: null,
     pending: null,
+    completion: null,
     busy: false,
     accessing: false,
     preparing: false,
@@ -235,6 +269,10 @@ function createModuleRuntime(
     snapshotsChanged: (own) => {
       if (!started) return;
       currentOpts.onSnapshotsChanged?.(own);
+    },
+    changesApplied: (changes) => {
+      if (!started || !io.session) return;
+      currentOpts.onChangesApplied?.(changes, io.session);
     },
     api: async () => {
       throw currentOpts.failure("cancelled");
@@ -259,16 +297,93 @@ function createModuleRuntime(
       )
     : null;
 
+  async function runSettlement(): Promise<Record<string, unknown> | undefined> {
+    const completion = io.completion;
+    const own = io.session;
+    if (!completion || !own || own !== completion.item.own) return undefined;
+    const { result, item } = completion;
+    if (!completion.receiptApplied) {
+      completion.receiptApplied = true;
+      currentOpts.pendingWrites?.onReceipt?.(result, item);
+    }
+    try {
+      if (completion.stage === "sync") {
+        if (own.offline) {
+          throw currentOpts.failure("offline_unavailable");
+        }
+        io.writeProgress = "正在同步";
+        emit();
+        await io.sync?.();
+        if (own !== io.session) return result;
+        if (own.offline) {
+          throw currentOpts.failure("network");
+        }
+        completion.stage = "views";
+        completion.errorMessage = undefined;
+        emit();
+      }
+      if (completion.stage === "views") {
+        if (own.offline) {
+          throw currentOpts.failure("offline_unavailable");
+        }
+        io.writeProgress = "正在刷新当前视图";
+        emit();
+        await currentOpts.pendingWrites?.refreshAfterWrite?.(own, result, item);
+        if (own !== io.session) return result;
+      }
+      io.completion = null;
+      settlementErrorText = null;
+      io.busy = false;
+      io.writeProgress = "";
+      emit();
+      await currentOpts.pendingWrites?.onSettled?.(result, item);
+      return result;
+    } catch (error) {
+      if (own !== io.session) return result;
+      const hubError = error as HubError;
+      const stageLabel =
+        completion.stage === "sync" ? "同步本机副本失败" : "视图刷新失败";
+      const detail =
+        hubError.message ||
+        (error instanceof Error ? error.message : "请重试。");
+      const message = `已保存到服务器。${stageLabel}：${detail}`;
+      completion.errorMessage = message;
+      settlementErrorText = message;
+      setStatus(message, true);
+      if (currentOpts.pendingWrites?.show) {
+        currentOpts.pendingWrites.show(hubError, item, setStatus);
+      }
+      return result;
+    }
+  }
+
+  const useTwoPhaseSettlement = Boolean(
+    initialOpts.pendingWrites?.refreshAfterWrite,
+  );
+
   const pendingController = initialOpts.pendingWrites
     ? createPendingWrites(io, accessProxy, {
         failure: (code, status, data) =>
           currentOpts.failure(code, status, data),
         validReceipt: (item, result) =>
           currentOpts.pendingWrites!.validReceipt(item, result),
-        canCommit: () => !io.preparing,
+        canCommit: () => !io.preparing && !io.completion,
         confirmed: async (result, item, reload) => {
-          await currentOpts.pendingWrites!.confirmed(result, item, reload);
+          await currentOpts.pendingWrites?.confirmed?.(result, item, reload);
         },
+        settle: useTwoPhaseSettlement
+          ? async (result, item) => {
+              io.completion = {
+                result,
+                item,
+                stage: "sync",
+                receiptApplied: false,
+              };
+              settlementErrorText = null;
+              emit();
+              await runSettlement();
+            }
+          : undefined,
         rejected: (error, item) => {
           if (currentOpts.pendingWrites?.rejected) {
             currentOpts.pendingWrites.rejected(error, item, setStatus);
@@ -277,9 +392,16 @@ function createModuleRuntime(
           }
         },
         show: (error, item) => {
+          if (item?.result) {
+            const detail =
+              error.message || "本地存储写入失败。";
+            const message = `已保存到服务器。本机回执记录更新失败：${detail}`;
+            settlementErrorText = message;
+            setStatus(message, true);
+          }
           if (currentOpts.pendingWrites?.show) {
             currentOpts.pendingWrites.show(error, item, setStatus);
-          } else {
+          } else if (!item?.result) {
             setStatus(error.message || "操作未完成。", true);
           }
         },
@@ -290,7 +412,15 @@ function createModuleRuntime(
   async function refresh({ sync = true }: { sync?: boolean } = {}): Promise<void> {
     const own = io.session;
     const epoch = runEpoch;
-    if (!started || !own || io.busy || io.accessing || io.preparing || io.pending) {
+    if (
+      !started ||
+      !own ||
+      io.busy ||
+      io.accessing ||
+      io.preparing ||
+      io.pending ||
+      io.completion
+    ) {
       return;
     }
     io.busy = true;
@@ -309,12 +439,47 @@ function createModuleRuntime(
   }
   io.refresh = refresh;
 
+  async function retrySettlement(): Promise<void> {
+    if (!started || !io.session || io.busy || io.accessing) return;
+    if (!io.completion && !io.pending?.result) {
+      await refresh({ sync: true });
+      return;
+    }
+    if (io.session.offline) {
+      await reconnectOnline();
+    }
+    if (!started || !io.session || io.session.offline || io.busy || io.accessing) {
+      return;
+    }
+    // Receipt was already confirmed by server: NEVER re-send HTTP mutation here.
+    if (io.pending?.result) {
+      await pendingController?.sendPending();
+      return;
+    }
+    const completion = io.completion;
+    const own = io.session;
+    const epoch = runEpoch;
+    if (!completion) return;
+    io.busy = true;
+    setStatus("已保存到服务器，正在更新页面。", false);
+    try {
+      await runSettlement();
+    } finally {
+      if (isEpochActive(epoch) && own === io.session) {
+        io.busy = false;
+        io.writeProgress = "";
+        emit();
+      }
+    }
+  }
+
   async function activate(
     saved: StoredAreaState,
     epoch: number,
   ): Promise<void> {
     if (!isEpochActive(epoch)) return;
     const opts = currentOpts;
+    const previous = io.session;
     opts.onDisconnected?.();
     const own = await activateModule(
       io,
@@ -325,20 +490,42 @@ function createModuleRuntime(
       (code, status, data) => currentOpts.failure(code, status, data),
     );
     if (!isEpochActive(epoch) || own !== io.session) return;
+    const sameContext =
+      previous?.clientId === own.clientId &&
+      previous?.generation === own.generation;
+    const retainedReceipt = sameContext ? io.pending?.result : undefined;
     if (saved.pending) {
-      io.pending = { ...saved.pending, own, durable: true };
+      io.pending = {
+        ...saved.pending,
+        own,
+        durable: true,
+        ...(retainedReceipt ? { result: retainedReceipt } : {}),
+      };
     }
-    if (opts.onActivated) {
+    if (!sameContext) {
+      io.completion = null;
+      settlementErrorText = null;
+    } else if (io.completion) {
+      io.completion = {
+        ...io.completion,
+        item: { ...io.completion.item, own },
+      };
+    }
+    if (opts.onActivated && !io.pending && !io.completion) {
       await opts.onActivated(own, saved);
     }
     if (!isEpochActive(epoch) || own !== io.session) return;
-    isError = false;
+    isError = Boolean(io.completion || io.pending?.result);
     statusMessage = own.offline
       ? (opts.offlineStatusMessage ??
         "当前显示离线副本，恢复联网后可核对会话并查看最新数据。")
-      : io.pending
-        ? (opts.pendingStatusMessage ?? "上次请求结果未知，请原样重试。")
-        : (opts.onlineStatusMessage ?? "已连接，可搜索或打开任意模块。");
+      : io.pending?.result
+        ? (settlementErrorText ?? "已保存到服务器，请重试更新本机回执。")
+        : io.completion
+          ? (io.completion.errorMessage ?? "已保存到服务器，请完成刷新。")
+          : io.pending
+            ? (opts.pendingStatusMessage ?? "上次请求结果未知，请原样重试。")
+            : (opts.onlineStatusMessage ?? "已连接，可搜索或打开任意模块。");
     emit();
   }
 
@@ -427,6 +614,8 @@ function createModuleRuntime(
     io.accessing = false;
     io.busy = false;
     io.preparing = false;
+    io.completion = null;
+    settlementErrorText = null;
     io.writeProgress = "";
     statusMessage = "正在接入…";
     isError = false;
@@ -480,6 +669,8 @@ function createModuleRuntime(
     io.session?.controller.abort();
     io.session = null;
     io.pending = null;
+    io.completion = null;
+    settlementErrorText = null;
     io.busy = false;
     io.accessing = false;
     io.preparing = false;
@@ -497,6 +688,7 @@ function createModuleRuntime(
     commit: (path, method, body, success) =>
       pendingController?.commit(path, method, body, success),
     sendPending: async () => pendingController?.sendPending(),
+    retrySettlement,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {

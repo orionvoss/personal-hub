@@ -39,7 +39,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: "记账",
     icon: Wallet,
     description: "账户、流水、预算与周期账单",
-    migrated: false,
+    migrated: true,
   },
   {
     href: "/materials",

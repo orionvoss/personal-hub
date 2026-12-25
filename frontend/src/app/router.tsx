@@ -10,14 +10,9 @@ import {
   type ReactNode,
 } from "react";
 
-export const SPA_ROUTES = new Set<string>(["/", "/materials"]);
+export const SPA_ROUTES = new Set<string>(["/", "/materials", "/finance"]);
 
-export const LEGACY_ROUTES = new Set<string>([
-  "/calendar",
-  "/finance",
-  "/mail",
-  "/probe",
-]);
+export const LEGACY_ROUTES = new Set<string>(["/calendar", "/mail", "/probe"]);
 
 export function isSpaPath(href: string): boolean {
   try {

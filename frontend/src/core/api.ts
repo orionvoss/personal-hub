@@ -38,6 +38,62 @@ export function validVersionReceipt(
   );
 }
 
+export function validUnchangedReceipt(
+  data: Record<string, unknown>,
+  field: string,
+): boolean {
+  return (
+    data.unchanged === true &&
+    data[field] === null &&
+    data.sequence === null &&
+    typeof data.reference_sequence === "number" &&
+    Number.isSafeInteger(data.reference_sequence) &&
+    data.reference_sequence >= 0 &&
+    (data.changes === undefined ||
+      (Array.isArray(data.changes) && data.changes.length === 0))
+  );
+}
+
+export function validCompositeReceipt(
+  data: Record<string, unknown>,
+  field: string,
+  expectedId: string,
+  baseVersion: number,
+  validateSnapshot?: (snapshot: Record<string, unknown>) => boolean,
+): boolean {
+  if (!validVersionReceipt(data, field, expectedId, baseVersion)) return false;
+  if (!Array.isArray(data.changes) || data.changes.length < 1) return false;
+  let lastSequence = 0;
+  let matchedTarget = false;
+  for (const entry of data.changes) {
+    if (!isObject(entry)) return false;
+    const seq = entry.sequence;
+    if (
+      typeof seq !== "number" ||
+      !Number.isSafeInteger(seq) ||
+      seq <= lastSequence
+    ) {
+      return false;
+    }
+    lastSequence = seq;
+    const snapshot = entry[field];
+    if (
+      !isObject(snapshot) ||
+      typeof snapshot.id !== "string" ||
+      typeof snapshot.version !== "number" ||
+      !Number.isSafeInteger(snapshot.version) ||
+      snapshot.version <= 0
+    ) {
+      return false;
+    }
+    if (validateSnapshot && !validateSnapshot(snapshot)) return false;
+    if (snapshot.id === expectedId && snapshot.version === baseVersion + 1) {
+      matchedTarget = true;
+    }
+  }
+  return lastSequence === data.sequence && matchedTarget;
+}
+
 function checkEntry(response: Response, failure: ErrorFactory): void {
   if (
     response.status === 404 &&

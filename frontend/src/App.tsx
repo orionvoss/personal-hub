@@ -1,22 +1,50 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { RouterProvider, useRouter } from "./app/router";
 import { WorkbenchShell } from "./components/shell/WorkbenchShell";
+import { Skeleton } from "./components/ui/skeleton";
 import { HubProvider } from "./core/hub-context";
 import { HomePage } from "./pages/HomePage";
-import { MaterialsPage } from "./pages/MaterialsPage";
+
+const MaterialsPage = lazy(() =>
+  import("./pages/MaterialsPage").then((m) => ({ default: m.MaterialsPage })),
+);
+const FinancePage = lazy(() =>
+  import("./pages/FinancePage").then((m) => ({ default: m.FinancePage })),
+);
+
+function RouteFallback() {
+  return (
+    <div className="space-y-4">
+      <Skeleton className="h-9 w-48 rounded-lg" />
+      <Skeleton className="h-44 w-full rounded-xl" />
+    </div>
+  );
+}
 
 function ActiveRoute() {
   const { pathname } = useRouter();
   const isMaterials = pathname === "/materials";
-  const pageTitle = isMaterials ? "资料" : "工作台";
+  const isFinance = pathname === "/finance";
+  const pageTitle = isMaterials ? "资料" : isFinance ? "记账" : "工作台";
 
   useEffect(() => {
     document.title = `${pageTitle} · Personal Hub`;
   }, [pageTitle]);
 
   return (
-    <WorkbenchShell pageTitle={pageTitle} hidePendingBanner={isMaterials}>
-      {isMaterials ? <MaterialsPage /> : <HomePage />}
+    <WorkbenchShell
+      pageTitle={pageTitle}
+      hidePendingBanner={isMaterials || isFinance}
+    >
+      <Suspense fallback={<RouteFallback />}>
+        {isMaterials ? (
+          <MaterialsPage />
+        ) : isFinance ? (
+          <FinancePage />
+        ) : (
+          <HomePage />
+        )}
+      </Suspense>
     </WorkbenchShell>
   );
 }

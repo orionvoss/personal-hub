@@ -82,55 +82,37 @@ async function localRuntime(seed = initial(), options = {}) {
   return { env, io, access, offline, requests, ...hubKey, get releases() { return releases; } };
 }
 
-async function checkFinanceEditor() {
-  const controls = new Map();
-  const $ = (id) => {
-    if (!controls.has(id)) controls.set(id, element("input"));
-    return controls.get(id);
-  };
-  const { createEditor } = await module("../finance/editor", ["createEditor"], { $ });
-  const io = { session: {}, lock() {} }, editor = createEditor({ io });
-  const remove = { textContent: "删除" }, end = { textContent: "结束计划" };
-  assert.equal(editor.confirmAction(remove, "确认删除"), false);
-  assert.equal(editor.confirmAction(end, "确认结束"), false);
-  assert.equal(remove.textContent, "删除");
-  editor.changed();
-  assert.equal(end.textContent, "结束计划");
-  assert.equal(editor.confirmAction(end, "确认结束"), false);
-  assert.equal(editor.confirmAction(end, "确认结束"), true);
-
-  // Closing during a read must invalidate its result without unlocking the next read.
-  $("editor").close = () => {};
-  let releaseOld, releaseNext, applied = false;
-  const old = editor.read(async (check) => {
-    await new Promise((resolve) => { releaseOld = resolve; });
-    check();
-    applied = true;
-  });
-  editor.close();
-  const next = editor.read(() => new Promise((resolve) => { releaseNext = resolve; }));
-  releaseOld();
-  await old;
-  assert.equal(applied, false);
-  assert.equal(io.preparing, true);
-  releaseNext();
-  await next;
-  assert.equal(io.preparing, false);
-
-  const { createTransactions } = await module("../finance/transactions", ["createTransactions"], { $ });
-  const transactions = createTransactions({ editor: { current: { mode: "transaction" } } });
-  $("from-amount").value = "12.12345678";
-  $("to-amount").value = "7";
-  $("budget-flag").checked = true;
-  $("kind").value = "income";
-  const income = transactions.operation().data;
-  assert.equal(income.from, null);
-  assert.equal(income.to.amount, "7");
-  assert.equal(income.included_in_budget, false);
-  $("kind").value = "expense";
-  const expense = transactions.operation().data;
-  assert.equal(expense.to, null);
-  assert.equal(expense.from.amount, "12.12345678");
+async function checkFinanceDomains() {
+  const { financeOffline, financeReferences } = await module(
+    "../domains",
+    ["financeOffline", "financeReferences"],
+    {
+      URLSearchParams,
+      timeOffline: { isCacheable: () => false },
+      timeReferences: [],
+      mailReferences: [],
+      createReferenceTools: () => ({}),
+    },
+  );
+  assert.equal(financeReferences.length, 1);
+  assert.equal(financeReferences[0].href("tx-1"), "/finance?open=entry&id=tx-1");
+  assert.equal(
+    financeReferences[0].cachedTitle({ kind: "account", data: { name: "主卡" } }),
+    "主卡",
+  );
+  assert.equal(
+    financeReferences[0].cachedTitle({ kind: "budget", data: {} }),
+    "月预算",
+  );
+  assert.equal(
+    financeOffline.isCacheable(new URL("https://offline.example/finance/accounts"), "GET"),
+    true,
+  );
+  assert.equal(
+    financeOffline.isCacheable(new URL("https://offline.example/finance/commands"), "POST"),
+    false,
+  );
+  return { financeOffline, financeReferences };
 }
 
 async function checkCacheRecovery(activateModule, timeSync) {
@@ -197,24 +179,13 @@ async function checkCacheRecovery(activateModule, timeSync) {
 }
 
 export async function checkOfflineState() {
-  await checkFinanceEditor();
+  const { financeOffline } = await checkFinanceDomains();
   // Whole-state read/modify/write calls must compose, even before the first transaction completes.
   const serial = await localRuntime();
   const receiptHelpers = { validVersionReceipt: serial.requests.validVersionReceipt };
   const { timeOffline, timeSync, validTimeReceipt } = await module("../time/snapshot",
     ["timeOffline", "timeSync", "validTimeReceipt"], receiptHelpers);
   const { validMailReceipt } = await module("../mail/snapshot", ["validMailReceipt"], receiptHelpers);
-  const { financeOffline, historyDirectory } = await module("../finance/snapshot", ["financeOffline", "historyDirectory"], receiptHelpers);
-  const ledger = { cursor: 5, state: new Map([
-    ["finance:a", { kind: "account", id: "a" }],
-    ["finance:t", { kind: "transaction", data: { category: "餐饮" } }],
-    ["finance:old", { kind: "transaction", deleted: true }],
-    ["mail:m", { kind: "account", id: "m" }],
-  ]) };
-  const directory = historyDirectory(ledger, 5);
-  assert.deepEqual(Array.from(directory.accounts, (a) => a.id), ["a"]);
-  assert.deepEqual([...directory.categories], ["餐饮"]);
-  assert.equal(historyDirectory(ledger, 6), null);
 
   await Promise.all([
     serial.access.save({ cursor: 1, snapshots: [["todo:t", { id: "t", version: 1 }]] }, client.id),
