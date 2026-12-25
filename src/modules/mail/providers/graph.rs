@@ -530,6 +530,42 @@ impl Graph {
                         }
                     }
                     Some("#microsoft.graph.referenceAttachment") => {
+                        // sourceUrl is specific to referenceAttachment and excluded by the list projection.
+                        if attachment.reference_url.is_none() {
+                            let detail = http_send(
+                                &self.client,
+                                Method::GET,
+                                self.url(&[
+                                    "me",
+                                    "messages",
+                                    id,
+                                    "attachments",
+                                    &attachment.remote_id,
+                                ])?,
+                                Some((token, true)),
+                                None,
+                                MAX_JSON_BYTES,
+                                true,
+                            )
+                            .await;
+                            match detail {
+                                Ok(response) => {
+                                    let raw = response.json(false)?;
+                                    if raw["id"] != attachment.remote_id
+                                        || raw["@odata.type"]
+                                            != "#microsoft.graph.referenceAttachment"
+                                    {
+                                        return Err(ProviderError::new(
+                                            "mail_remote_identity_mismatch",
+                                        ));
+                                    }
+                                    attachment.raw["sourceUrl"] = raw["sourceUrl"].clone();
+                                    attachment = parse_attachment(attachment.raw)?;
+                                }
+                                Err(error) if error.code == "mail_remote_not_found" => {}
+                                Err(error) => return Err(error),
+                            }
+                        }
                         attachment.availability = Reference
                     }
                     _ => {}

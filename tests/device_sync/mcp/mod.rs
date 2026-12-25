@@ -205,7 +205,10 @@ fn mcp_wire_lifecycle_stdout_purity_and_no_default_database() {
     assert!(!f.db.exists());
     assert!(!f.directory.path().join("data").exists());
     f.assert_no_credentials_in_logs(&raw.log, &[&header]);
-    assert!(fs::read_to_string(&raw.log).unwrap().is_empty());
+    let log = fs::read_to_string(&raw.log).unwrap();
+    assert!(log.contains("component=mcp operation=send code=service_unavailable"));
+    assert!(log.contains("operation=call_tool tool=transaction_create"));
+    assert!(!log.contains("amount") && !log.contains("request_id"));
 }
 
 #[test]

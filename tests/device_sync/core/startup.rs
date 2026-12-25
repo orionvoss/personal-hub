@@ -52,10 +52,9 @@ fn startup_defaults_restart_occupied_port_and_relative_paths_use_owned_processes
     let mut command = f.command();
     command
         .current_dir(&launch)
-        .env_remove("PERSONAL_HUB_DB_PATH")
-        .env_remove("PERSONAL_HUB_BIND");
+        .env_remove("PERSONAL_HUB_DB_PATH");
     let mut s = Server::start_command(&f, command);
-    assert_eq!(s.address, "127.0.0.1:3000");
+    assert!(s.address.starts_with("127.0.0.1:"));
     assert!(f.db.is_file());
     assert_eq!(f.count("PRAGMA user_version"), SCHEMA_VERSION);
     for table in ["time_projects", "todos", "events", "calendar_series"] {

@@ -22,7 +22,9 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 
 该入口按顺序执行仓库全部 Shell 脚本语法检查（覆盖 `deploy/common.sh`、`scripts/*.sh`（含 `bootstrap-agent.sh` 内层脚本）、`scripts/personal-hubctl`、`scripts/update-personal-hub` 与 `tests/device_sync/probe-install.sh`）、`fmt --check`、全目标严格 `clippy --workspace --all-targets --locked -D warnings`、构建与 `cargo test --workspace --locked`。真实进程的配置、启动、重启、退出、新库初始化、健康及静态资源回归已归入 `tests/device_sync/core/{startup,assets}.rs`；全新安装、备份恢复与升级在 `core/install.rs` 中由 `cargo test` 一次执行。当前完整验收不依赖 Python 或 Node；Rust 资源场景核对全部静态文件、同源安全响应头和原生模块引用图，新增网页行为另在真实浏览器验证。
 
-工具链由根目录 `rust-toolchain.toml` 统一固定为 `stable`（含 `rustfmt`、`clippy`）。GitHub Actions 在 `.github/workflows/ci.yml` 按改动路径轻量分流（纯文档改动跳过编译，Shell/Web/探针/主站各自运行最小必要检查且不做 `--release` 构建）；正式 Linux Release 仍由手动触发的 `.github/workflows/publish-linux-release.yml` 负责。
+工具链由根目录 `rust-toolchain.toml` 统一固定为 `stable`（含 `rustfmt`、`clippy`）。CI 对服务端、Agent、探针、测试、网页、部署、脚本及工作流改动调用同一入口，覆盖四模块、核心、探针与 MCP 的全部常规集成测试。纯文档改动跳过编译，网页检查另行运行。手动发布在 main 的同一提交先执行该入口，失败即停止打包与发布。
+
+验收使用调用者的网络环境。需要 WSL 开发代理时运行 `scripts/dev-env.sh scripts/check-server.sh`。入口先构建整个工作区并传入 Agent 路径。单独执行探针集成测试时，测试进程自动用 Cargo 构建一次 Agent。普通用户直接验证只读配置目录、注册与上报，root 环境降权运行 Agent。模拟安装走私有前缀，普通用户夹具仅略过生产 systemd 安装的 root 检查。真实 Mox、资源测量及交互式浏览器夹具仍需单独运行。
 
 有范围明确的变更时，先运行受影响场景：
 
@@ -61,7 +63,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 按可观察行为和独立失败条件划分测试层级：纯解析与计算边界放在单元测试；配置生效、HTTP、持久化、初始化与重启放在真实进程测试。不同领域的事务、旧收据和恢复场景即使结构相近，也验证各自的权威与历史，不能仅因代码相似而删去。
 
-测试只创建私有临时数据库、模拟凭据和受控进程；curl 显式 `--noproxy '*'`，凭据从临时文件读入，不在日志记录正文或认证头。停止前核对 PID、可执行文件及精确数据库路径。默认地址测试要求 3000 端口空闲；遇到占用先调查，不停止其他服务。10 轮 × 每轮 8 个认证 keep-alive 的停机退出/重启回归保留在 `time/todos/deadlines.rs`。
+测试只创建私有临时数据库、模拟凭据和受控进程；curl 显式 `--noproxy '*'`，凭据从临时文件读入，不在日志记录正文或认证头。停止前核对 PID、可执行文件及精确数据库路径。单元测试核对默认地址，启动测试由系统分配回环端口，并用自身监听器验证端口占用。10 轮 × 每轮 8 个认证 keep-alive 的停机退出/重启回归保留在 `time/todos/deadlines.rs`。
 
 ## 脚本用途审计
 

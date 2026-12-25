@@ -128,6 +128,21 @@ fn material_kinds_conflicts_and_real_file_backup() {
         sequence
     );
 
+    // Simulate a database failure while processing private note content.
+    f.connection()
+        .execute_batch(
+            "CREATE TRIGGER fail_note BEFORE INSERT ON material_entries
+        BEGIN SELECT RAISE(ABORT, 'private-material-db-detail'); END;",
+        )
+        .unwrap();
+    assert_eq!(create(&f, &s, &a, "note", "note", note.clone()).status, 500);
+    f.connection()
+        .execute_batch("DROP TRIGGER fail_note")
+        .unwrap();
+    let log = fs::read_to_string(&s.log).unwrap();
+    assert!(log.contains("/materials/commands") && log.contains("status=500"));
+    assert!(!log.contains("private-material-db-detail") && !log.contains("zircon observation"));
+
     for (id, kind, value) in [
         ("note", "note", note.clone()),
         ("bookmark", "bookmark", bookmark.clone()),

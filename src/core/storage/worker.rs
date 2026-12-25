@@ -66,6 +66,12 @@ impl SqliteWorker {
         })
         .await
         .map_err(|_| {
+            tracing::error!(
+                component = "database",
+                database = self.label,
+                operation,
+                "worker failed"
+            );
             format!(
                 "{} {}: {operation} worker failed",
                 self.label,
@@ -73,6 +79,12 @@ impl SqliteWorker {
             )
         })?;
         result.map_err(|error| {
+            tracing::error!(
+                component = "database",
+                database = self.label,
+                operation,
+                "operation failed"
+            );
             format!(
                 "{} {}: cannot {operation}: {error}",
                 self.label,

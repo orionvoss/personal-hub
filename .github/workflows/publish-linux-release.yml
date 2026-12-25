@@ -16,11 +16,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Run backend acceptance before packaging
+        run: |
+          rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          scripts/check-server.sh
       - name: Build and package
         id: package
         shell: bash
         run: |
-          rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install stable --profile minimal
           label="$(TZ=UTC git show -s --format=%cd --date=format-local:%Y.%m.%d "$GITHUB_SHA")-${GITHUB_SHA:0:7}"
           PHUB_RELEASE_VERSION="$label" cargo build --locked --release --workspace --bins
           directory="$RUNNER_TEMP/personal-hub-release"

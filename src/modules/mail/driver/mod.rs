@@ -271,7 +271,13 @@ async fn run(db: Arc<Database>, job: SyncJob, account: AccountData) {
     let (state, cursors, error) = match result {
         Ok(cursors) => ("complete", cursors, None),
         Err(error) => {
-            tracing::warn!(code = error.code, "mail receive sync failed");
+            tracing::warn!(
+                component = "mail",
+                operation = "sync",
+                provider = account.provider.as_str(),
+                code = error.code,
+                "mail receive sync failed"
+            );
             ("failed", vec![], Some(error.code))
         }
     };

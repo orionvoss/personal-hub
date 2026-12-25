@@ -382,6 +382,11 @@ pub(super) fn graph_dispatch(
                                 json!({"value":list.iter().map(|(v,_)|v.clone()).collect::<Vec<_>>()}),
                             ));
                         }
+                        ("GET", Some("ref"), false) if id == "cloud-file" => {
+                            let mut detail = list[0].0.clone();
+                            detail["sourceUrl"] = json!("https://example.test/share/file");
+                            return Some(json_response(200, detail));
+                        }
                         ("GET", Some(aid), true) => {
                             return list.iter().find(|(v, _)| v["id"] == aid).map(|(_, b)| {
                                 bytes_response("application/octet-stream", b.clone())

@@ -40,7 +40,12 @@ pub(crate) async fn entry(arguments: &[OsString]) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         // Do not render library errors, configuration, credentials or tool input.
-        eprintln!("{message}");
+        let operation = if arguments.get(1).is_some_and(|a| a == "login") {
+            "login"
+        } else {
+            "serve"
+        };
+        eprintln!("level=error component=mcp operation={operation} {message}");
         ExitCode::FAILURE
     }
 }
@@ -127,6 +132,11 @@ impl ServerHandler for Adapter {
         };
         let failed = !matches!(result["outcome"].as_str(), Some("read" | "confirmed"));
         let mut reply = if failed {
+            // The name has passed catalog lookup. Never echo remote error codes or arguments.
+            eprintln!(
+                "level=warn component=mcp operation=call_tool tool={}",
+                request.name
+            );
             CallToolResult::structured_error(result.clone())
         } else {
             CallToolResult::structured(result.clone())

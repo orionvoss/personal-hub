@@ -171,7 +171,7 @@ pub(crate) struct Callback {
     pub(crate) code: Option<String>,
     pub(crate) error: Option<String>,
 }
-pub(crate) async fn callback(db: Arc<Database>, q: Callback) -> Result<&'static str, ApiError> {
+pub(crate) async fn callback(db: Arc<Database>, q: Callback) -> Result<(), ApiError> {
     let auth = storage::internal(db.clone(), move |tx| {
         let hash = state_hash(&q.state)?;
         let provider: String = tx
@@ -195,12 +195,7 @@ pub(crate) async fn callback(db: Arc<Database>, q: Callback) -> Result<&'static 
     let private = secrets
         .open(&auth.account_id, auth.provider.as_str(), &auth.private)
         .map_err(provider_error)?;
-    let result = complete_callback(db, auth, q.code, q.error, config, secrets, private).await;
-    Ok(if result.is_ok() {
-        "/mail?authorization=complete"
-    } else {
-        "/mail?authorization=failed"
-    })
+    complete_callback(db, auth, q.code, q.error, config, secrets, private).await
 }
 async fn complete_callback(
     db: Arc<Database>,
@@ -310,6 +305,14 @@ pub(crate) async fn credentials_with_refresh(
         }
         _ => return Err(ApiError::bad_request("mail_provider_mismatch")),
     }
+    .inspect_err(|error| {
+        tracing::warn!(
+            component = "oauth",
+            operation = "refresh",
+            code = error.code,
+            "authorization failed"
+        )
+    })
     .map_err(provider_error)?;
     let data = serde_json::to_value(refreshed).map_err(|_| ApiError::internal())?;
     let encrypted = secrets

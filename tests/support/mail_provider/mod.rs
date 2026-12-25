@@ -385,6 +385,9 @@ impl MailProvider {
     pub(crate) fn add_graph_message(&self, id: &str, subject: &str) {
         let mut state = self.state.lock().unwrap();
         let mut message = graph_message(id, "inbox", subject);
+        if id == "cloud-file" {
+            state.attachments.insert(id.into(),vec![(json!({"@odata.type":"#microsoft.graph.referenceAttachment","id":"ref","name":"cloud.txt","size":0}),vec![])]);
+        }
         if id == "huge-file" {
             state.attachments.insert(id.into(),vec![(json!({"@odata.type":"#microsoft.graph.fileAttachment","id":"large","name":"test.bin","size":67108864}),vec![])]);
         }

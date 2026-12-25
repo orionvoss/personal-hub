@@ -325,6 +325,9 @@ fn mail_program_sessions_authorize_graph_with_bound_one_use_state() {
         1
     );
     callback(&f, &s, &state, "failed");
+    let log = fs::read_to_string(&s.log).unwrap();
+    assert!(log.contains("component=\"oauth\"") && log.contains("operation=\"callback\""));
+    assert!(!log.contains(&state) && !log.contains("isolated-code"));
     assert_eq!(
         f.count("SELECT revision FROM mail_credentials WHERE account_id='native-graph'"),
         1
@@ -494,6 +497,17 @@ fn mail_graph_isolates_single_message_error_and_persists_completed_folder_cursor
     let partial = operation(&f, &s, &h, "graph-partial-fail", "outlook");
     assert_eq!(partial["state"], "failed", "{partial}");
     assert_eq!(partial["error"], "mail_remote_failure");
+    let log = fs::read_to_string(&s.log).unwrap();
+    assert!(log.contains("operation=\"refresh\"") && log.contains("operation=\"sync\""));
+    for secret in [
+        "isolated-refresh",
+        "isolated-graph-access",
+        "SimulatedFailure",
+        "Graph g2",
+        "outlook@example.test",
+    ] {
+        assert!(!log.contains(secret));
+    }
     assert_eq!(
         object(&f, &s, &h, "accounts", "outlook")["data"]["status"],
         "ready"
@@ -536,6 +550,10 @@ fn mail_graph_isolates_single_message_error_and_persists_completed_folder_cursor
         3
     );
 
+    peer.add_graph_message("cloud-file", "cloud");
+    peer.add_graph_message("gone", "deleted before fetch");
+    peer.graph_fail_message("gone", 404);
+    peer.graph_fail_message("g1", 404);
     peer.add_graph_message("poison", "oversized");
     peer.graph_fail_message("poison", 413);
     peer.add_graph_message("after-poison", "next");
@@ -552,6 +570,15 @@ fn mail_graph_isolates_single_message_error_and_persists_completed_folder_cursor
         get("huge-file")["data"]["attachments"][0]["availability"],
         "too_large"
     );
+    assert_eq!(
+        get("cloud-file")["data"]["attachments"][0]["reference_url"],
+        "https://example.test/share/file"
+    );
+    assert_eq!(f.count("SELECT count(*) FROM mail_objects WHERE kind='message' AND json_extract(data,'$.remote_id')='gone'"), 0);
+    let missing = get("g1");
+    assert_eq!(missing["data"]["remote_missing"], true);
+    assert_eq!(missing["data"]["content_complete"], true);
+    assert_eq!(missing["data"]["subject"], g1_recovered["data"]["subject"]);
     let version = get("poison")["version"].clone();
     assert_eq!(
         operation(&f, &s, &h, "graph-after-poison", "outlook")["state"],

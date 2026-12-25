@@ -18,7 +18,9 @@ scripts/package-release.sh \
 
 在私有新目录解包，进入包内目录后执行 `sha256sum --check SHA256SUMS`。正式安装前确认包来自可信源码／发布渠道；不要运行来历不明的安装脚本。也可直接从源码目录安装刚构建的二进制。
 
-官方 Linux x86_64 发布包由 GitHub Actions 的 **Publish Linux release** 手动生成。选择 `main` 运行，工作流在 Ubuntu 24.04 构建并把预编译包和 `personal-hub-linux-x86_64.sha256` 发到公开 Release。手工发布使用相同约定，Release 标签、打包的 `--version` 和 `personal-hub-<标签>.tar.gz` 中的标签一致。在压缩包所在目录用 `sha256sum` 对压缩包文件名生成校验附件。每个标签发布一次，修订使用新标签。
+官方 Linux x86_64 发布包由 GitHub Actions 的 **Publish Linux release** 手动生成。选择 `main` 运行，工作流在 Ubuntu 24.04 先运行 `scripts/check-server.sh`，通过后构建并把预编译包和 `personal-hub-linux-x86_64.sha256` 发到公开 Release。手工发布使用相同约定，Release 标签、打包的 `--version` 和 `personal-hub-<标签>.tar.gz` 中的标签一致。在压缩包所在目录用 `sha256sum` 对压缩包文件名生成校验附件。每个标签发布一次，修订使用新标签。
+
+2026-12-25 通过 GitHub 匿名仓库接口核对，`orionvoss/personal-hub` 为公开仓库（`private=false`、`visibility=public`）。Hub 与 Agent 安装升级脚本依赖公开的 `releases/latest/download/` 校验清单和 `releases/download/<标签>/` 发布包，当前可见性与免鉴权下载前提一致。改为私有前需重新安排发布包分发。
 
 ## 首次安装与初始化
 

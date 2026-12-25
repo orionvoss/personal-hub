@@ -30,7 +30,10 @@ fn real_io_lock_interruption_and_invalid_cli_environment_leave_sources_and_stagi
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("SQLite snapshot copy failed"));
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(log.contains("SQLite snapshot copy failed"));
+    assert!(log.contains("component=\"backup\"") && log.contains("operation=\"create\""));
+    assert!(!log.contains("io-failed-backup"));
     assert!(!target.exists());
     assert!(fs::read(&fixture.db).unwrap() == source);
     assert!(fixture.snapshot() == committed);

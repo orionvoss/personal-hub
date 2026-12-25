@@ -122,7 +122,7 @@ Gmail 首次列出所有消息（含垃圾邮件与垃圾箱），完整跟随 p
 
 同步保留最多 100,000 个身份／2,000 页／128 MiB 元数据一轮，MIME 逐封处理；超限明确失败且不推进完成游标。单封原始 MIME 32 MiB、单附件 10 MiB、最多 100 个附件及原件+附件等 50 MiB 上限仍适用。保存 Gmail `format=raw` 的实际 MIME 字节和其他响应元数据；不将 MIME 的 base64 字符串再次存进 raw JSON。MIME 解码使用 `mail-parser`，中文头部、地址组、实际附件和必要回复头保留；源未给出的 Bcc 不推测补造。
 
-Graph 递归读取文件夹并使用逐文件夹 delta。失效 delta 会重新对账，邮件使用 immutable ID 追踪。单封可重试拉取失败时记录不完整状态与首错并继续拉取同文件夹其余邮件及后续文件夹；某文件夹无失败邮件时处理完该文件夹即立即落盘其 `delta_link` 游标，含失败邮件的文件夹不推进游标，整轮结束若存在失败则返回首错标记为 `failed`；致命错误（如授权失效、本地操作失败或 delta 过期）立即中止。`$value` 的 MIME 表示由 Graph 生成。[Graph delta](https://learn.microsoft.com/en-us/graph/api/message-delta?view=graph-rest-1.0)、[immutable ID](https://learn.microsoft.com/en-us/graph/outlook-immutable-id)
+Graph 递归读取文件夹并使用逐文件夹 delta。失效 delta 会重新对账，邮件使用 immutable ID 追踪。增量列表中的邮件在读取详情时若已不存在，仅将已有本地邮件标为远端缺失，不创建占位。附件列表只取基础字段，引用型附件缺少来源链接时单独读取该附件元数据，保留通过校验的 `sourceUrl`。单封可重试拉取失败时记录不完整状态与首错并继续拉取同文件夹其余邮件及后续文件夹；某文件夹无失败邮件时处理完该文件夹即立即落盘其 `delta_link` 游标，含失败邮件的文件夹不推进游标，整轮结束若存在失败则返回首错标记为 `failed`；致命错误（如授权失效、本地操作失败或 delta 过期）立即中止。`$value` 的 MIME 表示由 Graph 生成。[Graph delta](https://learn.microsoft.com/en-us/graph/api/message-delta?view=graph-rest-1.0)、[immutable ID](https://learn.microsoft.com/en-us/graph/outlook-immutable-id)
 
 ### OAuth 验证边界
 

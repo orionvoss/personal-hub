@@ -206,7 +206,7 @@ async fn mark_tasks_dispatched_and_notify(
     let pending_ids: Vec<String> = pending_tasks.iter().map(|t| t.task_id.clone()).collect();
     let notify_ids = pending_ids.clone();
     let sid = server_id.to_owned();
-    if let Err(err) = probe_db
+    if probe_db
         .call("mark pending tasks dispatched", move |conn| {
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let _ = expire_stale_tasks(&tx, now)?;
@@ -219,9 +219,9 @@ async fn mark_tasks_dispatched_and_notify(
             tx.commit()?;
             Ok(())
         })
-        .await
+        .await.is_err()
     {
-        error!(server_id = %server_id, error = %err, "failed to mark pending tasks dispatched");
+        error!(component="probe", "failed to mark pending tasks dispatched");
         probe.requeue_remote_tasks(server_id, pending_tasks);
         return Err(ApiError::internal());
     }
@@ -349,8 +349,11 @@ pub(super) async fn agent_report_handler(
         .iter()
         .any(|i| i.metrics.is_some() || i.traffic_sample.is_some());
     let tz = if needs_tz {
-        Some(probe.hub_time_zone().await.map_err(|err| {
-            error!(error = %err, "cannot read hub time zone for agent report");
+        Some(probe.hub_time_zone().await.map_err(|_| {
+            error!(
+                component = "probe",
+                "cannot read hub time zone for agent report"
+            );
             ApiError::internal()
         })?)
     } else {
@@ -393,8 +396,8 @@ pub(super) async fn agent_report_handler(
         .await
     {
         Ok(out) => out,
-        Err(err) => {
-            error!(server_id = %authed_server_id, error = %err, "failed to ingest agent report batch");
+        Err(_) => {
+            error!(component="probe", "failed to ingest agent report batch");
             probe.requeue_remote_tasks(&authed_server_id, pending_tasks);
             return Err(ApiError::internal());
         }
@@ -451,8 +454,8 @@ pub(super) async fn agent_tasks_handler(
                 )
             })
             .await
-            .map_err(|err| {
-                error!(server_id = %authed_server_id, error = %err, "failed to record agent heartbeat");
+            .map_err(|_| {
+                error!(component = "probe", "failed to record agent heartbeat");
                 ApiError::internal()
             })?;
     }

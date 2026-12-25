@@ -232,6 +232,13 @@ fn owner_cached_auth_rollback_and_statement_context_rebinding() {
         .unwrap();
     let mutation = put("retry-after-auth-error", "only-once", 0, "durable");
     assert_eq!(push(&f, &s, &a, &mutation).status, 500);
+    let log = fs::read_to_string(&s.log).unwrap();
+    assert!(log.contains("component=\"http\"") && log.contains("status=500"));
+    assert!(log.contains("component=\"database\""));
+    assert!(
+        !log.contains("isolated auth rollback probe") && !log.contains("retry-after-auth-error")
+    );
+    f.assert_no_credentials_in_logs(&s.log, &[&a]);
     let last_seen = |id: &str| -> i64 {
         f.connection()
             .query_row(

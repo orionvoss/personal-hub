@@ -83,11 +83,14 @@ impl Client {
                 .header("Content-Type", "application/json")
                 .body(body.to_owned());
         }
-        let mut response = request
-            .send()
-            .await
-            .map_err(|_| Fault::local("service_unavailable"))?;
+        let mut response = request.send().await.map_err(|_| {
+            eprintln!("level=error component=mcp operation=send code=service_unavailable");
+            Fault::local("service_unavailable")
+        })?;
         let status = response.status().as_u16();
+        if status >= 500 {
+            eprintln!("level=error component=mcp operation=response status={status}");
+        }
         let mut bytes = Vec::new();
         while let Some(chunk) = response
             .chunk()

@@ -312,7 +312,18 @@ async fn oauth_callback(
         Ok(Query(q)) => oauth::callback(db, q).await,
         Err(_) => Err(ApiError::bad_request("invalid_query")),
     };
-    Redirect::to(result.unwrap_or("/mail?authorization=failed"))
+    match result {
+        Ok(()) => Redirect::to("/mail?authorization=complete"),
+        Err(error) => {
+            tracing::warn!(
+                component = "oauth",
+                operation = "callback",
+                code = error.code,
+                "authorization failed"
+            );
+            Redirect::to("/mail?authorization=failed")
+        }
+    }
 }
 
 async fn download(

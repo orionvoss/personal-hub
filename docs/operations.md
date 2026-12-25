@@ -8,6 +8,12 @@
 
 网页共享登录。工作台可以查看和撤销登录会话。离线可以查看缓存，提交需要联网。
 
+## 失败排查
+
+在服务标准错误或 systemd 日志中按时间和 `component` 查找。HTTP 5xx 记录路由模板及状态码，结合同时段 `database` 的操作名或 SQLite 错误类别排查。探针故障看 `probe`。备份命令失败看 `backup` 的 create、check 或 restore 和相邻的命令诊断。收信失败看 `mail` 的提供方与错误码，授权问题看 `oauth` 的 callback、refresh。MCP 适配器在自己的 stderr 记录发送失败、服务端 5xx 和失败的工具名，stdout 仅传协议。
+
+错误定位使用固定操作名、路由模板、受控错误码和数值状态。不要把请求 URL、授权头、OAuth 参数、邮件或资料正文、工具参数、SQL 或远端错误原文加入日志。
+
 ## 本地 AI / MCP 接入
 
 本机 AI 经 stdio 启动 Personal Hub 适配器。Windows 直接运行 personal-hub.exe，Linux 使用 personal-hub。适配器和浏览器访问同一 HTTPS 域名，开发实例也可使用回环 HTTP。先用访问密钥执行一次 `mcp login`，程序保存程序会话。当前共有 76 个工具，只读配置发现 33 个。[MCP 合同](mcp.md)

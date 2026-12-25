@@ -10,6 +10,25 @@ use super::*;
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 
+// Cargo only supplies CARGO_BIN_EXE for binaries of this package.
+fn agent_binary() -> PathBuf {
+    static AGENT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    AGENT
+        .get_or_init(|| {
+            if let Some(binary) = std::env::var_os("PHUB_TEST_AGENT_BIN") {
+                return binary.into();
+            }
+            let mut build = Command::new(env!("CARGO"));
+            build.args(["build", "--locked", "-p", "personal-hub-agent"]);
+            if !cfg!(debug_assertions) {
+                build.arg("--release");
+            }
+            assert!(build.status().unwrap().success(), "agent build failed");
+            Path::new(BINARY).with_file_name("personal-hub-agent")
+        })
+        .clone()
+}
+
 fn spawn_mock_http<F>(
     handler: F,
 ) -> (
@@ -648,11 +667,7 @@ impl AddrExt for Fixture {}
 fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
     let f = Fixture::new();
     let owner_hdr = f.add("probe-owner-2");
-    let agent_bin = Path::new(BINARY).with_file_name("personal-hub-agent");
-    assert!(
-        agent_bin.is_file(),
-        "personal-hub-agent must be built alongside personal-hub"
-    );
+    let agent_bin = agent_binary();
 
     // Pick a fixed free port so we can stop and restart the server at the same address.
     let bind_addr = {
@@ -895,9 +910,8 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
             .success()
     );
 
-    // Execute the generated command unchanged. The fixture substitutes local
-    // release downloads and maps systemd deployment to the real prefix installer.
-    if rustix::process::geteuid().is_root() {
+    // The fixture substitutes local downloads and maps systemd to the prefix installer.
+    {
         use std::io::Write;
         let create = request(
             &f,
@@ -923,6 +937,15 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
                 .as_str()
                 .expect("missing generated command");
             assert!(!command.contains(body["enrollment_token"].as_str().unwrap()));
+            // Only the systemd install requires privilege. Verify its guard before
+            // omitting that line for the isolated non-root prefix fixture.
+            let guard = "(( EUID == 0 )) || die '需要 root Bash'";
+            assert!(command.contains(guard));
+            let command = if rustix::process::geteuid().is_root() {
+                command.to_owned()
+            } else {
+                command.replacen(guard, ":", 1)
+            };
             let mut child = Command::new("bash")
                 .arg(
                     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1221,13 +1244,7 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
 #[test]
 fn probe_non_root_agent_systemd_permissions_and_preflight() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
-    let euid = rustix::process::geteuid().as_raw();
-    assert_eq!(
-        euid, 0,
-        "expected root test environment to validate runuser -u nobody"
-    );
-    let agent_bin = Path::new(BINARY).with_file_name("personal-hub-agent");
-    assert!(agent_bin.is_file());
+    let agent_bin = agent_binary();
 
     let f = Fixture::new();
     let owner_hdr = f.add("perm-owner");
@@ -1251,9 +1268,10 @@ fn probe_non_root_agent_systemd_permissions_and_preflight() {
         .to_owned();
 
     // Mirror /etc and /var/lib layout on Debian 13.
-    let sandbox_root = f.directory.path().join("systemd-equiv");
-    fs::create_dir(&sandbox_root).unwrap();
-    fs::set_permissions(&sandbox_root, fs::Permissions::from_mode(0o755)).unwrap();
+    // Never relax permissions on the fixture's parents or the caller's TMPDIR.
+    let sandbox = tempfile::tempdir_in("/tmp").unwrap();
+    let sandbox_root = sandbox.path();
+    fs::set_permissions(sandbox_root, fs::Permissions::from_mode(0o711)).unwrap();
     let etc_dir = sandbox_root.join("etc-personal-hub-agent");
     let state_dir = sandbox_root.join("var-lib-personal-hub-agent");
     fs::create_dir(&etc_dir).unwrap();
@@ -1264,7 +1282,7 @@ fn probe_non_root_agent_systemd_permissions_and_preflight() {
     fs::copy(&agent_bin, &bin_copy).unwrap();
     fs::set_permissions(&bin_copy, fs::Permissions::from_mode(0o755)).unwrap();
 
-    // Write root-owned 0600 token file (piped onto stdin by root, never directly readable by nobody).
+    // The installer passes the private enrollment token through stdin.
     let tok_file = sandbox_root.join("enroll.tok");
     let mut tf = OpenOptions::new()
         .write(true)
@@ -1280,171 +1298,10 @@ fn probe_non_root_agent_systemd_permissions_and_preflight() {
     let server_url = format!("http://{}", s.address);
     let euid = rustix::process::geteuid().as_raw();
 
-    if euid == 0 {
+    use std::os::unix::process::CommandExt;
+    let agent_uid = if euid == 0 {
         match chown(&etc_dir, Some(0), Some(65534)) {
-            Ok(()) => {
-                use std::os::unix::process::CommandExt;
-                let mut parent_tmp = sandbox_root.parent().unwrap().to_path_buf();
-                let mut restored_parents = Vec::new();
-                while parent_tmp.as_os_str() != "/" {
-                    let mode = fs::metadata(&parent_tmp).unwrap().mode() & 0o777;
-                    if mode & 0o001 == 0 {
-                        let _ = fs::set_permissions(
-                            &parent_tmp,
-                            fs::Permissions::from_mode(mode | 0o001),
-                        );
-                        restored_parents.push((parent_tmp.clone(), mode));
-                    }
-                    if parent_tmp == Path::new("/tmp") {
-                        break;
-                    }
-                    let Some(p) = parent_tmp.parent() else {
-                        break;
-                    };
-                    parent_tmp = p.to_path_buf();
-                }
-
-                // 1. Reproduce original broken permission (root:65534 0750):
-                // must fail preflight AND must NOT consume the one-time enrollment token.
-                fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o750)).unwrap();
-                chown(&state_dir, Some(65534), Some(65534)).unwrap();
-                fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o700)).unwrap();
-
-                let stdin_bad = File::open(&tok_file).unwrap();
-                let bad = Command::new("runuser")
-                    .args(["-u", "nobody", "--"])
-                    .arg(&bin_copy)
-                    .args([
-                        "register",
-                        "--server",
-                        &server_url,
-                        "--server-id",
-                        "perm-01",
-                        "--config",
-                        cfg_path.to_str().unwrap(),
-                        "--spool",
-                        spool_path.to_str().unwrap(),
-                        "--token-stdin",
-                    ])
-                    .env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1")
-                    .stdin(Stdio::from(stdin_bad))
-                    .output()
-                    .unwrap();
-                assert!(
-                    !bad.status.success(),
-                    "root:nobody 0750 must fail preflight"
-                );
-                let bad_err = String::from_utf8_lossy(&bad.stderr);
-                assert!(
-                    bad_err.contains("cannot create temp config file"),
-                    "unexpected preflight error: {bad_err}"
-                );
-                assert!(!cfg_path.exists());
-
-                // 2. Fix ownership to nobody:nobody 0700 (exact fixed install-agent.sh layout):
-                // the SAME unconsumed enrollment token must now succeed!
-                chown(&etc_dir, Some(65534), Some(65534)).unwrap();
-                fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o700)).unwrap();
-                let stdin_ok = File::open(&tok_file).unwrap();
-                let ok = Command::new("runuser")
-                    .args(["-u", "nobody", "--"])
-                    .arg(&bin_copy)
-                    .args([
-                        "register",
-                        "--server",
-                        &server_url,
-                        "--server-id",
-                        "perm-01",
-                        "--config",
-                        cfg_path.to_str().unwrap(),
-                        "--spool",
-                        spool_path.to_str().unwrap(),
-                        "--token-stdin",
-                    ])
-                    .env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1")
-                    .stdin(Stdio::from(stdin_ok))
-                    .output()
-                    .unwrap();
-                assert!(
-                    ok.status.success(),
-                    "non-root register must succeed with 0700 service-user dir: {}",
-                    String::from_utf8_lossy(&ok.stderr)
-                );
-                let meta = fs::metadata(&cfg_path).unwrap();
-                assert_eq!(meta.uid(), 65534);
-                assert_eq!(meta.mode() & 0o777, 0o600);
-
-                // Token is now consumed (second attempt rejected with 401).
-                let (reuse, _) = raw_http(
-                    &s.address,
-                    "POST",
-                    "/probe/agent/register",
-                    None,
-                    Some(
-                        &json!({"server_id":"perm-01","protocol_version":1,"enrollment_token":tok,"agent_version":"0.1.0"}),
-                    ),
-                );
-                assert_eq!(reuse, 401);
-
-                // 3. Tighten config dir to 0500 (simulating ProtectSystem=strict read-only /etc):
-                // drop uid/gid directly (mirroring systemd User=/Group=) so SIGINT hits agent directly.
-                fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o500)).unwrap();
-                let mut agent = Command::new(&bin_copy)
-                    .args([
-                        "run",
-                        "--config",
-                        cfg_path.to_str().unwrap(),
-                        "--spool",
-                        spool_path.to_str().unwrap(),
-                    ])
-                    .uid(65534)
-                    .gid(65534)
-                    .env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1")
-                    .env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1")
-                    .env("PERSONAL_HUB_AGENT_POLL_SECS", "1")
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .unwrap();
-
-                let mut reported = false;
-                for _ in 0..40 {
-                    let ov = request(
-                        &f,
-                        &s.address,
-                        Some(&owner_hdr),
-                        "GET",
-                        "/probe/api/overview",
-                        None,
-                    );
-                    if ov.body["servers"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|x| x["id"] == "perm-01" && x["metrics"].is_object())
-                    {
-                        reported = true;
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(150));
-                }
-                let _ = Command::new("kill")
-                    .args(["-INT", &agent.id().to_string()])
-                    .status();
-                let _ = agent.wait();
-                let _ = fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o700));
-                for (p, mode) in restored_parents {
-                    let _ = fs::set_permissions(p, fs::Permissions::from_mode(mode));
-                }
-                s.stop();
-                assert!(
-                    reported,
-                    "non-root agent under read-only 0500 config dir must report metrics"
-                );
-                println!(
-                    "verified real non-root nobody (uid 65534) systemd-equivalent permissions"
-                );
-            }
+            Ok(()) => {}
             Err(err) if matches!(err.raw_os_error(), Some(22) | Some(1)) => {
                 // Single-uid sandbox user namespace where uid 65534 is unmapped:
                 // verify preflight fails cleanly without consuming the enrollment token.
@@ -1478,13 +1335,28 @@ fn probe_non_root_agent_systemd_permissions_and_preflight() {
                 );
                 assert_eq!(ok_after, 200, "preflight failure must not consume token");
                 s.stop();
+                return;
             }
             Err(err) => panic!("unexpected chown error: {err}"),
         }
+        chown(&state_dir, Some(65534), Some(65534)).unwrap();
+        fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o750)).unwrap();
+        65534
     } else {
         fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o500)).unwrap();
-        let stdin_bad = File::open(&tok_file).unwrap();
-        let bad = Command::new(&bin_copy)
+        euid
+    };
+    fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let agent_command = || {
+        let mut command = Command::new(&bin_copy);
+        if euid == 0 {
+            command.uid(agent_uid).gid(65534);
+        }
+        command.env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1");
+        command
+    };
+    let register = || {
+        agent_command()
             .args([
                 "register",
                 "--server",
@@ -1497,36 +1369,87 @@ fn probe_non_root_agent_systemd_permissions_and_preflight() {
                 spool_path.to_str().unwrap(),
                 "--token-stdin",
             ])
-            .env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1")
-            .stdin(Stdio::from(stdin_bad))
+            .stdin(File::open(&tok_file).unwrap())
             .output()
-            .unwrap();
-        assert!(!bad.status.success());
-        assert!(String::from_utf8_lossy(&bad.stderr).contains("cannot create temp config file"));
+            .unwrap()
+    };
 
-        fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o700)).unwrap();
-        let stdin_ok = File::open(&tok_file).unwrap();
-        let ok = Command::new(&bin_copy)
-            .args([
-                "register",
-                "--server",
-                &server_url,
-                "--server-id",
-                "perm-01",
-                "--config",
-                cfg_path.to_str().unwrap(),
-                "--spool",
-                spool_path.to_str().unwrap(),
-                "--token-stdin",
-            ])
-            .env("PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK", "1")
-            .stdin(Stdio::from(stdin_ok))
-            .output()
-            .unwrap();
-        assert!(ok.status.success());
-        assert_eq!(fs::metadata(&cfg_path).unwrap().mode() & 0o777, 0o600);
-        s.stop();
+    let bad = register();
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("cannot create temp config file"));
+    assert!(!cfg_path.exists());
+
+    // Retrying with the same token proves preflight didn't consume it.
+    if euid == 0 {
+        chown(&etc_dir, Some(agent_uid), Some(65534)).unwrap();
     }
+    fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let ok = register();
+    assert!(ok.status.success(), "non-root registration failed");
+    let meta = fs::metadata(&cfg_path).unwrap();
+    assert_eq!(meta.uid(), agent_uid);
+    assert_eq!(meta.mode() & 0o777, 0o600);
+
+    // Token is now consumed (second attempt rejected with 401).
+    let (reuse, _) = raw_http(
+        &s.address,
+        "POST",
+        "/probe/agent/register",
+        None,
+        Some(
+            &json!({"server_id":"perm-01","protocol_version":1,"enrollment_token":tok,"agent_version":"0.1.0"}),
+        ),
+    );
+    assert_eq!(reuse, 401);
+
+    // Simulate ProtectSystem=strict with a read-only config directory.
+    fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let mut agent = agent_command()
+        .args([
+            "run",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--spool",
+            spool_path.to_str().unwrap(),
+        ])
+        .env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1")
+        .env("PERSONAL_HUB_AGENT_POLL_SECS", "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let mut reported = false;
+    for _ in 0..40 {
+        let ov = request(
+            &f,
+            &s.address,
+            Some(&owner_hdr),
+            "GET",
+            "/probe/api/overview",
+            None,
+        );
+        if ov.body["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["id"] == "perm-01" && x["metrics"].is_object())
+        {
+            reported = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+    let _ = Command::new("kill")
+        .args(["-INT", &agent.id().to_string()])
+        .status();
+    let _ = agent.wait();
+    let _ = fs::set_permissions(&etc_dir, fs::Permissions::from_mode(0o700));
+    s.stop();
+    assert!(
+        reported,
+        "non-root agent under read-only config dir must report metrics"
+    );
 }
 
 #[test]
@@ -1959,8 +1882,7 @@ fn probe_agent_retains_spool_on_invalid_or_zero_ack_with_backoff() {
     use std::sync::{Arc, Mutex};
 
     let f = Fixture::new();
-    let agent_bin = Path::new(BINARY).with_file_name("personal-hub-agent");
-    assert!(agent_bin.is_file(), "personal-hub-agent must be built");
+    let agent_bin = agent_binary();
 
     let cfg_path = f.directory.path().join("ack-agent.json");
     let spool_path = f.directory.path().join("ack-spool.json");
@@ -2288,8 +2210,7 @@ fn probe_independent_https_origin_and_method_boundary() {
 
 #[test]
 fn probe_fast_local_collect_agent_long_poll_and_local_cancel() {
-    let agent_bin = Path::new(BINARY).with_file_name("personal-hub-agent");
-    assert!(agent_bin.is_file(), "personal-hub-agent must be built");
+    let agent_bin = agent_binary();
 
     let f = Fixture::new();
     let owner_hdr = f.add("perf-owner");

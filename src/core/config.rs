@@ -251,6 +251,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_listener() {
+        assert_eq!(
+            Config::parse_bind(None).unwrap(),
+            "127.0.0.1:3000".parse().unwrap()
+        );
+    }
+
+    #[test]
     fn accepts_custom_ipv4_address() {
         assert_eq!(
             Config::parse_bind(Some(OsStr::new("127.0.0.2:3100"))).unwrap(),

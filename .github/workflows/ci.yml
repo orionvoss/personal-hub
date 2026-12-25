@@ -17,9 +17,7 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
-      shell: ${{ steps.filter.outputs.shell }}
       web: ${{ steps.filter.outputs.web }}
-      rust_probe: ${{ steps.filter.outputs.rust_probe }}
       rust_full: ${{ steps.filter.outputs.rust_full }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,53 +40,21 @@ jobs:
           else
             files="$(git diff --name-only "$base" "$head")"
           fi
-          shell=false; web=false; rust_probe=false; rust_full=false
+          web=false; rust_full=false
           while IFS= read -r f; do
             [[ -z "$f" ]] && continue
-            case "$f" in
-              *.sh|deploy/*|scripts/personal-hubctl|scripts/update-personal-hub|tests/device_sync/probe-install.sh)
-                shell=true
-                ;;
-            esac
             case "$f" in
               web/*|scripts/check-web.mjs|scripts/check-offline-*.mjs)
                 web=true
                 ;;
             esac
             case "$f" in
-              probe-core/*|agent/*)
-                rust_probe=true
-                ;;
-            esac
-            case "$f" in
-              src/*|migrations/*|tests/*|web/*|probe-core/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/workflows/ci.yml)
+              scripts/*|deploy/*|.github/workflows/*|agent/*|src/*|migrations/*|tests/*|web/*|probe-core/*|Cargo.toml|Cargo.lock|rust-toolchain.toml)
                 rust_full=true
                 ;;
             esac
           done <<< "$files"
-          if [[ "$rust_full" == "true" ]]; then
-            rust_probe=false
-          fi
-          printf 'shell=%s\nweb=%s\nrust_probe=%s\nrust_full=%s\n' "$shell" "$web" "$rust_probe" "$rust_full" >> "$GITHUB_OUTPUT"
-
-  shell-check:
-    needs: changes
-    if: needs.changes.outputs.shell == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - shell: bash
-        run: |
-          set -euo pipefail
-          for file in deploy/common.sh scripts/*.sh scripts/personal-hubctl scripts/update-personal-hub tests/device_sync/probe-install.sh; do
-            if [[ "$file" == "scripts/bootstrap-agent.sh" ]]; then
-              sed '1d;$d' "$file" | bash -n
-            else
-              bash -n "$file"
-            fi
-          done
+          printf 'web=%s\nrust_full=%s\n' "$web" "$rust_full" >> "$GITHUB_OUTPUT"
 
   web-check:
     needs: changes
@@ -100,22 +66,6 @@ jobs:
           persist-credentials: false
       - shell: bash
         run: node scripts/check-web.mjs
-
-  rust-probe:
-    needs: changes
-    if: needs.changes.outputs.rust_probe == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - shell: bash
-        run: |
-          set -euo pipefail
-          rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          cargo fmt --all -- --check
-          cargo clippy -p probe-core -p personal-hub-agent --all-targets --locked -- -D warnings
-          cargo test -p probe-core -p personal-hub-agent --locked
 
   rust-full:
     needs: changes
@@ -129,12 +79,4 @@ jobs:
         run: |
           set -euo pipefail
           rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo test --workspace --locked --lib
-          cargo build -p personal-hub-agent --locked
-          permissions_test=probe::probe_non_root_agent_systemd_permissions_and_preflight
-          cargo test --locked --test device_sync -- owner_access assets probe mcp --skip "$permissions_test"
-          # Only this test needs to chown its fixture and switch to nobody.
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="sudo -n" \
-            cargo test --locked --test device_sync -- --exact "$permissions_test"
+          scripts/check-server.sh

@@ -135,18 +135,20 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
                             info!(path = %config.probe_db_path.display(), "probe database ready");
                             Some(rt)
                         }
-                        Err(err) => {
-                            error!(path = %config.probe_db_path.display(), %err, "probe runtime failed to start; continuing in degraded probe mode");
+                        Err(_) => {
+                            error!(
+                                component = "probe",
+                                "probe runtime failed to start; continuing in degraded probe mode"
+                            );
                             state.mark_db_unavailable("probe_db_unavailable");
                             None
                         }
                     };
                     (Some(db), state, rt)
                 }
-                Err(err) => {
+                Err(_) => {
                     error!(
-                        path = %config.probe_db_path.display(),
-                        %err,
+                        component = "probe",
                         "probe database failed to open; starting Personal Hub in degraded probe mode while preserving the core modules"
                     );
                     let state = Arc::new(crate::modules::probe::ProbeState::degraded(
@@ -172,9 +174,12 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
         }
         probe_shutdown_state.release_db();
         if let Some(db) = probe_db
-            && let Err(err) = db.close().await
+            && db.close().await.is_err()
         {
-            error!(%err, "failed to close probe database cleanly");
+            error!(
+                component = "probe",
+                "failed to close probe database cleanly"
+            );
         }
         crate::modules::mail::shutdown(Arc::clone(&database)).await?;
         result

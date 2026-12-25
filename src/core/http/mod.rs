@@ -126,7 +126,8 @@ impl ApiError {
 }
 
 impl From<rusqlite::Error> for ApiError {
-    fn from(_: rusqlite::Error) -> Self {
+    fn from(error: rusqlite::Error) -> Self {
+        tracing::error!(component="database", sqlite_code=?error.sqlite_error_code(), "query failed");
         Self::internal()
     }
 }

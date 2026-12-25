@@ -74,6 +74,11 @@ pub(crate) async fn run(
     entities: &'static [&'static EntityAdapter],
     domains: &'static [&'static BackupDomain],
 ) -> Result<(), String> {
+    let operation = match command {
+        Command::Create { .. } => "create",
+        Command::Check { .. } => "check",
+        Command::Restore { .. } => "restore",
+    };
     let message = spawn_blocking(move || match command {
         Command::Create { source, target } => {
             create(&source, &target, entities, domains).map(|()| "backup complete")
@@ -84,7 +89,9 @@ pub(crate) async fn run(
         ),
     })
     .await
-    .context("backup worker failed")??;
+    .context("backup worker failed")
+    .and_then(|result| result)
+    .inspect_err(|_| tracing::error!(component = "backup", operation, "backup command failed"))?;
     println!("{message}");
     Ok(())
 }

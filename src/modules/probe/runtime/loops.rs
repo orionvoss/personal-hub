@@ -119,7 +119,7 @@ pub(super) async fn local_collector_loop(
             next_heartbeat = after + Duration::from_secs(cfg.intervals.heartbeat_interval_secs);
         } else if now >= next_heartbeat {
             let ts = unix_now_secs();
-            if let Err(err) = probe_db
+            if probe_db
                 .call("update local heartbeat", move |conn| {
                     conn.execute(
                         "UPDATE servers SET last_seen_at=?1, updated_at=?1 WHERE id='local-hub'",
@@ -127,8 +127,12 @@ pub(super) async fn local_collector_loop(
                     )
                 })
                 .await
+                .is_err()
             {
-                warn!(error = %err, "failed to update local probe heartbeat");
+                warn!(
+                    component = "probe",
+                    "failed to update local probe heartbeat"
+                );
             }
             let after = Instant::now();
             last_heartbeat = Some(after);
@@ -224,8 +228,11 @@ pub(super) async fn ingest_local_item(state: &Arc<ProbeState>, item: ReportItem)
     let tz = if item.metrics.is_some() || item.traffic_sample.is_some() {
         match state.hub_time_zone().await {
             Ok(zone) => Some(zone),
-            Err(err) => {
-                warn!(error = %err, "skipping local probe ingest due to hub time zone read failure");
+            Err(_) => {
+                warn!(
+                    component = "probe",
+                    "skipping local probe ingest due to hub time zone read failure"
+                );
                 return;
             }
         }
@@ -247,7 +254,7 @@ pub(super) async fn ingest_local_item(state: &Arc<ProbeState>, item: ReportItem)
                 state.notify_task(&tid);
             }
         }
-        Err(err) => warn!(error = %err, "local probe sample ingest failed"),
+        Err(_) => warn!(component = "probe", "local probe sample ingest failed"),
     }
 }
 
@@ -266,13 +273,14 @@ pub(super) async fn maintenance_loop(
         };
         let now_secs = unix_now_secs();
         state.purge_expired_pending(now_secs);
-        if let Err(err) = probe_db
+        if probe_db
             .call("expire stale probe tasks", move |conn| {
                 expire_stale_tasks(conn, now_secs)
             })
             .await
+            .is_err()
         {
-            warn!(error = %err, "failed to expire stale probe tasks");
+            warn!(component = "probe", "failed to expire stale probe tasks");
         }
 
         if Instant::now() >= next_rollup {
@@ -283,7 +291,7 @@ pub(super) async fn maintenance_loop(
                 .await
             {
                 Ok((_, pruned)) => info!(pruned, "probe history rollup and prune complete"),
-                Err(err) => warn!(error = %err, "probe rollup failed"),
+                Err(_) => warn!(component = "probe", "probe rollup failed"),
             }
             next_rollup = Instant::now() + Duration::from_secs(6 * 3600);
         }
@@ -342,8 +350,8 @@ pub(super) async fn ip_scheduler_loop(
             .await
         {
             Ok(due) => due,
-            Err(err) => {
-                warn!(error = %err, "failed to find stale ip quality entries");
+            Err(_) => {
+                warn!(component="probe", "failed to find stale ip quality entries");
                 continue;
             }
         };

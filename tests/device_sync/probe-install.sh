@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# All downloads and service management are isolated. Input is the exact owner API command.
+# All downloads and service management are isolated. The non-root fixture omits only the systemd root guard.
 set -euo pipefail
 export LC_ALL=C
 export archive=$1 hub=$2 scenario=$3 root

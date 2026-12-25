@@ -487,7 +487,7 @@ impl ProbeState {
                     if let Some(probe_db) = st.db_opt() {
                         let now = unix_now_secs();
                         let t = tid.clone();
-                        if let Err(err) = probe_db
+                        if probe_db
                             .call("fail duplicate local speedtest", move |conn| {
                                 conn.execute(
                                     "UPDATE probe_tasks SET state='failed', message='已有测速进行中', updated_at=?2
@@ -495,9 +495,9 @@ impl ProbeState {
                                     params![t, now],
                                 )
                             })
-                            .await
+                            .await.is_err()
                         {
-                            warn!(task_id = %tid, error = %err, "failed to record duplicate local speedtest");
+                            warn!(component="probe", "failed to record duplicate local speedtest");
                         }
                     }
                     st.notify_task(&tid);
@@ -687,8 +687,8 @@ impl ProbeState {
         let state = Arc::clone(self);
         tokio::spawn(async move {
             let res = refresh_server_ip_quality(&probe_db, &server_id, ip_version, &ip).await;
-            if let Err(err) = res {
-                warn!(server_id = %server_id, ip_version, error = %err, "ip quality lookup failed");
+            if res.is_err() {
+                warn!(component = "probe", ip_version, "ip quality lookup failed");
             }
             if let Ok(mut set) = state.ip_inflight.lock() {
                 set.remove(&key);

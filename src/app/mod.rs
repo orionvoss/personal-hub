@@ -103,7 +103,26 @@ pub(super) fn router(
             database.clone(),
             identity::entry::gate,
         ))
+        .layer(middleware::from_fn(log_server_error))
         .with_state(database)
+}
+
+async fn log_server_error(request: Request, next: Next) -> Response {
+    // Only the router's static template is safe. Paths and queries may carry credentials.
+    let route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .cloned();
+    let response = next.run(request).await;
+    if response.status().is_server_error() {
+        tracing::error!(
+            component = "http",
+            route = route.as_ref().map_or("unmatched", |p| p.as_str()),
+            status = response.status().as_u16(),
+            "request failed"
+        );
+    }
+    response
 }
 
 #[derive(Serialize)]
