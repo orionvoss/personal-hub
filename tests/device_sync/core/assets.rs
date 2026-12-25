@@ -57,9 +57,140 @@ fn time_fragments(directory: &str, files: &[&str]) -> String {
         .collect()
 }
 
+fn inventory_frontend_dist(
+    directory: &Path,
+    relative: &str,
+    result: &mut Vec<(String, &'static str, String)>,
+) {
+    let mut paths: Vec<_> = fs::read_dir(directory)
+        .unwrap()
+        .map(|p| p.unwrap().path())
+        .collect();
+    paths.sort();
+    for file in paths {
+        let name = file.file_name().unwrap().to_str().unwrap();
+        let relative = format!("{relative}{name}");
+        if file.is_dir() {
+            inventory_frontend_dist(&file, &format!("{relative}/"), result);
+        } else {
+            let (url, mime) = match relative.as_str() {
+                "index.html" => ("/".to_owned(), "text/html; charset=utf-8"),
+                _ if relative.starts_with("assets/app/") && relative.ends_with(".js") => {
+                    (format!("/{relative}"), "text/javascript; charset=utf-8")
+                }
+                _ if relative.starts_with("assets/app/") && relative.ends_with(".css") => {
+                    (format!("/{relative}"), "text/css; charset=utf-8")
+                }
+                other => panic!("unreviewed frontend dist resource: {other}"),
+            };
+            result.push((url, mime, fs::read_to_string(file).unwrap()));
+        }
+    }
+}
+
+fn check_frontend_csp_content(path: &str, source: &str) {
+    const ALLOWED_URLS: &[&str] = &[
+        "http://www.w3.org/2000/svg",
+        "http://www.w3.org/1999/xhtml",
+        "http://www.w3.org/1998/Math/MathML",
+        "http://www.w3.org/1999/xlink",
+        "http://www.w3.org/XML/1998/namespace",
+        "https://react.dev/errors/",
+        "https://tailwindcss.com",
+    ];
+    for forbidden in [
+        "data:image/",
+        "data:font/",
+        "data:text/",
+        "data:application/",
+        "url(data:",
+    ] {
+        assert!(
+            !source.to_ascii_lowercase().contains(forbidden),
+            "{path}: forbidden {forbidden}"
+        );
+    }
+    for scheme in ["http://", "https://"] {
+        let mut rest = source;
+        while let Some(idx) = rest.find(scheme) {
+            let tail = &rest[idx..];
+            let end = tail
+                .find(|c: char| {
+                    c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>' | ')')
+                })
+                .unwrap_or(tail.len());
+            let url = &tail[..end];
+            assert!(
+                ALLOWED_URLS.iter().any(|prefix| url.starts_with(prefix)),
+                "{path}: disallowed external URL {url}"
+            );
+            rest = &tail[end..];
+        }
+    }
+    if path == "/" {
+        let lower = source.to_ascii_lowercase();
+        assert!(
+            !lower.contains("<style"),
+            "{path}: inline <style> forbidden"
+        );
+        assert!(
+            !lower.contains(" style="),
+            "{path}: inline style= forbidden"
+        );
+        assert!(
+            source.contains("class=\"dark\""),
+            "{path}: missing static dark root"
+        );
+        for meta in [
+            "name=\"color-scheme\" content=\"dark\"",
+            "name=\"theme-color\" content=\"#0f131a\"",
+        ] {
+            assert!(source.contains(meta), "{path}: missing {meta}");
+        }
+        let mut rest = source;
+        while let Some(start) = rest.find("<script") {
+            let after = &rest[start..];
+            let open_end = after.find('>').unwrap();
+            let attrs = &after[..open_end];
+            let close = after[open_end + 1..].find("</script>").unwrap();
+            let body = after[open_end + 1..open_end + 1 + close].trim();
+            assert!(body.is_empty(), "{path}: inline <script> body forbidden");
+            assert!(
+                attrs.contains("src=\"/assets/app/"),
+                "{path}: script src must stay under /assets/app/: {attrs}"
+            );
+            rest = &after[open_end + 1 + close + "</script>".len()..];
+        }
+    } else if path.ends_with(".js") {
+        assert!(!source.contains("eval("), "{path}: eval() forbidden");
+        assert!(
+            !source.contains("new Function("),
+            "{path}: new Function() forbidden"
+        );
+        assert!(
+            !source.contains("createElement(\"style\")")
+                && !source.contains("createElement('style')"),
+            "{path}: runtime <style> injection forbidden"
+        );
+    } else if path.ends_with(".css") {
+        assert!(
+            !source.to_ascii_lowercase().contains("@import"),
+            "{path}: @import forbidden"
+        );
+        for prefix in ["url(http", "url(\"http", "url('http", "url(//"] {
+            assert!(
+                !source.contains(prefix),
+                "{path}: external CSS url() forbidden"
+            );
+        }
+    }
+}
+
 fn expected_workspace_page(path: &str, template: &str, header: &str) -> String {
+    if path == "/" {
+        return template.to_owned();
+    }
     let (title, refresh) = match path {
-        "/" => ("工作台", "刷新工作台"),
         "/calendar" => ("日程", "刷新数据"),
         "/finance" => ("记账", "刷新数据"),
         "/materials" => ("资料", "刷新资料"),
@@ -105,6 +236,11 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
     let mut resources = Vec::new();
     inventory(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("web"),
+        "",
+        &mut resources,
+    );
+    inventory_frontend_dist(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("frontend/dist"),
         "",
         &mut resources,
     );
@@ -275,7 +411,9 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         ) {
             assert!(source.contains("formatAmount(") && !source.contains(".display"));
         }
-        if path == "/assets/shared/basecoat-1.1.0.min.css" {
+        if path == "/" || path.starts_with("/assets/app/") {
+            check_frontend_csp_content(path, source);
+        } else if path == "/assets/shared/basecoat-1.1.0.min.css" {
             // The pinned upstream bundle contains a license URL and inline SVG
             // namespaces, not remote requests. Native controls replace its data
             // backgrounds under the unchanged self-only image CSP.
@@ -297,7 +435,7 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             );
         }
         // Check every static module import, including relative imports, against the served inventory.
-        if path.ends_with(".js") {
+        if path.ends_with(".js") && !path.starts_with("/assets/app/") {
             for marker in ["from \"", "import \""] {
                 for tail in source.split(marker).skip(1) {
                     let import = tail.split('"').next().unwrap();
@@ -356,38 +494,124 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         .status,
         404
     );
-    // Conditional ETag returns 304 for authorized browsers, and 404 (entry denied) after revocation.
-    let asset_path = "/assets/shared/dom.js";
-    let first = request(&f, &s.address, Some(&browser), "GET", asset_path, None);
-    assert_eq!(first.status, 200);
-    let etag = first
+    // Unauthenticated visitors with no entry cookie cannot see / or /assets/app/*.
+    let app_asset_path = resources
+        .iter()
+        .find(|(url, mime, _)| {
+            url.starts_with("/assets/app/") && *mime == "text/javascript; charset=utf-8"
+        })
+        .map(|(url, _, _)| url.as_str())
+        .expect("built app JS asset");
+    assert_eq!(request(&f, &s.address, None, "GET", "/", None).status, 404);
+    assert_eq!(
+        request(&f, &s.address, None, "GET", app_asset_path, None).status,
+        404
+    );
+    // Entry-only (not logged in) redirects / to /login?next=/ and never exposes /assets/app/*.
+    let invite_out = f.admin(&["entry", "invite"]);
+    assert!(invite_out.status.success());
+    let invite_secret = String::from_utf8(invite_out.stdout)
+        .unwrap()
+        .trim()
+        .split_once('#')
+        .unwrap()
+        .1
+        .to_owned();
+    let origin_hdr = f.header(
+        "entry-only-origin",
+        &format!("Origin: http://{}\n", s.address),
+    );
+    let redeemed = call(
+        &f,
+        &s,
+        &origin_hdr,
+        "POST",
+        "/invite",
+        Some(&Value::String(invite_secret)),
+    );
+    assert_eq!(redeemed.status, 204);
+    let entry_cookie_pair = redeemed
         .headers
         .lines()
         .find_map(|l| {
             l.split_once(':')
-                .filter(|(k, _)| k.eq_ignore_ascii_case("etag"))
-                .map(|(_, v)| v.trim().to_owned())
+                .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))
+                .map(|(_, v)| v.trim().split(';').next().unwrap().to_owned())
         })
-        .expect("asset must emit ETag");
-    let inm = f.header(
-        "inm.headers",
-        &format!(
-            "{}If-None-Match: {etag}\n",
-            fs::read_to_string(&browser).unwrap()
-        ),
+        .unwrap();
+    let entry_only = f.header(
+        "entry-only.headers",
+        &format!("Cookie: {entry_cookie_pair}\n"),
     );
-    let not_modified = request(&f, &s.address, Some(&inm), "GET", asset_path, None);
-    assert_eq!(not_modified.status, 304);
-    assert!(not_modified.bytes.is_empty());
-
-    assert!(f.admin(&["entry", "revoke-all"]).status.success());
-    let revoked = request(&f, &s.address, Some(&inm), "GET", asset_path, None);
-    assert_eq!(revoked.status, 404);
+    let redirect = request(&f, &s.address, Some(&entry_only), "GET", "/", None);
+    assert_eq!(redirect.status, 303);
     assert!(
-        revoked
+        redirect
+            .headers
+            .to_ascii_lowercase()
+            .contains("location: /login?next=/\r\n")
+    );
+    let login_html = request(&f, &s.address, Some(&entry_only), "GET", "/login", None);
+    assert_eq!(login_html.status, 200);
+    assert!(
+        !String::from_utf8(login_html.bytes.clone())
+            .unwrap()
+            .contains("/assets/app/"),
+        "/login must never reference main workbench bundle"
+    );
+    let gated_app = request(
+        &f,
+        &s.address,
+        Some(&entry_only),
+        "GET",
+        app_asset_path,
+        None,
+    );
+    assert_eq!(gated_app.status, 404);
+    assert!(
+        gated_app
             .headers
             .to_ascii_lowercase()
             .contains("x-entry-state: denied")
     );
+
+    // Conditional ETag returns 304 for authorized browsers, and 404 (entry denied) after revocation.
+    let mut inm_headers = Vec::new();
+    for (idx, asset_path) in ["/assets/shared/dom.js", app_asset_path].iter().enumerate() {
+        let first = request(&f, &s.address, Some(&browser), "GET", asset_path, None);
+        assert_eq!(first.status, 200, "{asset_path}");
+        let etag = first
+            .headers
+            .lines()
+            .find_map(|l| {
+                l.split_once(':')
+                    .filter(|(k, _)| k.eq_ignore_ascii_case("etag"))
+                    .map(|(_, v)| v.trim().to_owned())
+            })
+            .expect("asset must emit ETag");
+        let inm = f.header(
+            &format!("inm-{idx}.headers"),
+            &format!(
+                "{}If-None-Match: {etag}\n",
+                fs::read_to_string(&browser).unwrap()
+            ),
+        );
+        let not_modified = request(&f, &s.address, Some(&inm), "GET", asset_path, None);
+        assert_eq!(not_modified.status, 304, "{asset_path}");
+        assert!(not_modified.bytes.is_empty(), "{asset_path}");
+        inm_headers.push((*asset_path, inm));
+    }
+
+    assert!(f.admin(&["entry", "revoke-all"]).status.success());
+    for (path, inm) in &inm_headers {
+        let revoked = request(&f, &s.address, Some(inm), "GET", path, None);
+        assert_eq!(revoked.status, 404, "{path}");
+        assert!(
+            revoked
+                .headers
+                .to_ascii_lowercase()
+                .contains("x-entry-state: denied")
+        );
+    }
     s.stop();
 }

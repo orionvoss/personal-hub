@@ -1,0 +1,171 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-canvas: var(--bg-canvas);
+  --color-sidebar: var(--bg-sidebar);
+  --color-surface: var(--bg-surface);
+  --color-surface-hover: var(--bg-surface-hover);
+  --color-elevated: var(--bg-elevated);
+  --color-input: var(--bg-input);
+
+  --color-line-subtle: var(--border-subtle);
+  --color-line: var(--border-default);
+  --color-line-strong: var(--border-strong);
+
+  --color-ink: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+
+  --color-accent: var(--accent-primary);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-ink: var(--accent-foreground);
+  --color-ring: var(--ring-color);
+
+  --color-success: var(--status-success);
+  --color-success-soft: var(--status-success-soft);
+  --color-warning: var(--status-warning);
+  --color-warning-soft: var(--status-warning-soft);
+  --color-danger: var(--status-danger);
+  --color-danger-soft: var(--status-danger-soft);
+}
+
+:root {
+  color-scheme: dark;
+
+  --bg-canvas: #0f131a;
+  --bg-sidebar: #131822;
+  --bg-surface: #181f2c;
+  --bg-surface-hover: #1e2736;
+  --bg-elevated: #20293a;
+  --bg-input: #141a25;
+
+  --border-subtle: #273144;
+  --border-default: #334059;
+  --border-strong: #465775;
+
+  --text-primary: #edf2f9;
+  --text-secondary: #9aa8c1;
+  --text-muted: #6e7d98;
+
+  --accent-primary: #8b95ff;
+  --accent-hover: #9ea7ff;
+  --accent-soft: #262e4d;
+  --accent-foreground: #101524;
+  --ring-color: #a5aeff;
+
+  --status-success: #4fd1a5;
+  --status-success-soft: #132d26;
+  --status-warning: #e8b86d;
+  --status-warning-soft: #312515;
+  --status-danger: #f08090;
+  --status-danger-soft: #341920;
+
+  --sidebar-width: 224px;
+  --topbar-height: 58px;
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    scroll-padding-block-start: calc(var(--topbar-height) + 16px);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  * {
+    border-color: var(--border-subtle);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring-color);
+    outline-offset: 2px;
+  }
+
+  /* Subtle dark scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: #2f3b52;
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: #465775;
+  }
+}
+
+/* Native <dialog> top-layer styling — zero JS style injection required under strict CSP */
+dialog.hub-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow:
+    0 12px 32px rgba(4, 7, 13, 0.55),
+    0 28px 80px rgba(4, 7, 13, 0.65);
+  max-height: calc(100dvh - 32px);
+  overflow: visible;
+}
+
+dialog.hub-dialog::backdrop {
+  background-color: rgba(7, 10, 16, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+dialog.hub-dialog:not([open]) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.hub-dialog[open] {
+    animation: hub-dialog-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  dialog.hub-dialog[open]::backdrop {
+    animation: hub-fade-in 150ms ease-out;
+  }
+}
+
+@keyframes hub-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes hub-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

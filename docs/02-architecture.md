@@ -131,7 +131,7 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 ## 页面模块、统一工作区与优雅停机
 
-`/assets/calendar.js`、`/assets/finance.js` 仅启动所属领域的 `page.js`；各页面通过工厂组装功能，不把状态放入全局对象。四领域及探针各自在 `src/modules/*/page.rs` 维护一份 `ASSETS` 清单，与 `core/http/assets.rs`（`SHARED_ASSETS`）和 `src/app/assets.rs`（`HOME_ASSETS`）共同构成唯一资产源，同时生成 HTTP 路由（统一安全头）和 `/service-worker.js` 的 SHA-256 `SHELL_MANIFEST`。HTML 页面保持 `Cache-Control: no-store`；JS/CSS/Service Worker 返回 `Cache-Control: private, no-cache`、`Vary: Cookie` 与 `ETag` 支持 `304` 协商缓存，浏览器入口授权被撤销后，即使携带 `If-None-Match` 也立即返回 `404`。资源变更自动更新离线壳版本。
+`/assets/calendar.js`、`/assets/finance.js` 仅启动所属领域的 `page.js`；各页面通过工厂组装功能，不把状态放入全局对象。新版工作台前端工程位于 `frontend/`（TypeScript + React + Vite + Tailwind CSS，产物输出到忽略目录 `frontend/dist/`，经 `build.rs` 在编译期以 `include_str!` 嵌入 Rust 二进制，静态资源位于 `/assets/app/*`），已率先接管 `/` 首页外壳与只读工作台首页；线上运行期零 Node.js 依赖。其余五个未迁移模块（`/calendar`、`/finance`、`/materials`、`/mail`、`/probe`）与独立登录/邀请门禁页（`/login`、`/invite`）继续沿用原实现，过渡期通过完整页面跳转访问。四领域及探针各自在 `src/modules/*/page.rs` 维护一份 `ASSETS` 清单，与 `core/http/assets.rs`（`SHARED_ASSETS`）、`build.rs` 生成的 `FRONTEND_ASSETS` 及 `src/app/assets.rs`（`HOME_ASSETS`）共同构成唯一资产源，同时生成 HTTP 路由（统一安全头）和 `/service-worker.js` 的 SHA-256 `SHELL_MANIFEST`。HTML 页面保持 `Cache-Control: no-store`；JS/CSS/Service Worker 返回 `Cache-Control: private, no-cache`、`Vary: Cookie` 与 `ETag` 支持 `304` 协商缓存，浏览器入口授权被撤销后，即使携带 `If-None-Match` 也立即返回 `404`。资源变更自动更新离线壳版本。
 
 工作区使用本地 Basecoat、原生控件和共享外壳。页面保存直接请求领域接口，各模块负责自身表单状态。会话、待核对请求和缓存由共享代码管理。
 

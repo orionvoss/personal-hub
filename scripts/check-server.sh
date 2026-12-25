@@ -6,13 +6,12 @@ if (( $# != 0 )); then printf 'Usage: %s\n' "$0" >&2; exit 64; fi
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
 project_root=$(cd -- "$script_dir/.." && pwd -P)
 cd -- "$project_root"
-for tool in curl timeout script; do
+for tool in curl timeout script node npm; do
     command -v "$tool" >/dev/null || { printf 'Missing acceptance tool: %s\n' "$tool" >&2; exit 1; }
 done
 printf 'Acceptance UTC: %s\n' "$(date -u +%FT%TZ)"
-# Runtime and required acceptance do not depend on Python or Node. Rust's
-# resource regression checks the shipped native module graph; core UI behavior
-# is accepted in a real browser, including offline/login/conflict boundaries.
+# Build and CSP-verify the React/TS frontend before Rust embeds frontend/dist/.
+# Runtime remains a single Rust binary with zero Node.js dependency.
 for file in deploy/common.sh scripts/*.sh scripts/personal-hubctl scripts/update-personal-hub tests/device_sync/probe-install.sh; do
     if [[ $file == scripts/bootstrap-agent.sh ]]; then
         sed '1d;$d' "$file" | bash -n
@@ -20,6 +19,11 @@ for file in deploy/common.sh scripts/*.sh scripts/personal-hubctl scripts/update
         bash -n "$file"
     fi
 done
+if [[ -n "${CI:-}" ]]; then
+    "$script_dir/build-frontend.sh" --ci
+else
+    "$script_dir/build-frontend.sh"
+fi
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$project_root/target}"
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings

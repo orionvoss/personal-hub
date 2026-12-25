@@ -44,12 +44,12 @@ jobs:
           while IFS= read -r f; do
             [[ -z "$f" ]] && continue
             case "$f" in
-              web/*|scripts/check-web.mjs|scripts/check-offline-*.mjs)
+              frontend/*|web/*|scripts/build-frontend.sh|scripts/check-web.mjs|scripts/check-offline-*.mjs)
                 web=true
                 ;;
             esac
             case "$f" in
-              scripts/*|deploy/*|.github/workflows/*|agent/*|src/*|migrations/*|tests/*|web/*|probe-core/*|Cargo.toml|Cargo.lock|rust-toolchain.toml)
+              scripts/*|deploy/*|.github/workflows/*|agent/*|src/*|migrations/*|tests/*|frontend/*|web/*|build.rs|probe-core/*|Cargo.toml|Cargo.lock|rust-toolchain.toml)
                 rust_full=true
                 ;;
             esac
@@ -64,8 +64,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - shell: bash
-        run: node scripts/check-web.mjs
+        run: |
+          set -euo pipefail
+          node scripts/check-web.mjs
+          scripts/build-frontend.sh --ci
 
   rust-full:
     needs: changes
@@ -75,6 +83,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - shell: bash
         run: |
           set -euo pipefail

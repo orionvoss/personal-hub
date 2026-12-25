@@ -20,9 +20,9 @@ Windows PowerShell 中的完整开发验收入口：
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-该入口按顺序执行仓库全部 Shell 脚本语法检查（覆盖 `deploy/common.sh`、`scripts/*.sh`（含 `bootstrap-agent.sh` 内层脚本）、`scripts/personal-hubctl`、`scripts/update-personal-hub` 与 `tests/device_sync/probe-install.sh`）、`fmt --check`、全目标严格 `clippy --workspace --all-targets --locked -D warnings`、构建与 `cargo test --workspace --locked`。真实进程的配置、启动、重启、退出、新库初始化、健康及静态资源回归已归入 `tests/device_sync/core/{startup,assets}.rs`；全新安装、备份恢复与升级在 `core/install.rs` 中由 `cargo test` 一次执行。当前完整验收不依赖 Python 或 Node；Rust 资源场景核对全部静态文件、同源安全响应头和原生模块引用图，新增网页行为另在真实浏览器验证。
+该入口按顺序执行仓库全部 Shell 脚本语法检查（覆盖 `deploy/common.sh`、`scripts/*.sh`（含 `bootstrap-agent.sh` 内层脚本）、`scripts/personal-hubctl`、`scripts/update-personal-hub` 与 `tests/device_sync/probe-install.sh`）、前端工程构建与 CSP 产物校验（`scripts/build-frontend.sh`，CI 下执行 `--ci` 锁定安装）、`fmt --check`、全目标严格 `clippy --workspace --all-targets --locked -D warnings`、构建与 `cargo test --workspace --locked`。真实进程的配置、启动、重启、退出、新库初始化、健康及静态资源回归已归入 `tests/device_sync/core/{startup,assets}.rs`；全新安装、备份恢复与升级在 `core/install.rs` 中由 `cargo test` 一次执行。线上运行期依然是单一 Rust 二进制，零 Node.js 依赖；构建期使用 Node.js 24 LTS（CI 与发布工作流已同步固定）。Rust 资源场景核对新版 `frontend/dist/` 与未迁移旧模块的全部静态文件、同源安全响应头、ETag/门禁隔离和离线外壳清单。
 
-工具链由根目录 `rust-toolchain.toml` 统一固定为 `stable`（含 `rustfmt`、`clippy`）。CI 对服务端、Agent、探针、测试、网页、部署、脚本及工作流改动调用同一入口，覆盖四模块、核心、探针与 MCP 的全部常规集成测试。纯文档改动跳过编译，网页检查另行运行。手动发布在 main 的同一提交先执行该入口，失败即停止打包与发布。
+工具链由根目录 `rust-toolchain.toml` 统一固定为 `stable`（含 `rustfmt`、`clippy`）。CI 对服务端、Agent、探针、测试、前端、网页、部署、脚本及工作流改动调用同一入口，覆盖四模块、核心、探针与 MCP 的全部常规集成测试。纯文档改动跳过编译，网页检查另行运行。手动发布在 main 的同一提交先执行该入口，失败即停止打包与发布。
 
 验收使用调用者的网络环境。需要 WSL 开发代理时运行 `scripts/dev-env.sh scripts/check-server.sh`。入口先构建整个工作区并传入 Agent 路径。单独执行探针集成测试时，测试进程自动用 Cargo 构建一次 Agent。普通用户直接验证只读配置目录、注册与上报，root 环境降权运行 Agent。模拟安装走私有前缀，普通用户夹具仅略过生产 systemd 安装的 root 检查。真实 Mox、资源测量及交互式浏览器夹具仍需单独运行。
 

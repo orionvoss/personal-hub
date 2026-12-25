@@ -4,6 +4,11 @@
 /release/
 /.tools/
 
+# Frontend dependencies, build output and Vite cache (sources and lockfile stay tracked).
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.vite/
+
 # Local environment, credentials and identity material.
 .env
 .env.*

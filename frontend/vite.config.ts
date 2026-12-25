@@ -1,0 +1,34 @@
+import path from "node:path";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  base: "/",
+  plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      "@": path.resolve(import.meta.dirname, "./src"),
+    },
+  },
+  build: {
+    outDir: "dist",
+    emptyOutDir: true,
+    assetsDir: "assets/app",
+    assetsInlineLimit: 0,
+    sourcemap: false,
+    cssCodeSplit: false,
+    modulePreload: { polyfill: false },
+  },
+  server: {
+    proxy: {
+      "/auth": "http://127.0.0.1:3391",
+      "/settings": "http://127.0.0.1:3391",
+      "/todos": "http://127.0.0.1:3391",
+      "/finance": "http://127.0.0.1:3391",
+      "/search": "http://127.0.0.1:3391",
+      "/references": "http://127.0.0.1:3391",
+      "/sync": "http://127.0.0.1:3391",
+    },
+  },
+});

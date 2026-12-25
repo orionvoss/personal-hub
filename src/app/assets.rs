@@ -9,25 +9,16 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, LazyLock};
 
+include!(concat!(env!("OUT_DIR"), "/frontend_assets.rs"));
+
 const HOME_ASSETS: &[StaticAsset] = &[
     ("/assets/domains.js", include_str!("../../web/domains.js")),
-    (
-        "/assets/home/dashboard.js",
-        include_str!("../../web/home/dashboard.js"),
-    ),
-    ("/", include_str!("../../web/home/index.html")),
-    (
-        "/assets/home/style.css",
-        include_str!("../../web/home/style.css"),
-    ),
-    (
-        "/assets/home/page.js",
-        include_str!("../../web/home/page.js"),
-    ),
+    ("/", FRONTEND_INDEX_HTML),
 ];
 
 const GROUPS: &[&[StaticAsset]] = &[
     HOME_ASSETS,
+    FRONTEND_ASSETS,
     SHARED_ASSETS,
     time::page::ASSETS,
     finance::page::ASSETS,
@@ -51,8 +42,10 @@ static PAGES: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
 });
 
 fn workspace_page(path: &str, source: &str) -> String {
+    if path == "/" {
+        return source.to_owned();
+    }
     let (title, refresh) = match path {
-        "/" => ("工作台", "刷新工作台"),
         "/calendar" => ("日程", "刷新数据"),
         "/finance" => ("记账", "刷新数据"),
         "/materials" => ("资料", "刷新资料"),
