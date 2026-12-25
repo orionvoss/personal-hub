@@ -38,7 +38,6 @@ fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'stati
                 "time/index.html" => "/calendar".to_owned(),
                 "finance/index.html" => "/finance".to_owned(),
                 "mail/index.html" => "/mail".to_owned(),
-                "material/index.html" => "/materials".to_owned(),
                 "probe/index.html" => "/probe".to_owned(),
                 _ => format!("/assets/{relative}"),
             };
@@ -73,8 +72,13 @@ fn inventory_frontend_dist(
         if file.is_dir() {
             inventory_frontend_dist(&file, &format!("{relative}/"), result);
         } else {
+            if relative == "index.html" {
+                let html = fs::read_to_string(file).unwrap();
+                result.push(("/".to_owned(), "text/html; charset=utf-8", html.clone()));
+                result.push(("/materials".to_owned(), "text/html; charset=utf-8", html));
+                continue;
+            }
             let (url, mime) = match relative.as_str() {
-                "index.html" => ("/".to_owned(), "text/html; charset=utf-8"),
                 _ if relative.starts_with("assets/app/") && relative.ends_with(".js") => {
                     (format!("/{relative}"), "text/javascript; charset=utf-8")
                 }
@@ -127,7 +131,7 @@ fn check_frontend_csp_content(path: &str, source: &str) {
             rest = &tail[end..];
         }
     }
-    if path == "/" {
+    if matches!(path, "/" | "/materials") {
         let lower = source.to_ascii_lowercase();
         assert!(
             !lower.contains("<style"),
@@ -187,13 +191,12 @@ fn check_frontend_csp_content(path: &str, source: &str) {
 }
 
 fn expected_workspace_page(path: &str, template: &str, header: &str) -> String {
-    if path == "/" {
+    if matches!(path, "/" | "/materials") {
         return template.to_owned();
     }
     let (title, refresh) = match path {
         "/calendar" => ("日程", "刷新数据"),
         "/finance" => ("记账", "刷新数据"),
-        "/materials" => ("资料", "刷新资料"),
         "/mail" => ("邮件", "刷新 Hub 数据"),
         "/probe" => ("探针", "刷新数据"),
         _ => panic!("unreviewed workspace page: {path}"),
@@ -344,10 +347,10 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
                 manifest["pages"],
                 json!([
                     "/",
+                    "/materials",
                     "/calendar",
                     "/finance",
                     "/mail",
-                    "/materials",
                     "/probe"
                 ])
             );
@@ -411,7 +414,7 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         ) {
             assert!(source.contains("formatAmount(") && !source.contains(".display"));
         }
-        if path == "/" || path.starts_with("/assets/app/") {
+        if matches!(path.as_str(), "/" | "/materials") || path.starts_with("/assets/app/") {
             check_frontend_csp_content(path, source);
         } else if path == "/assets/shared/basecoat-1.1.0.min.css" {
             // The pinned upstream bundle contains a license URL and inline SVG
@@ -469,7 +472,7 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             }
         }
     }
-    // Resource-only modules must not turn a typo into a successful JavaScript response.
+    // Resource-only modules and removed legacy material assets must not be served.
     assert_eq!(
         request(
             &f,
@@ -488,13 +491,25 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             &s.address,
             Some(&browser),
             "GET",
+            "/assets/material/page.js",
+            None
+        )
+        .status,
+        404
+    );
+    assert_eq!(
+        request(
+            &f,
+            &s.address,
+            Some(&browser),
+            "GET",
             "/assets/shared/workspace-header.html",
             None
         )
         .status,
         404
     );
-    // Unauthenticated visitors with no entry cookie cannot see / or /assets/app/*.
+    // Unauthenticated visitors with no entry cookie cannot see /, /materials or /assets/app/*.
     let app_asset_path = resources
         .iter()
         .find(|(url, mime, _)| {
@@ -503,6 +518,10 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         .map(|(url, _, _)| url.as_str())
         .expect("built app JS asset");
     assert_eq!(request(&f, &s.address, None, "GET", "/", None).status, 404);
+    assert_eq!(
+        request(&f, &s.address, None, "GET", "/materials", None).status,
+        404
+    );
     assert_eq!(
         request(&f, &s.address, None, "GET", app_asset_path, None).status,
         404
@@ -550,6 +569,14 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             .headers
             .to_ascii_lowercase()
             .contains("location: /login?next=/\r\n")
+    );
+    let materials_redirect = request(&f, &s.address, Some(&entry_only), "GET", "/materials", None);
+    assert_eq!(materials_redirect.status, 303);
+    assert!(
+        materials_redirect
+            .headers
+            .to_ascii_lowercase()
+            .contains("location: /login?next=/materials\r\n")
     );
     let login_html = request(&f, &s.address, Some(&entry_only), "GET", "/login", None);
     assert_eq!(login_html.status, 200);

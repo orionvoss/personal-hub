@@ -1,5 +1,6 @@
 import { ArrowUpRight, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { AppLink, isSpaPath } from "@/app/router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -29,7 +30,7 @@ export function GlobalSearchDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { io, access, session, mode } = useHub();
+  const { sharedAuth, getActiveModule, session, mode } = useHub();
   const titleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const serialRef = useRef(0);
@@ -77,9 +78,10 @@ export function GlobalSearchDialog({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    const own = io.session;
+    const active = getActiveModule();
+    const own = active?.io.session ?? null;
     const ticket = ++serialRef.current;
-    if (!own) {
+    if (!own && mode === "signed-out") {
       setNotice("请登录后搜索。");
       return;
     }
@@ -98,11 +100,17 @@ export function GlobalSearchDialog({
     setSearched(false);
     setNotice("正在搜索…");
     try {
-      const value = await searchGlobal(io, access, {
-        kind: scope as SearchKind | "",
-        q: trimmed,
-      });
-      if (ticket !== serialRef.current || own !== io.session) return;
+      const value = await searchGlobal(
+        active?.io ?? null,
+        active?.access ?? null,
+        sharedAuth.sharedApi,
+        {
+          kind: scope as SearchKind | "",
+          q: trimmed,
+        },
+      );
+      if (ticket !== serialRef.current) return;
+      if (active && own && own !== active.io.session) return;
       setItems(value.items);
       setSearched(true);
       setResultOffline(!!value.offline);
@@ -113,7 +121,7 @@ export function GlobalSearchDialog({
           : "没有匹配对象。";
       setNotice(value.offline ? `${summary} ${OFFLINE_NOTE}` : summary);
     } catch (error) {
-      if (ticket !== serialRef.current || own !== io.session) return;
+      if (ticket !== serialRef.current) return;
       setNotice(error instanceof Error ? error.message : "搜索失败，请重试。");
     } finally {
       if (ticket === serialRef.current) setLoading(false);
@@ -172,8 +180,13 @@ export function GlobalSearchDialog({
           <ul className="divide-y divide-line-subtle overflow-hidden rounded-xl border border-line-subtle bg-surface">
             {items.map((item) => (
               <li key={`${item.kind}:${item.id}`}>
-                <a
+                <AppLink
                   href={item.href}
+                  onClick={() => {
+                    if (isSpaPath(item.href)) {
+                      handleOpenChange(false);
+                    }
+                  }}
                   className="group flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-surface-hover"
                 >
                   <div className="min-w-0 flex-1">
@@ -192,7 +205,7 @@ export function GlobalSearchDialog({
                     ) : null}
                   </div>
                   <ArrowUpRight className="size-4 shrink-0 text-ink-muted transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-accent" />
-                </a>
+                </AppLink>
               </li>
             ))}
           </ul>

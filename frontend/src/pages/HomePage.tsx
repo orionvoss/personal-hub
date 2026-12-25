@@ -10,6 +10,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { AppLink } from "@/app/router";
 import { NAV_ITEMS } from "@/components/shell/Sidebar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,14 +26,38 @@ import {
   nextIsoDay,
 } from "@/core/format";
 import { useHub } from "@/core/hub-context";
+import { useModuleRuntime } from "@/core/module-runtime";
+import { homeOfflinePolicy } from "@/core/offline";
 import { referenceHref } from "@/core/references";
-import type {
-  FinanceRecentResponse,
-  FinanceTransactionEntry,
-  Todo,
-  TodoListResponse,
-  TodoOccurrence,
+import {
+  HubError,
+  type FinanceRecentResponse,
+  type FinanceTransactionEntry,
+  type Todo,
+  type TodoListResponse,
+  type TodoOccurrence,
 } from "@/core/types";
+
+function homeFailure(
+  code: string,
+  status = 0,
+  data?: Record<string, unknown>,
+): HubError {
+  const messages: Record<string, string> = {
+    unauthorized: "请登录后访问工作台。",
+    invalid_response: "服务器响应异常，请刷新重试。",
+    network: "网络暂不可用，可打开已缓存的模块。",
+    offline_unavailable: "当前离线，此操作需要联网。",
+    offline_cache_miss: "当前离线，尚无此查询的本机缓存。",
+    unknown_time_zone: "此时区不可用，请重新选择。",
+  };
+  return new HubError(
+    messages[code] || `操作未完成：${code}`,
+    code,
+    status,
+    data,
+  );
+}
 
 interface MergedTask {
   key: string;
@@ -64,7 +89,18 @@ interface RecentState {
 const MODULE_LINKS = NAV_ITEMS.filter((item) => item.href !== "/");
 
 export function HomePage() {
-  const { io, session, displayZone, refreshTick, triggerRefresh } = useHub();
+  const { displayZone, refreshTick, triggerRefresh } = useHub();
+  const { runtime, state: moduleState } = useModuleRuntime({
+    area: "home",
+    scope: null,
+    schema: null,
+    offlinePolicy: homeOfflinePolicy,
+    failure: homeFailure,
+    onlineStatusMessage: "已连接，可搜索或打开任意模块。",
+    offlineStatusMessage: "离线首页 · 可导航到已缓存模块，登录尚未验证。",
+  });
+  const io = runtime.io;
+  const session = moduleState.session;
   const serialRef = useRef(0);
 
   const [todayState, setTodayState] = useState<TodayState>({
@@ -293,28 +329,28 @@ export function HomePage() {
           className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap"
         >
           <Button variant="primary" size="sm" asChild>
-            <a href="/calendar?create=todo">
+            <AppLink href="/calendar?create=todo">
               <CheckSquare />
               <span>新建待办</span>
-            </a>
+            </AppLink>
           </Button>
           <Button variant="outline" size="sm" asChild>
-            <a href="/calendar?create=event">
+            <AppLink href="/calendar?create=event">
               <CalendarPlus />
               <span>安排事件</span>
-            </a>
+            </AppLink>
           </Button>
           <Button variant="outline" size="sm" asChild>
-            <a href="/finance?create=transaction">
+            <AppLink href="/finance?create=transaction">
               <ReceiptText />
               <span>记一笔</span>
-            </a>
+            </AppLink>
           </Button>
           <Button variant="outline" size="sm" asChild>
-            <a href="/materials?create=note">
+            <AppLink href="/materials?create=note">
               <FilePlus2 />
               <span>写笔记</span>
-            </a>
+            </AppLink>
           </Button>
         </nav>
       </div>
@@ -556,7 +592,7 @@ export function HomePage() {
           {MODULE_LINKS.map((item) => {
             const Icon = item.icon;
             return (
-              <a
+              <AppLink
                 key={item.href}
                 href={item.href}
                 className="group flex flex-col gap-2 rounded-xl border border-line-subtle bg-surface p-4 transition-all hover:border-line-strong hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -575,7 +611,7 @@ export function HomePage() {
                     {item.description}
                   </p>
                 </div>
-              </a>
+              </AppLink>
             );
           })}
         </div>

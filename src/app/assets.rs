@@ -3,7 +3,7 @@ use crate::core::{
     http::{SHARED_ASSETS, StaticAsset, asset_routes, cached_asset, etag_for, page_asset},
     storage::Database,
 };
-use crate::modules::{finance, mail, material, probe, time};
+use crate::modules::{finance, mail, probe, time};
 use axum::{Router, http::HeaderMap, routing::get};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -14,6 +14,7 @@ include!(concat!(env!("OUT_DIR"), "/frontend_assets.rs"));
 const HOME_ASSETS: &[StaticAsset] = &[
     ("/assets/domains.js", include_str!("../../web/domains.js")),
     ("/", FRONTEND_INDEX_HTML),
+    ("/materials", FRONTEND_INDEX_HTML),
 ];
 
 const GROUPS: &[&[StaticAsset]] = &[
@@ -23,7 +24,6 @@ const GROUPS: &[&[StaticAsset]] = &[
     time::page::ASSETS,
     finance::page::ASSETS,
     mail::page::ASSETS,
-    material::page::ASSETS,
     probe::page::ASSETS,
 ];
 
@@ -42,13 +42,12 @@ static PAGES: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
 });
 
 fn workspace_page(path: &str, source: &str) -> String {
-    if path == "/" {
+    if matches!(path, "/" | "/materials") {
         return source.to_owned();
     }
     let (title, refresh) = match path {
         "/calendar" => ("日程", "刷新数据"),
         "/finance" => ("记账", "刷新数据"),
-        "/materials" => ("资料", "刷新资料"),
         "/mail" => ("邮件", "刷新 Hub 数据"),
         "/probe" => ("探针", "刷新数据"),
         _ => unreachable!("workspace page {path}"),

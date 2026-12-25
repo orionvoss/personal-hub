@@ -84,7 +84,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 ## 原生前端维护
 
-`web/time/`、`web/finance/`、`web/material/`、`web/mail/` 是四个领域主目录，页面/样式和功能实现集中于各自目录；通用浏览器能力在 `web/shared/`。根目录两个 `*.js` 只启动 `page.js`；`finance-snapshot.js` 保留原 URL 的显式导出。无包管理清单、前端构建系统或运行时依赖；修改内置资源后须正常 `cargo build` 并重启隔离夹具再重新加载浏览器（服务不从磁盘热读 `web/`）。
+`web/time/`、`web/finance/`、`web/mail/`、`web/probe/` 为尚未迁移的旧版模块目录，页面/样式和功能实现集中于各自目录；通用浏览器能力在 `web/shared/`。根目录两个 `*.js` 只启动 `page.js`；`finance-snapshot.js` 保留原 URL 的显式导出。无包管理清单、前端构建系统或运行时依赖；修改内置资源后须正常 `cargo build` 并重启隔离夹具再重新加载浏览器（服务不从磁盘热读 `web/`）。资料模块（`/materials`）已迁入 `frontend/` 并移除 `web/material/`。
 
 各领域的 `session.js` 拥有连接、编辑票据和界面锁，业务写入都走 `commit`/`sendPending`。`shared/access.js` 管理 Cookie 登录、每页独立 IndexedDB 与 Web Locks；`shared/requests.js` 统一请求发送、回执分类及持久槽更新；`shared/sync.js` 按整页验证、持久保存、确认顺序恢复。新增领域资源只登记对应领域 Rust `page.rs` 的 `ASSETS`；首页与公共资源分别登记 `app/assets.rs`、`core/http/assets.rs`，`app/assets.rs` 为路由与离线 manifest 共用组装入口。`core/assets` 测试遍历 `web` 文件与 import，验证 MIME、安全头及缓存。
 

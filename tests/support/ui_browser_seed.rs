@@ -263,8 +263,8 @@ pub(super) fn seed_conflict(f: &Fixture, s: &Server, h: &Path) {
         f,
         s,
         h,
-        "PUT",
-        &format!("{path}/title"),
+        "PATCH",
+        path,
         Some(&json!({
             "request_id":"ui-review-remote-update", "base_version":base_version,
             "title":remote_title
@@ -275,8 +275,8 @@ pub(super) fn seed_conflict(f: &Fixture, s: &Server, h: &Path) {
         f,
         s,
         &peer,
-        "PUT",
-        &format!("{path}/title"),
+        "PATCH",
+        path,
         Some(&json!({
             "request_id":"ui-review-local-conflict", "base_version":base_version,
             "title":local_title

@@ -10,9 +10,11 @@ import { Topbar } from "./Topbar";
 
 export function WorkbenchShell({
   pageTitle,
+  hidePendingBanner = false,
   children,
 }: {
   pageTitle: string;
+  hidePendingBanner?: boolean;
   children: ReactNode;
 }) {
   const {
@@ -102,7 +104,7 @@ export function WorkbenchShell({
           className="mx-auto w-full max-w-[1360px] flex-1 px-4 py-6 outline-none sm:px-6 lg:px-8 lg:py-7"
         >
           <div className="space-y-4">
-            {isPendingWrite ? (
+            {isPendingWrite && !hidePendingBanner ? (
               <StatusBanner tone="warning">
                 有一个保存结果尚待确认，请核对原请求后再继续操作。
               </StatusBanner>

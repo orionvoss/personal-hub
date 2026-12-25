@@ -17,7 +17,7 @@ export function SessionsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { io, session, displayZone, notify } = useHub();
+  const { sharedAuth, session, displayZone, notify } = useHub();
   const titleId = useId();
 
   const [rows, setRows] = useState<OwnerSessionItem[]>([]);
@@ -37,22 +37,21 @@ export function SessionsDialog({
   };
 
   useEffect(() => {
-    if (!open) return;
-    const own = io.session;
-    if (!own || own.offline) return;
+    if (!open || !session || session.offline) return;
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
       setLoading(true);
       setError("");
     });
-    io.api<OwnerSessionsResponse>("/auth/sessions")
+    sharedAuth
+      .sharedApi<OwnerSessionsResponse>("/auth/sessions")
       .then((res) => {
-        if (cancelled || own !== io.session) return;
+        if (cancelled) return;
         setRows(res.sessions);
       })
       .catch((cause) => {
-        if (cancelled || own !== io.session) return;
+        if (cancelled) return;
         setRows([]);
         setError(cause instanceof Error ? cause.message : "无法读取登录会话。");
       })
@@ -62,16 +61,17 @@ export function SessionsDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, io, session]);
+  }, [open, sharedAuth, session]);
 
   const handleConfirmRevoke = async () => {
     const target = confirmTarget;
-    const own = io.session;
-    if (!target || !own || revoking) return;
+    if (!target || !session || session.offline || revoking) return;
     setRevoking(true);
     setError("");
     try {
-      await io.api("/auth/sessions/revoke", "POST", { id: target.id }, own);
+      await sharedAuth.sharedApi("/auth/sessions/revoke", "POST", {
+        id: target.id,
+      });
       setRows((prev) => prev.filter((item) => item.id !== target.id));
       setConfirmTarget(null);
       notify(

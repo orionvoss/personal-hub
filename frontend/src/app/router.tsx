@@ -10,12 +10,11 @@ import {
   type ReactNode,
 } from "react";
 
-export const SPA_ROUTES = new Set<string>(["/"]);
+export const SPA_ROUTES = new Set<string>(["/", "/materials"]);
 
 export const LEGACY_ROUTES = new Set<string>([
   "/calendar",
   "/finance",
-  "/materials",
   "/mail",
   "/probe",
 ]);
@@ -24,30 +23,44 @@ export function isSpaPath(href: string): boolean {
   try {
     const url = new URL(href, window.location.origin);
     if (url.origin !== window.location.origin) return false;
-    return SPA_ROUTES.has(url.pathname) && !url.search && !url.hash;
+    return SPA_ROUTES.has(url.pathname);
   } catch {
     return false;
   }
 }
 
-interface RouterContextValue {
+interface RouterLocation {
   pathname: string;
+  search: string;
+  hash: string;
+  locationKey: number;
+}
+
+interface RouterContextValue extends RouterLocation {
   navigate: (href: string, options?: { replace?: boolean }) => void;
 }
 
 const RouterContext = createContext<RouterContextValue | null>(null);
 
+function readLocation(locationKey: number): RouterLocation {
+  return {
+    pathname: window.location.pathname,
+    search: window.location.search,
+    hash: window.location.hash,
+    locationKey,
+  };
+}
+
 export function RouterProvider({ children }: { children: ReactNode }) {
-  const [pathname, setPathname] = useState(() => window.location.pathname);
+  const [location, setLocation] = useState<RouterLocation>(() => readLocation(0));
 
   useEffect(() => {
     const onPopState = () => {
-      const next = window.location.pathname;
-      if (!SPA_ROUTES.has(next)) {
+      if (!SPA_ROUTES.has(window.location.pathname)) {
         window.location.reload();
         return;
       }
-      setPathname(next);
+      setLocation((prev) => readLocation(prev.locationKey + 1));
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -56,12 +69,19 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   const navigate = useCallback(
     (href: string, options?: { replace?: boolean }) => {
       if (isSpaPath(href)) {
+        const url = new URL(href, window.location.origin);
+        const nextUrl = `${url.pathname}${url.search}${url.hash}`;
         if (options?.replace) {
-          window.history.replaceState(null, "", href);
+          window.history.replaceState(window.history.state, "", nextUrl);
         } else {
-          window.history.pushState(null, "", href);
+          window.history.pushState(null, "", nextUrl);
         }
-        setPathname(new URL(href, window.location.origin).pathname);
+        setLocation((prev) => ({
+          pathname: url.pathname,
+          search: url.search,
+          hash: url.hash,
+          locationKey: prev.locationKey + 1,
+        }));
         return;
       }
       if (options?.replace) {
@@ -74,8 +94,14 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<RouterContextValue>(
-    () => ({ pathname, navigate }),
-    [pathname, navigate],
+    () => ({
+      pathname: location.pathname,
+      search: location.search,
+      hash: location.hash,
+      locationKey: location.locationKey,
+      navigate,
+    }),
+    [location, navigate],
   );
 
   return (

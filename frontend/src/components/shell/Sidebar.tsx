@@ -46,7 +46,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: "资料",
     icon: FileText,
     description: "笔记、文件附件与书签归档",
-    migrated: false,
+    migrated: true,
   },
   {
     href: "/mail",

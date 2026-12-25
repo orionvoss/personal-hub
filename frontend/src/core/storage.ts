@@ -1,6 +1,6 @@
-import { saveDisplayZone } from "./preferences";
-import { isNetworkFailure } from "./offline";
 import { requestJSON } from "./api";
+import { isNetworkFailure } from "./offline";
+import { saveDisplayZone } from "./preferences";
 import {
   HubError,
   type AccessGate,
@@ -13,7 +13,7 @@ import {
 } from "./types";
 
 // Shared IndexedDB database name, store, keys, locks, and channel match web/shared/access.js
-// so the migrated SPA home and the 5 legacy modules share one consistent local state.
+// so migrated SPA modules and legacy pages share one consistent local state.
 const DB_NAME = "personal-hub-client-v24";
 const STORE_NAME = "contexts";
 const GATE_KEY = "shared:access-gate";
@@ -43,6 +43,10 @@ function validClient(client: unknown): client is StoredClient {
   );
 }
 
+function validGeneration(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
 function authFailure(code: string, status = 0): HubError {
   const text =
     code === "invalid_access_key"
@@ -55,12 +59,80 @@ function authFailure(code: string, status = 0): HubError {
   return new HubError(text, code, status);
 }
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+function openDatabase(): Promise<IDBDatabase> {
+  if (!dbPromise) {
+    dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore(STORE_NAME);
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => {
+        dbPromise = null;
+        reject(new Error("无法打开本地同步状态；请勿清空待确认操作后重试。"));
+      };
+    });
+    dbPromise.catch(() => {});
+  }
+  return dbPromise;
+}
+
+async function idbTransaction<T>(
+  mode: IDBTransactionMode,
+  operate: (store: IDBObjectStore) => () => T,
+  signal?: AbortSignal,
+): Promise<T> {
+  const database = await openDatabase();
+  if (signal?.aborted) throw authFailure("cancelled");
+  return new Promise<T>((resolve, reject) => {
+    const tx = database.transaction(STORE_NAME, mode, {
+      durability: "strict",
+    });
+    const result = operate(tx.objectStore(STORE_NAME));
+    const abort = () => {
+      try {
+        tx.abort();
+      } catch {
+        // Ignore already-finished transaction aborts.
+      }
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    tx.oncomplete = () => {
+      signal?.removeEventListener("abort", abort);
+      try {
+        resolve(result());
+      } catch (error) {
+        reject(error);
+      }
+    };
+    tx.onabort = () => {
+      signal?.removeEventListener("abort", abort);
+      reject(
+        signal?.aborted
+          ? authFailure("cancelled")
+          : new Error("无法完成本地同步状态操作。请保留此页面并重试。"),
+      );
+    };
+  });
+}
+
+// Tracks in-flight Web Lock releases within this tab so SPA route switches and
+// StrictMode double-mounts wait for the previous instance to release cleanly.
+const pendingReleases = new Map<string, Promise<void>>();
+
 export type CacheKind = "views" | "mailDetails";
 
 export type CacheEntryMap = {
   views: CachedViewEntry;
   mailDetails: CachedMailBodyEntry;
 };
+
+export interface VerifiedSessionInfo {
+  clientId: string;
+  generation: string;
+  timeZone?: string;
+}
 
 export interface AccessClient {
   restore(options?: { allowOffline?: boolean }): Promise<StoredAreaState>;
@@ -90,170 +162,68 @@ export interface AccessClient {
   logout(): Promise<{ remotePending: boolean }>;
   invalidateLocal(reason: string): Promise<void>;
   assertAccess(): Promise<void>;
-  onBlocked(handler: () => void): void;
+  onBlocked(handler: () => void): () => void;
   dispose(): void;
 }
 
-export function createAccess(area: string): AccessClient {
+export interface SharedAuthClient {
+  ownerAccess<T>(action: () => Promise<T>): Promise<T>;
+  readGate(): Promise<AccessGate>;
+  assertAccess(): Promise<void>;
+  verifySession(options?: { force?: boolean }): Promise<VerifiedSessionInfo>;
+  getVerifiedInfo(): VerifiedSessionInfo | null;
+  headers(clientId: string): Record<string, string>;
+  sharedApi<T = Record<string, unknown>>(
+    path: string,
+    method?: string,
+    body?: unknown,
+  ): Promise<T>;
+  logout(): Promise<{ remotePending: boolean }>;
+  invalidateGlobal(): Promise<void>;
+  onBlocked(handler: () => void): () => void;
+  dispose(): void;
+}
+
+export function createSharedAuth(): SharedAuthClient {
   let csrf: string | null = null;
-  let state: StoredAreaState | null = null;
-  let release: (() => void) | null = null;
-  let held = false;
-  let loading: Promise<void> | null = null;
-  let closing = false;
-  let writing = 0;
+  let verifiedClientId: string | null = null;
+  let verifiedGeneration: string | null = null;
+  let verifiedTimeZone: string | undefined;
   let blocked = false;
-  let blockedHandler: (() => void) | null = null;
-  let updates: Promise<unknown> = Promise.resolve();
   let disposed = false;
+  let gateQueue: Promise<unknown> = Promise.resolve();
+  let verifying: Promise<VerifiedSessionInfo> | null = null;
+  const blockedHandlers = new Set<() => void>();
 
   const channel =
     typeof BroadcastChannel === "function"
       ? new BroadcastChannel(CHANNEL_NAME)
       : null;
 
+  function clearCredentials(): void {
+    csrf = null;
+    verifiedClientId = null;
+    verifiedGeneration = null;
+  }
+
   function notifyBlocked(): void {
     blocked = true;
-    csrf = null;
-    blockedHandler?.();
-  }
-
-  if (channel) {
-    channel.onmessage = (event: MessageEvent<{ type?: string }>) => {
-      if (event.data?.type !== "blocked") return;
-      readGate()
-        .then((gate) => {
-          if (!gate.blocked) return;
-          notifyBlocked();
-          if (!gate.logoutPending && blockedHandler) {
-            window.location.replace("/login");
-          }
-        })
-        .catch(() => notifyBlocked());
-    };
-  }
-
-  const ready = new Promise<void>((resolve, reject) => {
-    if (!navigator.locks) {
-      reject(new Error("浏览器需要支持 Web Locks，才能安全保存待确认操作。"));
-      return;
+    clearCredentials();
+    for (const handler of blockedHandlers) {
+      handler();
     }
-    navigator.locks
-      .request(
-        "personal-hub-" + area,
-        {
-          ifAvailable: true,
-          mode: area === "entry" ? "shared" : "exclusive",
-        },
-        async (lock) => {
-          if (!lock) {
-            reject(
-              new Error("此页面已在其他标签使用。请回到该标签，或先关闭它。"),
-            );
-            return;
-          }
-          held = true;
-          resolve();
-          await new Promise<void>((done) => {
-            release = done;
-          });
-        },
-      )
-      .catch(reject);
-  });
-  ready.catch(() => {});
-
-  const onBeforeUnload = (event: BeforeUnloadEvent) => {
-    if (writing > 0) {
-      event.preventDefault();
-      event.returnValue = "";
-    }
-  };
-  const teardown = () => {
-    if (closing) return;
-    closing = true;
-    updates.finally(() => {
-      held = false;
-      channel?.close();
-      release?.();
-    });
-  };
-  const onPageHide = () => {
-    if (document.documentElement) document.documentElement.hidden = true;
-    teardown();
-  };
-  const onPageShow = (event: PageTransitionEvent) => {
-    if (event.persisted) window.location.reload();
-  };
-  const onFocus = () => {
-    readGate()
-      .then((gate) => {
-        if (gate.blocked) notifyBlocked();
-      })
-      .catch(() => {});
-  };
-
-  window.addEventListener("beforeunload", onBeforeUnload);
-  window.addEventListener("pagehide", onPageHide, { once: true });
-  window.addEventListener("pageshow", onPageShow);
-  window.addEventListener("focus", onFocus);
-
-  const db = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(STORE_NAME);
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () =>
-      reject(new Error("无法打开本地同步状态；请勿清空待确认操作后重试。"));
-  });
-  db.catch(() => {});
-
-  async function transaction<T>(
-    mode: IDBTransactionMode,
-    operate: (store: IDBObjectStore) => () => T,
-    signal?: AbortSignal,
-  ): Promise<T> {
-    const database = await db;
-    if (signal?.aborted) throw authFailure("cancelled");
-    if (mode === "readwrite" && !held) throw authFailure("cancelled");
-    return new Promise<T>((resolve, reject) => {
-      const tx = database.transaction(STORE_NAME, mode, {
-        durability: "strict",
-      });
-      const result = operate(tx.objectStore(STORE_NAME));
-      const abort = () => {
-        try {
-          tx.abort();
-        } catch {
-          // Ignore already-finished transaction aborts.
-        }
-      };
-      signal?.addEventListener("abort", abort, { once: true });
-      tx.oncomplete = () => {
-        signal?.removeEventListener("abort", abort);
-        try {
-          resolve(result());
-        } catch (error) {
-          reject(error);
-        }
-      };
-      tx.onabort = () => {
-        signal?.removeEventListener("abort", abort);
-        reject(
-          signal?.aborted
-            ? authFailure("cancelled")
-            : new Error("无法完成本地同步状态操作。请保留此页面并重试。"),
-        );
-      };
-    });
   }
 
-  async function gateTransaction(
+  function enqueueGateWrite<T>(action: () => Promise<T>): Promise<T> {
+    const task = gateQueue.then(action);
+    gateQueue = task.catch(() => {});
+    return task;
+  }
+
+  function gateTransaction(
     change?: (gate: AccessGate) => AccessGate,
   ): Promise<AccessGate> {
-    await ready;
-    return transaction(change ? "readwrite" : "readonly", (store) => {
+    return idbTransaction(change ? "readwrite" : "readonly", (store) => {
       let result: AccessGate | undefined;
       let error: unknown;
       const request = store.get(GATE_KEY);
@@ -307,6 +277,9 @@ export function createAccess(area: string): AccessClient {
     });
   }
 
+  const updateGate = (change: (gate: AccessGate) => AccessGate) =>
+    enqueueGateWrite(() => gateTransaction(change));
+
   async function readGate(): Promise<AccessGate> {
     const gate = await gateTransaction();
     return gate.revision
@@ -315,16 +288,6 @@ export function createAccess(area: string): AccessClient {
           current.revision ? current : { ...current, revision: 1 },
         );
   }
-
-  const updateGate = (change: (gate: AccessGate) => AccessGate) =>
-    enqueueWrite(() => gateTransaction(change));
-
-  const ownerAccess = <T>(action: () => Promise<T>): Promise<T> =>
-    navigator.locks.request("personal-hub-owner-access", async () => {
-      await ready;
-      if (closing) throw authFailure("cancelled");
-      return await action();
-    }) as Promise<T>;
 
   async function blockGate(logoutPending: boolean): Promise<AccessGate> {
     const gate = await updateGate((current) => ({
@@ -345,6 +308,338 @@ export function createAccess(area: string): AccessClient {
       notifyBlocked();
       throw authFailure("unauthorized", 401);
     }
+  }
+
+  const ownerAccess = <T>(action: () => Promise<T>): Promise<T> => {
+    if (!navigator.locks) {
+      return Promise.reject(
+        new Error("浏览器需要支持 Web Locks，才能安全保存待确认操作。"),
+      );
+    }
+    return navigator.locks.request("personal-hub-owner-access", async () => {
+      if (disposed) throw authFailure("cancelled");
+      return await action();
+    }) as Promise<T>;
+  };
+
+  function raw<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+    const reqHeaders: Record<string, string> = {};
+    if (csrf) reqHeaders["X-Personal-Hub-CSRF"] = csrf;
+    if (body !== undefined) reqHeaders["Content-Type"] = "application/json";
+    return requestJSON<T>(
+      path,
+      { method, headers: reqHeaders, body },
+      (code, status) => authFailure(code, status),
+    );
+  }
+
+  function applySessionProof(proof: SessionProof): VerifiedSessionInfo {
+    const clientId = proof.context?.receipt_namespace ?? "";
+    const generation = proof.context?.sync_generation ?? "";
+    if (
+      proof.authenticated !== true ||
+      !proof.csrf ||
+      typeof proof.csrf !== "string" ||
+      !validClient({ id: clientId }) ||
+      !validGeneration(generation)
+    ) {
+      throw authFailure("invalid_session_response");
+    }
+    csrf = proof.csrf;
+    verifiedClientId = clientId;
+    verifiedGeneration = generation;
+    verifiedTimeZone = proof.time_zone;
+    saveDisplayZone(proof.time_zone);
+    return { clientId, generation, timeZone: proof.time_zone };
+  }
+
+  async function finishLogout(): Promise<void> {
+    try {
+      applySessionProof(await raw<SessionProof>("/auth/session"));
+      await raw("/auth/logout", "POST", {});
+    } catch (error) {
+      if ((error as Partial<HubError> | null)?.status !== 401) throw error;
+    }
+    clearCredentials();
+    await updateGate((current) => ({
+      ...current,
+      blocked: true,
+      logoutPending: false,
+      revision: current.revision + 1,
+    }));
+    channel?.postMessage({ type: "blocked" });
+  }
+
+  async function verifySession({
+    force = false,
+  }: { force?: boolean } = {}): Promise<VerifiedSessionInfo> {
+    const gate = await readGate();
+    blocked = gate.blocked;
+    if (gate.blocked) {
+      notifyBlocked();
+      if (gate.logoutPending) await finishLogout();
+      throw authFailure("unauthorized", 401);
+    }
+    if (
+      !force &&
+      csrf &&
+      verifiedClientId &&
+      verifiedGeneration
+    ) {
+      return {
+        clientId: verifiedClientId,
+        generation: verifiedGeneration,
+        timeZone: verifiedTimeZone,
+      };
+    }
+    if (!verifying) {
+      verifying = (async () => {
+        try {
+          const proof = await raw<SessionProof>("/auth/session");
+          const info = applySessionProof(proof);
+          if ((await readGate()).blocked) {
+            throw authFailure("unauthorized", 401);
+          }
+          blocked = false;
+          return info;
+        } catch (error) {
+          const hubError = error as HubError;
+          if (hubError.status === 401) {
+            await invalidateGlobal();
+          }
+          throw error;
+        }
+      })().finally(() => {
+        verifying = null;
+      });
+    }
+    return verifying;
+  }
+
+  function getVerifiedInfo(): VerifiedSessionInfo | null {
+    if (blocked || !csrf || !verifiedClientId || !verifiedGeneration) {
+      return null;
+    }
+    return {
+      clientId: verifiedClientId,
+      generation: verifiedGeneration,
+      timeZone: verifiedTimeZone,
+    };
+  }
+
+  function headers(clientId: string): Record<string, string> {
+    if (blocked) throw authFailure("unauthorized", 401);
+    if (!csrf || verifiedClientId !== clientId) {
+      throw authFailure("cancelled");
+    }
+    return { "X-Personal-Hub-CSRF": csrf };
+  }
+
+  async function sharedApi<T = Record<string, unknown>>(
+    path: string,
+    method = "GET",
+    body?: unknown,
+  ): Promise<T> {
+    await assertAccess();
+    const info = getVerifiedInfo() ?? (await verifySession());
+    const reqHeaders: Record<string, string> = {
+      ...headers(info.clientId),
+      "X-Personal-Hub-Generation": info.generation,
+      "X-Personal-Hub-Sync-Protocol": "16",
+    };
+    if (body !== undefined) reqHeaders["Content-Type"] = "application/json";
+    try {
+      return await requestJSON<T>(
+        path,
+        { method, headers: reqHeaders, body },
+        (code, status) => authFailure(code, status),
+      );
+    } catch (error) {
+      const hubError = error as HubError;
+      if (hubError.status === 401) {
+        await invalidateGlobal();
+      }
+      throw error;
+    }
+  }
+
+  async function logout(): Promise<{ remotePending: boolean }> {
+    await blockGate(true);
+    if (globalThis.caches) {
+      await caches.open(SIGNED_OUT_CACHE).catch(() => {});
+    }
+    return ownerAccess(async () => {
+      try {
+        await finishLogout();
+        return { remotePending: false };
+      } catch {
+        return { remotePending: true };
+      }
+    });
+  }
+
+  async function invalidateGlobal(): Promise<void> {
+    clearCredentials();
+    await blockGate(false);
+  }
+
+  if (channel) {
+    channel.onmessage = (event: MessageEvent<{ type?: string }>) => {
+      if (event.data?.type !== "blocked") return;
+      readGate()
+        .then((gate) => {
+          if (!gate.blocked) return;
+          notifyBlocked();
+          if (!gate.logoutPending && blockedHandlers.size > 0) {
+            window.location.replace("/login");
+          }
+        })
+        .catch(() => notifyBlocked());
+    };
+  }
+
+  const onFocus = () => {
+    readGate()
+      .then((gate) => {
+        if (gate.blocked) notifyBlocked();
+      })
+      .catch(() => {});
+  };
+  window.addEventListener("focus", onFocus);
+
+  function dispose(): void {
+    if (disposed) return;
+    disposed = true;
+    window.removeEventListener("focus", onFocus);
+    channel?.close();
+    blockedHandlers.clear();
+  }
+
+  return {
+    ownerAccess,
+    readGate,
+    assertAccess,
+    verifySession,
+    getVerifiedInfo,
+    headers,
+    sharedApi,
+    logout,
+    invalidateGlobal,
+    onBlocked(handler) {
+      blockedHandlers.add(handler);
+      return () => {
+        blockedHandlers.delete(handler);
+      };
+    },
+    dispose,
+  };
+}
+
+export function createModuleAccess(
+  area: string,
+  shared: SharedAuthClient,
+): AccessClient {
+  let state: StoredAreaState | null = null;
+  let release: (() => void) | null = null;
+  let held = false;
+  let loading: Promise<void> | null = null;
+  let closing = false;
+  let writing = 0;
+  let updates: Promise<unknown> = Promise.resolve();
+  let disposed = false;
+
+  const priorRelease = pendingReleases.get(area);
+  let resolveLockDone: (() => void) | null = null;
+  const lockDone = new Promise<void>((resolve) => {
+    resolveLockDone = resolve;
+  });
+
+  const ready = (async () => {
+    if (priorRelease) await priorRelease;
+    if (closing) throw authFailure("cancelled");
+    if (!navigator.locks) {
+      throw new Error("浏览器需要支持 Web Locks，才能安全保存待确认操作。");
+    }
+    await new Promise<void>((resolve, reject) => {
+      const request = navigator.locks.request(
+        "personal-hub-" + area,
+        {
+          ifAvailable: true,
+          mode: area === "entry" ? "shared" : "exclusive",
+        },
+        async (lock) => {
+          if (!lock) {
+            resolveLockDone?.();
+            reject(
+              new Error("此页面已在其他标签使用。请回到该标签，或先关闭它。"),
+            );
+            return;
+          }
+          if (closing) {
+            resolveLockDone?.();
+            reject(authFailure("cancelled"));
+            return;
+          }
+          held = true;
+          resolve();
+          await new Promise<void>((done) => {
+            release = done;
+          });
+          held = false;
+          resolveLockDone?.();
+        },
+      );
+      request.catch((error) => {
+        resolveLockDone?.();
+        reject(error);
+      });
+    });
+  })();
+  ready.catch(() => {});
+
+  const onBeforeUnload = (event: BeforeUnloadEvent) => {
+    if (writing > 0) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  };
+  const teardown = () => {
+    if (closing) return;
+    closing = true;
+    pendingReleases.set(area, lockDone);
+    void lockDone.finally(() => {
+      if (pendingReleases.get(area) === lockDone) {
+        pendingReleases.delete(area);
+      }
+    });
+    void updates.finally(() => {
+      held = false;
+      if (release) {
+        const done = release;
+        release = null;
+        done();
+      }
+    });
+  };
+  const onPageHide = () => {
+    if (document.documentElement) document.documentElement.hidden = true;
+    teardown();
+  };
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted) window.location.reload();
+  };
+
+  window.addEventListener("beforeunload", onBeforeUnload);
+  window.addEventListener("pagehide", onPageHide, { once: true });
+  window.addEventListener("pageshow", onPageShow);
+
+  async function transaction<T>(
+    mode: IDBTransactionMode,
+    operate: (store: IDBObjectStore) => () => T,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    if (mode === "readwrite" && !held) throw authFailure("cancelled");
+    return idbTransaction(mode, operate, signal);
   }
 
   async function load(): Promise<StoredAreaState> {
@@ -437,7 +732,6 @@ export function createAccess(area: string): AccessClient {
   function checkCacheOwner(saved: StoredAreaState, own: SyncSession): void {
     if (
       closing ||
-      blocked ||
       own.controller.signal.aborted ||
       saved.client?.id !== own.clientId ||
       saved.generation !== own.generation ||
@@ -511,59 +805,13 @@ export function createAccess(area: string): AccessClient {
     }, true);
   }
 
-  function raw<T>(path: string, method = "GET", body?: unknown): Promise<T> {
-    const headers: Record<string, string> = {};
-    if (csrf) headers["X-Personal-Hub-CSRF"] = csrf;
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    return requestJSON<T>(path, { method, headers, body }, (code, status) =>
-      authFailure(code, status),
-    );
-  }
-
-  function applySessionProof(proof: SessionProof): void {
-    if (
-      proof.authenticated !== true ||
-      !proof.csrf ||
-      typeof proof.csrf !== "string"
-    ) {
-      throw authFailure("invalid_session_response");
-    }
-    csrf = proof.csrf;
-    saveDisplayZone(proof.time_zone);
-  }
-
-  async function sessionProof(): Promise<void> {
-    applySessionProof(await raw<SessionProof>("/auth/session"));
-  }
-
-  async function finishLogout(): Promise<void> {
-    try {
-      await sessionProof();
-      await raw("/auth/logout", "POST", {});
-    } catch (error) {
-      if ((error as Partial<HubError> | null)?.status !== 401) throw error;
-    }
-    csrf = null;
-    await updateGate((current) => ({
-      ...current,
-      blocked: true,
-      logoutPending: false,
-      revision: current.revision + 1,
-    }));
-    channel?.postMessage({ type: "blocked" });
-  }
-
   async function restoreUnlocked({
     allowOffline = true,
   }: { allowOffline?: boolean } = {}): Promise<StoredAreaState> {
+    await ready;
+    if (closing) throw authFailure("cancelled");
     let saved = await load();
-    const gate = await readGate();
-    blocked = gate.blocked;
-    if (gate.blocked) {
-      notifyBlocked();
-      if (gate.logoutPending) await finishLogout();
-      throw authFailure("unauthorized", 401);
-    }
+    await shared.assertAccess();
     if (saved.localAccess === false && !areaInvalid(saved)) {
       saved = await updateState((current) => ({
         ...current,
@@ -573,50 +821,37 @@ export function createAccess(area: string): AccessClient {
       }));
     }
     try {
-      const proof = await raw<SessionProof>("/auth/session");
-      applySessionProof(proof);
-      if ((await readGate()).blocked) throw authFailure("unauthorized", 401);
-      const client: StoredClient = {
-        id: proof.context?.receipt_namespace ?? "",
-      };
-      if (!validClient(client)) throw authFailure("invalid_session_response");
+      const info = await shared.verifySession({ force: !allowOffline });
+      await shared.assertAccess();
+      const client: StoredClient = { id: info.clientId };
       if (saved.client && saved.client.id !== client.id) {
         if (saved.pending) throw authFailure("sync_generation_mismatch");
         saved = await updateState(() => freshState());
       }
-      const generation = proof.context?.sync_generation ?? "";
-      if (!/^[a-f0-9]{64}$/.test(generation)) {
-        throw authFailure("invalid_session_response");
-      }
       if (
         !saved.client ||
-        saved.generation !== generation ||
+        saved.generation !== info.generation ||
         saved.localAccess === false
       ) {
-        if (saved.pending && saved.pending.generation !== generation) {
+        if (saved.pending && saved.pending.generation !== info.generation) {
           throw authFailure("sync_generation_mismatch");
         }
         saved = await updateState({
           client,
-          generation,
+          generation: info.generation,
           localAccess: true,
           invalidReason: null,
         });
       }
       return saved;
     } catch (error) {
-      const hubError = error as HubError;
-      if (hubError.status === 401) {
-        await invalidateLocal(hubError.code);
-      }
       if (
         allowOffline &&
         isNetworkFailure(error) &&
-        !(await readGate()).blocked &&
+        !(await shared.readGate()).blocked &&
         saved.localAccess !== false &&
         validClient(saved.client) &&
-        typeof saved.generation === "string" &&
-        /^[0-9a-f]{64}$/.test(saved.generation)
+        validGeneration(saved.generation)
       ) {
         return { ...saved, offline: true };
       }
@@ -625,7 +860,7 @@ export function createAccess(area: string): AccessClient {
   }
 
   const restore = (options?: { allowOffline?: boolean }) =>
-    ownerAccess(() => restoreUnlocked(options));
+    shared.ownerAccess(() => restoreUnlocked(options));
 
   async function save(
     values: Partial<StoredAreaState>,
@@ -635,10 +870,7 @@ export function createAccess(area: string): AccessClient {
     if (!cacheOwner) return updateState(values, clientId);
     return updateState((saved) => {
       checkCacheOwner(saved, cacheOwner);
-      if (
-        typeof values.cursor === "number" &&
-        saved.cursor > values.cursor
-      ) {
+      if (typeof values.cursor === "number" && saved.cursor > values.cursor) {
         throw authFailure("cancelled");
       }
       return { ...saved, ...values };
@@ -646,32 +878,13 @@ export function createAccess(area: string): AccessClient {
   }
 
   function headers(clientId: string): Record<string, string> {
-    if (blocked) throw authFailure("unauthorized", 401);
-    if (!csrf || !state?.client || state.client.id !== clientId) {
+    if (!state?.client || state.client.id !== clientId) {
       throw authFailure("cancelled");
     }
-    return {
-      "X-Personal-Hub-CSRF": csrf,
-    };
-  }
-
-  async function logout(): Promise<{ remotePending: boolean }> {
-    await blockGate(true);
-    if (globalThis.caches) {
-      await caches.open(SIGNED_OUT_CACHE).catch(() => {});
-    }
-    return ownerAccess(async () => {
-      try {
-        await finishLogout();
-        return { remotePending: false };
-      } catch {
-        return { remotePending: true };
-      }
-    });
+    return shared.headers(clientId);
   }
 
   async function invalidateLocal(reason: string): Promise<void> {
-    csrf = null;
     if (
       reason === "sync_generation_mismatch" ||
       reason === "sync_protocol_upgrade_required"
@@ -682,7 +895,7 @@ export function createAccess(area: string): AccessClient {
         invalidReason: reason,
       }));
     } else {
-      await blockGate(false);
+      await shared.invalidateGlobal();
     }
   }
 
@@ -692,7 +905,6 @@ export function createAccess(area: string): AccessClient {
     window.removeEventListener("beforeunload", onBeforeUnload);
     window.removeEventListener("pagehide", onPageHide);
     window.removeEventListener("pageshow", onPageShow);
-    window.removeEventListener("focus", onFocus);
     teardown();
   }
 
@@ -704,12 +916,10 @@ export function createAccess(area: string): AccessClient {
     loadCache,
     updateCache,
     headers,
-    logout,
+    logout: () => shared.logout(),
     invalidateLocal,
-    assertAccess,
-    onBlocked(handler) {
-      blockedHandler = handler;
-    },
+    assertAccess: () => shared.assertAccess(),
+    onBlocked: (handler) => shared.onBlocked(handler),
     dispose,
   };
 }

@@ -1,6 +1,5 @@
 //! Notes, immutable uploaded files and bookmarks share one finite sync type.
 pub(crate) mod http;
-pub(crate) mod page;
 pub(crate) mod validation;
 
 #[cfg(target_os = "linux")]

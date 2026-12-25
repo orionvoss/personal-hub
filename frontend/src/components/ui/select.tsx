@@ -2,6 +2,7 @@ import { Check, ChevronDown, Search } from "lucide-react";
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -29,7 +30,21 @@ export interface SelectProps {
   "aria-describedby"?: string;
 }
 
+const SELECT_OPEN_EVENT = "personal-hub-select-open";
+
+function supportsAnchorPopover(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof CSS !== "undefined" &&
+    typeof CSS.supports === "function" &&
+    CSS.supports("anchor-name", "--hub-select-anchor") &&
+    typeof HTMLElement !== "undefined" &&
+    "showPopover" in HTMLElement.prototype
+  );
+}
+
 // Accessible custom listbox without react-remove-scroll / runtime <style> injection.
+// Uses native Popover Top Layer + static CSS Anchor Positioning to escape modal <dialog> clipping.
 export function Select({
   id,
   value,
@@ -46,11 +61,14 @@ export function Select({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [inDialog, setInDialog] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
+  const usePopover = useMemo(() => supportsAnchorPopover(), []);
 
   const selected = useMemo(
     () => options.find((opt) => opt.value === value),
@@ -68,8 +86,31 @@ export function Select({
     );
   }, [options, query]);
 
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!usePopover || !panel) return;
+    if (open) {
+      if (!panel.matches(":popover-open")) {
+        panel.showPopover();
+      }
+    } else if (panel.matches(":popover-open")) {
+      panel.hidePopover();
+    }
+    return () => {
+      if (panel.matches(":popover-open")) {
+        panel.hidePopover();
+      }
+    };
+  }, [open, usePopover]);
+
   useEffect(() => {
     if (!open) return;
+    const onOtherOpen = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string }>).detail;
+      if (detail?.id !== listboxId) {
+        setOpen(false);
+      }
+    };
     const onPointerDown = (event: MouseEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) {
         setOpen(false);
@@ -83,15 +124,21 @@ export function Select({
         triggerRef.current?.focus();
       }
     };
+    window.addEventListener(SELECT_OPEN_EVENT, onOtherOpen);
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
+      window.removeEventListener(SELECT_OPEN_EVENT, onOtherOpen);
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open]);
+  }, [open, listboxId]);
 
   const openMenu = () => {
+    window.dispatchEvent(
+      new CustomEvent(SELECT_OPEN_EVENT, { detail: { id: listboxId } }),
+    );
+    setInDialog(Boolean(rootRef.current?.closest("dialog")));
     const idx = options.findIndex((opt) => opt.value === value);
     setQuery("");
     setActiveIndex(idx >= 0 ? idx : 0);
@@ -154,6 +201,82 @@ export function Select({
     }
   };
 
+  const panelBody = open ? (
+    <div
+      className={cn(
+        "overflow-hidden rounded-xl border border-line-strong bg-elevated",
+        "shadow-[0_12px_32px_rgba(4,7,13,0.55)]",
+      )}
+    >
+      {searchable ? (
+        <div className="border-b border-line-subtle p-2">
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-2.5 size-3.5 text-ink-muted" />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActiveIndex(0);
+              }}
+              onKeyDown={handleKeyDown}
+              placeholder={searchPlaceholder}
+              className="h-8 w-full rounded-md border border-line bg-input pr-2.5 pl-8 text-xs text-ink placeholder:text-ink-muted focus-visible:border-accent focus-visible:outline-none"
+            />
+          </div>
+        </div>
+      ) : null}
+
+      <div
+        ref={listRef}
+        id={listboxId}
+        role="listbox"
+        className="max-h-60 overflow-y-auto p-1"
+      >
+        {filtered.length === 0 ? (
+          <p className="px-3 py-4 text-center text-xs text-ink-muted">
+            没有匹配选项
+          </p>
+        ) : (
+          filtered.map((opt, index) => {
+            const isSelected = opt.value === value;
+            const isActive = index === activeIndex;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                data-option-index={index}
+                onMouseEnter={() => setActiveIndex(index)}
+                onClick={() => choose(opt)}
+                className={cn(
+                  "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
+                  isActive
+                    ? "bg-accent-soft text-[#d4daff]"
+                    : "text-ink-secondary hover:bg-surface-hover hover:text-ink",
+                )}
+              >
+                <span className="min-w-0 truncate">
+                  <span className="block truncate">{opt.label}</span>
+                  {opt.hint ? (
+                    <span className="block truncate text-[11px] text-ink-muted">
+                      {opt.hint}
+                    </span>
+                  ) : null}
+                </span>
+                {isSelected ? (
+                  <Check className="size-3.5 shrink-0 text-accent" />
+                ) : null}
+              </button>
+            );
+          })
+        )}
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div ref={rootRef} className={cn("relative", className)}>
       <button
@@ -178,6 +301,7 @@ export function Select({
           "transition-colors duration-150 hover:border-line-strong",
           "focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring/45",
           "disabled:cursor-not-allowed disabled:opacity-45",
+          open && usePopover && "hub-select-anchor-active",
         )}
       >
         <span className={cn("truncate", !selected && "text-ink-muted")}>
@@ -191,79 +315,23 @@ export function Select({
         />
       </button>
 
-      {open ? (
+      {usePopover ? (
+        <div
+          ref={panelRef}
+          popover="manual"
+          className="hub-select-popover"
+        >
+          {panelBody}
+        </div>
+      ) : open ? (
         <div
           className={cn(
-            "absolute top-[calc(100%+6px)] right-0 left-0 z-50 overflow-hidden rounded-xl border border-line-strong bg-elevated",
-            "shadow-[0_12px_32px_rgba(4,7,13,0.55)]",
+            inDialog
+              ? "mt-1.5 w-full"
+              : "absolute top-[calc(100%+6px)] right-0 left-0 z-50",
           )}
         >
-          {searchable ? (
-            <div className="border-b border-line-subtle p-2">
-              <div className="relative flex items-center">
-                <Search className="pointer-events-none absolute left-2.5 size-3.5 text-ink-muted" />
-                <input
-                  ref={searchRef}
-                  type="search"
-                  value={query}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    setActiveIndex(0);
-                  }}
-                  onKeyDown={handleKeyDown}
-                  placeholder={searchPlaceholder}
-                  className="h-8 w-full rounded-md border border-line bg-input pr-2.5 pl-8 text-xs text-ink placeholder:text-ink-muted focus-visible:border-accent focus-visible:outline-none"
-                />
-              </div>
-            </div>
-          ) : null}
-
-          <div
-            ref={listRef}
-            id={listboxId}
-            role="listbox"
-            className="max-h-60 overflow-y-auto p-1"
-          >
-            {filtered.length === 0 ? (
-              <p className="px-3 py-4 text-center text-xs text-ink-muted">
-                没有匹配选项
-              </p>
-            ) : (
-              filtered.map((opt, index) => {
-                const isSelected = opt.value === value;
-                const isActive = index === activeIndex;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    data-option-index={index}
-                    onMouseEnter={() => setActiveIndex(index)}
-                    onClick={() => choose(opt)}
-                    className={cn(
-                      "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors",
-                      isActive
-                        ? "bg-accent-soft text-[#d4daff]"
-                        : "text-ink-secondary hover:bg-surface-hover hover:text-ink",
-                    )}
-                  >
-                    <span className="min-w-0 truncate">
-                      <span className="block truncate">{opt.label}</span>
-                      {opt.hint ? (
-                        <span className="block truncate text-[11px] text-ink-muted">
-                          {opt.hint}
-                        </span>
-                      ) : null}
-                    </span>
-                    {isSelected ? (
-                      <Check className="size-3.5 shrink-0 text-accent" />
-                    ) : null}
-                  </button>
-                );
-              })
-            )}
-          </div>
+          {panelBody}
         </div>
       ) : null}
     </div>

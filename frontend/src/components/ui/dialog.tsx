@@ -58,8 +58,8 @@ export function Dialog({
       }}
     >
       {open ? (
-        <div className="flex max-h-[calc(100dvh-32px)] flex-col overflow-hidden rounded-[14px]">
-          <header className="flex shrink-0 items-start justify-between gap-4 border-b border-line-subtle px-5 py-4">
+        <div className="flex max-h-[calc(100dvh-32px)] flex-col rounded-[14px]">
+          <header className="flex shrink-0 items-start justify-between gap-4 rounded-t-[14px] border-b border-line-subtle px-5 py-4">
             <div className="min-w-0">
               <h2
                 id={titleId}
@@ -87,7 +87,7 @@ export function Dialog({
             {children}
           </div>
           {footer ? (
-            <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line-subtle bg-sidebar/60 px-5 py-3">
+            <footer className="flex shrink-0 items-center justify-end gap-2 rounded-b-[14px] border-t border-line-subtle bg-sidebar/60 px-5 py-3">
               {footer}
             </footer>
           ) : null}

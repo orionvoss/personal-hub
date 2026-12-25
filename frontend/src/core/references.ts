@@ -1,9 +1,11 @@
 import { isNetworkFailure } from "./offline";
-import type { AccessClient } from "./storage";
+import type { AccessClient, SharedAuthClient } from "./storage";
 import type {
+  ReferenceResponse,
   SearchItem,
   SearchKind,
   SearchResponse,
+  SnapshotRecord,
   SyncSession,
   WorkspaceIO,
 } from "./types";
@@ -24,8 +26,24 @@ export const REFERENCE_KIND_LIST = Object.entries(REFERENCE_KINDS) as [
   string,
 ][];
 
+export function validReferenceId(id: unknown): id is string {
+  return typeof id === "string" && VALID_ID_RE.test(id);
+}
+
+export function isValidReferenceLink(
+  link: unknown,
+): link is { kind: SearchKind; id: string } {
+  if (!link || typeof link !== "object") return false;
+  const candidate = link as { kind?: unknown; id?: unknown };
+  return (
+    typeof candidate.kind === "string" &&
+    Object.hasOwn(REFERENCE_KINDS, candidate.kind) &&
+    validReferenceId(candidate.id)
+  );
+}
+
 export function referenceHref(kind: SearchKind, id: string): string | null {
-  if (!VALID_ID_RE.test(id)) return null;
+  if (!validReferenceId(id)) return null;
   switch (kind) {
     case "todo":
     case "project":
@@ -46,12 +64,83 @@ function isValidSearchItem(item: unknown): item is SearchItem {
   return (
     typeof candidate.kind === "string" &&
     Object.hasOwn(REFERENCE_KINDS, candidate.kind) &&
-    typeof candidate.id === "string" &&
-    VALID_ID_RE.test(candidate.id) &&
+    validReferenceId(candidate.id) &&
     typeof candidate.title === "string" &&
     typeof candidate.detail === "string" &&
     candidate.href === referenceHref(candidate.kind as SearchKind, candidate.id)
   );
+}
+
+function cachedTitleFor(kind: SearchKind, snapshot: SnapshotRecord): string {
+  const data = (snapshot.data || snapshot) as Record<string, unknown>;
+  switch (kind) {
+    case "todo":
+    case "project":
+    case "event":
+    case "material":
+      return typeof data.title === "string" && data.title
+        ? data.title
+        : REFERENCE_KINDS[kind];
+    case "finance": {
+      const terms = data.terms as { name?: unknown } | undefined;
+      const revisions = Array.isArray(data.revisions)
+        ? (data.revisions.at(-1) as { terms?: { name?: unknown } } | undefined)
+        : undefined;
+      const candidate =
+        data.name ??
+        terms?.name ??
+        revisions?.terms?.name ??
+        data.category ??
+        data.note;
+      return typeof candidate === "string" && candidate
+        ? candidate
+        : REFERENCE_KINDS[kind];
+    }
+    case "mail": {
+      const candidate = data.subject ?? data.display_name ?? data.label ?? data.address;
+      return typeof candidate === "string" && candidate
+        ? candidate
+        : REFERENCE_KINDS[kind];
+    }
+  }
+}
+
+export function cachedReference(
+  session: SyncSession | null,
+  link: { kind: SearchKind; id: string },
+): SearchItem | null {
+  if (!session || !isValidReferenceLink(link)) return null;
+  const snapshot = session.state.get(`${link.kind}:${link.id}`);
+  if (!snapshot || snapshot.deleted) return null;
+  const href = referenceHref(link.kind, link.id);
+  if (!href) return null;
+  return {
+    kind: link.kind,
+    id: link.id,
+    title: cachedTitleFor(link.kind, snapshot),
+    detail: `离线副本 · 版本 ${snapshot.version}`,
+    href,
+  };
+}
+
+export async function resolveReference(
+  io: WorkspaceIO,
+  link: { kind: SearchKind; id: string },
+): Promise<SearchItem | null> {
+  const own = io.session;
+  if (!own) return null;
+  if (own.offline) return cachedReference(own, link);
+  const query = new URLSearchParams({ kind: link.kind, id: link.id });
+  const result = await io.api<ReferenceResponse>("/references?" + query);
+  if (
+    result.item !== null &&
+    (!isValidSearchItem(result.item) ||
+      result.item.kind !== link.kind ||
+      result.item.id !== link.id)
+  ) {
+    throw new Error("关联结果格式无效。");
+  }
+  return result.item;
 }
 
 function extractTerms(kind: SearchKind, data: Record<string, unknown>): unknown[] {
@@ -193,13 +282,49 @@ async function searchCached(
   return { items, has_more: false, offline: true };
 }
 
-export async function searchGlobal(
+export async function searchReferences(
   io: WorkspaceIO,
-  access: AccessClient,
-  options: { kind?: SearchKind | ""; q: string; limit?: number },
+  options: { kind?: SearchKind | ""; q?: string; limit?: number } = {},
 ): Promise<SearchResponse> {
   const own = io.session;
-  if (!own) throw new Error("请登录后搜索。");
+  if (!own || own.offline) {
+    throw new Error("关联查找和全局搜索需要联网。");
+  }
+  const kind = options.kind || "";
+  const q = (options.q ?? "").trim();
+  const limit = options.limit ?? 20;
+  if (kind && !Object.hasOwn(REFERENCE_KINDS, kind)) {
+    throw new Error("请选择支持的对象类型。");
+  }
+  if (!kind && !q) {
+    throw new Error("请输入关键词，或先选择一种对象类型。");
+  }
+  if (new TextEncoder().encode(q).length > 256) {
+    throw new Error("搜索关键词最多 256 字节，请缩短关键词。");
+  }
+  const query = new URLSearchParams({ q, limit: String(limit) });
+  if (kind) query.set("kind", kind);
+  const result = await io.api<SearchResponse>("/search?" + query);
+  if (own !== io.session) throw new Error("会话已改变。");
+  if (
+    !Array.isArray(result.items) ||
+    result.items.length > limit ||
+    !result.items.every(isValidSearchItem) ||
+    typeof result.has_more !== "boolean"
+  ) {
+    throw new Error("搜索结果格式无效。");
+  }
+  return result;
+}
+
+export async function searchGlobal(
+  io: WorkspaceIO | null,
+  access: AccessClient | null,
+  sharedApi: SharedAuthClient["sharedApi"] | null,
+  options: { kind?: SearchKind | ""; q: string; limit?: number },
+): Promise<SearchResponse> {
+  const own = io?.session ?? null;
+  if (!own && !sharedApi) throw new Error("请登录后搜索。");
   const q = options.q.trim();
   const kind = options.kind || "";
   const limit = options.limit ?? 20;
@@ -212,14 +337,17 @@ export async function searchGlobal(
   }
 
   const normalized = { kind: kind as SearchKind | "", q, limit };
-  if (own.offline) {
+  if (own?.offline && io && access) {
     return searchCached(io, access, own, normalized);
   }
   try {
     const query = new URLSearchParams({ q, limit: String(limit) });
     if (kind) query.set("kind", kind);
-    const result = await io.api<SearchResponse>("/search?" + query);
-    if (own !== io.session) throw new Error("会话已改变。");
+    const result =
+      own && io
+        ? await io.api<SearchResponse>("/search?" + query)
+        : await sharedApi!<SearchResponse>("/search?" + query);
+    if (own && io && own !== io.session) throw new Error("会话已改变。");
     if (
       !Array.isArray(result.items) ||
       result.items.length > limit ||
@@ -230,7 +358,7 @@ export async function searchGlobal(
     }
     return result;
   } catch (error) {
-    if (!isNetworkFailure(error)) throw error;
+    if (!isNetworkFailure(error) || !own || !io || !access) throw error;
     return searchCached(io, access, own, normalized);
   }
 }

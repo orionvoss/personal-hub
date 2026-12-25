@@ -7,14 +7,18 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { HubStore, type HubSnapshot } from "./store";
-import type { AccessClient } from "./storage";
-import type { ToastTone, WorkspaceIO } from "./types";
+import type { SharedAuthClient } from "./storage";
+import type { ToastTone } from "./types";
+import {
+  WorkbenchStore,
+  type ActiveModuleHandle,
+  type WorkbenchSnapshot,
+} from "./workbench-store";
 
-interface HubContextValue extends HubSnapshot {
-  io: WorkspaceIO;
-  access: AccessClient;
-  setBusy: (busy: boolean) => void;
+interface HubContextValue extends WorkbenchSnapshot {
+  store: WorkbenchStore;
+  sharedAuth: SharedAuthClient;
+  getActiveModule: () => ActiveModuleHandle | null;
   updateTimeZone: (zone: string) => Promise<void>;
   triggerRefresh: () => void;
   reconnectOnline: () => Promise<void>;
@@ -27,7 +31,7 @@ interface HubContextValue extends HubSnapshot {
 const HubContext = createContext<HubContextValue | null>(null);
 
 export function HubProvider({ children }: { children: ReactNode }) {
-  const [store] = useState(() => new HubStore());
+  const [store] = useState(() => new WorkbenchStore());
   const snapshot = useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
@@ -42,9 +46,9 @@ export function HubProvider({ children }: { children: ReactNode }) {
   const value = useMemo<HubContextValue>(
     () => ({
       ...snapshot,
-      io: store.io,
-      access: store.access,
-      setBusy: store.setBusy,
+      store,
+      sharedAuth: store.sharedAuth,
+      getActiveModule: store.getActiveModule,
       updateTimeZone: store.updateTimeZone,
       triggerRefresh: store.triggerRefresh,
       reconnectOnline: store.reconnectOnline,
