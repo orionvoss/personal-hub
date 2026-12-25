@@ -286,3 +286,57 @@ progress.hub-budget-over::-webkit-progress-value {
 progress.hub-budget-over::-moz-progress-bar {
   background-color: var(--status-danger);
 }
+
+/* Static project/period tree depth indentation — zero inline style attributes under strict CSP */
+.hub-project-depth-0 {
+  padding-inline-start: 12px;
+}
+.hub-project-depth-1 {
+  padding-inline-start: 24px;
+}
+.hub-project-depth-2 {
+  padding-inline-start: 36px;
+}
+.hub-project-depth-3 {
+  padding-inline-start: 48px;
+}
+.hub-project-depth-4 {
+  padding-inline-start: 60px;
+}
+.hub-project-depth-5 {
+  padding-inline-start: 72px;
+}
+
+@media (max-width: 640px) {
+  .hub-project-depth-0 {
+    padding-inline-start: 8px;
+  }
+  .hub-project-depth-1 {
+    padding-inline-start: 16px;
+  }
+  .hub-project-depth-2 {
+    padding-inline-start: 24px;
+  }
+  .hub-project-depth-3 {
+    padding-inline-start: 32px;
+  }
+  .hub-project-depth-4 {
+    padding-inline-start: 40px;
+  }
+  .hub-project-depth-5 {
+    padding-inline-start: 48px;
+  }
+}
+
+/* Responsive 7-day week grid container — scrolls horizontally only inside the week strip */
+.hub-week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  min-width: 760px;
+  gap: 8px;
+}
+
+.hub-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}

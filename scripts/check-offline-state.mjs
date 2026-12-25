@@ -82,18 +82,57 @@ async function localRuntime(seed = initial(), options = {}) {
   return { env, io, access, offline, requests, ...hubKey, get releases() { return releases; } };
 }
 
-async function checkFinanceDomains() {
-  const { financeOffline, financeReferences } = await module(
+async function checkDomains() {
+  const { timeOffline, timeReferences, financeOffline, financeReferences } = await module(
     "../domains",
-    ["financeOffline", "financeReferences"],
+    ["timeOffline", "timeReferences", "financeOffline", "financeReferences"],
     {
       URLSearchParams,
-      timeOffline: { isCacheable: () => false },
-      timeReferences: [],
       mailReferences: [],
       createReferenceTools: () => ({}),
     },
   );
+  assert.deepEqual(
+    Array.from(timeReferences, (entry) => entry.kind),
+    ["todo", "project", "event"],
+  );
+  assert.equal(timeReferences[0].href("todo-1"), "/calendar?open=todo&id=todo-1");
+  assert.equal(timeReferences[1].href("proj-1"), "/calendar?open=project&id=proj-1");
+  assert.equal(timeReferences[2].href("ev-1"), "/calendar?open=event&id=ev-1");
+  assert.equal(timeReferences[0].cachedTitle({ title: "复盘" }), "复盘");
+  assert.equal(timeReferences[1].cachedTitle({ data: { title: "年度计划" } }), "年度计划");
+  assert.equal(
+    timeOffline.isCacheable(new URL("https://offline.example/calendar/resolve-time"), "POST"),
+    true,
+  );
+  assert.equal(
+    timeOffline.isCacheable(new URL("https://offline.example/todos"), "GET"),
+    true,
+  );
+  assert.equal(
+    timeOffline.isCacheable(new URL("https://offline.example/auth/session"), "GET"),
+    false,
+  );
+  assert.equal(
+    timeOffline.isCacheable(new URL("https://offline.example/sync/changes"), "GET"),
+    false,
+  );
+  const sampleSession = {
+    state: new Map([
+      ["todo:never-opened", { id: "never-opened", version: 4, deleted: false, title: "synced", completed: false }],
+      ["todo_series:ts-1", { id: "ts-1", version: 1, deleted: false, data: { ended_on: null } }],
+      ["todo:occ-1", { id: "occ-1", version: 1, deleted: false, source: { series_id: "ts-1" } }],
+    ]),
+  };
+  assert.equal(
+    timeOffline.readSnapshot(sampleSession, new URL("https://offline.example/todos/never-opened"), Symbol("deleted")).todo.title,
+    "synced",
+  );
+  assert.equal(
+    timeOffline.readSnapshot(sampleSession, new URL("https://offline.example/todo-series/ts-1"), Symbol("deleted")).rule_locked,
+    true,
+  );
+
   assert.equal(financeReferences.length, 1);
   assert.equal(financeReferences[0].href("tx-1"), "/finance?open=entry&id=tx-1");
   assert.equal(
@@ -112,7 +151,7 @@ async function checkFinanceDomains() {
     financeOffline.isCacheable(new URL("https://offline.example/finance/commands"), "POST"),
     false,
   );
-  return { financeOffline, financeReferences };
+  return { timeOffline, financeOffline, financeReferences };
 }
 
 async function checkCacheRecovery(activateModule, timeSync) {
@@ -179,12 +218,20 @@ async function checkCacheRecovery(activateModule, timeSync) {
 }
 
 export async function checkOfflineState() {
-  const { financeOffline } = await checkFinanceDomains();
+  const { timeOffline, financeOffline } = await checkDomains();
   // Whole-state read/modify/write calls must compose, even before the first transaction completes.
   const serial = await localRuntime();
   const receiptHelpers = { validVersionReceipt: serial.requests.validVersionReceipt };
-  const { timeOffline, timeSync, validTimeReceipt } = await module("../time/snapshot",
-    ["timeOffline", "timeSync", "validTimeReceipt"], receiptHelpers);
+  const timeSync = {
+    entities: {
+      todo(todo, safe) { safe(todo.version); },
+    },
+  };
+  const validTimeReceipt = (item, data) => {
+    const [, area, target] = item.path.split("/");
+    const field = { projects: "project", todos: "todo", events: "event", "event-series": "series", "todo-series": "todo_series" }[area];
+    return !!field && serial.requests.validVersionReceipt(data, field, item.body.id ?? target, item.body.base_version);
+  };
   const { validMailReceipt } = await module("../mail/snapshot", ["validMailReceipt"], receiptHelpers);
 
   await Promise.all([

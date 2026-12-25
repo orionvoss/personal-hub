@@ -17,13 +17,6 @@ fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'stati
             continue;
         }
         if file.is_dir() {
-            // These are Rust compile-time fragments, not additional HTTP resources.
-            if matches!(
-                relative.as_str(),
-                "time/styles/source" | "time/templates/source"
-            ) {
-                continue;
-            }
             inventory(&file, &format!("{relative}/"), result);
         } else {
             let mime = match file.extension().unwrap().to_str().unwrap() {
@@ -35,7 +28,6 @@ fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'stati
             let url = match relative.as_str() {
                 "service-worker.js" => "/service-worker.js".to_owned(),
                 "home/index.html" => "/".to_owned(),
-                "time/index.html" => "/calendar".to_owned(),
                 "mail/index.html" => "/mail".to_owned(),
                 "probe/index.html" => "/probe".to_owned(),
                 _ => format!("/assets/{relative}"),
@@ -43,16 +35,6 @@ fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'stati
             result.push((url, mime, fs::read_to_string(file).unwrap()));
         }
     }
-}
-
-fn time_fragments(directory: &str, files: &[&str]) -> String {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("web/time")
-        .join(directory);
-    files
-        .iter()
-        .map(|name| fs::read_to_string(root.join(name)).unwrap())
-        .collect()
 }
 
 fn inventory_frontend_dist(
@@ -79,7 +61,12 @@ fn inventory_frontend_dist(
                     "text/html; charset=utf-8",
                     html.clone(),
                 ));
-                result.push(("/finance".to_owned(), "text/html; charset=utf-8", html));
+                result.push((
+                    "/finance".to_owned(),
+                    "text/html; charset=utf-8",
+                    html.clone(),
+                ));
+                result.push(("/calendar".to_owned(), "text/html; charset=utf-8", html));
                 continue;
             }
             let (url, mime) = match relative.as_str() {
@@ -135,7 +122,7 @@ fn check_frontend_csp_content(path: &str, source: &str) {
             rest = &tail[end..];
         }
     }
-    if matches!(path, "/" | "/materials" | "/finance") {
+    if matches!(path, "/" | "/materials" | "/finance" | "/calendar") {
         let lower = source.to_ascii_lowercase();
         assert!(
             !lower.contains("<style"),
@@ -195,11 +182,10 @@ fn check_frontend_csp_content(path: &str, source: &str) {
 }
 
 fn expected_workspace_page(path: &str, template: &str, header: &str) -> String {
-    if matches!(path, "/" | "/materials" | "/finance") {
+    if matches!(path, "/" | "/materials" | "/finance" | "/calendar") {
         return template.to_owned();
     }
     let (title, refresh) = match path {
-        "/calendar" => ("日程", "刷新数据"),
         "/mail" => ("邮件", "刷新 Hub 数据"),
         "/probe" => ("探针", "刷新数据"),
         _ => panic!("unreviewed workspace page: {path}"),
@@ -250,40 +236,6 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         "",
         &mut resources,
     );
-    let calendar_css = time_fragments(
-        "styles/source",
-        &[
-            "base.css",
-            "calendar.css",
-            "task-list.css",
-            "forms.css",
-            "responsive.css",
-            "recurrence.css",
-            "task-editor.css",
-            "calendar-filters.css",
-            "projects.css",
-        ],
-    );
-    resources.push((
-        "/calendar".into(),
-        "text/html; charset=utf-8",
-        time_fragments(
-            "templates/source",
-            &[
-                "page.html",
-                "project-dialog.html",
-                "event-dialog.html",
-                "todo-dialog.html",
-                "todo-repeat-dialog.html",
-                "todo-occurrence-dialog.html",
-                "series-dialog.html",
-                "end.html",
-            ],
-        ),
-    ));
-    for url in ["/assets/calendar.css", "/assets/time/calendar.css"] {
-        resources.push((url.into(), "text/css; charset=utf-8", calendar_css.clone()));
-    }
     let header = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("web/shared/workspace-header.html"),
     )
@@ -386,21 +338,7 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             );
         }
         assert!(!source.contains(credential.trim()));
-        if path == "/calendar" {
-            let login = source
-                .split_once("<form id=\"login-form\"")
-                .unwrap()
-                .1
-                .split_once("</form>")
-                .unwrap()
-                .0;
-            assert_eq!(login.matches("<input ").count(), 1, "{path}");
-            assert!(
-                login.contains("访问密钥") && login.contains("id=\"login-key\" type=\"password\"")
-            );
-            assert!(login.contains("autocomplete=\"off\"") && !login.contains("name="));
-        }
-        if matches!(path.as_str(), "/" | "/materials" | "/finance")
+        if matches!(path.as_str(), "/" | "/materials" | "/finance" | "/calendar")
             || path.starts_with("/assets/app/")
         {
             check_frontend_csp_content(path, source);
@@ -460,8 +398,21 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             }
         }
     }
-    // Resource-only modules and removed legacy material/finance assets must not be served.
+    // Resource-only modules and removed legacy material/finance/calendar assets must not be served.
     for removed in [
+        "/assets/calendar.js",
+        "/assets/calendar.css",
+        "/assets/time/calendar.css",
+        "/assets/time/calendar.js",
+        "/assets/time/page.js",
+        "/assets/time/snapshot.js",
+        "/assets/time/session.js",
+        "/assets/time/todos.js",
+        "/assets/time/projects.js",
+        "/assets/time/reminders.js",
+        "/assets/time/events.js",
+        "/assets/time/series.js",
+        "/assets/time/todo-series.js",
         "/assets/time/missing.js",
         "/assets/material/page.js",
         "/assets/finance.js",
@@ -477,7 +428,7 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             "removed or internal asset must return 404: {removed}"
         );
     }
-    // Unauthenticated visitors with no entry cookie cannot see /, /materials, /finance or /assets/app/*.
+    // Unauthenticated visitors with no entry cookie cannot see /, /materials, /finance, /calendar or /assets/app/*.
     let app_asset_path = resources
         .iter()
         .find(|(url, mime, _)| {
@@ -485,7 +436,7 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         })
         .map(|(url, _, _)| url.as_str())
         .expect("built app JS asset");
-    for gated in ["/", "/materials", "/finance", app_asset_path] {
+    for gated in ["/", "/materials", "/finance", "/calendar", app_asset_path] {
         assert_eq!(
             request(&f, &s.address, None, "GET", gated, None).status,
             404,
@@ -551,6 +502,14 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             .headers
             .to_ascii_lowercase()
             .contains("location: /login?next=/finance\r\n")
+    );
+    let calendar_redirect = request(&f, &s.address, Some(&entry_only), "GET", "/calendar", None);
+    assert_eq!(calendar_redirect.status, 303);
+    assert!(
+        calendar_redirect
+            .headers
+            .to_ascii_lowercase()
+            .contains("location: /login?next=/calendar\r\n")
     );
     let login_html = request(&f, &s.address, Some(&entry_only), "GET", "/login", None);
     assert_eq!(login_html.status, 200);

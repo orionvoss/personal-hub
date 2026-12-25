@@ -368,13 +368,13 @@ export function HomePage() {
                 <Badge variant="warning">离线副本</Badge>
               ) : null}
             </CardTitle>
-            <a
+            <AppLink
               href="/calendar#todos-panel"
               className="inline-flex items-center gap-1 text-xs font-medium text-accent transition-colors hover:text-accent-hover"
             >
               <span>全部任务</span>
               <ArrowRight className="size-3.5" />
-            </a>
+            </AppLink>
           </CardHeader>
           <CardContent>
             {todayState.loading ? (
@@ -397,7 +397,7 @@ export function HomePage() {
                 action={
                   todayState.offline ? (
                     <Button variant="outline" size="sm" asChild>
-                      <a href="/calendar">打开日程副本</a>
+                      <AppLink href="/calendar">打开日程副本</AppLink>
                     </Button>
                   ) : (
                     <Button variant="outline" size="sm" onClick={triggerRefresh}>
@@ -417,7 +417,7 @@ export function HomePage() {
                 <ul className="divide-y divide-line-subtle/80">
                   {todayState.tasks.map((task) => (
                     <li key={task.key} className="py-3 first:pt-0 last:pb-0">
-                      <a
+                      <AppLink
                         href={task.href}
                         className="group -mx-2 flex items-start gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-surface-hover"
                       >
@@ -451,7 +451,7 @@ export function HomePage() {
                             </div>
                           ) : null}
                         </div>
-                      </a>
+                      </AppLink>
                     </li>
                   ))}
                 </ul>

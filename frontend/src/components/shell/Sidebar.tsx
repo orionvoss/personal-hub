@@ -32,7 +32,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: "日程",
     icon: CalendarDays,
     description: "待办、重复任务、事件与项目规划",
-    migrated: false,
+    migrated: true,
   },
   {
     href: "/finance",

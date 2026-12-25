@@ -38,7 +38,7 @@ src/
   modules/
     mod.rs, query_plans.rs # 领域静态组装清单与作用域/参考查询计划测试
     time/
-      mod.rs, page.rs      # 日程入口、页面 HTML/CSS 与单份 ASSETS 清单
+      mod.rs               # 日程入口
       dates.rs, relations.rs # 日程日期/重复规则算术与有限父子/项目归属图
       calendar.rs, events.rs, projects.rs # 范围联合投影、单次事件与项目/时期权威
       todos/               # mod、rules、queries、http、tests、tests_execution
@@ -55,18 +55,7 @@ src/
     probe/                 # 独立监控模块：page、storage、ingest、secrets、ip_quality/、runtime/、http/、queries/
 migrations/initial.sql     # 版本 30 基线，随后执行 031.sql 等增量脚本
 web/
-  calendar.js, finance.js   # 旧脚本 URL 的两行模块启动入口
-  domains.js               # 变化校验、离线读取、引用
-  finance-snapshot.js      # 旧资源 URL 的显式导出兼容入口
-  time/                    # 日历视图、事件、系列、会话及时间显示；todos/ 为待办编辑/显示/时段
-    calendar-view.js       # 接收当前状态并渲染；calendar.js 保留请求、导航和票据
-    styles/source/         # 按职责维护样式片段，编译期拼成一个 CSS 响应
-    templates/source/      # 页面主体与各编辑对话框，编译期拼成原 HTML 响应
-  finance/                 # 页面/样式、账户、交易、预算、会话、统一模态框
-    bills/                 # 计划管理、账期处理与分页
-  material/                # 三类资料编辑及文件上传下载
-  home/                    # 实际工作台、四模块入口与有限全局搜索
-    dashboard.js           # 现有待办查询与最近五笔记账查询的只读展示
+  domains.js               # 变化校验、离线读取、引用（供未迁移旧模块使用）
   mail/                    # 连接、收信记录、阅读、本地整理和正文缓存
   probe/                   # 探针面板：page.js、tasks.js、detail.js、detail-checks.js、settings.js 等
   shared/                  # DOM、全站访问门、持久上下文、未确认请求、模块缓存与静态壳（无领域硬编码）
@@ -131,7 +120,7 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 ## 页面模块、统一工作区与优雅停机
 
-`/assets/calendar.js` 仅启动日程领域的 `page.js`；各页面通过工厂组装功能，不把状态放入全局对象。新版工作台前端工程位于 `frontend/`（TypeScript + React + Vite + Tailwind CSS，产物输出到忽略目录 `frontend/dist/`，经 `build.rs` 在编译期以 `include_str!` 嵌入 Rust 二进制，静态资源位于 `/assets/app/*`），已接管 `/` 工作台首页、`/materials` 资料模块与 `/finance` 记账模块（支持无刷新切换与按模块隔离的同步上下文）；线上运行期零 Node.js 依赖。其余三个未迁移模块（`/calendar`、`/mail`、`/probe`）与独立登录/邀请门禁页（`/login`、`/invite`）继续沿用原实现，过渡期通过完整页面跳转访问。未迁移的日程、邮件及探针各自在 `src/modules/*/page.rs` 维护一份 `ASSETS` 清单，与 `core/http/assets.rs`（`SHARED_ASSETS`）、`build.rs` 生成的 `FRONTEND_ASSETS` 及 `src/app/assets.rs`（`HOME_ASSETS`）共同构成唯一资产源，同时生成 HTTP 路由（统一安全头）和 `/service-worker.js` 的 SHA-256 `SHELL_MANIFEST`。HTML 页面保持 `Cache-Control: no-store`；JS/CSS/Service Worker 返回 `Cache-Control: private, no-cache`、`Vary: Cookie` 与 `ETag` 支持 `304` 协商缓存，浏览器入口授权被撤销后，即使携带 `If-None-Match` 也立即返回 `404`。资源变更自动更新离线壳版本。
+新版工作台前端工程位于 `frontend/`（TypeScript + React + Vite + Tailwind CSS，产物输出到忽略目录 `frontend/dist/`，经 `build.rs` 在编译期以 `include_str!` 嵌入 Rust 二进制，静态资源位于 `/assets/app/*`），已接管 `/` 工作台首页、`/materials` 资料模块、`/finance` 记账模块与 `/calendar` 日程模块（支持完全无刷新切换与按模块隔离的同步上下文，路由级按需懒加载）；线上运行期零 Node.js 依赖。其余两个未迁移模块（`/mail`、`/probe`）与独立登录/邀请门禁页（`/login`、`/invite`）继续沿用原实现，过渡期通过完整页面跳转访问。未迁移的邮件及探针各自在 `src/modules/*/page.rs` 维护一份 `ASSETS` 清单，与 `core/http/assets.rs`（`SHARED_ASSETS`）、`build.rs` 生成的 `FRONTEND_ASSETS` 及 `src/app/assets.rs`（`HOME_ASSETS`）共同构成唯一资产源，同时生成 HTTP 路由（统一安全头）和 `/service-worker.js` 的 SHA-256 `SHELL_MANIFEST`。HTML 页面保持 `Cache-Control: no-store`；JS/CSS/Service Worker 返回 `Cache-Control: private, no-cache`、`Vary: Cookie` 与 `ETag` 支持 `304` 协商缓存，浏览器入口授权被撤销后，即使携带 `If-None-Match` 也立即返回 `404`。资源变更自动更新离线壳版本。
 
 工作区使用本地 Basecoat、原生控件和共享外壳。页面保存直接请求领域接口，各模块负责自身表单状态。会话、待核对请求和缓存由共享代码管理。
 

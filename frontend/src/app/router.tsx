@@ -10,9 +10,14 @@ import {
   type ReactNode,
 } from "react";
 
-export const SPA_ROUTES = new Set<string>(["/", "/materials", "/finance"]);
+export const SPA_ROUTES = new Set<string>([
+  "/",
+  "/materials",
+  "/finance",
+  "/calendar",
+]);
 
-export const LEGACY_ROUTES = new Set<string>(["/calendar", "/mail", "/probe"]);
+export const LEGACY_ROUTES = new Set<string>(["/mail", "/probe"]);
 
 export function isSpaPath(href: string): boolean {
   try {
@@ -57,8 +62,22 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       }
       setLocation((prev) => readLocation(prev.locationKey + 1));
     };
+    const onHashChange = () => {
+      if (!SPA_ROUTES.has(window.location.pathname)) return;
+      setLocation((prev) =>
+        prev.hash === window.location.hash &&
+        prev.pathname === window.location.pathname &&
+        prev.search === window.location.search
+          ? prev
+          : readLocation(prev.locationKey + 1),
+      );
+    };
     window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
+    window.addEventListener("hashchange", onHashChange);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("hashchange", onHashChange);
+    };
   }, []);
 
   const navigate = useCallback(

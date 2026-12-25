@@ -1,6 +1,6 @@
 # 日程：项目、执行时段与重复待办
 
-日程整体尚未完成，范围见[产品边界](01-product-scope.md)。阅读[网页缓存](web.md)和[会话与写入合同](26-owner-access-sync-design.md)。
+现有 `/calendar` 网页端已迁入 `frontend/` 暗色单页工作台（React + TypeScript，构建期嵌入二进制，运行期零 Node.js 依赖），业务接口、校验规则、夏令时解析、重复系列与离线同步语义保持不变。日程整体尚未完成，范围见[产品边界](01-product-scope.md)。阅读[网页缓存](web.md)和[会话与写入合同](26-owner-access-sync-design.md)。
 
 ## 日历事件
 
