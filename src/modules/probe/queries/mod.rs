@@ -202,7 +202,7 @@ pub(super) fn carrier_history(
     let mut stmt = conn.prepare_cached(
         "SELECT ts,carrier,status,sent,received,median_ms FROM net_quality_samples
          WHERE server_id=?1 AND ip_version=?3 AND target_id NOT IN ('ct-sh','cm-sh') AND ts IN (
-            SELECT DISTINCT ts FROM net_quality_samples WHERE server_id=?1 ORDER BY ts DESC LIMIT ?2
+            SELECT DISTINCT ts FROM net_quality_samples WHERE server_id=?1 AND ip_version=?3 AND target_id NOT IN ('ct-sh','cm-sh') ORDER BY ts DESC LIMIT ?2
          )",
     )?;
     let mut rows = stmt.query(params![id, limit, family])?;
@@ -504,6 +504,7 @@ pub(crate) async fn get_server_detail(
                FROM service_checks WHERE server_id=?1 GROUP BY service_id, ip_version
              ) latest ON sc.service_id=latest.service_id AND sc.ip_version=latest.ip_version AND sc.checked_at=latest.max_ts
              WHERE sc.server_id=?1
+             AND sc.id=(SELECT MAX(id) FROM service_checks WHERE server_id=sc.server_id AND service_id=sc.service_id AND ip_version=sc.ip_version AND checked_at=sc.checked_at)
              AND sc.checked_at >= COALESCE((SELECT CASE sc.ip_version WHEN 4 THEN ipv4_changed_at ELSE ipv6_changed_at END FROM servers WHERE id=?1),0)
              ORDER BY sc.category, sc.service_id, sc.ip_version, sc.id DESC",
         )?;

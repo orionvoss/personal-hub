@@ -314,6 +314,13 @@ fn mail_gmail_isolates_single_message_error_without_advancing_cursor() {
     create_account(&f, &s, &h, "gmail", "gmail", "gmail");
     connect(&f, &s, &h, &peer, "gmail");
 
+    peer.fail_next_refresh();
+    let temporary = operation(&f, &s, &h, "gmail-transient-refresh", "gmail");
+    assert_eq!(temporary["error"], "mail_remote_failure");
+    assert_eq!(
+        object(&f, &s, &h, "accounts", "gmail")["data"]["status"],
+        "ready"
+    );
     peer.gmail_fail_message("gm2", 500);
     let partial = operation(&f, &s, &h, "gmail-partial-fail", "gmail");
     assert_eq!(partial["state"], "failed", "{partial}");
@@ -331,7 +338,14 @@ fn mail_gmail_isolates_single_message_error_without_advancing_cursor() {
         0
     );
 
+    peer.gmail_fail_message("gm2", 413);
+    assert_eq!(sync(&f, &s, &h, "gmail-poison")["state"], "complete");
+    assert_eq!(
+        f.count("SELECT count(*) FROM mail_cursors WHERE account_id='gmail'"),
+        1
+    );
     peer.gmail_clear_message_failure("gm2");
+    peer.gmail_expire_history();
     let recovered = sync(&f, &s, &h, "gmail-partial-recover");
     assert_eq!(recovered["state"], "complete", "{recovered}");
     assert_eq!(

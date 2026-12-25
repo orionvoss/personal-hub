@@ -138,16 +138,7 @@ impl Gmail {
             .post(url)
             .header("Content-Type", "application/x-www-form-urlencoded")
             .body(encoded.query().unwrap_or_default().to_owned());
-        let raw = http_receive(request, 128 * 1024, false)
-            .await
-            .map_err(|e| {
-                if matches!(e.code, "mail_remote_rejected" | "mail_remote_forbidden") {
-                    ProviderError::new("mail_authorization_required")
-                } else {
-                    e
-                }
-            })?
-            .json(false)?;
+        let raw = token_response(request).await?;
         let valid = |key: &str| {
             raw[key]
                 .as_str()

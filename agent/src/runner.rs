@@ -131,7 +131,11 @@ fn new_report_id() -> String {
     random_hex(12).unwrap_or_else(|_| format!("{:x}", probe_core::unix_now_ms()))
 }
 
-fn empty_item(boot_id: &str, ts: i64) -> ReportItem {
+fn retry_due(backoff: u64, now: Instant, deadline: Instant) -> bool {
+    backoff == 0 || now >= deadline
+}
+
+pub(crate) fn empty_item(boot_id: &str, ts: i64) -> ReportItem {
     ReportItem {
         report_id: new_report_id(),
         ts,
@@ -152,6 +156,7 @@ struct TaskStateTracker {
     running_net: bool,
     running_ip: bool,
     running_svc: bool,
+    checks: HashMap<String, watch::Sender<bool>>,
     active_speedtest: Option<(String, watch::Sender<bool>)>,
     completed_task_ids: HashMap<String, Instant>,
     cancelled_task_ids: HashMap<String, Instant>,
@@ -163,6 +168,7 @@ impl TaskStateTracker {
             running_net: false,
             running_ip: false,
             running_svc: false,
+            checks: HashMap::new(),
             active_speedtest: None,
             completed_task_ids: HashMap::new(),
             cancelled_task_ids: HashMap::new(),
@@ -178,6 +184,9 @@ impl TaskStateTracker {
             .retain(|_, seen| seen.elapsed() < Duration::from_secs(300));
         for cid in ids {
             self.cancelled_task_ids.insert(cid.clone(), Instant::now());
+            if let Some(tx) = self.checks.get(&cid) {
+                tx.send_replace(true);
+            }
             if let Some((active_id, tx)) = &self.active_speedtest
                 && active_id == &cid
             {
@@ -186,10 +195,21 @@ impl TaskStateTracker {
         }
     }
 
+    fn check_cancel(&mut self, id: &str) -> watch::Receiver<bool> {
+        let (tx, rx) = watch::channel(false);
+        self.checks.insert(id.to_owned(), tx);
+        rx
+    }
+    fn cancelled(&mut self, id: Option<&String>) -> bool {
+        id.is_some_and(|id| self.checks.remove(id).is_some_and(|tx| *tx.borrow()))
+    }
     fn handle_event(&mut self, ev: CollectorEvent, spool: &mut ReportSpool, boot_id: &str) {
         match ev {
             CollectorEvent::NetQuality { task_id, round } => {
                 self.running_net = false;
+                if self.cancelled(task_id.as_ref()) {
+                    return;
+                }
                 let mut item = empty_item(boot_id, round.ts);
                 item.net_quality_round = Some(round);
                 item.task_update = task_id.map(|id| TaskUpdate {
@@ -212,6 +232,9 @@ impl TaskStateTracker {
             }
             CollectorEvent::Services { task_id, checks } => {
                 self.running_svc = false;
+                if self.cancelled(task_id.as_ref()) {
+                    return;
+                }
                 let mut item = empty_item(boot_id, unix_now_secs());
                 item.service_checks = Some(checks);
                 item.task_update = task_id.map(|id| TaskUpdate {
@@ -297,7 +320,6 @@ pub async fn run_agent(
     let mut next_poll = Instant::now() + Duration::from_secs(2);
     let mut short_poll_fallback = false;
     let mut backoff_secs = 0u64;
-    let mut auth_rejected = false;
     let mut sent_static_info = false;
     let mut pending_flush = !spool.is_empty();
     let mut tracker = TaskStateTracker::new();
@@ -456,10 +478,7 @@ pub async fn run_agent(
         let mut flushed_ok = false;
 
         // 4. Flush pending reports (also receives piggybacked config/tasks/cancellations).
-        if pending_flush
-            && !spool.is_empty()
-            && (backoff_secs == 0 || (!auth_rejected && now >= next_poll))
-        {
+        if pending_flush && !spool.is_empty() && retry_due(backoff_secs, now, next_poll) {
             let mut piggy_pending = Vec::new();
             let mut piggy_cancelled = Vec::new();
             let mut server_time = unix_now_secs();
@@ -482,7 +501,6 @@ pub async fn run_agent(
                     flushed_ok = true;
                     pending_flush = !spool.is_empty();
                     backoff_secs = 0;
-                    auth_rejected = false;
                     let after = Instant::now();
                     sched.last_heartbeat = Some(after);
                     sched.next_heartbeat = after
@@ -513,7 +531,7 @@ pub async fn run_agent(
                     }
                 }
                 FlushOutcome::Unauthorized => {
-                    auth_rejected = true;
+                    tracker.apply_cancellations(piggy_cancelled);
                     backoff_secs = 60;
                     warn!("server rejected agent credential (401); backing off 60s");
                     let _ = spool.persist_if_dirty();
@@ -539,8 +557,7 @@ pub async fn run_agent(
         let now_after_flush = Instant::now();
         let heartbeat_due = now_after_flush >= sched.next_heartbeat;
         let can_long_poll = !flushed_ok
-            && backoff_secs == 0
-            && !auth_rejected
+            && retry_due(backoff_secs, now_after_flush, next_poll)
             && (!pending_flush || spool.is_empty());
         let mut wake_for_work = sched
             .next_metrics
@@ -588,7 +605,6 @@ pub async fn run_agent(
             match outcome {
                 PollOutcome::Ok(resp) => {
                     backoff_secs = 0;
-                    auth_rejected = false;
                     let after = Instant::now();
                     let elapsed = after.saturating_duration_since(poll_started);
                     let had_config = resp.config.is_some();
@@ -654,7 +670,6 @@ pub async fn run_agent(
                     };
                 }
                 PollOutcome::Unauthorized => {
-                    auth_rejected = true;
                     backoff_secs = 60;
                     warn!("task poll rejected (401); credential may be revoked");
                     next_poll = Instant::now() + Duration::from_secs(backoff_secs);
@@ -709,6 +724,9 @@ pub async fn run_agent(
         }
     }
 
+    for tx in tracker.checks.values() {
+        let _ = tx.send(true);
+    }
     if let Some((_, tx)) = tracker.active_speedtest.take() {
         let _ = tx.send(true);
     }
@@ -823,19 +841,21 @@ async fn dispatch_task(
         }
         TaskType::NetQuality => {
             if tracker.running_net {
-                let _ = ev_tx
-                    .send(CollectorEvent::TaskFailed {
+                tracker.handle_event(
+                    CollectorEvent::TaskFailed {
                         task_id,
                         kind: "noop",
                         message: "已有三网检测正在执行".to_owned(),
-                    })
-                    .await;
+                    },
+                    spool,
+                    boot_id,
+                );
                 return;
             }
             tracker.running_net = true;
             let targets = runtime_cfg.enabled_net_targets.clone();
             let packets = runtime_cfg.intervals.net_quality_packets;
-            let cancel = shutdown_rx.clone();
+            let cancel = tracker.check_cancel(&task_id);
             let tx = ev_tx.clone();
             tokio::spawn(async move {
                 let round = run_net_quality_round(&targets, packets, cancel).await;
@@ -849,13 +869,15 @@ async fn dispatch_task(
         }
         TaskType::PublicIp => {
             if tracker.running_ip {
-                let _ = ev_tx
-                    .send(CollectorEvent::TaskFailed {
+                tracker.handle_event(
+                    CollectorEvent::TaskFailed {
                         task_id,
                         kind: "noop",
                         message: "已有公网 IP 检测正在执行".to_owned(),
-                    })
-                    .await;
+                    },
+                    spool,
+                    boot_id,
+                );
                 return;
             }
             tracker.running_ip = true;
@@ -875,18 +897,20 @@ async fn dispatch_task(
             ip_version,
         } => {
             if tracker.running_svc {
-                let _ = ev_tx
-                    .send(CollectorEvent::TaskFailed {
+                tracker.handle_event(
+                    CollectorEvent::TaskFailed {
                         task_id,
                         kind: "noop",
                         message: "已有服务可用性检测正在执行".to_owned(),
-                    })
-                    .await;
+                    },
+                    spool,
+                    boot_id,
+                );
                 return;
             }
             tracker.running_svc = true;
             let services = runtime_cfg.enabled_services.clone();
-            let cancel = shutdown_rx.clone();
+            let cancel = tracker.check_cancel(&task_id);
             let tx = ev_tx.clone();
             tokio::spawn(async move {
                 let checks =
@@ -901,13 +925,15 @@ async fn dispatch_task(
         }
         TaskType::Speedtest { preset } => {
             if tracker.active_speedtest.is_some() {
-                let _ = ev_tx
-                    .send(CollectorEvent::TaskFailed {
+                tracker.handle_event(
+                    CollectorEvent::TaskFailed {
                         task_id,
                         kind: "noop",
                         message: "已有测速任务正在执行".to_owned(),
-                    })
-                    .await;
+                    },
+                    spool,
+                    boot_id,
+                );
                 return;
             }
             let (cancel_tx, cancel_rx) = watch::channel(false);
@@ -950,6 +976,50 @@ async fn dispatch_task(
 mod tests {
     use super::*;
 
+    #[test]
+    fn unauthorized_backoff_expires_for_poll_and_report() {
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(60);
+        assert!(!retry_due(60, now, deadline));
+        assert!(retry_due(60, deadline, deadline));
+    }
+
+    #[tokio::test]
+    async fn busy_tasks_never_wait_for_own_channel_and_remote_checks_cancel() {
+        let mut t = TaskStateTracker::new();
+        let n = t.check_cancel("net");
+        let s = t.check_cancel("svc");
+        t.apply_cancellations(vec!["net".into(), "svc".into()]);
+        assert!(*n.borrow() && *s.borrow());
+        assert!(t.cancelled(Some(&"net".to_owned())));
+        assert!(t.cancelled(Some(&"svc".to_owned())));
+        t.running_net = true;
+        let (_stop, rx) = watch::channel(false);
+        let (tx, _events) = mpsc::channel(1);
+        let mut spool = ReportSpool::load(std::env::temp_dir().join(new_report_id()));
+        for i in 0..4 {
+            tokio::time::timeout(
+                Duration::from_secs(1),
+                dispatch_task(
+                    PendingTask {
+                        task_id: i.to_string(),
+                        task: TaskType::NetQuality,
+                        created_at: 1,
+                    },
+                    &AgentConfig::default(),
+                    &mut CpuSampler::new(),
+                    &mut spool,
+                    &mut t,
+                    &rx,
+                    &tx,
+                    "boot",
+                ),
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(spool.len(), 4);
+    }
     #[test]
     fn schedule_recomputes_deadlines_immediately_when_intervals_change() {
         let t0 = Instant::now();

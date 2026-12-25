@@ -16,14 +16,45 @@ trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
 type Session = ::imap::Session<Box<dyn Stream>>;
 
-pub(crate) struct FolderPage {
-    pub(crate) folders: Vec<RemoteFolder>,
+use std::sync::{Arc, Mutex};
+type Deadline = Arc<Mutex<std::time::Instant>>;
+pub(crate) struct Mailbox {
+    inner: Arc<Mutex<(Session, Deadline)>>,
 }
-
-pub(crate) struct MessagePage {
-    pub(crate) ids: Vec<String>,
-    pub(crate) next_uid: Option<u32>,
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Cursor {
     pub(crate) uid_validity: u32,
+    pub(crate) next_uid: u32,
+}
+impl Cursor {
+    pub(crate) fn fresh(&self, previous: Option<&Self>, uid: u32) -> bool {
+        previous.is_none_or(|p| p.uid_validity != self.uid_validity || uid >= p.next_uid)
+    }
+}
+fn login_error(e: imap::error::Error) -> ProviderError {
+    if let imap::error::Error::No(reason) = &e {
+        let reason = reason.to_ascii_lowercase();
+        if !reason.contains("[unavailable]")
+            && [
+                "authenticationfailed",
+                "authentication failed",
+                "invalid credentials",
+                "login failed",
+                "incorrect password",
+            ]
+            .iter()
+            .any(|m| reason.contains(m))
+        {
+            return ProviderError::new("mail_authorization_required");
+        }
+    }
+    unavailable(e)
+}
+fn revision(validity: u32, uid: u32, flags: &[String]) -> String {
+    crate::modules::mail::storage::hash_bytes(
+        &serde_json::to_vec(&(validity, uid, flags)).expect("serializable flags"),
+    )
 }
 
 fn unavailable(_: impl std::fmt::Display) -> ProviderError {
@@ -59,7 +90,7 @@ fn split_id(id: &str) -> Result<(u32, u32, String)> {
 }
 
 impl Hosted {
-    fn session(&self, c: &Credentials) -> Result<Session> {
+    fn session(&self, c: &Credentials) -> Result<(Session, Deadline)> {
         let addr = (self.config.imap_host.as_str(), self.config.imap_port)
             .to_socket_addrs()
             .map_err(unavailable)?
@@ -68,6 +99,7 @@ impl Hosted {
         let socket =
             TcpStream::connect_timeout(&addr, Duration::from_secs(10)).map_err(unavailable)?;
         let socket = session_socket(socket, Duration::from_secs(30)).map_err(unavailable)?;
+        let deadline = socket.deadline.clone();
         let stream: Box<dyn Stream> = if self.config.imap_tls {
             Box::new(
                 native_tls::TlsConnector::new()
@@ -82,7 +114,8 @@ impl Hosted {
         client.read_greeting().map_err(unavailable)?;
         client
             .login(&c.address, &c.password)
-            .map_err(|_| ProviderError::new("mail_authorization_required"))
+            .map(|s| (s, deadline))
+            .map_err(|(e, _)| login_error(e))
     }
 
     pub(crate) async fn authorize(&self, c: Credentials) -> Result<()> {
@@ -91,7 +124,7 @@ impl Hosted {
         }
         let own = self.clone();
         blocking(move || {
-            let mut s = own.session(&c)?;
+            let (mut s, _) = own.session(&c)?;
             s.noop().map_err(unavailable)?;
             let _ = s.logout();
             Ok(())
@@ -99,11 +132,33 @@ impl Hosted {
         .await
     }
 
-    pub(crate) async fn folders(&self, token: &str) -> Result<FolderPage> {
+    pub(crate) async fn connect(&self, token: &str) -> Result<Mailbox> {
         let c = Self::credentials(token)?;
         let own = self.clone();
         blocking(move || {
-            let mut s = own.session(&c)?;
+            Ok(Mailbox {
+                inner: Arc::new(Mutex::new(own.session(&c)?)),
+            })
+        })
+        .await
+    }
+}
+impl Mailbox {
+    async fn command<T: Send + 'static>(
+        &self,
+        op: impl FnOnce(&mut Session) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let inner = self.inner.clone();
+        blocking(move || {
+            let mut pair = inner.lock().map_err(unavailable)?;
+            *pair.1.lock().map_err(unavailable)? =
+                std::time::Instant::now() + Duration::from_secs(30);
+            op(&mut pair.0)
+        })
+        .await
+    }
+    pub(crate) async fn folders(&self) -> Result<Vec<RemoteFolder>> {
+        self.command(|s| {
             let names = s.list(Some(""), Some("*")).map_err(unavailable)?;
             let folders = names
                 .iter()
@@ -114,77 +169,60 @@ impl Hosted {
                     name: n.name().to_owned(),
                 })
                 .collect();
-            let _ = s.logout();
-            Ok(FolderPage { folders })
+            Ok(folders)
         })
         .await
     }
-
-    /// Empty UID ranges are not end-of-mailbox. Pin UIDVALIDITY on subsequent pages.
-    pub(crate) async fn page(
-        &self,
-        token: &str,
-        folder: &str,
-        start: u32,
-        expected_validity: Option<u32>,
-    ) -> Result<MessagePage> {
-        let c = Self::credentials(token)?;
-        let own = self.clone();
+    pub(crate) async fn examine(&self, folder: &str) -> Result<Cursor> {
         let name = folder_name(folder)?;
-        let folder = folder.to_owned();
-        blocking(move || {
-            let mut s = own.session(&c)?;
+        self.command(move |s| {
             let mb = s.examine(&name).map_err(unavailable)?;
-            let validity = mb.uid_validity.ok_or_else(|| unavailable("UIDVALIDITY"))?;
-            if expected_validity.is_some_and(|v| v != validity) {
-                return Err(ProviderError::new("mail_hosted_mailbox_changed"));
-            }
-            let highest = mb
-                .uid_next
-                .ok_or_else(|| unavailable("UIDNEXT"))?
-                .saturating_sub(1);
-            if start == 0 {
-                return Err(ProviderError::new("mail_invalid_cursor"));
-            }
-            if start > highest {
-                let _ = s.logout();
-                return Ok(MessagePage {
-                    ids: vec![],
-                    next_uid: None,
-                    uid_validity: validity,
-                });
-            }
-            let end = start.saturating_add(999).min(highest);
-            let rows = s
-                .uid_fetch(format!("{start}:{end}"), "UID")
-                .map_err(unavailable)?;
-            let ids = rows
-                .iter()
-                .filter_map(|r| r.uid)
-                .filter(|u| *u >= start && *u <= end)
-                .map(|u| format!("{validity}:{u}:{folder}"))
-                .collect();
-            let _ = s.logout();
-            Ok(MessagePage {
-                ids,
-                next_uid: (end < highest).then(|| end + 1),
-                uid_validity: validity,
+            Ok(Cursor {
+                uid_validity: mb
+                    .uid_validity
+                    .filter(|v| *v > 0)
+                    .ok_or_else(|| unavailable("UIDVALIDITY"))?,
+                next_uid: mb
+                    .uid_next
+                    .filter(|v| *v > 0)
+                    .ok_or_else(|| unavailable("UIDNEXT"))?,
             })
         })
         .await
     }
-
-    pub(crate) async fn message(&self, token: &str, id: &str) -> Result<RemoteMessage> {
-        let c = Self::credentials(token)?;
-        let own = self.clone();
+    // Reconcile flags and expunges without reading old bodies. Bound the result by UIDNEXT at EXAMINE.
+    pub(crate) async fn inventory(
+        &self,
+        start: u32,
+        end: u32,
+        validity: u32,
+    ) -> Result<Vec<(u32, String)>> {
+        self.command(move |s| {
+            let rows = s
+                .uid_fetch(format!("{start}:{end}"), "(UID FLAGS)")
+                .map_err(unavailable)?;
+            Ok(rows
+                .iter()
+                .filter_map(|r| {
+                    let uid = r.uid.filter(|u| (start..=end).contains(u))?;
+                    let flags = r
+                        .flags()
+                        .iter()
+                        .map(|f| format!("{f:?}"))
+                        .collect::<Vec<_>>();
+                    Some((uid, revision(validity, uid, &flags)))
+                })
+                .collect())
+        })
+        .await
+    }
+    pub(crate) async fn logout(&self) {
+        let _ = self.command(|s| s.logout().map_err(unavailable)).await;
+    }
+    pub(crate) async fn message(&self, id: &str) -> Result<RemoteMessage> {
         let id = id.to_owned();
         let (validity, uid, name) = split_id(&id)?;
-        blocking(move || {
-            let mut s = own.session(&c)?;
-            let mb = s.examine(&name).map_err(unavailable)?;
-            if mb.uid_validity != Some(validity) {
-                return Err(ProviderError::new("mail_remote_not_found"));
-            }
+        self.command(move |s| {
             let size = s
                 .uid_fetch(uid.to_string(), "(UID RFC822.SIZE)")
                 .map_err(unavailable)?;
@@ -230,11 +268,7 @@ impl Hosted {
                 sent_at: None,
                 is_read: row.flags().contains(&Flag::Seen),
                 is_draft: row.flags().contains(&Flag::Draft),
-                remote_revision: Some(crate::modules::mail::storage::hash_bytes(
-                    serde_json::to_string(&(validity, uid, &flags))
-                        .unwrap_or_default()
-                        .as_bytes(),
-                )),
+                remote_revision: Some(revision(validity, uid, &flags)),
                 body_text: String::new(),
                 body_html: String::new(),
                 raw: json!({"uid_validity":validity,"uid":uid,"mailbox":name,"flags":flags}),
@@ -243,10 +277,6 @@ impl Hosted {
                 content_error: None,
             };
             mime::hydrate(bytes, &mut remote)?;
-            if let Some(parsed) = mail_parser::MessageParser::default().parse(bytes) {
-                remote.sent_at = parsed.date().map(|v| v.to_rfc3339());
-            }
-            let _ = s.logout();
             Ok(remote)
         })
         .await
@@ -256,12 +286,14 @@ impl Hosted {
 #[derive(Debug)]
 struct DeadlineSocket {
     socket: TcpStream,
-    deadline: std::time::Instant,
+    deadline: Deadline,
 }
 
 impl DeadlineSocket {
     fn remaining(&self) -> std::io::Result<Duration> {
         self.deadline
+            .lock()
+            .map_err(|_| std::io::Error::other("deadline poisoned"))?
             .checked_duration_since(std::time::Instant::now())
             .filter(|remaining| !remaining.is_zero())
             .ok_or_else(|| {
@@ -296,7 +328,10 @@ fn session_socket(socket: TcpStream, budget: Duration) -> std::io::Result<Deadli
     let deadline = std::time::Instant::now()
         .checked_add(budget)
         .ok_or_else(|| std::io::Error::other("invalid IMAP deadline"))?;
-    Ok(DeadlineSocket { socket, deadline })
+    Ok(DeadlineSocket {
+        socket,
+        deadline: Arc::new(Mutex::new(deadline)),
+    })
 }
 
 #[cfg(test)]
@@ -304,6 +339,20 @@ mod tests {
     use super::*;
     use std::{net::TcpListener, thread, time::Instant};
 
+    #[test]
+    fn imap_login_only_rejections_expire_credentials() {
+        use imap::error::Error;
+        assert_eq!(
+            login_error(Error::No("[AUTHENTICATIONFAILED] bad".into())).code,
+            "mail_authorization_required"
+        );
+        for e in [
+            Error::No("[UNAVAILABLE] busy".into()),
+            Error::Io(std::io::ErrorKind::TimedOut.into()),
+        ] {
+            assert_eq!(login_error(e).code, "mail_hosted_imap_unavailable");
+        }
+    }
     #[test]
     fn mail_imap_session_deadline_stops_a_progressing_peer() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

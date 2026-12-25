@@ -81,6 +81,7 @@ pub(super) fn run(command: Command) -> Result<()> {
         OpenFlags::SQLITE_OPEN_READ_ONLY
     };
     let mut db = Connection::open_with_flags(&cfg.db_path, flags)?;
+    configure(&db)?;
     let tx = db.transaction_with_behavior(if write {
         TransactionBehavior::Immediate
     } else {
@@ -120,13 +121,7 @@ pub(super) fn run(command: Command) -> Result<()> {
                 [],
             )?;
             tx.commit()?;
-            if removed > 0 {
-                db.execute_batch("VACUUM")?;
-                let busy = scalar(&db, "PRAGMA wal_checkpoint(TRUNCATE)")?;
-                if busy != 0 {
-                    return Err("collection committed; WAL checkpoint still pending".into());
-                }
-            }
+            shrink(&db, removed)?;
             println!("removed={removed}");
         }
         Command::Inspect => {
@@ -211,4 +206,34 @@ fn stats(db: &Connection, cfg: &Config) -> Result<Value> {
         "mail_bytes":scalar(db,"SELECT coalesce(sum(byte_length),0) FROM mail_blobs")?,
         "mail_effect_receipts":scalar(db,"SELECT count(*) FROM mail_effect_receipts")?
     }))
+}
+
+fn configure(db: &Connection) -> rusqlite::Result<()> {
+    db.busy_timeout(std::time::Duration::from_secs(5))?;
+    db.pragma_update(None, "foreign_keys", true)
+}
+fn shrink(db: &Connection, removed: usize) -> Result<()> {
+    if removed > 0
+        || scalar(db, "PRAGMA freelist_count")? * scalar(db, "PRAGMA page_size")? >= 4 * 1024 * 1024
+    {
+        db.execute_batch("VACUUM")?;
+    }
+    // A previous run may have completed VACUUM but failed to truncate its WAL.
+    if scalar(db, "PRAGMA wal_checkpoint(TRUNCATE)")? != 0 {
+        return Err("collection committed; WAL checkpoint still pending".into());
+    }
+    Ok(())
+}
+#[test]
+fn maintenance_recovers_after_committed_deletion() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Connection::open(dir.path().join("test.db"))?;
+    configure(&db)?;
+    assert_eq!(scalar(&db, "PRAGMA busy_timeout")?, 5000);
+    assert_eq!(scalar(&db, "PRAGMA foreign_keys")?, 1);
+    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE blobs(data); INSERT INTO blobs VALUES(zeroblob(5242880)); DELETE FROM blobs;")?;
+    assert!(scalar(&db, "PRAGMA freelist_count")? > 0);
+    shrink(&db, 0)?;
+    assert_eq!(scalar(&db, "PRAGMA freelist_count")?, 0);
+    Ok(())
 }

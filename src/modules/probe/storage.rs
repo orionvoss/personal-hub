@@ -450,6 +450,14 @@ fn upgrade_v2_preserves_node_and_traffic() {
             .unwrap();
     }
     drop(c);
+    let snapshot = dir.path().join("pre-upgrade.sqlite3");
+    backup_probe_db(&path, &snapshot).unwrap();
+    let old = Connection::open(&snapshot).unwrap();
+    assert_eq!(
+        old.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
     let c = open_probe_file(&path).unwrap();
     assert_eq!(
         c.query_row(
@@ -504,6 +512,16 @@ pub(crate) fn rollup_and_prune(
 ) -> rusqlite::Result<(usize, usize)> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
+    // Populate the work queue once, including samples buffered before this upgrade.
+    // The trigger tracks replacements and late uploads in the same transaction as the raw row.
+    if !tx.table_exists(None, "metric_dirty_hours")? {
+        tx.execute_batch("CREATE TABLE metric_dirty_hours(server_id TEXT NOT NULL,hour INTEGER NOT NULL,PRIMARY KEY(server_id,hour)) WITHOUT ROWID;
+        INSERT OR IGNORE INTO metric_dirty_hours SELECT server_id,(ts/3600)*3600 FROM metrics_raw;
+        CREATE TRIGGER metrics_mark_dirty AFTER INSERT ON metrics_raw BEGIN
+            INSERT INTO metric_dirty_hours VALUES(NEW.server_id,(NEW.ts/3600)*3600) ON CONFLICT DO NOTHING;
+        END;
+        CREATE INDEX metrics_expiry ON metrics_raw(ts);")?;
+    }
     // AVG skips NULL independently for disk, RX and TX. A 15m row's total sample count
     // cannot weight these columns. As in the series query, keep more complete old buckets.
     for (table, seconds) in [("metrics_15m", 900), ("metrics_1h", 3600)] {
@@ -518,8 +536,9 @@ pub(crate) fn rollup_and_prune(
                    ROUND(AVG(mem_used_pct), 2), ROUND(MAX(mem_used_pct), 2),
                    ROUND(AVG(swap_used_pct), 2), ROUND(AVG(disk_used_pct), 2),
                    ROUND(AVG(load1), 2), ROUND(AVG(rx_bps), 2), ROUND(AVG(tx_bps), 2)
-            FROM metrics_raw AS raw
-            GROUP BY server_id, bts
+            FROM metric_dirty_hours AS d CROSS JOIN metrics_raw AS raw USING(server_id)
+            WHERE raw.ts>=d.hour AND raw.ts<d.hour+3600
+            GROUP BY raw.server_id, bts
             HAVING COUNT(*) >= COALESCE((
                 SELECT samples FROM {table}
                 WHERE server_id = raw.server_id AND bucket_ts = (raw.ts / ?1) * ?1
@@ -528,6 +547,7 @@ pub(crate) fn rollup_and_prune(
         tx.execute(&sql, [seconds])?;
     }
 
+    tx.execute("DELETE FROM metric_dirty_hours", [])?;
     // Retention windows per specification (hour-aligned so pruning never splits a 15m/1h bucket)
     let raw_cutoff = ((now_secs - 7 * 86_400) / 3600) * 3600;
     let m15_cutoff = ((now_secs - 30 * 86_400) / 3600) * 3600;
@@ -614,7 +634,7 @@ pub(crate) fn backup_probe_db(source: &Path, dest: &Path) -> Result<(), String> 
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(|e| e.to_string())?;
-    if app != PROBE_APP_ID || version != PROBE_SCHEMA_VERSION {
+    if app != PROBE_APP_ID || !(2..=PROBE_SCHEMA_VERSION).contains(&version) {
         return Err("invalid probe backup identity or version".into());
     }
     validate_probe_schema(&dst)?;
@@ -645,4 +665,67 @@ pub(crate) fn restore_probe_db(backup_file: &Path, target: &Path) -> Result<(), 
         ));
     }
     backup_probe_db(backup_file, target)
+}
+
+#[test]
+fn future_reports_and_duplicate_service_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open_probe_file(&dir.path().join("probe.sqlite3")).unwrap();
+    ensure_local_server(&db).unwrap();
+    let now = unix_now_secs();
+    for n in 0..2 {
+        let item=serde_json::from_value(serde_json::json!({"report_id":format!("r{n}"),"boot_id":"b","ts":now+86400,
+        "traffic_sample":{"nics":[{"name":"eth0","rx_bytes":2,"tx_bytes":3}],"net_rx_bytes_total":2,"net_tx_bytes_total":3},
+        "service_checks":[{"service_id":"github","category":"dev","ip_version":4,"status":"available","checked_at":now,"detail":n.to_string()}]})).unwrap();
+        super::ingest::ingest_report_items(
+            &mut db,
+            "local-hub",
+            "test",
+            &[item],
+            Some(chrono_tz::UTC),
+            None,
+        )
+        .unwrap();
+    }
+    for sql in [
+        "SELECT last_seen_at FROM servers",
+        "SELECT last_ts FROM traffic_state",
+    ] {
+        let ts = db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert!((now..=unix_now_secs()).contains(&ts));
+    }
+    assert_eq!(
+        db.query_row("SELECT count(*),detail FROM service_checks", [], |r| Ok((
+            r.get::<_, i32>(0)?,
+            r.get::<_, String>(1)?
+        )))
+        .unwrap(),
+        (1, "1".into())
+    );
+}
+
+#[test]
+fn rollup_only_revisits_dirty_hours() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open_probe_file(&dir.path().join("probe.sqlite3")).unwrap();
+    ensure_local_server(&db).unwrap();
+    let now = unix_now_secs() / 3600 * 3600;
+    let insert = "INSERT OR REPLACE INTO metrics_raw VALUES('local-hub',?1,?2,0,0,0,0,1000,500,500,50,0,0,0,NULL,NULL,NULL,NULL,NULL,NULL,100)";
+    for ts in [now - 7200, now] {
+        db.execute(insert, (ts, 5)).unwrap();
+    }
+    rollup_and_prune(&mut db, now).unwrap();
+    db.execute_batch("CREATE TEMP TRIGGER guard BEFORE INSERT ON metrics_1h WHEN NEW.bucket_ts=(SELECT max(bucket_ts) FROM metrics_1h) BEGIN SELECT RAISE(ABORT,'clean hour rewritten'); END;").unwrap();
+    rollup_and_prune(&mut db, now).unwrap();
+    db.execute(insert, (now - 7200, 25)).unwrap();
+    rollup_and_prune(&mut db, now).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT cpu_avg FROM metrics_1h ORDER BY bucket_ts LIMIT 1",
+            [],
+            |r| r.get::<_, f64>(0)
+        )
+        .unwrap(),
+        25.
+    );
 }

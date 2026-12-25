@@ -110,6 +110,10 @@ pub(crate) fn apply_network_sample(
             .optional()?;
 
         if let Some((last_ts, last_rx, last_tx, last_boot)) = prev {
+            if last_ts > probe_core::unix_now_secs() {
+                tx.execute("UPDATE traffic_state SET last_ts=?3,last_rx=?4,last_tx=?5,boot_id=?6 WHERE server_id=?1 AND nic_name=?2",params![server_id,nic.name,ts,nic.rx_bytes as i64,nic.tx_bytes as i64,boot_id])?;
+                continue;
+            }
             if ts <= last_ts {
                 // Late/out-of-order replay: do not regress monotonic state or double-count.
                 continue;

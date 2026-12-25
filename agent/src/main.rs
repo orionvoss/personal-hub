@@ -157,6 +157,7 @@ async fn cmd_register(args: &[String]) -> Result<(), String> {
     let base = server_url.as_str().trim_end_matches('/');
     let endpoint = format!("{base}/probe/agent/register");
     let req = RegisterRequest {
+        protocol_version: probe_core::PROBE_PROTOCOL_VERSION,
         server_id: server_id.clone(),
         enrollment_token,
         agent_version: AGENT_VERSION.to_owned(),
@@ -179,7 +180,8 @@ async fn cmd_register(args: &[String]) -> Result<(), String> {
         .json()
         .await
         .map_err(|e| format!("invalid registration response: {e}"))?;
-    if parsed.server_id != server_id
+    if parsed.protocol_version != probe_core::PROBE_PROTOCOL_VERSION
+        || parsed.server_id != server_id
         || !parsed
             .device_token
             .starts_with(&format!("phubp.{server_id}."))

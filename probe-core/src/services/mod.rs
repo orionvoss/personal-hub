@@ -25,7 +25,7 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio::sync::{Semaphore, watch};
 
 const REQ_TIMEOUT: Duration = Duration::from_secs(8);
-const MAX_BODY_BYTES: usize = 256 * 1024;
+const MAX_BODY_BYTES: usize = 1024 * 1024;
 const MAX_CONCURRENCY: usize = 6;
 const UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -59,6 +59,7 @@ async fn fetch_snapshot(client: &reqwest::Client, url: &str) -> Result<HttpSnaps
         .get(url)
         .timeout(REQ_TIMEOUT)
         .header(reqwest::header::USER_AGENT, UA)
+        .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
         .send()
         .await
         .map_err(crate::public_ip::request_error)?;
@@ -409,8 +410,7 @@ async fn check_single(
         }
     };
 
-    let (status, region, detail) =
-        evaluate_single_snapshot(def.id, snap.status, snap.location.as_deref(), &snap.body);
+    let (status, region, detail) = rules::evaluate(def.id, &snap);
     ServiceCheckResult {
         service_id: def.id.to_owned(),
         category: def.category.to_owned(),
@@ -461,7 +461,7 @@ pub async fn run_service_checks(
 
     for (def, ip_version) in targets {
         let sem = Arc::clone(&sem);
-        let cancel = cancel.clone();
+        let mut cancel = cancel.clone();
         let client = if ip_version == 6 {
             client_v6
         } else {
@@ -486,7 +486,7 @@ pub async fn run_service_checks(
                     checked_at: crate::unix_now_secs(),
                 });
             };
-            Some(check_single(def, client, ip_version).await)
+            tokio::select!{_=cancel.changed()=>None,result=check_single(def,client,ip_version)=>Some(result)}
         }));
     }
 
@@ -629,4 +629,44 @@ mod tests {
         assert!(truncated);
         let _ = srv.join();
     }
+}
+
+#[tokio::test]
+async fn english_headers_challenge_and_large_page() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let peer = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0; 4096];
+        let n = stream.read(&mut buf).unwrap();
+        assert!(
+            String::from_utf8_lossy(&buf[..n])
+                .to_ascii_lowercase()
+                .contains("accept-language: en-us")
+        );
+        let body = " ".repeat(300000) + "instagram /accounts/login/";
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nCF-Mitigated: challenge\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    let mut snap = fetch_snapshot(
+        &reqwest::Client::builder().no_proxy().build().unwrap(),
+        &url,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rules::evaluate("instagram", &snap).0,
+        ServiceCheckStatus::Uncertain
+    );
+    snap.headers.clear();
+    assert_eq!(
+        rules::evaluate("instagram", &snap).0,
+        ServiceCheckStatus::Partial
+    );
+    peer.join().unwrap();
 }

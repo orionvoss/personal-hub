@@ -126,6 +126,7 @@ impl Default for AgentConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegisterRequest {
+    pub protocol_version: u32,
     pub server_id: String,
     pub enrollment_token: String,
     pub agent_version: String,
@@ -135,6 +136,7 @@ pub struct RegisterRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegisterResponse {
+    pub protocol_version: u32,
     pub server_id: String,
     pub device_token: String,
     pub config: AgentConfig,

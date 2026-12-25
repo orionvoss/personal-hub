@@ -22,6 +22,7 @@ use tokio::task::spawn_blocking;
 /// This is a connection boundary, not a domain repository or an HTTP CRUD API.
 pub(crate) struct Database {
     worker: SqliteWorker,
+    pub(crate) cached_zone: tokio::sync::RwLock<Option<chrono_tz::Tz>>,
 }
 
 impl Database {
@@ -31,6 +32,7 @@ impl Database {
             .await
             .map_err(|_| format!("database {}: open worker failed", path.display()))??;
         Ok(Self {
+            cached_zone: Default::default(),
             worker: SqliteWorker::new(connection, path, "database"),
         })
     }

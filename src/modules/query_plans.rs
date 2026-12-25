@@ -62,8 +62,8 @@ fn paged_domain_queries_seek_primary_keys_and_preserve_cursor_boundaries() {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert!(
-            plan.iter()
-                .any(|step| step.starts_with("SEARCH ") && step.contains("(id>?)")),
+            plan.iter().any(|step| step.starts_with("SEARCH ")
+                && (step.contains("(id>?)") || step.contains("(kind=? AND id>?)"))),
             "{name} must seek after its cursor instead of rescanning earlier IDs: {plan:?}"
         );
         for (after, expected) in [

@@ -21,8 +21,8 @@ jobs:
         shell: bash
         run: |
           rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install stable --profile minimal
-          cargo build --locked --release --workspace --bins
           label="$(TZ=UTC git show -s --format=%cd --date=format-local:%Y.%m.%d "$GITHUB_SHA")-${GITHUB_SHA:0:7}"
+          PHUB_RELEASE_VERSION="$label" cargo build --locked --release --workspace --bins
           directory="$RUNNER_TEMP/personal-hub-release"
           mkdir -- "$directory"
           scripts/package-release.sh --binary "$PWD/target/release/personal-hub" \

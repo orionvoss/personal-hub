@@ -75,7 +75,7 @@ fn mail_graph_native_reauthorization_and_delta_reset() {
 
 /// Real API/MCP pagination uses the same complete, chronological query.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mail_chronological_pages_and_mcp_cursor_reject_new_mail() {
+async fn mail_chronological_pages_and_mcp_cursor_survive_new_mail() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
     let peer = MailProvider::start();
@@ -148,8 +148,11 @@ async fn mail_chronological_pages_and_mcp_cursor_reject_new_mail() {
     assert_eq!(filtered["items"].as_array().unwrap().len(), 1);
     assert_eq!(filtered["items"][0]["id"], latest["id"]);
     assert_eq!(
-        m.call("mail_messages", json!({"after":cursor})).await["error"],
-        "mail_list_changed"
+        m.ok("mail_messages", json!({"after":cursor})).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
     );
 
     let fresh = m.ok("mail_messages", json!({"limit":25})).await;
@@ -187,11 +190,13 @@ async fn mail_chronological_pages_and_mcp_cursor_reject_new_mail() {
         &format!("/mail/messages?after={cursor}"),
         None,
     );
-    assert_eq!(changed.status, 409);
-    assert_eq!(changed.body["error"], "mail_list_changed");
+    assert_eq!(changed.status, 200);
     assert_eq!(
-        m.call("mail_messages", json!({"after":cursor})).await["error"],
-        "mail_list_changed"
+        m.ok("mail_messages", json!({"after":cursor})).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
     );
     let newest = m.ok("mail_messages", json!({"limit":1})).await;
     assert_eq!(newest["items"][0]["data"]["remote_id"], "arrived");
@@ -478,6 +483,13 @@ fn mail_graph_isolates_single_message_error_and_persists_completed_folder_cursor
     create_account(&f, &s, &h, "outlook", "graph", "graph");
     graph_connect(&f, &s, &h, &peer, "outlook", json!({}));
 
+    peer.fail_next_refresh();
+    let temporary = operation(&f, &s, &h, "graph-transient-refresh", "outlook");
+    assert_eq!(temporary["error"], "mail_remote_failure");
+    assert_eq!(
+        object(&f, &s, &h, "accounts", "outlook")["data"]["status"],
+        "ready"
+    );
     peer.graph_fail_message("g1", 500);
     let partial = operation(&f, &s, &h, "graph-partial-fail", "outlook");
     assert_eq!(partial["state"], "failed", "{partial}");
@@ -524,6 +536,28 @@ fn mail_graph_isolates_single_message_error_and_persists_completed_folder_cursor
         3
     );
 
+    peer.add_graph_message("poison", "oversized");
+    peer.graph_fail_message("poison", 413);
+    peer.add_graph_message("after-poison", "next");
+    peer.add_graph_message("huge-file", "metadata");
+    let result = operation(&f, &s, &h, "graph-skip-poison", "outlook");
+    assert_eq!(result["state"], "complete", "{result}");
+    let get = |id: &str| object(&f, &s, &h, "messages", &source_object(&f, "outlook", id));
+    assert_eq!(
+        get("poison")["data"]["content_error"],
+        "mail_remote_content_too_large"
+    );
+    assert_eq!(get("after-poison")["data"]["content_complete"], true);
+    assert_eq!(
+        get("huge-file")["data"]["attachments"][0]["availability"],
+        "too_large"
+    );
+    let version = get("poison")["version"].clone();
+    assert_eq!(
+        operation(&f, &s, &h, "graph-after-poison", "outlook")["state"],
+        "complete"
+    );
+    assert_eq!(get("poison")["version"], version);
     peer.assert_clean();
     s.stop();
 }

@@ -43,7 +43,17 @@ fn bitmap_signature(kind: &str, bytes: &[u8]) -> bool {
         "image/png" => {
             bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.get(12..16) == Some(b"IHDR")
         }
-        "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff") && bytes.ends_with(b"\xff\xd9"),
+        "image/jpeg" => {
+            bytes.starts_with(b"\xff\xd8\xff")
+                && bytes
+                    .windows(2)
+                    .rposition(|w| w == b"\xff\xd9")
+                    .is_some_and(|i| {
+                        bytes[i + 2..]
+                            .iter()
+                            .all(|b| matches!(b, 0 | 255 | 9 | 10 | 13 | 32))
+                    })
+        }
         "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
         "image/webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
         _ => false,
@@ -274,4 +284,13 @@ pub(super) fn document(source: Source, external_images: bool) -> String {
          body:not(:has([style*='color' i])) a{{color:#A7AEFF}}\
          img{{max-width:100%;height:auto}} table{{max-width:100%}} pre{{white-space:pre-wrap}}</style></head><body>{body}</body></html>"
     )
+}
+
+#[test]
+fn jpeg_padding() {
+    assert!(bitmap_signature(
+        "image/jpeg",
+        b"\xff\xd8\xff\x11\xff\xd9\0\xff "
+    ));
+    assert!(!bitmap_signature("image/jpeg", b"\xff\xd8\xff\x11"));
 }

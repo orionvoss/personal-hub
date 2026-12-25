@@ -96,6 +96,9 @@ pub(super) async fn agent_register_handler(
     body: Result<Json<RegisterRequest>, JsonRejection>,
 ) -> Result<Reply, ApiError> {
     let Json(req) = body.map_err(map_json_rejection)?;
+    if req.protocol_version != probe_core::PROBE_PROTOCOL_VERSION {
+        return Err(ApiError::bad_request("unsupported_probe_protocol"));
+    }
     if !valid_probe_id(&req.server_id) || req.server_id == "local-hub" {
         return Err(ApiError::bad_request("invalid_server_id"));
     }
@@ -110,6 +113,13 @@ pub(super) async fn agent_register_handler(
     let now = unix_now_secs();
     let sid = req.server_id.clone();
     let agent_ver = clean_text(Some(req.agent_version), 32);
+    if req
+        .static_info
+        .as_ref()
+        .is_some_and(|s| s.primary_nics.len() > 256)
+    {
+        return Err(ApiError::bad_request("invalid_static_info"));
+    }
     let static_json = req
         .static_info
         .as_ref()
@@ -168,6 +178,7 @@ pub(super) async fn agent_register_handler(
         .ok_or_else(ApiError::unauthorized)?;
 
     let resp = RegisterResponse {
+        protocol_version: probe_core::PROBE_PROTOCOL_VERSION,
         server_id: req.server_id,
         device_token,
         config: cfg,
@@ -220,6 +231,74 @@ async fn mark_tasks_dispatched_and_notify(
     Ok(pending_tasks)
 }
 
+fn valid_item(i: &probe_core::ReportItem) -> bool {
+    let pct = |v: f64| (0.0..=100.0).contains(&v);
+    let nonnegative = |v: f64| v.is_finite() && v >= 0.;
+    let disks =
+        |ds: &[probe_core::DiskMount]| ds.len() <= 256 && ds.iter().all(|d| pct(d.usage_pct));
+    let nics = |ns: &[probe_core::NicCounter]| {
+        ns.len() <= 256
+            && ns
+                .iter()
+                .all(|n| n.rx_bytes <= i64::MAX as u64 && n.tx_bytes <= i64::MAX as u64)
+    };
+    i.ts > 0
+        && !i.report_id.is_empty()
+        && i.report_id.len() <= 256
+        && i.static_info
+            .as_ref()
+            .is_none_or(|s| s.primary_nics.len() <= 256)
+        && i.metrics.as_ref().is_none_or(|m| {
+            [m.cpu_pct, m.cpu_steal_pct, m.mem_used_pct, m.swap_used_pct]
+                .into_iter()
+                .all(pct)
+                && [m.load1, m.load5, m.load15].into_iter().all(nonnegative)
+                && m.disk_used_pct.is_none_or(pct)
+                && m.disks.as_deref().is_none_or(disks)
+                && nics(&m.nics)
+        })
+        && i.disk_sample
+            .as_ref()
+            .is_none_or(|d| pct(d.disk_used_pct) && disks(&d.disks))
+        && i.traffic_sample.as_ref().is_none_or(|t| nics(&t.nics))
+        && i.public_ips
+            .as_ref()
+            .and_then(|p| p.local_ipv6.as_ref())
+            .is_none_or(|v| v.len() <= 256)
+        && i.net_quality_round.as_ref().is_none_or(|r| {
+            r.ts > 0
+                && r.samples.len() <= 128
+                && r.samples.iter().all(|s| {
+                    matches!(s.ip_version, 4 | 6)
+                        && s.received <= s.sent
+                        && pct(s.loss_pct)
+                        && [
+                            s.min_ms,
+                            s.avg_ms,
+                            s.median_ms,
+                            s.p95_ms,
+                            s.max_ms,
+                            s.jitter_ms,
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .all(nonnegative)
+                })
+        })
+        && i.service_checks.as_ref().is_none_or(|cs| {
+            cs.len() <= 128
+                && cs
+                    .iter()
+                    .all(|c| matches!(c.ip_version, 4 | 6) && c.checked_at > 0)
+        })
+        && i.speedtest_result.as_ref().is_none_or(|r| {
+            [r.download_mbps, r.upload_mbps]
+                .into_iter()
+                .flatten()
+                .all(nonnegative)
+        })
+}
+
 pub(super) async fn agent_report_handler(
     State(probe): State<Arc<ProbeState>>,
     headers: HeaderMap,
@@ -240,6 +319,9 @@ pub(super) async fn agent_report_handler(
     let Json(batch) = body.map_err(map_json_rejection)?;
     if batch.server_id != authed_server_id {
         return Err(ApiError::unauthorized());
+    }
+    if batch.items.is_empty() || batch.items.iter().any(|i| !valid_item(i)) {
+        return Err(ApiError::bad_request("invalid_report_item"));
     }
     if batch.items.len() > MAX_REPORT_BATCH_ITEMS {
         return Err(ApiError::bad_request("batch_too_large"));
@@ -427,4 +509,37 @@ pub(super) async fn agent_tasks_handler(
         server_time: now,
     };
     Ok(Reply::ok(json!(resp)))
+}
+
+#[test]
+fn invalid_report_arrays_and_numbers() {
+    let mut item = crate::modules::probe::runtime::empty_report_item("boot", 1);
+    let mut disk = probe_core::DiskSample {
+        disk_total_bytes: 1,
+        disk_used_bytes: 0,
+        disk_avail_bytes: 1,
+        disk_used_pct: 0.,
+        disks: vec![],
+    };
+    for v in [f64::NAN, f64::INFINITY, -1., 100.1] {
+        disk.disk_used_pct = v;
+        item.disk_sample = Some(disk.clone());
+        assert!(!valid_item(&item));
+    }
+    item.disk_sample = None;
+    item.traffic_sample = Some(probe_core::TrafficSample {
+        nics: vec![
+            probe_core::NicCounter {
+                name: "nic".into(),
+                rx_bytes: 1,
+                tx_bytes: 1
+            };
+            257
+        ],
+        net_rx_bytes_total: 1,
+        net_tx_bytes_total: 1,
+    });
+    assert!(!valid_item(&item));
+    item.traffic_sample.as_mut().unwrap().nics.pop();
+    assert!(valid_item(&item));
 }

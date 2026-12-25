@@ -233,16 +233,13 @@ impl Graph {
             }
         }
         let body = form.query().unwrap_or_default().to_owned();
-        let response = http_receive(
+        let raw = token_response(
             self.client
                 .post(url)
                 .header("Content-Type", "application/x-www-form-urlencoded")
                 .body(body),
-            128 * 1024,
-            true,
         )
         .await?;
-        let raw = response.json(true)?;
         let access_token = remote_id_token(&raw, "access_token")?;
         if !raw["token_type"]
             .as_str()
@@ -390,7 +387,7 @@ impl Graph {
         let mut changes: BTreeMap<String, Option<RemoteMessage>> = BTreeMap::new();
         let mut links = HashSet::new();
         let mut bytes = 0usize;
-        for _ in 0..MAX_PAGES {
+        loop {
             if !links.insert(url.as_str().to_owned()) {
                 return Err(ProviderError::new("mail_remote_pagination_stalled"));
             }
@@ -407,9 +404,6 @@ impl Graph {
                     Some(parse_message(item.clone(), Some(folder_id))?)
                 };
                 changes.insert(id, message);
-                if changes.len() > MAX_MESSAGES {
-                    return Err(ProviderError::new("mail_remote_message_limit"));
-                }
             }
             match (
                 raw["@odata.nextLink"].as_str(),
@@ -435,7 +429,6 @@ impl Graph {
                 _ => return Err(ProviderError::new("mail_invalid_delta_response")),
             }
         }
-        Err(ProviderError::new("mail_remote_page_limit"))
     }
 
     pub(crate) async fn message(&self, token: &str, id: &str) -> Result<RemoteMessage> {
@@ -470,9 +463,8 @@ impl Graph {
         }
         let expected = self.url(&["me", "messages", id, "attachments"])?;
         let mut url = expected.clone();
-        // Graph embeds file contentBytes in attachment JSON. One attachment per page
-        // bounds that base64 expansion before fetching the canonical raw bytes.
-        url.query_pairs_mut().append_pair("$top", "1");
+        url.query_pairs_mut()
+            .append_pair("$select", "id,name,contentType,size,isInline");
         let mut seen = HashSet::new();
         let mut links = HashSet::new();
         for _ in 0..MAX_PAGES {
@@ -485,7 +477,7 @@ impl Graph {
                 url,
                 Some((token, true)),
                 None,
-                MAX_ATTACHMENT_BYTES * 2 + 64 * 1024,
+                MAX_JSON_BYTES,
                 true,
             )
             .await?
@@ -503,7 +495,7 @@ impl Graph {
                     Some("#microsoft.graph.fileAttachment" | "#microsoft.graph.itemAttachment") => {
                         let remaining = MAX_MESSAGE_BYTES.saturating_sub(message.byte_length());
                         let limit = remaining.min(MAX_ATTACHMENT_BYTES);
-                        if limit == 0 || attachment.byte_length > MAX_ATTACHMENT_BYTES as u64 {
+                        if limit == 0 || attachment.byte_length > limit as u64 {
                             attachment.availability = TooLarge;
                         } else {
                             match http_send(
@@ -547,31 +539,119 @@ impl Graph {
             match raw["@odata.nextLink"].as_str() {
                 Some(next) => url = next_url(&self.config.base, next, &expected)?,
                 None => {
-                    // Graph exposes MIME and attachment bytes independently. Only
-                    // derive parts whose decoded bytes match the downloaded file.
-                    if let Some(raw) = &message.mime
-                        && let Some(parsed) = mail_parser::MessageParser::default().parse(raw)
-                    {
-                        for (index, (a, part)) in message
-                            .attachments
-                            .iter_mut()
-                            .zip(parsed.attachments())
-                            .enumerate()
-                        {
-                            if let Some(bytes) = &a.bytes
-                                && part.decoded_len() <= MAX_ATTACHMENT_BYTES
-                            {
-                                let (decoded, errors) = part.decoded_checked();
-                                if errors.is_empty() && decoded.as_ref() == bytes.as_slice() {
-                                    a.mime_index = Some(index);
-                                }
-                            }
-                        }
-                    }
+                    match_parts(&mut message);
                     return Ok(message);
                 }
             }
         }
         Err(ProviderError::new("mail_remote_page_limit"))
+    }
+}
+
+fn match_parts(message: &mut RemoteMessage) {
+    let Some(parsed) = message
+        .mime
+        .as_deref()
+        .and_then(|raw| mail_parser::MessageParser::default().parse(raw))
+    else {
+        return;
+    };
+    let mut parts = BTreeMap::new();
+    for (index, part) in parsed.attachments().enumerate() {
+        if part.decoded_len() > MAX_ATTACHMENT_BYTES {
+            continue;
+        }
+        let (data, errors) = part.decoded_checked();
+        if errors.is_empty() {
+            parts.insert(Sha256::digest(&data), index);
+        }
+    }
+    for a in &mut message.attachments {
+        if let Some(bytes) = &a.bytes {
+            a.mime_index = parts.get(&Sha256::digest(bytes)).copied();
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn dirty_headers_and_reordered_parts() {
+        let mut m=parse_message(json!({"id":"a","from":{"emailAddress":{"address":"broken"}},"subject":"中文".repeat(2000),"toRecipients":vec![json!({"emailAddress":{"name":"bad\nname","address":"a@b"}});110]}),Some("inbox")).unwrap();
+        let mut raw="Date: Fri, 01 Mar 2024 12:00:00 +0800\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n".to_owned();
+        for body in ["inline", "first", "last"] {
+            raw.push_str(&format!("--x\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=a\r\n\r\n{body}\r\n"));
+        }
+        raw.push_str("--x--\r\n");
+        for id in ["last", "first", "missing"] {
+            let mut a = parse_attachment(json!({"id":id,"name":"bad\tfile"})).unwrap();
+            a.bytes = Some(id.as_bytes().to_vec());
+            m.attachments.push(a);
+        }
+        m.mime = Some(raw.as_bytes().to_vec());
+        match_parts(&mut m);
+        m.clean_headers();
+        assert!(m.from.is_none() && m.subject.len() <= 4096);
+        assert_eq!(m.to.len(), 100);
+        assert_eq!(m.to[0].name, "badname");
+        assert_eq!(m.attachments[0].name, "badfile");
+        assert_eq!(
+            m.attachments
+                .iter()
+                .map(|a| a.mime_index)
+                .collect::<Vec<_>>(),
+            [Some(2), Some(1), None]
+        );
+        mime::hydrate(raw.as_bytes(), &mut m).unwrap();
+        assert!(m.sent_at.unwrap().starts_with("2024-03-01"));
+    }
+
+    #[tokio::test]
+    async fn delta_exceeds_two_thousand() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = Url::parse(&format!("http://{}/v1.0", listener.local_addr().unwrap())).unwrap();
+        let graph = Graph {
+            client: Client::builder().no_proxy().build().unwrap(),
+            config: GraphConfig {
+                auth_origin: base.clone(),
+                base,
+                tenant: String::new(),
+                client_id: String::new(),
+                client_secret: String::new(),
+                redirect_uri: String::new(),
+            },
+        };
+        let peer = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for start in [0, 1100] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                let mut data = json!({"value":(start..start+1100).map(|i|json!({"id":i.to_string()})).collect::<Vec<_>>()});
+                data[if start == 0 {
+                    "@odata.nextLink"
+                } else {
+                    "@odata.deltaLink"
+                }] = json!(format!("?token={start}"));
+                let body = data.to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        assert_eq!(
+            graph
+                .delta("test", "inbox", None)
+                .await
+                .unwrap()
+                .messages
+                .len(),
+            2200
+        );
+        peer.join().unwrap();
     }
 }

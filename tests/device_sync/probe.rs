@@ -248,12 +248,24 @@ fn probe_end_to_end_isolation_dedup_ip_billing_and_backup() {
     let tok2 = c2.body["enrollment_token"].as_str().unwrap().to_owned();
 
     // 4. Register both agents; verify one-time enrollment token cannot be reused.
+    let (bad, _) = raw_http(
+        &s.address,
+        "POST",
+        "/probe/agent/register",
+        None,
+        Some(
+            &json!({"protocol_version":99,"server_id":"hk-01","enrollment_token":tok1,"agent_version":"x"}),
+        ),
+    );
+    assert_eq!(bad, 400);
     let (r1_st, r1_body) = raw_http(
         &s.address,
         "POST",
         "/probe/agent/register",
         None,
-        Some(&json!({"server_id":"hk-01","enrollment_token":tok1,"agent_version":"0.1.0"})),
+        Some(
+            &json!({"server_id":"hk-01","protocol_version":1,"enrollment_token":tok1,"agent_version":"0.1.0"}),
+        ),
     );
     assert_eq!(r1_st, 200);
     let dev_tok1 = r1_body["device_token"].as_str().unwrap().to_owned();
@@ -264,7 +276,9 @@ fn probe_end_to_end_isolation_dedup_ip_billing_and_backup() {
         "POST",
         "/probe/agent/register",
         None,
-        Some(&json!({"server_id":"hk-01","enrollment_token":tok1,"agent_version":"0.1.0"})),
+        Some(
+            &json!({"server_id":"hk-01","protocol_version":1,"enrollment_token":tok1,"agent_version":"0.1.0"}),
+        ),
     );
     assert_eq!(
         reuse_st, 401,
@@ -276,7 +290,9 @@ fn probe_end_to_end_isolation_dedup_ip_billing_and_backup() {
         "POST",
         "/probe/agent/register",
         None,
-        Some(&json!({"server_id":"cn-01","enrollment_token":tok2,"agent_version":"0.1.0"})),
+        Some(
+            &json!({"server_id":"cn-01","protocol_version":1,"enrollment_token":tok2,"agent_version":"0.1.0"}),
+        ),
     );
     assert_eq!(r2_st, 200);
     let dev_tok2 = r2_body["device_token"].as_str().unwrap().to_owned();
@@ -951,7 +967,7 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
         run(&valid, "repeat");
         run(&valid, "replay");
         assert_eq!(raw_http(&s.address,"POST","/probe/agent/register",None,Some(&json!({
-            "server_id":"quick","agent_version":"test","enrollment_token":valid["enrollment_token"]
+            "server_id":"quick","agent_version":"test","protocol_version":1,"enrollment_token":valid["enrollment_token"]
         }))).0,401);
     }
 
@@ -1078,6 +1094,36 @@ fn probe_real_agent_lifecycle_spool_restart_and_packaging() {
         "agent upgrade must preserve spool.json"
     );
 
+    for (installed, source) in [
+        (
+            "libexec/personal-hub-agent/upgrade-agent.sh",
+            "scripts/upgrade-agent.sh",
+        ),
+        (
+            "systemd/system/personal-hub-agent.service",
+            "deploy/agent/personal-hub-agent.service",
+        ),
+    ] {
+        assert_eq!(
+            fs::read(agent_prefix.join(installed)).unwrap(),
+            fs::read(pkg_dir.join(source)).unwrap()
+        );
+    }
+    let wrapper = agent_prefix.join("sbin/update-personal-hub-agent");
+    let pass = Command::new(&wrapper)
+        .args([
+            "--prefix",
+            agent_prefix.to_str().unwrap(),
+            "--binary",
+            agent_bin.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        pass.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pass.stderr)
+    );
     // 6. Restart server and agent; verify spooled report is drained and recorded.
     let mut s = start_server(&f, &bind_addr);
     let mut agent = spawn_agent();
@@ -1335,7 +1381,7 @@ fn probe_non_root_agent_systemd_permissions_and_preflight() {
                     "/probe/agent/register",
                     None,
                     Some(
-                        &json!({"server_id":"perm-01","enrollment_token":tok,"agent_version":"0.1.0"}),
+                        &json!({"server_id":"perm-01","protocol_version":1,"enrollment_token":tok,"agent_version":"0.1.0"}),
                     ),
                 );
                 assert_eq!(reuse, 401);
@@ -1427,7 +1473,7 @@ fn probe_non_root_agent_systemd_permissions_and_preflight() {
                     "/probe/agent/register",
                     None,
                     Some(
-                        &json!({"server_id":"perm-01","enrollment_token":tok,"agent_version":"0.1.0"}),
+                        &json!({"server_id":"perm-01","protocol_version":1,"enrollment_token":tok,"agent_version":"0.1.0"}),
                     ),
                 );
                 assert_eq!(ok_after, 200, "preflight failure must not consume token");
@@ -1514,7 +1560,9 @@ fn probe_intervals_traffic_heartbeat_speedtest_and_cancellation() {
         "POST",
         "/probe/agent/register",
         None,
-        Some(&json!({"server_id":"node-1","enrollment_token":tok,"agent_version":"0.1.0"})),
+        Some(
+            &json!({"server_id":"node-1","protocol_version":1,"enrollment_token":tok,"agent_version":"0.1.0"}),
+        ),
     );
     let dev_tok = rbody["device_token"].as_str().unwrap().to_owned();
 
@@ -2306,7 +2354,7 @@ fn probe_fast_local_collect_agent_long_poll_and_local_cancel() {
         None,
         Some(&json!({
             "server_id": "edge-lp",
-            "enrollment_token": enroll_tok,
+            "protocol_version":1,"enrollment_token": enroll_tok,
             "agent_version": "0.1.0"
         })),
     );

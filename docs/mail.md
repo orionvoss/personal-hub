@@ -44,7 +44,7 @@ HTML 标签、属性、内联样式和链接协议均按允许列表过滤。默
 
 模型没有可靠的原邮箱“已发”方向标志，不能根据可改名的文件夹名推断。当前用所属邮箱地址识别本人发件；来源只给别名而未匹配地址时仍按收件规则。列表标明使用“收件”或“已发”时间，详情同时显示两种时间。邮件和首页共享显示时区，默认香港，可在页面状态面板修改。
 
-邮件 `next_after` 是最长 1024 字符的不透明游标，包含首屏全局序号、完整排序键及绑定查询／世代的摘要。调用方必须原样传回，不能传邮件 ID；改变筛选须去掉 `after`。每页在自己的读取事务内核对首屏水位后的变化；如果任何邮件消息或邮箱账户发生变化，返回 HTTP 409 `mail_list_changed`，不混合不同版本的页面。网页保留已有列表并明确提示点击“查找”或“刷新”从最新邮件重新开始；MCP 调用方同样丢弃旧分页、从首屏重读。仅新增同步任务或修改其他模块不会使邮件游标失效。新邮件无论源时间更早还是更晚，都按这一规则处理；没有后台自动翻页或自动写入。
+邮件 `next_after` 是最长 1024 字符的不透明游标，包含首屏全局序号、完整排序键及绑定查询／世代的摘要。调用方必须原样传回，不能传邮件 ID；改变筛选须去掉 `after`。每页按原时间和 ID 边界继续查询。新邮件和本地标记变更不会作废游标。跨页不保证快照一致，排序或筛选字段改变时可能跳过或再次遇到对象，刷新首屏可查看最新结果。游标序号超过当前水位时返回 HTTP 409 mail_list_changed。
 
 `queries/messages.rs` 在 SQL 完整筛选后流式读取 ID 与排序字段，使用至多 `limit + 1` 个候选的小堆选取页面，再按字节预算加载选中摘要。无需时间索引迁移或新依赖，候选内存随页面上限有界；每次查询仍需检查匹配邮件的时间键，不宣称适合无限规模邮箱。
 
@@ -116,11 +116,13 @@ PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI=https://hub.example.com/mail/oauth/callback
 
 Gmail 邮件 ID 是账户内消息身份，`thread_id` 单独保存；同线程多封邮件不合并成一个对象。源 `labelIds` 映射多项 `folder_ids`，不覆盖 Hub 自己的 `local.tags`。无 TRASH/SPAM 的邮件额外属于 Hub 虚拟 `ALL_MAIL` 视图。
 
-首次列出所有消息（含垃圾邮件与垃圾箱），完整跟随 page token；记录全量遍历前的 history baseline 并补齐期间变化。后续跟随 history 分页并按最新消息读取应用标签和正文；history 404 触发完整重新对账。单封非致命拉取失败时记录首错并继续拉取其余邮件，只有整轮全部成功才推进 `history_id` 游标（本轮存在失败时保留原游标，已落盘邮件保留并于下次幂等去重）；遇到授权失效等致命错误立即中止。缺失 ID 再次读取确认 404 才标记来源缺失，不删除已保存正文和本地整理记录。[Gmail 同步合同](https://developers.google.com/workspace/gmail/api/guides/sync)
+三种来源共用邮件头清洗。每组地址最多保留 100 个有效地址，移除显示名、附件名中的控制字符，按 UTF-8 字节边界截断。单封过大或损坏时降级或跳过，允许推进游标。临时网络错误保留原游标和账号授权状态。Mox 每轮复用连接，按文件夹保存 UIDVALIDITY 和 UIDNEXT，核对旧 UID 和旗标，仅取新增和变化的邮件正文。
+
+Gmail 首次列出所有消息（含垃圾邮件与垃圾箱），完整跟随 page token；记录全量遍历前的 history baseline 并补齐期间变化。后续跟随 history 分页并按最新消息读取应用标签和正文；history 404 触发完整重新对账。单封可重试拉取失败时记录首错并继续拉取其余邮件，只有整轮全部成功才推进 `history_id` 游标（本轮存在失败时保留原游标，已落盘邮件保留并于下次幂等去重）；遇到授权失效等致命错误立即中止。缺失 ID 再次读取确认 404 才标记来源缺失，不删除已保存正文和本地整理记录。[Gmail 同步合同](https://developers.google.com/workspace/gmail/api/guides/sync)
 
 同步保留最多 100,000 个身份／2,000 页／128 MiB 元数据一轮，MIME 逐封处理；超限明确失败且不推进完成游标。单封原始 MIME 32 MiB、单附件 10 MiB、最多 100 个附件及原件+附件等 50 MiB 上限仍适用。保存 Gmail `format=raw` 的实际 MIME 字节和其他响应元数据；不将 MIME 的 base64 字符串再次存进 raw JSON。MIME 解码使用 `mail-parser`，中文头部、地址组、实际附件和必要回复头保留；源未给出的 Bcc 不推测补造。
 
-Graph 递归读取文件夹并使用逐文件夹 delta。失效 delta 会重新对账，邮件使用 immutable ID 追踪。单封非致命拉取失败时记录不完整状态与首错并继续拉取同文件夹其余邮件及后续文件夹；某文件夹无失败邮件时处理完该文件夹即立即落盘其 `delta_link` 游标，含失败邮件的文件夹不推进游标，整轮结束若存在失败则返回首错标记为 `failed`；致命错误（如授权失效、本地操作失败或 delta 过期）立即中止。`$value` 的 MIME 表示由 Graph 生成。[Graph delta](https://learn.microsoft.com/en-us/graph/api/message-delta?view=graph-rest-1.0)、[immutable ID](https://learn.microsoft.com/en-us/graph/outlook-immutable-id)
+Graph 递归读取文件夹并使用逐文件夹 delta。失效 delta 会重新对账，邮件使用 immutable ID 追踪。单封可重试拉取失败时记录不完整状态与首错并继续拉取同文件夹其余邮件及后续文件夹；某文件夹无失败邮件时处理完该文件夹即立即落盘其 `delta_link` 游标，含失败邮件的文件夹不推进游标，整轮结束若存在失败则返回首错标记为 `failed`；致命错误（如授权失效、本地操作失败或 delta 过期）立即中止。`$value` 的 MIME 表示由 Graph 生成。[Graph delta](https://learn.microsoft.com/en-us/graph/api/message-delta?view=graph-rest-1.0)、[immutable ID](https://learn.microsoft.com/en-us/graph/outlook-immutable-id)
 
 ### OAuth 验证边界
 

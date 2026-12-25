@@ -363,6 +363,16 @@ pub(super) fn graph_dispatch(
                 }
                 ("GET", Some("attachments")) => {
                     let attachment_id = parts.next();
+                    if id == "huge-file" && attachment_id.is_some() {
+                        return fail(state, "oversized Graph file must not be downloaded");
+                    }
+                    if attachment_id.is_none()
+                        && query
+                            .get("$select")
+                            .is_none_or(|s| !s.contains("size") || s.contains("contentBytes"))
+                    {
+                        return fail(state, "Graph attachment list must request metadata only");
+                    }
                     let raw = parts.next() == Some("$value");
                     let list = state.attachments.entry(id.into()).or_default();
                     match (request.method.as_str(), attachment_id, raw) {

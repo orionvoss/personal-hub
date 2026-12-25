@@ -199,7 +199,14 @@ fn list(c: &Connection, q: ListQuery) -> Result<Reply, ApiError> {
         return Err(ApiError::bad_request("invalid_material_query"));
     }
     let query = q.q.unwrap_or_default().trim().to_ascii_lowercase();
-    let mut stmt = c.prepare(LIST_SQL)?;
+    let mut sql = LIST_SQL.to_owned();
+    if q.kind.is_some() {
+        sql = sql.replace("?1 IS NULL OR ", "");
+    }
+    if q.collection.is_some() {
+        sql = sql.replace("?2 IS NULL OR ", "");
+    }
+    let mut stmt = c.prepare(&sql)?;
     let mut rows = stmt.query(rusqlite::params![
         q.kind.map(Kind::as_str),
         q.collection,

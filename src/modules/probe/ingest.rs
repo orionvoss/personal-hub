@@ -75,7 +75,14 @@ pub(crate) fn ingest_report_items_in_tx(
         .optional()?
         .unwrap_or((None, None));
 
+    if !ordered.is_empty() {
+        tx.execute(
+            "UPDATE servers SET last_seen_at=?2,agent_version=?3,updated_at=?2 WHERE id=?1",
+            params![server_id, now, agent_version],
+        )?;
+    }
     for item in ordered {
+        let ts = item.ts.min(now);
         let mut task_rates = None;
         let mut task_disk: Option<DiskSample> = item.disk_sample.clone();
         let mut item_ip_changed = false;
@@ -102,14 +109,7 @@ pub(crate) fn ingest_report_items_in_tx(
             let rates = if m.nics.is_empty() {
                 None
             } else {
-                apply_network_sample(
-                    tx,
-                    server_id,
-                    item.ts,
-                    &item.boot_id,
-                    &m.nics,
-                    require_tz(tz)?,
-                )?
+                apply_network_sample(tx, server_id, ts, &item.boot_id, &m.nics, require_tz(tz)?)?
             };
             task_rates = rates;
             let rx_bps = rates.map(|r| r.rx_bps);
@@ -125,7 +125,7 @@ pub(crate) fn ingest_report_items_in_tx(
                 ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
                 params![
                     server_id,
-                    item.ts,
+                    ts,
                     m.cpu_pct,
                     m.cpu_steal_pct,
                     m.load1,
@@ -245,7 +245,7 @@ pub(crate) fn ingest_report_items_in_tx(
             && let Some(rates) = apply_network_sample(
                 tx,
                 server_id,
-                item.ts,
+                ts,
                 &item.boot_id,
                 &tsamp.nics,
                 require_tz(tz)?,
@@ -268,7 +268,7 @@ pub(crate) fn ingest_report_items_in_tx(
                     ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                     params![
                         server_id,
-                        round.ts,
+                        round.ts.min(now),
                         &s.target_id,
                         &s.carrier,
                         &s.region,
@@ -309,7 +309,7 @@ pub(crate) fn ingest_report_items_in_tx(
                     )?;
                     tx.execute(
                         "UPDATE servers SET ipv4=?2, ipv4_error=NULL, ipv4_changed_at=?3 WHERE id=?1",
-                        params![server_id, new_v4, item.ts],
+                        params![server_id, new_v4, ts],
                     )?;
                     cur_ipv4 = Some(new_v4.clone());
                     if item.task_update.is_none() {
@@ -337,7 +337,7 @@ pub(crate) fn ingest_report_items_in_tx(
                     )?;
                     tx.execute(
                         "UPDATE servers SET ipv6=?2, ipv6_error=NULL, ipv6_changed_at=?3 WHERE id=?1",
-                        params![server_id, new_v6, item.ts],
+                        params![server_id, new_v6, ts],
                     )?;
                     cur_ipv6 = Some(new_v6.clone());
                     if item.task_update.is_none() {
@@ -363,6 +363,7 @@ pub(crate) fn ingest_report_items_in_tx(
                 if probe_core::services::find_service(&c.service_id).is_none() {
                     continue;
                 }
+                tx.execute("DELETE FROM service_checks WHERE server_id=?1 AND service_id=?2 AND ip_version=?3 AND checked_at=?4",params![server_id,c.service_id,c.ip_version,c.checked_at.min(now)])?;
                 tx.execute(
                     "INSERT INTO service_checks(
                         server_id, service_id, category, ip_version, status, region,
@@ -377,7 +378,7 @@ pub(crate) fn ingest_report_items_in_tx(
                         c.region.as_deref(),
                         c.http_status.map(|v| v as i64),
                         c.detail.as_deref(),
-                        c.checked_at,
+                        c.checked_at.min(now),
                     ],
                 )?;
             }
@@ -419,7 +420,7 @@ pub(crate) fn ingest_report_items_in_tx(
             )?;
         }
 
-        let seen_at = now.max(item.ts);
+        let seen_at = now;
         if let Some(tu) = &item.task_update {
             // Protect terminal states (cancelled / completed / failed) from late agent overwrites.
             let active: Option<String> = tx.query_row(
@@ -483,11 +484,6 @@ pub(crate) fn ingest_report_items_in_tx(
                 last_task_result = Some(result);
             }
         }
-
-        tx.execute(
-            "UPDATE servers SET last_seen_at=?2, agent_version=?3, updated_at=?4 WHERE id=?1",
-            params![server_id, seen_at, agent_version, now],
-        )?;
     }
 
     let (config_version, send_cfg) = if let Some(cfg) = cached_config {

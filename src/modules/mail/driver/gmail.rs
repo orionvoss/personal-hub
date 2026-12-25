@@ -68,20 +68,14 @@ pub(super) async fn sync(
     for id in changes.ids {
         match read_message(db.clone(), op, gmail, &mut access, &id).await {
             Ok(message) => {
-                effects::message(
-                    db.clone(),
-                    op.actor_id.clone(),
-                    op.account_id.clone(),
-                    message,
-                )
-                .await
-                .map_err(local)?;
+                super::store_message(db.clone(), op, message).await?;
             }
             Err(e) if e.code == "mail_remote_not_found" => {
                 effects::missing(db.clone(), op.actor_id.clone(), op.account_id.clone(), id)
                     .await
                     .map_err(local)?;
             }
+            Err(e) if super::is_poison(&e) => continue,
             Err(e) if is_fatal(&e) => return Err(e),
             Err(e) => {
                 first_error.get_or_insert(e);
@@ -107,20 +101,14 @@ pub(super) async fn sync(
             // A full list isn't an atomic snapshot. Resolve identity before marking absent.
             match read_message(db.clone(), op, gmail, &mut access, &id).await {
                 Ok(message) => {
-                    effects::message(
-                        db.clone(),
-                        op.actor_id.clone(),
-                        op.account_id.clone(),
-                        message,
-                    )
-                    .await
-                    .map_err(local)?;
+                    super::store_message(db.clone(), op, message).await?;
                 }
                 Err(e) if e.code == "mail_remote_not_found" => {
                     effects::missing(db.clone(), op.actor_id.clone(), op.account_id.clone(), id)
                         .await
                         .map_err(local)?;
                 }
+                Err(e) if super::is_poison(&e) => continue,
                 Err(e) if is_fatal(&e) => return Err(e),
                 Err(e) => {
                     first_error.get_or_insert(e);

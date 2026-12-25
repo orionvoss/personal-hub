@@ -3,7 +3,10 @@ use rusqlite::{Connection, TransactionBehavior};
 
 pub(super) const INITIAL: &str = include_str!("../../../migrations/initial.sql");
 
-pub(super) const STEPS: &[&str] = &[include_str!("../../../migrations/031.sql")];
+pub(super) const STEPS: &[&str] = &[
+    include_str!("../../../migrations/031.sql"),
+    include_str!("../../../migrations/032.sql"),
+];
 
 pub(crate) fn upgrade(connection: &mut Connection) -> Result<(), String> {
     initialize(connection, INITIAL)
@@ -43,4 +46,36 @@ pub(super) fn initialize(connection: &mut Connection, sql: &str) -> Result<(), S
     }
     tx.commit()
         .map_err(|e| format!("cannot commit database initialization: {e}"))
+}
+
+#[test]
+fn old_databases_pass_startup_and_use_live_indexes() {
+    for version in [30, 31] {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(INITIAL).unwrap();
+        if version == 31 {
+            db.execute_batch(STEPS[0]).unwrap();
+        }
+        db.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        db.pragma_update(None, "user_version", version).unwrap();
+        upgrade(&mut db).unwrap();
+        validate_schema(&db, SCHEMA_VERSION).unwrap();
+        for (table, filter, index) in [
+            (
+                "mail_objects",
+                "kind='message' AND json_extract(data,'$.account_id')='a'",
+                "mail_live_account",
+            ),
+            (
+                "material_entries",
+                "json_extract(data,'$.collection')='c'",
+                "material_live_collection",
+            ),
+            ("material_entries", "kind='note'", "material_live_kind"),
+        ] {
+            let plan:String=db.query_row(&format!("EXPLAIN QUERY PLAN SELECT id FROM {table} WHERE deleted=0 AND {filter} ORDER BY id"),[],|r|r.get(3)).unwrap();
+            assert!(plan.contains(index), "{plan}");
+        }
+    }
 }

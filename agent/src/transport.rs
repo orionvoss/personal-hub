@@ -70,13 +70,24 @@ pub(super) async fn flush_spool(
     out_cancelled: &mut Vec<String>,
     out_server_time: &mut i64,
 ) -> FlushOutcome {
+    let envelope = serde_json::to_vec(&ReportBatchRef {
+        server_id: &cfg.server_id,
+        agent_version: AGENT_VERSION,
+        items: &[],
+    })
+    .expect("serializable report header")
+    .len();
+    let mut limit = MAX_REPORT_BATCH_ITEMS;
     while !spool.is_empty() {
         let url = format!(
             "{}?config_version={}",
             make_url(&cfg.server_url, "/probe/agent/report"),
             runtime_cfg.config_version
         );
-        let items = spool.take_batch(MAX_REPORT_BATCH_ITEMS.min(16));
+        let items = spool.take_batch(limit, MAX_REPORT_BODY_BYTES.saturating_sub(envelope));
+        if items.is_empty() {
+            continue;
+        }
         let expected_items = items.len();
         let batch = ReportBatchRef {
             server_id: &cfg.server_id,
@@ -101,6 +112,15 @@ pub(super) async fn flush_spool(
         if status == reqwest::StatusCode::UNAUTHORIZED {
             spool.push_front_batch(items);
             return FlushOutcome::Unauthorized;
+        }
+        if matches!(status.as_u16(), 400 | 413) {
+            if items.len() == 1 {
+                spool.quarantine(&items[0], status.as_u16());
+            } else {
+                limit = items.len() / 2;
+                spool.push_front_batch(items);
+            }
+            continue;
         }
         if !status.is_success() {
             spool.push_front_batch(items);
@@ -253,4 +273,68 @@ mod tests {
         };
         assert!(validate_report_ack(&valid_dedup, 2).is_ok());
     }
+}
+
+#[tokio::test]
+async fn rejected_batches_split_and_valid_tail_drains() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let cfg = AgentFileConfig {
+        server_url: format!("http://{}", listener.local_addr().unwrap()),
+        server_id: "a".into(),
+        device_token: "test".into(),
+        spool_path: None,
+    };
+    let peer = std::thread::spawn(move || {
+        for (status, count) in [(401, 3), (413, 3), (400, 1), (413, 1), (200, 1), (200, 1)] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut size = 0;
+            for line in reader.by_ref().lines() {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length: ") {
+                    size = v.parse().unwrap();
+                }
+            }
+            assert!(size <= MAX_REPORT_BODY_BYTES);
+            let mut bytes = vec![0; size];
+            reader.read_exact(&mut bytes).unwrap();
+            let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(v["items"].as_array().unwrap().len(), count);
+            let body = r#"{"accepted":1,"deduplicated":0,"config_version":1,"server_time":1,"pending_tasks":[],"cancelled_task_ids":[]}"#;
+            write!(stream,"HTTP/1.1 {status} response\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let path = std::env::temp_dir().join(format!("report-{}.json", std::process::id()));
+    let mut spool = ReportSpool::load(path.clone());
+    for _ in 0..4 {
+        spool.push(crate::runner::empty_item(&"a".repeat(150000), 1));
+    }
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    for first in [true, false] {
+        let result = flush_spool(
+            &client,
+            &cfg,
+            &mut spool,
+            &mut AgentConfig::default(),
+            &mut |_, _| {},
+            &mut vec![],
+            &mut vec![],
+            &mut 0,
+        )
+        .await;
+        if first {
+            assert!(matches!(result, FlushOutcome::Unauthorized));
+            assert_eq!(spool.len(), 4);
+        } else {
+            assert!(matches!(result, FlushOutcome::Ok));
+            assert!(spool.is_empty());
+        }
+    }
+    assert_eq!(ReportSpool::load(path.with_extension("dead.json")).len(), 2);
+    std::fs::remove_file(path.with_extension("dead.json")).unwrap();
+    peer.join().unwrap();
 }

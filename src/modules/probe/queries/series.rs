@@ -469,6 +469,15 @@ mod tests {
             let history = carrier_history(&conn, "s", 30, family).unwrap();
             assert_eq!(history[0]["telecom"]["fail_pct"], fail);
         }
+        conn.execute(
+            "UPDATE net_quality_samples SET ts=ts+1 WHERE ip_version=6",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            carrier_history(&conn, "s", 1, 4).unwrap()[0]["telecom"]["fail_pct"],
+            10.0
+        );
     }
 
     #[test]

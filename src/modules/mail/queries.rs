@@ -208,22 +208,19 @@ fn list_messages(c: &Connection, q: List) -> Result<Reply, ApiError> {
         if cursor.scope != scope {
             return Err(ApiError::bad_request("invalid_mail_cursor"));
         }
-        // Any message mutation may change filtering or order; an account update
-        // may change whether its sender is recognized as the owner. Never append
-        // pages from different views. Unrelated domain and draft writes are safe.
-        let changed: bool = c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM object_changes WHERE sequence>?1 AND entity_type='mail' AND json_extract(mail_data,'$.kind') IN ('message','account'))",
-            [cursor.sequence],
-            |r| r.get(0),
-        )?;
-        if cursor.sequence > high || changed {
+        if cursor.sequence > high {
             return Err(ApiError::conflict("mail_list_changed"));
         }
         cursor.sequence
     } else {
         high
     };
-    let mut statement = c.prepare(MESSAGE_LIST_SQL)?;
+    let sql = if q.account_id.is_some() {
+        MESSAGE_LIST_SQL.replace("?1 IS NULL OR ", "")
+    } else {
+        MESSAGE_LIST_SQL.to_owned()
+    };
+    let mut statement = c.prepare(&sql)?;
     let mut rows = statement.query(rusqlite::params![
         q.account_id,
         q.folder_id,
@@ -441,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn mail_message_pages_order_exact_instants_and_reject_changed_views() {
+    fn mail_message_pages_order_exact_instants_and_allow_arrivals() {
         let mut c = Connection::open_in_memory().unwrap();
         crate::core::storage::upgrade(&mut c).unwrap();
         save(
@@ -560,8 +557,7 @@ mod tests {
             )
             .is_err()
         );
-        // New mail after page one makes continuation explicit instead of mixing
-        // old and new pages (including new mail with an older source timestamp).
+        // Continue by the original time/id boundary even after a new arrival.
         c.execute("INSERT INTO receipt_namespaces(id) VALUES('synthetic')", [])
             .unwrap();
         let added = message("arrived-later", Some("2026-11-02T00:00:00Z"), None, false);
@@ -577,7 +573,7 @@ mod tests {
                     ..List::default()
                 }
             )
-            .is_err()
+            .is_ok()
         );
         let refreshed = page(&c, Kind::Message, None);
         assert_eq!(refreshed["items"].as_array().unwrap().len(), 11);

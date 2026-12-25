@@ -45,6 +45,12 @@ pub(super) fn validate_cursors(
             }
             continue;
         }
+        if provider == Provider::Hosted {
+            let cursor: mail::providers::hosted_imap::Cursor =
+                serde_json::from_str(&encoded).context("invalid hosted cursor")?;
+            if cursor.uid_validity==0||cursor.next_uid==0||!objects.values().any(|s|matches!(&s.data,Some(Data::Folder(f)) if f.account_id==id&&scope==format!("folder:{}",f.remote_id))){return Err("invalid hosted cursor binding".into());}
+            continue;
+        }
         if provider != Provider::Graph {
             return Err("unexpected mail cursor provider".into());
         }

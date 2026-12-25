@@ -1,6 +1,9 @@
 //! Shared probe protocol, Linux native collectors, and allowlisted network quality probes.
 
-pub const AGENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const AGENT_VERSION: &str = match option_env!("PHUB_RELEASE_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 pub const PROBE_PROTOCOL_VERSION: u32 = 1;
 
 pub mod net_quality;

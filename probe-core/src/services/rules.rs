@@ -273,7 +273,21 @@ pub fn evaluate_single_snapshot(
         body: body.to_owned(),
         headers: Vec::new(),
     };
+    evaluate(service_id, &snap)
+}
+pub(super) fn evaluate(
+    service_id: &str,
+    snap: &HttpSnapshot,
+) -> (ServiceCheckStatus, Option<String>, Option<String>) {
+    let body = snap.body.as_str();
     let lower = snap.body.to_ascii_lowercase();
+    if has_cf_challenge(snap, &lower) {
+        return (
+            ServiceCheckStatus::Uncertain,
+            None,
+            Some("触发风控质询".into()),
+        );
+    }
     match service_id {
         "chatgpt" => {
             if openai_api_region_blocked(&lower) {
@@ -283,7 +297,7 @@ pub fn evaluate_single_snapshot(
                     Some("平台明确返回地区不支持".to_owned()),
                 );
             }
-            if snap.status == 403 || has_cf_challenge(&snap, &lower) {
+            if snap.status == 403 || has_cf_challenge(snap, &lower) {
                 return (
                     ServiceCheckStatus::Uncertain,
                     None,
@@ -329,7 +343,7 @@ pub fn evaluate_single_snapshot(
                     Some("重定向或页面明确提示地区不可用".to_owned()),
                 );
             }
-            if has_cf_challenge(&snap, &lower) || snap.status == 403 {
+            if has_cf_challenge(snap, &lower) || snap.status == 403 {
                 return (
                     ServiceCheckStatus::Uncertain,
                     None,
@@ -408,7 +422,7 @@ pub fn evaluate_single_snapshot(
                     Some("返回地区不可用提示".to_owned()),
                 );
             }
-            if has_cf_challenge(&snap, &lower) || snap.status == 403 {
+            if has_cf_challenge(snap, &lower) || snap.status == 403 {
                 return (
                     ServiceCheckStatus::Uncertain,
                     None,
@@ -614,11 +628,14 @@ pub fn evaluate_single_snapshot(
                 );
             }
             // Instagram requires login for full content; bare 200 cannot prove full availability.
-            if (200..400).contains(&snap.status) {
+            if snap.status == 200
+                && lower.contains("instagram")
+                && (lower.contains("/accounts/login") || lower.contains("static.cdninstagram.com"))
+            {
                 return (
-                    ServiceCheckStatus::Uncertain,
+                    ServiceCheckStatus::Partial,
                     None,
-                    Some("无登录态仅确认可达，无法判定完整地区/可用性".to_owned()),
+                    Some("公开入口可达，未验证登录态".to_owned()),
                 );
             }
             (
@@ -628,7 +645,7 @@ pub fn evaluate_single_snapshot(
             )
         }
         "x" => {
-            if has_cf_challenge(&snap, &lower) || snap.status == 403 {
+            if has_cf_challenge(snap, &lower) || snap.status == 403 {
                 return (
                     ServiceCheckStatus::Uncertain,
                     None,

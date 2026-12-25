@@ -12,7 +12,7 @@ Rust 模块化单体的个人自托管管理系统（Cargo workspace：`personal
 - **邮件**：连接 Gmail、Outlook 和自建 Mox 纯只读收信，支持 HTML 沙箱预览、附件与 Hub 本地整理。见[邮件合同](docs/mail.md)和[自建邮箱指南](docs/selfhost-mail.md)。
 - **探针**：独立 `probe.sqlite3` 存储多 VPS 指标、三网质量、服务检测与 IP 质量，不进入四业务模块同步流，见[探针](docs/probe.md)。
 
-当前使用 **SQLite schema 31、变化协议 16、备份格式 1**。支持从 schema 30 顺序升级主库和恢复历史备份。
+当前使用 **SQLite schema 32、变化协议 16、备份格式 1**。支持从 schema 30 顺序升级主库和恢复历史备份。
 
 本机通过 `personal-hubctl diagnose` 查看安装状态，`inspect` 只读检查数据库，`storage` 统计空间，`collect-uploads` 回收超过宽限期的无引用文件。见[运维说明](docs/operations.md)和[可选定时备份](docs/deployment.md#可选定时备份)。
 

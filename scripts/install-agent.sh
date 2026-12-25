@@ -125,7 +125,7 @@ install -m 755 "$agent_bin" /usr/local/bin/personal-hub-agent
 install -D -m 755 "$pkg/scripts/upgrade-agent.sh" /usr/local/libexec/personal-hub-agent/upgrade-agent.sh
 install -D -m 755 /dev/stdin /usr/local/sbin/update-personal-hub-agent <<\EOF
 #!/bin/sh
-exec /usr/local/libexec/personal-hub-agent/upgrade-agent.sh --from-github --systemd
+exec /usr/local/libexec/personal-hub-agent/upgrade-agent.sh --from-github --systemd "$@"
 EOF
 install -m 644 "$pkg/deploy/agent/personal-hub-agent.service" /etc/systemd/system/personal-hub-agent.service
 systemctl daemon-reload

@@ -2,7 +2,7 @@
 pub(crate) mod gmail;
 pub(crate) mod graph;
 pub(crate) mod hosted;
-mod hosted_imap;
+pub(crate) mod hosted_imap;
 pub(crate) mod mime;
 
 use reqwest::{
@@ -18,7 +18,6 @@ pub(crate) const MAX_MIME_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
 pub(crate) const MAX_MESSAGE_BYTES: usize = 50 * 1024 * 1024;
 pub(crate) const MAX_BATCH_BYTES: usize = 128 * 1024 * 1024;
-pub(crate) const MAX_MESSAGES: usize = 2000;
 pub(crate) const MAX_PAGES: usize = 200;
 pub(crate) const MAX_FOLDERS: usize = 200;
 pub(crate) const MAX_REMOTE_ATTACHMENTS: usize = 100;
@@ -134,6 +133,59 @@ pub(crate) struct RemoteMessage {
 }
 
 impl RemoteMessage {
+    pub(crate) fn clean_headers(&mut self) {
+        fn clean(s: &mut String, max: usize) {
+            s.retain(|c| !c.is_control());
+            s.truncate(s.floor_char_boundary(max));
+        }
+        fn valid(a: &mut Address) -> bool {
+            clean(&mut a.name, 512);
+            a.address.len() <= 320
+                && !a
+                    .address
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace())
+                && a.address
+                    .split_once('@')
+                    .is_some_and(|(l, r)| !l.is_empty() && !r.is_empty() && !r.contains('@'))
+        }
+        clean(&mut self.subject, 4096);
+        if self
+            .thread_id
+            .as_ref()
+            .is_some_and(|s| s.is_empty() || s.len() > 4096 || s.chars().any(char::is_control))
+        {
+            self.thread_id = None;
+        }
+        if self.from.as_mut().is_some_and(|a| !valid(a)) {
+            self.from = None;
+        }
+        for list in [
+            &mut self.to,
+            &mut self.cc,
+            &mut self.bcc,
+            &mut self.reply_to,
+        ] {
+            list.retain_mut(valid);
+            list.truncate(100);
+        }
+        for a in &mut self.attachments {
+            clean(&mut a.name, 1024);
+            clean(&mut a.content_type, 255);
+        }
+        for date in [&mut self.sent_at, &mut self.received_at] {
+            if date
+                .as_ref()
+                .is_some_and(|d| chrono::DateTime::parse_from_rfc3339(d).is_err())
+            {
+                *date = None;
+            }
+        }
+        if let Some(rev) = &mut self.remote_revision {
+            clean(rev, 4096);
+        }
+        self.folder_ids.truncate(200);
+    }
     pub(crate) fn byte_length(&self) -> usize {
         self.raw.to_string().len()
             + self.mime.as_ref().map_or(0, Vec::len)
@@ -204,9 +256,36 @@ fn normalized_path(url: &Url) -> Result<Vec<String>> {
     {
         let part = decode_path(part)?;
         let lower = part.to_ascii_lowercase();
-        if lower.starts_with("mailfolders('") && part.ends_with("')") {
-            output.push("mailfolders".into());
-            output.push(part[13..part.len() - 2].to_owned());
+        if part.is_empty() {
+            continue;
+        }
+        if output.len() == 1 && lower == "users" {
+            output.push("users".to_owned());
+            continue;
+        }
+        if output.len() == 2 && output[1] == "users" {
+            output[1] = "me".into();
+            continue;
+        }
+        if output.len() == 1 && lower.starts_with("users('") && lower.ends_with("')") {
+            output.push("me".into());
+            continue;
+        }
+        if let Some((name, key)) = part.split_once("('")
+            && matches!(
+                name.to_ascii_lowercase().as_str(),
+                "mailfolders" | "messages"
+            )
+            && let Some(key) = key.strip_suffix("')")
+        {
+            output.push(name.to_ascii_lowercase());
+            output.push(key.replace("''", "'"));
+        } else if matches!(
+            lower.as_str(),
+            "microsoft.graph.delta" | "microsoft.graph.delta()" | "delta()"
+        ) && output.len() == 5
+        {
+            output.push("delta".into());
         } else if matches!(
             (output.len(), lower.as_str()),
             (0, "v1.0")
@@ -224,7 +303,9 @@ fn normalized_path(url: &Url) -> Result<Vec<String>> {
 }
 
 pub(super) fn next_url(base: &Url, raw: &str, expected: &Url) -> Result<Url> {
-    let url = Url::parse(raw).map_err(|_| ProviderError::new("mail_unsafe_remote_link"))?;
+    let url = expected
+        .join(raw)
+        .map_err(|_| ProviderError::new("mail_unsafe_remote_link"))?;
     if raw.len() > 16384
         || url.origin() != base.origin()
         || !url.username().is_empty()
@@ -234,7 +315,11 @@ pub(super) fn next_url(base: &Url, raw: &str, expected: &Url) -> Result<Url> {
     {
         return Err(ProviderError::new("mail_unsafe_remote_link"));
     }
-    Ok(url)
+    // Exchange may expand /me to /users(...). Always send credentials to the original
+    // delegated collection, preserving the opaque continuation query verbatim.
+    let mut bound = expected.clone();
+    bound.set_query(url.query());
+    Ok(bound)
 }
 
 pub(super) fn http_auth(token: &str, bearer: bool) -> Result<HeaderValue> {
@@ -293,16 +378,28 @@ pub(super) async fn http_receive(
     limit: usize,
     write: bool,
 ) -> Result<HttpResponse> {
+    receive(request, limit, write, false).await
+}
+async fn token_response(request: reqwest::RequestBuilder) -> Result<Value> {
+    receive(request, 128 * 1024, false, true).await?.json(false)
+}
+async fn receive(
+    request: reqwest::RequestBuilder,
+    limit: usize,
+    write: bool,
+    oauth: bool,
+) -> Result<HttpResponse> {
     let mut response = request.send().await.map_err(|_| ProviderError {
         code: "mail_remote_unavailable",
         uncertain: write,
     })?;
     let status = response.status().as_u16();
-    if !(200..300).contains(&status) {
+    if !(200..300).contains(&status) && !(oauth && matches!(status, 400 | 401 | 403)) {
         let code = match status {
             401 => "mail_authorization_required",
             403 => "mail_remote_forbidden",
             404 => "mail_remote_not_found",
+            413 => "mail_remote_content_too_large",
             410 => "mail_delta_expired",
             429 => "mail_remote_rate_limited",
             300..=399 => "mail_remote_redirect_rejected",
@@ -336,6 +433,15 @@ pub(super) async fn http_receive(
         }
         bytes.extend_from_slice(&chunk);
     }
+    if oauth && status >= 400 {
+        let invalid =
+            serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| v["error"] == "invalid_grant");
+        return Err(ProviderError::new(if invalid {
+            "mail_authorization_required"
+        } else {
+            "mail_remote_rejected"
+        }));
+    }
     Ok(HttpResponse { bytes })
 }
 
@@ -359,6 +465,17 @@ mod tests {
             )
             .is_ok()
         );
+        for good in [
+            "/v1.0/users('mailbox')/mailFolders('AQMkABC=')/messages/delta",
+            "/v1.0/users/mailbox/mailfolders/AQMkABC=/messages/delta()",
+            "?token=x",
+            "/v1.0/me/mailFolders(%27AQMkABC%3D%27)/messages/microsoft.graph.delta/",
+            "/v1.0/Me/MailFolders/AQMkABC%3D/Messages/Delta",
+        ] {
+            assert!(next_url(&base, good, &original).is_ok());
+        }
+        let attachments = endpoint(&base, &["me", "messages", "A", "attachments"]).unwrap();
+        assert!(next_url(&base, "/v1.0/me/messages('A')/attachments", &attachments).is_ok());
         for bad in [
             "https://evil.invalid/v1.0/me/mailFolders/AQMkABC=/messages/delta",
             "https://graph.microsoft.com/v1.0/me/messages",

@@ -144,6 +144,7 @@ pub(crate) fn put_blob(tx: &Transaction<'_>, bytes: &[u8]) -> Result<BlobRef, Ap
     }
     let hash = hash_bytes(bytes);
     tx.execute("INSERT INTO mail_blobs(hash,byte_length,bytes) VALUES(?1,?2,?3) ON CONFLICT(hash) DO NOTHING",(&hash,bytes.len() as i64,bytes))?;
+    tx.execute("DELETE FROM mail_parts WHERE hash=?1", [&hash])?;
     let stored: i64 = tx.query_row(
         "SELECT byte_length FROM mail_blobs WHERE hash=?1",
         [&hash],
@@ -187,4 +188,21 @@ pub(crate) fn collect_unreferenced(tx: &Transaction<'_>) -> rusqlite::Result<()>
     tx.execute_batch("DELETE FROM mail_parts WHERE hash NOT IN retained_mail_hashes;
         DELETE FROM mail_blobs WHERE hash NOT IN retained_mail_hashes AND hash NOT IN (SELECT mime_hash FROM mail_parts);
         DROP TABLE temp.retained_mail_hashes")
+}
+
+#[test]
+fn standalone_blob_releases_derived_part() {
+    let mut c = Connection::open_in_memory().unwrap();
+    crate::core::storage::upgrade(&mut c).unwrap();
+    let tx = c.transaction().unwrap();
+    let mime = put_blob(&tx, b"mime").ok().unwrap();
+    put_part(&tx, &mime, 0, b"part").ok().unwrap();
+    let b = put_blob(&tx, b"part").ok().unwrap();
+    assert_eq!(
+        tx.query_row("SELECT count(*) FROM mail_parts", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(blob(&tx, &b.hash).ok().unwrap(), b"part");
 }

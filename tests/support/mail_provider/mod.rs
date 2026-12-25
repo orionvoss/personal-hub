@@ -190,6 +190,12 @@ fn oauth_token(
             *revoked = false;
         }
         Some("refresh_token") => {
+            if std::mem::take(&mut state.fail_refresh) {
+                return Some(json_response(
+                    503,
+                    json!({"error":"temporarily_unavailable"}),
+                ));
+            }
             if *revoked {
                 return Some(json_response(400, json!({"error":"invalid_grant"})));
             }
@@ -232,6 +238,7 @@ struct State {
     attachments: BTreeMap<String, Vec<(Value, Vec<u8>)>>,
     epoch: u64,
     refresh_count: usize,
+    fail_refresh: bool,
     challenge: Option<String>,
     errors: Vec<String>,
 }
@@ -275,6 +282,7 @@ impl MailProvider {
             attachments,
             epoch: 1,
             refresh_count: 0,
+            fail_refresh: false,
             challenge: None,
             errors: Vec::new(),
         }));
@@ -367,6 +375,9 @@ impl MailProvider {
         self.state.lock().unwrap().gmail.history_response = Some(response);
     }
 
+    pub(crate) fn fail_next_refresh(&self) {
+        self.state.lock().unwrap().fail_refresh = true;
+    }
     pub(crate) fn refresh_count(&self) -> usize {
         self.state.lock().unwrap().refresh_count
     }
@@ -374,6 +385,9 @@ impl MailProvider {
     pub(crate) fn add_graph_message(&self, id: &str, subject: &str) {
         let mut state = self.state.lock().unwrap();
         let mut message = graph_message(id, "inbox", subject);
+        if id == "huge-file" {
+            state.attachments.insert(id.into(),vec![(json!({"@odata.type":"#microsoft.graph.fileAttachment","id":"large","name":"test.bin","size":67108864}),vec![])]);
+        }
         if id == "preview-planning" {
             message["body"]["content"] = json!(PREVIEW_HTML);
             let bytes = STANDARD.decode(PREVIEW_PNG).unwrap();

@@ -47,6 +47,31 @@ fn local(_: ApiError) -> ProviderError {
     ProviderError::new("mail_local_operation_failed")
 }
 
+fn is_poison(e: &ProviderError) -> bool {
+    matches!(
+        e.code,
+        "mail_invalid_mime"
+            | "mail_invalid_mime_encoding"
+            | "mail_content_incomplete"
+            | "mail_remote_content_too_large"
+            | "mail_remote_message_too_large"
+            | "mail_invalid_remote_date"
+            | "mail_invalid_remote_response"
+            | "mail_invalid_remote_id"
+    )
+}
+async fn store_message(
+    db: Arc<Database>,
+    op: &SyncJob,
+    remote: providers::RemoteMessage,
+) -> providers::Result<()> {
+    match effects::message(db, op.actor_id.clone(), op.account_id.clone(), remote).await {
+        Ok(_) => Ok(()),
+        Err(e) if matches!(e.code, "mail_blob_limit" | "mail_message_limit") => Ok(()),
+        Err(e) => Err(local(e)),
+    }
+}
+
 pub(super) fn is_fatal(error: &ProviderError) -> bool {
     matches!(
         error.code,
@@ -231,10 +256,10 @@ async fn access_token(db: Arc<Database>, op: &SyncJob, force: bool) -> providers
         }
     })
     .await
-    .map_err(|_| ProviderError::new("mail_authorization_required"))?;
+    .map_err(|e| ProviderError::new(e.code))?;
     let credentials = oauth::credentials_with_refresh(db, op.account_id.clone(), &account, force)
         .await
-        .map_err(|_| ProviderError::new("mail_authorization_required"))?;
+        .map_err(|e| ProviderError::new(e.code))?;
     credentials["access_token"]
         .as_str()
         .map(str::to_owned)
@@ -320,7 +345,7 @@ async fn perform(
     let config = Config::load()?;
     let secret = oauth::credentials(db.clone(), job.account_id.clone(), account)
         .await
-        .map_err(|_| ProviderError::new("mail_authorization_required"))?;
+        .map_err(|e| ProviderError::new(e.code))?;
     if account.provider == Provider::Hosted {
         hosted::perform(db, job, &config, &secret).await?;
         return Ok(vec![]);

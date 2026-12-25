@@ -179,18 +179,19 @@ impl ProbeState {
     }
 
     pub(crate) async fn hub_time_zone(&self) -> Result<Tz, String> {
-        self.main_db
-            .call("read hub time zone for probe", |conn| {
-                let tx = conn.unchecked_transaction()?;
-                dates::hub_zone(&tx).map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        0,
-                        rusqlite::types::Type::Text,
-                        e.into(),
-                    )
-                })
-            })
-            .await
+        if let Some(tz) = *self.main_db.cached_zone.read().await {
+            return Ok(tz);
+        }
+        let mut cache = self.main_db.cached_zone.write().await;
+        if let Some(tz) = *cache {
+            return Ok(tz);
+        }
+        let tz = self
+            .main_db
+            .call("read hub time zone for probe", |conn| dates::hub_zone(conn))
+            .await?;
+        *cache = Some(tz);
+        Ok(tz)
     }
 
     pub(crate) fn cached_config(&self) -> AgentConfig {
@@ -780,4 +781,29 @@ pub(crate) fn expire_stale_tasks(conn: &rusqlite::Connection, now: i64) -> rusql
             now - other_run_ttl
         ],
     )
+}
+
+#[tokio::test]
+async fn cached_zone_reloads_after_invalidation() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        Database::open(dir.path().join("hub.sqlite3"))
+            .await
+            .unwrap(),
+    );
+    let state = ProbeState::degraded(db.clone(), "test");
+    let initial = state.hub_time_zone().await.unwrap();
+    let other = if initial == chrono_tz::UTC {
+        chrono_tz::Asia::Tokyo
+    } else {
+        chrono_tz::UTC
+    };
+    db.call("change zone", move |c| {
+        c.execute("UPDATE hub_settings SET time_zone=?1", [other.name()])
+    })
+    .await
+    .unwrap();
+    assert_eq!(state.hub_time_zone().await.unwrap(), initial);
+    *db.cached_zone.write().await = None;
+    assert_eq!(state.hub_time_zone().await.unwrap(), other);
 }

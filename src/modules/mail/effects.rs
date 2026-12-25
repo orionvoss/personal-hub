@@ -199,8 +199,9 @@ pub(crate) async fn message(
     db: Arc<Database>,
     actor: String,
     account_id: String,
-    remote: providers::RemoteMessage,
+    mut remote: providers::RemoteMessage,
 ) -> Result<Snapshot, ApiError> {
+    remote.clean_headers();
     if remote.byte_length() > providers::MAX_MESSAGE_BYTES {
         return Err(ApiError::bad_request("mail_message_limit"));
     }
@@ -271,7 +272,10 @@ fn plain_html(html: &str) -> String {
                     .next()
                     .unwrap_or("")
                     .trim_end_matches('/');
-                if matches!(name, "script" | "style" | "head") {
+                if hidden.is_none()
+                    && !tag.ends_with('/')
+                    && matches!(name, "script" | "style" | "head")
+                {
                     hidden = Some(name.into());
                 } else if hidden.as_ref().is_some_and(|h| name == format!("/{h}")) {
                     hidden = None;
@@ -430,6 +434,7 @@ mod tests {
         );
         let input = format!("<div>{}</div>", "a \t\n".repeat(100_000));
         let output = plain_html(&input);
+        assert_eq!(plain_html("<head/><style type=text/css />正文"), "正文");
         assert_eq!(output.len(), 199_999);
         assert_eq!(output.split(' ').count(), 100_000);
     }

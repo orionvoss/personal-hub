@@ -55,7 +55,7 @@ impl IntoResponse for Reply {
 // Errors never include input, headers, SQL parameters or underlying library messages.
 pub(crate) struct ApiError {
     status: StatusCode,
-    code: &'static str,
+    pub(crate) code: &'static str,
     plain_not_found: bool,
 }
 

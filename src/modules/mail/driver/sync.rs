@@ -99,14 +99,7 @@ pub(super) async fn graph_sync(
         for metadata in delta.messages {
             match graph_message(db.clone(), op, graph, &mut access, &metadata.id).await {
                 Ok(remote) => {
-                    effects::message(
-                        db.clone(),
-                        op.actor_id.clone(),
-                        op.account_id.clone(),
-                        remote,
-                    )
-                    .await
-                    .map_err(local)?;
+                    super::store_message(db.clone(), op, remote).await?;
                 }
                 Err(e) => {
                     effects::incomplete(
@@ -118,6 +111,9 @@ pub(super) async fn graph_sync(
                     )
                     .await
                     .map_err(local)?;
+                    if super::is_poison(&e) || e.code == "mail_remote_not_found" {
+                        continue;
+                    }
                     if is_fatal(&e) {
                         return Err(e);
                     }
@@ -130,14 +126,7 @@ pub(super) async fn graph_sync(
         for remote_id in delta.removed {
             match graph_message(db.clone(), op, graph, &mut access, &remote_id).await {
                 Ok(remote) => {
-                    effects::message(
-                        db.clone(),
-                        op.actor_id.clone(),
-                        op.account_id.clone(),
-                        remote,
-                    )
-                    .await
-                    .map_err(local)?;
+                    super::store_message(db.clone(), op, remote).await?;
                 }
                 Err(e) if e.code == "mail_remote_not_found" => {
                     effects::missing(
@@ -149,6 +138,7 @@ pub(super) async fn graph_sync(
                     .await
                     .map_err(local)?;
                 }
+                Err(e) if super::is_poison(&e) => continue,
                 Err(e) if is_fatal(&e) => return Err(e),
                 Err(e) => {
                     folder_failed = true;

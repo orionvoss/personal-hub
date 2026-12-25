@@ -6,6 +6,7 @@
 
 - **主服务器（Personal Hub）**：内置 `src/modules/probe/`（按职责拆分为 `storage.rs`、`ingest.rs`、`ip_quality/`、`runtime/`、`http/`、`queries/`）管理面板与本机采集器，复用 `probe-core/`（含 `services/{mod,rules}.rs`）与核心 `SqliteWorker`。所有探针数据保存在独立的 **`probe.sqlite3`** 中（打开时校验 `application_id`、迁移版本与必需表/列结构，不做日常全库完整性扫描），不进入四业务模块的设备同步游标与业务备份流。
 - **远程 VPS（`personal-hub-agent`）**：单可执行文件、单线程 Tokio 运行时，无公网监听端口，仅主动通过 HTTPS 向主服务器上报数据与轮询预定义任务。HTTP 传输与状态机分离于 `agent/src/transport.rs` 和 `runner.rs`；离线队列 `spool.rs` 采用单次序列化、按项计数淘汰及 `O_NOFOLLOW | O_CLOEXEC` 原子替换写入。
+- 注册双方核对协议版本 1。发布构建通过环境变量 PHUB_RELEASE_VERSION 注入标签。上报按完整 JSON 字节数分批，400 或 413 拆批重试，单条仍被拒时写到独立的 .dead.json 队列（最多 256 项或 2 MiB），后续继续发送。401 等待 60 秒后重试。
 - **请求体上限**：Agent 专用域名按接口独立限制请求体（注册 `16 KiB`、上报 `512 KiB`、拉取任务 `1 KiB`），不复用主站 `32 MiB` 限制。
 - **凭据隔离**：首次接入使用 10 分钟安装凭证（`phubi_`）或备用的 24 小时手动注册令牌（`phubr_`），注册后换取独立设备凭据（`phubp.`），服务端仅存储 SHA-256 摘要。当前版本移除了风险查询配置，升级时请先更新独立 Agent，再更新 Hub，避免旧 Agent 解析新配置失败。
 - **参数校验与工作台时区**：`sort_order`、`traffic_reset_day`、`traffic_quota_gb`、`offline_timeout_secs`、`older_than_days` 及查询参数严格校验范围和格式，拒绝非法输入而非静默截断回退。探针与主站共享工作台时区，配置读取失败时显式报错，不擅自回退为 `Asia/Hong_Kong`。

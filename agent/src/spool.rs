@@ -144,8 +144,30 @@ impl ReportSpool {
         self.dirty = true;
     }
 
-    pub fn take_batch(&mut self, limit: usize) -> Vec<ReportItem> {
-        let n = limit.min(self.items.len());
+    // Reuse the same private, bounded, atomic file format without replaying rejects.
+    pub fn quarantine(&self, item: &ReportItem, status: u16) {
+        let mut dead = Self::load(self.path.with_extension("dead.json"));
+        dead.push(item.clone());
+        let result = dead.persist_if_dirty();
+        tracing::warn!(status,report_id=%item.report_id,error=?result.err(),"isolated rejected report");
+    }
+    pub fn take_batch(&mut self, limit: usize, mut budget: usize) -> Vec<ReportItem> {
+        let mut n = 0;
+        for entry in self.items.iter().take(limit) {
+            let size = entry.encoded_len + usize::from(n > 0);
+            if size > budget {
+                break;
+            }
+            budget -= size;
+            n += 1;
+        }
+        if n == 0
+            && let Some(entry) = self.items.pop_front()
+        {
+            self.total_item_bytes -= entry.encoded_len;
+            self.dirty = true;
+            self.quarantine(&entry.item, 413);
+        }
         let mut out = Vec::with_capacity(n);
         for _ in 0..n {
             if let Some(entry) = self.items.pop_front() {

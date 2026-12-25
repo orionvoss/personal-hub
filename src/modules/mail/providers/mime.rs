@@ -25,6 +25,9 @@ pub(crate) fn hydrate(bytes: &[u8], output: &mut RemoteMessage) -> Result<()> {
     let message = MessageParser::default()
         .parse(bytes)
         .ok_or_else(|| ProviderError::new("mail_invalid_mime"))?;
+    if let Some(date) = message.date() {
+        output.sent_at = Some(date.to_rfc3339());
+    }
     output.subject = message.subject().unwrap_or_default().into();
     output.from = addresses(message.from()).into_iter().next();
     output.to = addresses(message.to());

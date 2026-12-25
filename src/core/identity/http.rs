@@ -245,7 +245,8 @@ async fn set_time_zone(
     if credential.program {
         return Err(ApiError::bad_request("browser_session_required"));
     }
-    auth::authorized(db, credential, move |tx, _| {
+    let mut zone = db.cached_zone.write().await;
+    let result = auth::authorized(db.clone(), credential, move |tx, _| {
         let Json(input) = body.map_err(|_| ApiError::bad_request("invalid_json"))?;
         let name = dates::zone(&input.time_zone)
             .map_err(ApiError::bad_request)?
@@ -259,7 +260,11 @@ async fn set_time_zone(
         )?;
         Ok(response(json!({"time_zone":name}), None))
     })
-    .await
+    .await;
+    if result.is_ok() {
+        *zone = None;
+    }
+    result
 }
 
 async fn logout(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<Response, ApiError> {
