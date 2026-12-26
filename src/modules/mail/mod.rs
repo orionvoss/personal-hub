@@ -6,7 +6,6 @@ pub(crate) mod effects;
 pub(crate) mod hosted_auth;
 pub(crate) mod http;
 mod oauth;
-pub(crate) mod page;
 mod preview;
 pub(crate) mod providers;
 pub(crate) mod queries;

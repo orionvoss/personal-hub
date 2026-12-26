@@ -149,7 +149,10 @@ pub(crate) fn cached_asset(
 
 pub(crate) fn page_asset(path: &str, body: &'static str) -> Response {
     let mut response = asset("text/html; charset=utf-8", body);
-    if path == "/mail" {
+    if matches!(
+        path,
+        "/" | "/materials" | "/finance" | "/calendar" | "/mail"
+    ) {
         let policy = response
             .headers_mut()
             .get_mut(axum::http::header::CONTENT_SECURITY_POLICY)
@@ -159,7 +162,7 @@ pub(crate) fn page_asset(path: &str, body: &'static str) -> Response {
             policy.to_str().expect("ASCII policy")
         )
         .parse()
-        .expect("static mail policy");
+        .expect("static workbench policy");
     }
     response
 }

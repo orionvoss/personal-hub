@@ -53,7 +53,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: "邮件",
     icon: Mail,
     description: "只读收信、阅读与本地整理",
-    migrated: false,
+    migrated: true,
   },
   {
     href: "/probe",

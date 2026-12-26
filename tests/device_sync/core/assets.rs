@@ -28,7 +28,6 @@ fn inventory(directory: &Path, relative: &str, result: &mut Vec<(String, &'stati
             let url = match relative.as_str() {
                 "service-worker.js" => "/service-worker.js".to_owned(),
                 "home/index.html" => "/".to_owned(),
-                "mail/index.html" => "/mail".to_owned(),
                 "probe/index.html" => "/probe".to_owned(),
                 _ => format!("/assets/{relative}"),
             };
@@ -66,7 +65,12 @@ fn inventory_frontend_dist(
                     "text/html; charset=utf-8",
                     html.clone(),
                 ));
-                result.push(("/calendar".to_owned(), "text/html; charset=utf-8", html));
+                result.push((
+                    "/calendar".to_owned(),
+                    "text/html; charset=utf-8",
+                    html.clone(),
+                ));
+                result.push(("/mail".to_owned(), "text/html; charset=utf-8", html));
                 continue;
             }
             let (url, mime) = match relative.as_str() {
@@ -182,11 +186,13 @@ fn check_frontend_csp_content(path: &str, source: &str) {
 }
 
 fn expected_workspace_page(path: &str, template: &str, header: &str) -> String {
-    if matches!(path, "/" | "/materials" | "/finance" | "/calendar") {
+    if matches!(
+        path,
+        "/" | "/materials" | "/finance" | "/calendar" | "/mail"
+    ) {
         return template.to_owned();
     }
     let (title, refresh) = match path {
-        "/mail" => ("邮件", "刷新 Hub 数据"),
         "/probe" => ("探针", "刷新数据"),
         _ => panic!("unreviewed workspace page: {path}"),
     };
@@ -271,6 +277,20 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         ] {
             assert!(meta.contains(header), "{path}: missing {header}");
         }
+        if matches!(
+            path.as_str(),
+            "/" | "/materials" | "/finance" | "/calendar" | "/mail"
+        ) {
+            assert!(
+                meta.contains("frame-src 'self'"),
+                "{path}: SPA entry document must include frame-src 'self'"
+            );
+        } else {
+            assert!(
+                !meta.contains("frame-src"),
+                "{path}: non-SPA page or static asset must not include frame-src"
+            );
+        }
         if !is_html {
             assert!(
                 meta.contains("vary: cookie"),
@@ -338,8 +358,10 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             );
         }
         assert!(!source.contains(credential.trim()));
-        if matches!(path.as_str(), "/" | "/materials" | "/finance" | "/calendar")
-            || path.starts_with("/assets/app/")
+        if matches!(
+            path.as_str(),
+            "/" | "/materials" | "/finance" | "/calendar" | "/mail"
+        ) || path.starts_with("/assets/app/")
         {
             check_frontend_csp_content(path, source);
         } else if path == "/assets/shared/basecoat-1.1.0.min.css" {
@@ -398,7 +420,7 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             }
         }
     }
-    // Resource-only modules and removed legacy material/finance/calendar assets must not be served.
+    // Resource-only modules and removed legacy material/finance/calendar/mail assets must not be served.
     for removed in [
         "/assets/calendar.js",
         "/assets/calendar.css",
@@ -420,6 +442,21 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         "/assets/finance.css",
         "/assets/finance/page.js",
         "/assets/finance/snapshot.js",
+        "/assets/mail/hosted.js",
+        "/assets/mail/message-order.js",
+        "/assets/mail/workspace.js",
+        "/assets/mail/style.css",
+        "/assets/mail/page.js",
+        "/assets/mail/reference.js",
+        "/assets/mail/snapshot.js",
+        "/assets/mail/session.js",
+        "/assets/mail/accounts.js",
+        "/assets/mail/messages.js",
+        "/assets/mail/content.js",
+        "/assets/mail/reading.js",
+        "/assets/mail/fields.js",
+        "/assets/mail/local-editor.js",
+        "/assets/mail/sync-jobs.js",
         "/assets/shared/workspace-header.html",
     ] {
         assert_eq!(
@@ -428,7 +465,7 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             "removed or internal asset must return 404: {removed}"
         );
     }
-    // Unauthenticated visitors with no entry cookie cannot see /, /materials, /finance, /calendar or /assets/app/*.
+    // Unauthenticated visitors with no entry cookie cannot see /, /materials, /finance, /calendar, /mail or /assets/app/*.
     let app_asset_path = resources
         .iter()
         .find(|(url, mime, _)| {
@@ -436,7 +473,14 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
         })
         .map(|(url, _, _)| url.as_str())
         .expect("built app JS asset");
-    for gated in ["/", "/materials", "/finance", "/calendar", app_asset_path] {
+    for gated in [
+        "/",
+        "/materials",
+        "/finance",
+        "/calendar",
+        "/mail",
+        app_asset_path,
+    ] {
         assert_eq!(
             request(&f, &s.address, None, "GET", gated, None).status,
             404,
@@ -511,14 +555,52 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             .to_ascii_lowercase()
             .contains("location: /login?next=/calendar\r\n")
     );
+    let mail_redirect = request(&f, &s.address, Some(&entry_only), "GET", "/mail", None);
+    assert_eq!(mail_redirect.status, 303);
+    assert!(
+        mail_redirect
+            .headers
+            .to_ascii_lowercase()
+            .contains("location: /login?next=/mail\r\n")
+    );
+    assert!(
+        !String::from_utf8(mail_redirect.bytes.clone())
+            .unwrap()
+            .contains("/assets/app/"),
+        "redirected /mail must never leak main workbench bundle"
+    );
     let login_html = request(&f, &s.address, Some(&entry_only), "GET", "/login", None);
     assert_eq!(login_html.status, 200);
+    assert!(
+        !login_html
+            .headers
+            .to_ascii_lowercase()
+            .contains("frame-src"),
+        "/login must not include frame-src"
+    );
     assert!(
         !String::from_utf8(login_html.bytes.clone())
             .unwrap()
             .contains("/assets/app/"),
         "/login must never reference main workbench bundle"
     );
+    let invite_html = request(&f, &s.address, None, "GET", "/invite", None);
+    assert_eq!(invite_html.status, 404);
+    assert!(
+        !invite_html
+            .headers
+            .to_ascii_lowercase()
+            .contains("frame-src"),
+        "/invite must not include frame-src"
+    );
+    for auth_asset in ["/login.js", "/login.css", "/invite.js"] {
+        let res = request(&f, &s.address, Some(&entry_only), "GET", auth_asset, None);
+        assert_eq!(res.status, 200, "missing auth asset {auth_asset}");
+        assert!(
+            !res.headers.to_ascii_lowercase().contains("frame-src"),
+            "{auth_asset} must not include frame-src"
+        );
+    }
     let gated_app = request(
         &f,
         &s.address,

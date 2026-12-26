@@ -15,9 +15,10 @@ export const SPA_ROUTES = new Set<string>([
   "/materials",
   "/finance",
   "/calendar",
+  "/mail",
 ]);
 
-export const LEGACY_ROUTES = new Set<string>(["/mail", "/probe"]);
+export const LEGACY_ROUTES = new Set<string>(["/probe"]);
 
 export function isSpaPath(href: string): boolean {
   try {

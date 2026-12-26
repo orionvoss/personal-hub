@@ -426,9 +426,36 @@ function createModuleRuntime(
     io.busy = true;
     emit();
     try {
-      if (sync) io.refreshCache?.();
+      if (sync) {
+        if (io.refreshCache) {
+          io.refreshCache();
+        } else if (io.sync) {
+          try {
+            await io.sync();
+          } catch (error) {
+            if (
+              !isEpochActive(epoch) ||
+              own !== io.session ||
+              !own.offline ||
+              (error as Partial<HubError> | null)?.code !== "network"
+            ) {
+              throw error;
+            }
+          }
+        }
+      }
       if (isEpochActive(epoch) && own === io.session && currentOpts.onRefreshed) {
         await currentOpts.onRefreshed(own);
+      }
+    } catch (error) {
+      if (isEpochActive(epoch) && own === io.session) {
+        const hubError = error as Partial<HubError> | null;
+        if (hubError?.code !== "cancelled") {
+          const message =
+            error instanceof Error ? error.message : "刷新失败，请稍后重试。";
+          setStatus(message, true);
+          store.notify("error", "刷新失败", message);
+        }
       }
     } finally {
       if (isEpochActive(epoch) && own === io.session) {

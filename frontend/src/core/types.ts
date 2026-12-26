@@ -67,9 +67,10 @@ export interface CachedViewEntry {
 export interface CachedMailBodyEntry {
   id: string;
   generation: string;
-  version?: number;
-  bodyHash?: string;
-  content?: { text?: string };
+  version: number;
+  bodyHash: string | null;
+  bytes: number;
+  content: { text: string; html: string };
 }
 
 export interface SnapshotRecord {

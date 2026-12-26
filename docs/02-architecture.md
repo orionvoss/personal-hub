@@ -48,7 +48,7 @@ src/
     finance/               # mod、money、rules、storage、queries、validation、http、page
       bills/               # 月计划与账期处理事实；mod、http、tests
     material/              # 笔记/文件/书签、不可变 BLOB、历史核对与页面；mod、validation、http、page
-    mail/                  # mod、config、secrets、storage、effects、rules、commands、queries、oauth、hosted_auth、http、page
+    mail/                  # mod、config、secrets、storage、effects、rules、commands、queries、oauth、hosted_auth、http、preview
       driver/              # 同步、动作分派与来源驱动：mod、actions、sync、gmail、hosted
       providers/           # 来源协议与 MIME：mod、cloud、gmail、graph、hosted、hosted_imap、mime
       validation/          # mod、private、tests 邮件历史与 BLOB/搜索核对
@@ -56,7 +56,6 @@ src/
 migrations/initial.sql     # 版本 30 基线，随后执行 031.sql 等增量脚本
 web/
   domains.js               # 变化校验、离线读取、引用（供未迁移旧模块使用）
-  mail/                    # 连接、收信记录、阅读、本地整理和正文缓存
   probe/                   # 探针面板：page.js、tasks.js、detail.js、detail-checks.js、settings.js 等
   shared/                  # DOM、全站访问门、持久上下文、未确认请求、模块缓存与静态壳（无领域硬编码）
     basecoat-1.1.0.min.css # 锁定版本的预编译组件样式，本地内置；许可在 licenses/
@@ -120,7 +119,7 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 ## 页面模块、统一工作区与优雅停机
 
-新版工作台前端工程位于 `frontend/`（TypeScript + React + Vite + Tailwind CSS，产物输出到忽略目录 `frontend/dist/`，经 `build.rs` 在编译期以 `include_str!` 嵌入 Rust 二进制，静态资源位于 `/assets/app/*`），已接管 `/` 工作台首页、`/materials` 资料模块、`/finance` 记账模块与 `/calendar` 日程模块（支持完全无刷新切换与按模块隔离的同步上下文，路由级按需懒加载）；线上运行期零 Node.js 依赖。其余两个未迁移模块（`/mail`、`/probe`）与独立登录/邀请门禁页（`/login`、`/invite`）继续沿用原实现，过渡期通过完整页面跳转访问。未迁移的邮件及探针各自在 `src/modules/*/page.rs` 维护一份 `ASSETS` 清单，与 `core/http/assets.rs`（`SHARED_ASSETS`）、`build.rs` 生成的 `FRONTEND_ASSETS` 及 `src/app/assets.rs`（`HOME_ASSETS`）共同构成唯一资产源，同时生成 HTTP 路由（统一安全头）和 `/service-worker.js` 的 SHA-256 `SHELL_MANIFEST`。HTML 页面保持 `Cache-Control: no-store`；JS/CSS/Service Worker 返回 `Cache-Control: private, no-cache`、`Vary: Cookie` 与 `ETag` 支持 `304` 协商缓存，浏览器入口授权被撤销后，即使携带 `If-None-Match` 也立即返回 `404`。资源变更自动更新离线壳版本。
+新版工作台前端工程位于 `frontend/`（TypeScript + React + Vite + Tailwind CSS，产物输出到忽略目录 `frontend/dist/`，经 `build.rs` 在编译期以 `include_str!` 嵌入 Rust 二进制，静态资源位于 `/assets/app/*`），已接管 `/` 工作台首页、`/materials` 资料模块、`/finance` 记账模块、`/calendar` 日程模块与 `/mail` 邮件模块（支持完全无刷新切换与按模块隔离的同步上下文，路由级按需懒加载，五大工作台入口文档统一带有 `frame-src 'self'` 以支持无刷新切换后的邮件 HTML 沙箱预览）；线上运行期零 Node.js 依赖。其余未迁移模块仅剩 `/probe`，与独立登录/邀请门禁页（`/login`、`/invite`）继续沿用原实现，过渡期通过完整页面跳转访问，且不开放 `frame-src`。未迁移的探针在 `src/modules/probe/page.rs` 维护一份 `ASSETS` 清单，与 `core/http/assets.rs`（`SHARED_ASSETS`）、`build.rs` 生成的 `FRONTEND_ASSETS` 及 `src/app/assets.rs`（`HOME_ASSETS`）共同构成唯一资产源，同时生成 HTTP 路由（统一安全头）和 `/service-worker.js` 的 SHA-256 `SHELL_MANIFEST`。HTML 页面保持 `Cache-Control: no-store`；JS/CSS/Service Worker 返回 `Cache-Control: private, no-cache`、`Vary: Cookie` 与 `ETag` 支持 `304` 协商缓存，浏览器入口授权被撤销后，即使携带 `If-None-Match` 也立即返回 `404`。资源变更自动更新离线壳版本。
 
 工作区使用本地 Basecoat、原生控件和共享外壳。页面保存直接请求领域接口，各模块负责自身表单状态。会话、待核对请求和缓存由共享代码管理。
 

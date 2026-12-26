@@ -340,3 +340,77 @@ progress.hub-budget-over::-moz-progress-bar {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
 }
+
+/* Mail three-pane responsive workspace — zero inline styles under strict CSP */
+.hub-mail-workspace {
+  display: grid;
+  grid-template-columns: 204px minmax(260px, 0.85fr) minmax(0, 1.35fr);
+  min-height: min(74dvh, 760px);
+  overflow: hidden;
+}
+
+.hub-mail-mobile-only {
+  display: none;
+}
+
+.hub-mail-preview-frame {
+  display: block;
+  width: 100%;
+  height: min(64dvh, 46rem);
+  min-height: 18rem;
+  border: 0;
+  border-radius: 8px;
+  background-color: var(--bg-surface);
+}
+
+/* Static mailbox folder hierarchy indentation — zero inline style attributes */
+.hub-mail-depth-0 { padding-inline-start: 10px; }
+.hub-mail-depth-1 { padding-inline-start: 22px; }
+.hub-mail-depth-2 { padding-inline-start: 34px; }
+.hub-mail-depth-3 { padding-inline-start: 46px; }
+.hub-mail-depth-4 { padding-inline-start: 58px; }
+.hub-mail-depth-5 { padding-inline-start: 70px; }
+.hub-mail-depth-6 { padding-inline-start: 82px; }
+.hub-mail-depth-7 { padding-inline-start: 94px; }
+.hub-mail-depth-8 { padding-inline-start: 106px; }
+.hub-mail-depth-9 { padding-inline-start: 118px; }
+.hub-mail-depth-10 { padding-inline-start: 130px; }
+.hub-mail-depth-11 { padding-inline-start: 142px; }
+.hub-mail-depth-12 { padding-inline-start: 154px; }
+
+@media (max-width: 1240px) {
+  .hub-mail-workspace {
+    grid-template-columns: 180px minmax(240px, 0.85fr) minmax(0, 1.25fr);
+  }
+}
+
+@media (max-width: 980px) {
+  .hub-mail-workspace {
+    display: block;
+    min-height: 480px;
+  }
+  .hub-mail-mobile-only {
+    display: inline-flex;
+  }
+  .hub-mail-workspace[data-mail-pane="list"] .hub-mail-pane-folders,
+  .hub-mail-workspace[data-mail-pane="list"] .hub-mail-pane-reading,
+  .hub-mail-workspace[data-mail-pane="folders"] .hub-mail-pane-list,
+  .hub-mail-workspace[data-mail-pane="folders"] .hub-mail-pane-reading,
+  .hub-mail-workspace[data-mail-pane="reading"] .hub-mail-pane-folders,
+  .hub-mail-workspace[data-mail-pane="reading"] .hub-mail-pane-list {
+    display: none;
+  }
+  .hub-mail-depth-0 { padding-inline-start: 10px; }
+  .hub-mail-depth-1 { padding-inline-start: 18px; }
+  .hub-mail-depth-2 { padding-inline-start: 26px; }
+  .hub-mail-depth-3 { padding-inline-start: 34px; }
+  .hub-mail-depth-4 { padding-inline-start: 42px; }
+  .hub-mail-depth-5 { padding-inline-start: 50px; }
+  .hub-mail-depth-6 { padding-inline-start: 58px; }
+  .hub-mail-depth-7 { padding-inline-start: 66px; }
+  .hub-mail-depth-8 { padding-inline-start: 74px; }
+  .hub-mail-depth-9 { padding-inline-start: 82px; }
+  .hub-mail-depth-10 { padding-inline-start: 90px; }
+  .hub-mail-depth-11 { padding-inline-start: 98px; }
+  .hub-mail-depth-12 { padding-inline-start: 106px; }
+}

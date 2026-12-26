@@ -183,6 +183,9 @@ function extractTerms(kind: SearchKind, data: Record<string, unknown>): unknown[
       const cc = Array.isArray(data.cc)
         ? data.cc.flatMap((a: { address?: unknown; name?: unknown }) => [a?.address, a?.name])
         : [];
+      const bcc = Array.isArray(data.bcc)
+        ? data.bcc.flatMap((a: { address?: unknown; name?: unknown }) => [a?.address, a?.name])
+        : [];
       const local = data.local as { tags?: unknown[] } | undefined;
       return [
         data.subject,
@@ -193,6 +196,7 @@ function extractTerms(kind: SearchKind, data: Record<string, unknown>): unknown[
         from?.name,
         ...to,
         ...cc,
+        ...bcc,
         ...(Array.isArray(local?.tags) ? local.tags : []),
       ];
     }
@@ -247,10 +251,13 @@ async function searchCached(
     }
     const fields = extractTerms(entity, data);
     const body = entity === "mail" ? bodies.get(snapshot.id) : null;
+    const bodyHash =
+      (data.body as { hash?: string } | null | undefined)?.hash ??
+      snapshot.body?.hash;
     if (
       body &&
       (body.version === snapshot.version ||
-        (body.bodyHash && body.bodyHash === snapshot.body?.hash))
+        (Boolean(body.bodyHash) && body.bodyHash === bodyHash))
     ) {
       fields.push(body.content?.text);
     }

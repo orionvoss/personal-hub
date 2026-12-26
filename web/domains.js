@@ -1,4 +1,3 @@
-import { mailReferences } from "/assets/mail/snapshot.js";
 import { createReferenceTools } from "/assets/shared/references.js";
 
 const timeOffline = {
@@ -116,6 +115,24 @@ const financeReferences = [
   },
 ];
 
+const mailReferences = [
+  {
+    kind: "mail",
+    label: "邮件",
+    href: (id) => "/mail?" + new URLSearchParams({ open: "object", id }),
+    cachedTitle(snapshot) {
+      const data = snapshot.data || snapshot;
+      return (
+        data.subject ||
+        data.display_name ||
+        data.label ||
+        data.name ||
+        { folder: "邮件文件夹", account: "邮箱" }[snapshot.kind]
+      );
+    },
+  },
+];
+
 const materialReferences = [
   {
     kind: "material",
@@ -127,7 +144,7 @@ const materialReferences = [
 
 const offlinePolicies = [timeOffline, financeOffline];
 
-export { timeOffline, timeReferences, financeOffline, financeReferences };
+export { timeOffline, timeReferences, financeOffline, financeReferences, mailReferences };
 
 export const homeOffline = {
   isCacheable(url, method) {

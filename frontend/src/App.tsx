@@ -14,6 +14,9 @@ const FinancePage = lazy(() =>
 const CalendarPage = lazy(() =>
   import("./pages/CalendarPage").then((m) => ({ default: m.CalendarPage })),
 );
+const MailPage = lazy(() =>
+  import("./pages/MailPage").then((m) => ({ default: m.MailPage })),
+);
 
 function RouteFallback() {
   return (
@@ -29,13 +32,16 @@ function ActiveRoute() {
   const isMaterials = pathname === "/materials";
   const isFinance = pathname === "/finance";
   const isCalendar = pathname === "/calendar";
+  const isMail = pathname === "/mail";
   const pageTitle = isMaterials
     ? "资料"
     : isFinance
       ? "记账"
       : isCalendar
         ? "日程"
-        : "工作台";
+        : isMail
+          ? "邮件"
+          : "工作台";
 
   useEffect(() => {
     document.title = `${pageTitle} · Personal Hub`;
@@ -44,7 +50,7 @@ function ActiveRoute() {
   return (
     <WorkbenchShell
       pageTitle={pageTitle}
-      hidePendingBanner={isMaterials || isFinance || isCalendar}
+      hidePendingBanner={isMaterials || isFinance || isCalendar || isMail}
     >
       <Suspense fallback={<RouteFallback />}>
         {isMaterials ? (
@@ -53,6 +59,8 @@ function ActiveRoute() {
           <FinancePage />
         ) : isCalendar ? (
           <CalendarPage />
+        ) : isMail ? (
+          <MailPage />
         ) : (
           <HomePage />
         )}

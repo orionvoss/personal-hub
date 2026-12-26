@@ -83,12 +83,23 @@ async function localRuntime(seed = initial(), options = {}) {
 }
 
 async function checkDomains() {
-  const { timeOffline, timeReferences, financeOffline, financeReferences } = await module(
+  const {
+    timeOffline,
+    timeReferences,
+    financeOffline,
+    financeReferences,
+    mailReferences,
+  } = await module(
     "../domains",
-    ["timeOffline", "timeReferences", "financeOffline", "financeReferences"],
+    [
+      "timeOffline",
+      "timeReferences",
+      "financeOffline",
+      "financeReferences",
+      "mailReferences",
+    ],
     {
       URLSearchParams,
-      mailReferences: [],
       createReferenceTools: () => ({}),
     },
   );
@@ -151,7 +162,24 @@ async function checkDomains() {
     financeOffline.isCacheable(new URL("https://offline.example/finance/commands"), "POST"),
     false,
   );
-  return { timeOffline, financeOffline, financeReferences };
+  assert.equal(mailReferences.length, 1);
+  assert.equal(mailReferences[0].kind, "mail");
+  assert.equal(mailReferences[0].href("msg-1"), "/mail?open=object&id=msg-1");
+  assert.equal(
+    mailReferences[0].cachedTitle({ kind: "message", data: { subject: "周报" } }),
+    "周报",
+  );
+  assert.equal(
+    mailReferences[0].cachedTitle({ kind: "folder", data: { display_name: "收件箱" } }),
+    "收件箱",
+  );
+  assert.equal(
+    mailReferences[0].cachedTitle({ kind: "account", data: { label: "工作邮箱" } }),
+    "工作邮箱",
+  );
+  assert.equal(mailReferences[0].cachedTitle({ kind: "folder", data: {} }), "邮件文件夹");
+  assert.equal(mailReferences[0].cachedTitle({ kind: "account", data: {} }), "邮箱");
+  return { timeOffline, financeOffline, financeReferences, mailReferences };
 }
 
 async function checkCacheRecovery(activateModule, timeSync) {
@@ -232,7 +260,57 @@ export async function checkOfflineState() {
     const field = { projects: "project", todos: "todo", events: "event", "event-series": "series", "todo-series": "todo_series" }[area];
     return !!field && serial.requests.validVersionReceipt(data, field, item.body.id ?? target, item.body.base_version);
   };
-  const { validMailReceipt } = await module("../mail/snapshot", ["validMailReceipt"], receiptHelpers);
+  const validMailReceipt = (item, data) => {
+    const isObject = (value) => value && typeof value === "object" && !Array.isArray(value);
+    const hasExact = (value, keys) =>
+      isObject(value) && Object.keys(value).sort().join("|") === keys.split(" ").sort().join("|");
+    const sync = /^\/mail\/accounts\/([\w-]+)\/sync$/.exec(item.path);
+    if (sync) {
+      const saved = data?.sync;
+      return (
+        hasExact(saved, "account_id request_id started_at") &&
+        saved.account_id === sync[1] &&
+        saved.request_id === item.body.request_id &&
+        Number.isSafeInteger(saved.started_at) &&
+        saved.started_at > 0
+      );
+    }
+    const mail = data?.mail;
+    if (
+      !hasExact(mail, "id kind version deleted data") ||
+      typeof mail.id !== "string" ||
+      !/^[\w-]{1,64}$/.test(mail.id) ||
+      !Number.isSafeInteger(mail.version) ||
+      mail.version < 1 ||
+      typeof mail.deleted !== "boolean"
+    ) {
+      return false;
+    }
+    if (!mail.deleted) {
+      const requiredKeys = {
+        account: "provider config_id label enabled remote_id address status error last_sync_at",
+        folder: "account_id remote_id parent_remote_id display_name remote_missing",
+        message: "account_id remote_id folder_ids remote_revision subject from to cc reply_to received_at sent_at is_read is_draft remote_missing body raw mime attachments content_complete content_error local",
+      }[mail.kind];
+      if (!requiredKeys || !isObject(mail.data)) return false;
+      const expectedKeys =
+        mail.kind === "message"
+          ? requiredKeys +
+            (Object.hasOwn(mail.data, "thread_id") ? " thread_id" : "") +
+            (Object.hasOwn(mail.data, "bcc") ? " bcc" : "")
+          : requiredKeys;
+      if (!hasExact(mail.data, expectedKeys)) return false;
+    } else if (mail.data !== null) {
+      return false;
+    }
+    const body = item.body;
+    return receiptHelpers.validVersionReceipt(
+      data,
+      "mail",
+      body.mail_object_id ?? body.id ?? item.path.split("/")[3],
+      body.base_version,
+    );
+  };
 
   await Promise.all([
     serial.access.save({ cursor: 1, snapshots: [["todo:t", { id: "t", version: 1 }]] }, client.id),
