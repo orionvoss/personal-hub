@@ -24,6 +24,7 @@ if [[ -n "${CI:-}" ]]; then
 else
     "$script_dir/build-frontend.sh"
 fi
+node scripts/check-web.mjs
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$project_root/target}"
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings

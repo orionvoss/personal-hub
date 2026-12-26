@@ -47,7 +47,7 @@ export function ReferenceList({
     return () => {
       cancelled = true;
     };
-  }, [io, cacheKey, linksKey, links]);
+  }, [io, io.session, offline, cacheKey, linksKey, links]);
 
   return (
     <section className="space-y-2.5 border-t border-line-subtle pt-4">

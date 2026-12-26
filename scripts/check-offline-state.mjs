@@ -56,7 +56,7 @@ const scripts = new Map();
 
 // Separate module instances reproduce separate browser tabs, including module-level IDB state.
 function browserModules(env) {
-  const context = createContext({ structuredClone, TextEncoder, URL, URLSearchParams, AbortController,
+  const context = createContext({ structuredClone, Response, TextEncoder, URL, URLSearchParams, AbortController,
     setTimeout, clearTimeout, crypto: webcrypto, CustomEvent, ...env, fetch: (...args) => env.fetch(...args) });
   const modules = new Map();
   function load(path, base = import.meta.url) {
@@ -87,7 +87,7 @@ async function localRuntime(seed = initial(), options = {}) {
   const body = element("body"), document = { ...surface(), body, head: element("head"), visibilityState: "visible",
     createElement: element, querySelector: (query) => query === "main" ? body : null };
   let releases = 0;
-  const env = { window, document, location: { origin: "https://offline.example" }, ...database,
+  const env = { window, document, XMLHttpRequest: options.XMLHttpRequest, location: { origin: "https://offline.example" }, ...database,
     navigator: options.navigator || { locks: { request: async (_name, options, run) => {
       const result = await (typeof options === "function" ? options : run)({}); releases++; return result;
     } } }, BroadcastChannel: options.BroadcastChannel };
@@ -107,10 +107,29 @@ async function localRuntime(seed = initial(), options = {}) {
   }
   const own = { clientId: client.id, generation, cursor: 0, state: new Map(), controller: new AbortController(), offline: false };
   const io = { access, session: own, pending: null, busy: false, accessing: false, lock() {} };
-  return { env, io, access, login, sharedAuth, offline, requests, ...hubKey, get releases() { return releases; } };
+  return { env, io, access, login, sharedAuth, offline, requests, createModuleAccess, ...hubKey, get releases() { return releases; } };
 }
 
 function checkDomains(load) {
+  const { formatWeekdayInZone } = load("@/core/format");
+  assert.equal(formatWeekdayInZone("2026-12-26", "Pacific/Kiritimati"), "12月26日星期六");
+  const material = load("@/modules/material/validation");
+  const note = { id: "n2", kind: "note", version: 2, deleted: false,
+    data: { title: "Hub", collection: "笔记", tags: ["物理"], links: [], content: "ABC", file: null, url: null } };
+  const deleted = { ...note, id: "n3", deleted: true, data: null };
+  const session = { state: new Map([["material:n2", note], ["material:n3", deleted]]) };
+  const rows = material.activeMaterialsFromState(session);
+  assert.equal(rows.length, 1);
+  assert.equal(material.currentMaterialFromState(session, "n3"), deleted);
+  const filter = { kind: "note", q: "abc", collection: "笔记", tag: "物理" };
+  assert.equal(material.filterOfflineMaterials(rows, filter, "n1")[0], note);
+  assert.equal(material.filterOfflineMaterials(rows, filter, "n2").length, 0);
+  const item = { body: { material_id: "n2", base_version: 1 } };
+  assert(material.validMaterialReceipt(item, { sequence: 8, material: note }));
+  for (const change of [{ id: "other" }, { version: 1 }, { version: 3 }]) {
+    assert(!material.validMaterialReceipt(item, { sequence: 8, material: { ...note, ...change } }));
+  }
+  assert(!material.validMaterialReceipt(item, { sequence: 0, material: note }));
   const { timeOffline } = load("@/modules/time/validation");
   const { financeOffline } = load("@/modules/finance/validation");
   const { cachedReference, referenceHref, REFERENCE_KIND_LIST } = load("@/core/references");
@@ -372,7 +391,7 @@ export async function checkOfflineState() {
   Object.assign(rio, rejectedMail.requests.createPendingWrites(rio, rejectedMail.access, {
     failure, validReceipt: validMailReceipt, canCommit: () => true,
     confirmed() { throw new Error("Rejected write cannot confirm"); },
-    rejected() { rejectedCount++; }, show() {}, disconnect() {},
+    rejected() { rejectedCount++; }, show() { assert.fail("duplicate rejection"); }, disconnect() {},
   }));
   await rio.commit("/mail/accounts/mail-account/hosted/provision", "POST", mailBody);
   assert.equal(rejectedCount, 1); assert.equal((await rejectedMail.access.load()).pending, null);
@@ -404,7 +423,16 @@ export async function checkOfflineState() {
   home.io.api = () => assert.fail("Home activation should never request a change stream");
   await activateModule(home.io,home.access,initial(),null,null,failure);
 
-  const binary = await localRuntime();
+  const binary = await localRuntime(initial(), {
+    XMLHttpRequest: class {
+      upload = {};
+      status = 404;
+      open(_method, url) { this.responseURL = url; }
+      setRequestHeader() {}
+      getResponseHeader(name) { return name.toLowerCase() === "x-entry-state" ? "denied" : null; }
+      send() { this.onload(); }
+    },
+  });
   let invalidated, disconnected = false;
   const download = binary.requests.createBinaryApi(binary.io, {
     assertAccess: async () => {}, headers: () => ({}),
@@ -413,6 +441,16 @@ export async function checkOfflineState() {
   binary.env.fetch = async () => Response.json({ error: "sync_generation_mismatch" }, { status: 409 });
   await assert.rejects(download("/materials/blobs/fixture"), (error) => error.code === "sync_generation_mismatch");
   assert.equal(invalidated, "sync_generation_mismatch"); assert(disconnected);
+
+  let redirect;
+  binary.env.window.location.replace = (url) => { redirect = url; };
+  disconnected = false;
+  await assert.rejects(download("/materials/blobs/fixture", {
+    method: "POST", body: new Uint8Array([1]), progress() {},
+  }), (error) => error.status === 401);
+  assert.equal(redirect, "/");
+  assert.equal(invalidated, "unauthorized");
+  assert(disconnected);
 
   // Read cache is explicit and context-bound, and never treats an HTTP auth rejection as disconnection.
   const cached = await localRuntime();
@@ -464,6 +502,31 @@ export async function checkOfflineState() {
     const retained = task.catch(() => {}); locks.set(name, retained);
     retained.finally(() => { if (locks.get(name) === retained) locks.delete(name); }); return task;
   } } };
+  const held = await localRuntime(initial(), { ...shared, area: "released" });
+  await held.access.load();
+  held.access.dispose();
+  const replacement = held.createModuleAccess("released", held.sharedAuth);
+  await replacement.load();
+  replacement.dispose();
+  const chain = await localRuntime(initial(), { ...shared, area: "rapid" });
+  const next = () => chain.createModuleAccess("rapid", chain.sharedAuth);
+  chain.access.dispose();
+  next().dispose();
+  next().dispose();
+  const last = next();
+  await last.load();
+  last.dispose();
+  await tick();
+  assert(!locks.has("personal-hub-rapid"));
+  const supported = shared.navigator.locks;
+  shared.navigator.locks = undefined;
+  const unsupported = next();
+  await assert.rejects(unsupported.load(), /Web Locks/);
+  unsupported.dispose();
+  shared.navigator.locks = supported;
+  const recovered = next();
+  await recovered.load();
+  recovered.dispose();
   const time = await localRuntime(initial(), { ...shared, area: "time" });
   const finance = await localRuntime(initial(), { ...shared, area: "finance" });
   let disconnectedTime = 0, disconnectedFinance = 0;
@@ -488,8 +551,9 @@ export async function checkOfflineState() {
     return Response.json(data);
   };
   time.env.fetch = connected;
-  await assert.rejects(time.sharedAuth.verifySession(), (error) => error.code === "unauthorized");
+  await assert.rejects(time.access.restore(), (error) => error.code === "unauthorized");
   assert.deepEqual(calls, ["/auth/session", "/auth/logout"], "An existing cookie cannot bypass a blocked shared gate");
+  assert.equal(shared.database.values.get("shared:access-gate").logoutPending, false);
   const fresh = await localRuntime({ ...initial(), client: null, generation: null });
   fresh.env.fetch = connected;
   const loggedIn = await fresh.login(syntheticKey);
@@ -499,6 +563,12 @@ export async function checkOfflineState() {
   assert(!persisted.includes(syntheticKey) && !persisted.includes("phuba1_"));
   assert.deepEqual(calls.slice(2), ["/auth/login", "/auth/session"]);
   assert.equal(shared.database.values.get("shared:access-gate").logoutPending, false);
+  const deferredLogout = await localRuntime();
+  await deferredLogout.sharedAuth.logout();
+  deferredLogout.env.fetch = connected;
+  await assert.rejects(deferredLogout.sharedAuth.sharedApi("/auth/sessions"), (error) => error.status === 401);
+  assert.deepEqual(calls.slice(-2), ["/auth/session", "/auth/logout"]);
+  assert.equal(deferredLogout.env.values.get("shared:access-gate").logoutPending, false);
   const expected = Buffer.from(hkdfSync("sha256", syntheticKey, "", "personal-hub/auth/v1", 32));
   assert.equal(await fresh.deriveLoginKey(syntheticKey), "phuba1_" + expected.toString("hex"));
   await assert.rejects(() => fresh.deriveLoginKey("phubk1_" + syntheticKey.slice(7)));

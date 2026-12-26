@@ -13,7 +13,7 @@ fn collect_assets(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
             collect_assets(root, &path, out);
         } else if path.is_file() {
             let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-            if !matches!(ext, "js" | "css") {
+            if !matches!(ext, "js" | "css" | "svg") {
                 continue;
             }
             let rel = path
@@ -29,6 +29,9 @@ fn collect_assets(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
 }
 
 fn main() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
+        return;
+    }
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let dist_dir = manifest_dir.join("frontend").join("dist");
     let index_path = dist_dir.join("index.html");

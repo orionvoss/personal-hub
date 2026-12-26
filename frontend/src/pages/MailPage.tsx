@@ -103,6 +103,7 @@ export function MailPage() {
   const [nextCursor, setNextCursor] = useState<string | number | null>(null);
 
   // Reading pane states
+  const [readingKey, setReadingKey] = useState(0);
   const [detail, setDetail] = useState<MailReadingDetail | null>(null);
   const [loadingSnapshot, setLoadingSnapshot] =
     useState<MailMessageSnapshot | null>(null);
@@ -232,6 +233,15 @@ export function MailPage() {
       setAccounts(mailObjectsFromState(session, "account"));
       setFolders(mailObjectsFromState(session, "folder"));
       setAllMessages(mailObjectsFromState(session, "message"));
+      const opened = detailRef.current;
+      if (opened && session) {
+        const latest = currentMailObject(session, opened.mail.id);
+        if (latest?.kind === "message" && latest.version > opened.mail.version) {
+          const next = latest.deleted ? null : { ...opened, mail: latest };
+          detailRef.current = next;
+          setDetail(next);
+        }
+      }
     },
     [],
   );
@@ -263,7 +273,11 @@ export function MailPage() {
         if (isSync) {
           notify("success", "收信请求已受理", "正在等待后台同步进度更新。");
           setNotice({ text: "收信请求已受理。", error: false });
-          void loadSyncJobsRef.current();
+          await loadSyncJobsRef.current();
+          const run = syncRunsRef.current.find((row) => row.request_id === item.body.request_id);
+          if (run && run.state !== "running" && own === runtime.io.session) {
+            await runtime.refresh({ sync: true });
+          }
           return;
         }
 
@@ -738,6 +752,7 @@ export function MailPage() {
       const own = runtime.io.session;
       if (!own) return;
       const ticket = ++detailSerialRef.current;
+      setReadingKey((key) => key + 1);
       loadingSnapshotRef.current = snapshot;
       setLoadingSnapshot(snapshot);
       setLoadingError(null);
@@ -1354,6 +1369,7 @@ export function MailPage() {
             />
 
             <MailReadingPane
+              key={[readingKey, activeTab, mobilePane, offline, detail?.mail.version].join(":")}
               io={runtime.io}
               binary={runtime.binary}
               detail={detail}
@@ -1479,7 +1495,7 @@ export function MailPage() {
       />
 
       <MailHostedDialog
-        key={hostedDialogKey}
+        key={hostedDialogOpen ? hostedDialogKey : "closed"}
         open={hostedDialogOpen}
         account={hostedDialogTarget}
         config={config}

@@ -175,7 +175,7 @@ export function MailAccountDialog({
           <Switch
             aria-label="启用连接"
             checked={enabled}
-            disabled={!online}
+            disabled={!isEditing || !online}
             onCheckedChange={setEnabled}
           />
         </div>

@@ -71,6 +71,9 @@ fn inventory_frontend_dist(
                 _ if relative.starts_with("assets/app/") && relative.ends_with(".css") => {
                     (format!("/{relative}"), "text/css; charset=utf-8")
                 }
+                _ if relative.starts_with("assets/app/hub-") && relative.ends_with(".svg") => {
+                    (format!("/{relative}"), "image/svg+xml")
+                }
                 other => panic!("unreviewed frontend dist resource: {other}"),
             };
             result.push((url, mime, fs::read_to_string(file).unwrap()));
@@ -273,7 +276,9 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             let files = manifest["files"].as_array().unwrap();
             let expected: std::collections::BTreeMap<_, _> = resources
                 .iter()
-                .filter(|(url, _, _)| url != "/service-worker.js")
+                .filter(|(url, _, _)| {
+                    url != "/service-worker.js" && !url.starts_with("/assets/shared/")
+                })
                 .map(|(url, _, source)| {
                     (
                         url.as_str(),
@@ -296,7 +301,7 @@ fn calendar_local_page_assets_use_same_service_and_do_not_embed_device_credentia
             assert_eq!(files.len(), actual.len(), "duplicate shell paths");
             assert_eq!(
                 actual, expected,
-                "shell must contain every shipped static asset and no dynamic endpoint"
+                "shell must contain only SPA entries and their built assets"
             );
         } else {
             assert!(

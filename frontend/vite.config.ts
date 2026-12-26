@@ -21,6 +21,12 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      "/invite": "http://127.0.0.1:3391",
+      "/login": "http://127.0.0.1:3391",
+      "/assets/shared/": "http://127.0.0.1:3391",
+      "/service-worker.js": "http://127.0.0.1:3391",
+      "/assets/app/": "http://127.0.0.1:3391",
+      "/health": "http://127.0.0.1:3391",
       "/auth": "http://127.0.0.1:3391",
       "/probe/api": "http://127.0.0.1:3391",
       "/settings": "http://127.0.0.1:3391",

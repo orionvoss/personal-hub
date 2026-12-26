@@ -71,4 +71,4 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 
 历史各阶段交付与验收报告已统一归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
-私有仓库：[orionvoss/personal-hub](https://github.com/orionvoss/personal-hub)。
+公开仓库：[orionvoss/personal-hub](https://github.com/orionvoss/personal-hub)。

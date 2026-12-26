@@ -55,10 +55,12 @@ function stripInlineStylesForTemplate(html: string): string {
 
     // HTML comment: <!-- ... -->
     if (html.startsWith("<!--", lt)) {
-      const end = html.indexOf("-->", lt + 4);
-      const next = end === -1 ? len : end + 3;
-      out += html.slice(lt, next);
-      i = next;
+      const start = lt + 4;
+      const close = /--!?>/g;
+      close.lastIndex = start;
+      if (html[start] === ">") i = start + 1;
+      else if (html.startsWith("->", start)) i = start + 2;
+      else i = close.test(html) ? close.lastIndex : len;
       continue;
     }
 
@@ -82,24 +84,9 @@ function stripInlineStylesForTemplate(html: string): string {
       continue;
     }
 
-    // Skip entire <style>...</style> or <script>...</script> block.
-    if (tagName === "style" || tagName === "script") {
-      const openEnd = html.indexOf(">", j);
-      if (openEnd === -1) {
-        break;
-      }
-      const restLower = html.slice(openEnd + 1).toLowerCase();
-      const closeIdx = restLower.indexOf(`</${tagName}`);
-      if (closeIdx === -1) {
-        break;
-      }
-      const closeEnd = html.indexOf(">", openEnd + 1 + closeIdx);
-      i = closeEnd === -1 ? len : closeEnd + 1;
-      continue;
-    }
-
     // Rebuild start tag preserving every attribute except `style`.
     let tagOut = html.slice(lt, j);
+    i = len; // Truncated tags may end before the attribute loop runs.
     while (j < len) {
       const wsStart = j;
       while (j < len && isSpace(html[j])) j++;
@@ -125,7 +112,7 @@ function stripInlineStylesForTemplate(html: string): string {
         !isSpace(html[j]) &&
         html[j] !== "=" &&
         html[j] !== ">" &&
-        !(html[j] === "/" && html[j + 1] === ">")
+        html[j] !== "/"
       ) {
         j++;
       }
@@ -159,6 +146,21 @@ function stripInlineStylesForTemplate(html: string): string {
         break;
       }
     }
+    // Match ASCII end tags on the original input. Unicode case conversion
+    // can change string length. Title/textarea contents aren't markup.
+    if (["style", "script", "title", "textarea"].includes(tagName)) {
+      const close = new RegExp("</" + tagName + "(?=[\\t\\n\\f\\r />])[^>]*>", "ig");
+      close.lastIndex = i;
+      const end = close.exec(html);
+      if (tagName === "style" || tagName === "script") {
+        if (end) i = close.lastIndex;
+        else if (!tagOut.endsWith("/>")) i = len;
+        continue;
+      }
+      const next = end ? close.lastIndex : len;
+      tagOut += html.slice(i, next);
+      i = next;
+    }
     out += tagOut;
   }
 
@@ -171,7 +173,7 @@ export function readSafeHtml(html: string): SafeHtmlSummary {
   template.innerHTML = stripInlineStylesForTemplate(html);
   template.content
     .querySelectorAll(
-      "script,style,template,head,noscript,form,iframe,object,embed,svg,math,link,meta,base",
+      "script,style,template,head,title,noscript,form,iframe,object,embed,svg,math,link,meta,base",
     )
     .forEach((el) => el.remove());
 

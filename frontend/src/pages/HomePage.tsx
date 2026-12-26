@@ -86,6 +86,24 @@ interface RecentState {
   offline: boolean;
 }
 
+const EMPTY_TODAY: TodayState = {
+  loading: false,
+  error: null,
+  tasks: [],
+  totalCount: 0,
+  todayLabel: "",
+  offline: false,
+};
+
+const EMPTY_RECENT: RecentState = {
+  loading: false,
+  error: null,
+  records: [],
+  currencies: {},
+  hasMore: false,
+  offline: false,
+};
+
 const MODULE_LINKS = NAV_ITEMS.filter((item) => item.href !== "/");
 
 export function HomePage() {
@@ -103,29 +121,20 @@ export function HomePage() {
   const session = moduleState.session;
   const serialRef = useRef(0);
 
-  const [todayState, setTodayState] = useState<TodayState>({
-    loading: false,
-    error: null,
-    tasks: [],
-    totalCount: 0,
-    todayLabel: "",
-    offline: false,
-  });
+  const [todayState, setTodayState] = useState<TodayState>(EMPTY_TODAY);
 
-  const [recentState, setRecentState] = useState<RecentState>({
-    loading: false,
-    error: null,
-    records: [],
-    currencies: {},
-    hasMore: false,
-    offline: false,
-  });
+  const [recentState, setRecentState] = useState<RecentState>(EMPTY_RECENT);
 
   useEffect(() => {
     const own = io.session;
     const ticket = ++serialRef.current;
 
     if (!own) {
+      queueMicrotask(() => {
+        if (ticket !== serialRef.current) return;
+        setTodayState(EMPTY_TODAY);
+        setRecentState(EMPTY_RECENT);
+      });
       return;
     }
 
@@ -306,7 +315,7 @@ export function HomePage() {
   }, [io, session, displayZone, refreshTick]);
 
   const activeDay = todayState.todayLabel || getTodayInZone(displayZone);
-  const weekdayLabel = formatWeekdayInZone(activeDay, displayZone);
+  const weekdayLabel = formatWeekdayInZone(activeDay);
 
   return (
     <div className="space-y-6">

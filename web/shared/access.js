@@ -158,6 +158,7 @@ export function createAccess() {
         if (current.revision !== before.revision) throw authFailure("cancelled");
         return { ...current, blocked: false, logoutPending: false, revision: current.revision + 1 };
       });
+      await globalThis.caches?.delete("personal-hub-signed-out").catch(() => {});
     });
   }
 

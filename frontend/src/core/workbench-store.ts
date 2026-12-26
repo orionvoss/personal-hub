@@ -280,7 +280,23 @@ export class WorkbenchStore {
     this.shellApply = controller.applyUpdate;
     this.shellUnsub = controller.unsubscribe;
 
-    this.cleanupFns = [unsubBlocked, unsubZone];
+    const onOnline = async () => {
+      try {
+        await this.sharedAuth.ownerAccess(async () => {
+          if (!(await this.sharedAuth.readGate()).logoutPending) return;
+          try {
+            await this.sharedAuth.verifySession();
+          } catch (error) {
+            if (!(error instanceof HubError && error.status === 401)) throw error;
+            window.location.replace("/login");
+          }
+        });
+      } catch (error) {
+        this.notify("error", "无法核对会话", error instanceof Error ? error.message : "请重试。");
+      }
+    };
+    window.addEventListener("online", onOnline);
+    this.cleanupFns = [unsubBlocked, unsubZone, () => window.removeEventListener("online", onOnline)];
   }
 
   stop(): void {

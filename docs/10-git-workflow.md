@@ -1,10 +1,10 @@
 # Git 与 GitHub 协作
 
-本项目使用 WSL `Project` 中的 Git，在 `/root/Project` 维护工作区和版本历史；GitHub 私有仓库是远端。Windows 通过 `wsl.exe` 调用，不另建一份 Windows 工作副本。
+本项目使用 WSL `Project` 中的 Git，在 `/root/Project` 维护工作区和版本历史；GitHub 公开仓库是远端。Windows 通过 `wsl.exe` 调用，不另建一份 Windows 工作副本。
 
 ## 仓库和本地配置
 
-- GitHub： [orionvoss/personal-hub](https://github.com/orionvoss/personal-hub)，私有仓库。
+- GitHub： [orionvoss/personal-hub](https://github.com/orionvoss/personal-hub)，公开仓库。
 - `origin`：`git@github.com:orionvoss/personal-hub.git`，复用既有 SSH 身份、主机校验和代理路由。
 - 主分支：`main`；每项开发使用短期 `feat/...`、`fix/...` 或 `refactor/...` 分支，文档维护可用 `docs/...`。
 - 提交身份使用用户确认的 GitHub 账户姓名和邮箱，仅设置本仓库的 `user.name`、`user.email`，不修改全局 Git 配置。

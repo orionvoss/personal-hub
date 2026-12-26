@@ -120,6 +120,8 @@ pub(crate) fn asset_routes(files: impl IntoIterator<Item = StaticAsset>) -> Rout
     for (path, source) in files {
         let kind = if path.ends_with(".css") {
             "text/css; charset=utf-8"
+        } else if path.ends_with(".svg") {
+            "image/svg+xml"
         } else if path.ends_with(".js") {
             "text/javascript; charset=utf-8"
         } else {

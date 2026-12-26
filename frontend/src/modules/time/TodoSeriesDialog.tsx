@@ -155,12 +155,16 @@ export function TodoSeriesDialog({
     ensureDirectoryRef.current = onEnsureDirectory;
   });
 
+  const listSerial = useRef(0);
+  const [listLoading, setListLoading] = useState(false);
+  const appliedReload = useRef(reloadNonce);
+
   const loadList = useCallback(
     async (cursor: string | null) => {
       const own = io.session;
       if (!own) return;
-      const ticket = ++serialRef.current;
-      setLoading(true);
+      const ticket = ++listSerial.current;
+      setListLoading(true);
       setLocalError("");
       try {
         const params = new URLSearchParams({ limit: "25" });
@@ -171,15 +175,15 @@ export function TodoSeriesDialog({
         result.todo_series.forEach((s) =>
           validateTodoSeries(s as unknown as Record<string, unknown>, safeInteger, timeFailure),
         );
-        if (own !== io.session || ticket !== serialRef.current) return;
+        if (own !== io.session || ticket !== listSerial.current) return;
         setRows(result.todo_series);
         setNextAfter(result.has_more ? result.next_after : null);
       } catch (error) {
-        if (own === io.session && ticket === serialRef.current) {
+        if (own === io.session && ticket === listSerial.current) {
           setLocalError(timeErrorMessage(error));
         }
       } finally {
-        if (ticket === serialRef.current) setLoading(false);
+        if (ticket === listSerial.current) setListLoading(false);
       }
     },
     [io],
@@ -234,7 +238,8 @@ export function TodoSeriesDialog({
   }, [open, initialSeriesId, io.session, loadList, loadOne]);
 
   useEffect(() => {
-    if (!open || reloadNonce === 0) return;
+    if (!open || appliedReload.current === reloadNonce) return;
+    appliedReload.current = reloadNonce;
     queueMicrotask(() => {
       void (async () => {
         await loadList(after);
@@ -247,7 +252,7 @@ export function TodoSeriesDialog({
     });
   }, [open, reloadNonce, lastSavedSeriesId, lastSavedDeleted, after, loadList, loadOne]);
 
-  const locked = busy || loading || isPendingWrite || !io.session;
+  const locked = busy || listLoading || loading || isPendingWrite || !io.session;
   const errorText = localError || externalError || "";
 
   const patchForm = (partial: Partial<SeriesFormState>) => {
@@ -361,6 +366,7 @@ export function TodoSeriesDialog({
         onOpenChange={(next) => {
           if (!next) {
             serialRef.current++;
+            listSerial.current++;
             onClose();
           }
         }}
@@ -399,7 +405,7 @@ export function TodoSeriesDialog({
           <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-line-subtle bg-input/50 p-2">
             {rows.length === 0 ? (
               <p className="py-5 text-center text-xs text-ink-muted">
-                {loading ? "正在加载…" : "此页没有重复待办系列。"}
+                {listLoading ? "正在加载…" : "此页没有重复待办系列。"}
               </p>
             ) : (
               rows.map((series) => {

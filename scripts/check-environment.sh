@@ -15,13 +15,15 @@ set -euo pipefail
 project_root=$1
 
 printf 'Environment check: %s\n' "$(date -Is)"
-for tool in rustup rustc cargo cc pkg-config nc git curl; do
+for tool in rustup rustc cargo cc pkg-config nc git curl node npm; do
     printf '%s=' "$tool"
     command -v "$tool"
 done
 rustup show active-toolchain
 rustup component list --installed
 rustc -Vv
+node --version
+npm --version
 cargo --version
 cargo fmt --version
 cargo clippy --version

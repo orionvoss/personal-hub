@@ -20,7 +20,7 @@ Windows PowerShell 中的完整开发验收入口：
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-该入口按顺序执行仓库全部 Shell 脚本语法检查（覆盖 `deploy/common.sh`、`scripts/*.sh`（含 `bootstrap-agent.sh` 内层脚本）、`scripts/personal-hubctl`、`scripts/update-personal-hub` 与 `tests/device_sync/probe-install.sh`）、前端工程构建与 CSP 产物校验（`scripts/build-frontend.sh`，CI 下执行 `--ci` 锁定安装）、`fmt --check`、全目标严格 `clippy --workspace --all-targets --locked -D warnings`、构建与 `cargo test --workspace --locked`。真实进程的配置、启动、重启、退出、新库初始化、健康及静态资源回归已归入 `tests/device_sync/core/{startup,assets}.rs`；全新安装、备份恢复与升级在 `core/install.rs` 中由 `cargo test` 一次执行。线上运行期依然是单一 Rust 二进制，零 Node.js 依赖；构建期使用 Node.js 24 LTS（CI 与发布工作流已同步固定）。Rust 资源场景核对`frontend/dist/` 与独立门禁资源、同源安全响应头、ETag/门禁隔离和离线外壳清单。
+该入口按顺序执行仓库全部 Shell 脚本语法检查（覆盖 `deploy/common.sh`、`scripts/*.sh`（含 `bootstrap-agent.sh` 内层脚本）、`scripts/personal-hubctl`、`scripts/update-personal-hub` 与 `tests/device_sync/probe-install.sh`）、前端工程构建与 CSP 产物校验（`scripts/build-frontend.sh`，CI 下执行 `--ci` 锁定安装）、网页语法与离线检查（node scripts/check-web.mjs）、`fmt --check`、全目标严格 `clippy --workspace --all-targets --locked -D warnings`、构建与 `cargo test --workspace --locked`。真实进程的配置、启动、重启、退出、新库初始化、健康及静态资源回归已归入 `tests/device_sync/core/{startup,assets}.rs`；全新安装、备份恢复与升级在 `core/install.rs` 中由 `cargo test` 一次执行。线上运行期依然是单一 Rust 二进制，零 Node.js 依赖；构建期使用 Node.js 24 LTS（CI 与发布工作流已同步固定）。Rust 资源场景核对`frontend/dist/` 与独立门禁资源、同源安全响应头、ETag/门禁隔离和离线外壳清单。
 
 工具链由根目录 `rust-toolchain.toml` 统一固定为 `stable`（含 `rustfmt`、`clippy`）。CI 对服务端、Agent、探针、测试、前端、网页、部署、脚本及工作流改动调用同一入口，覆盖四模块、核心、探针与 MCP 的全部常规集成测试。纯文档改动跳过编译，网页检查另行运行。手动发布在 main 的同一提交先执行该入口，失败即停止打包与发布。
 
@@ -86,7 +86,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 六个页面入口位于 `frontend/src/pages/`，共享会话与离线逻辑位于 `frontend/src/core/`。探针只在线读取和提交任务。独立登录、邀请及 Service Worker 源文件保留在 `web/`，新增登录依赖须同时核对静态路由、前置白名单与导入图。
 
-使用 Node.js 24，先运行 `./scripts/build-frontend.sh`（CI 使用 `--ci`），再运行 `node scripts/check-web.mjs`。后者检查独立脚本语法，并使用前端开发依赖 TypeScript 验证实际的离线状态逻辑与显式重载行为。完整服务验收用 `./scripts/check-server.sh`，其中已包含前端构建与 CSP 检查。资源编译进二进制，改动后需重建并重启隔离夹具。
+使用 Node.js 24，先运行 `./scripts/build-frontend.sh`（CI 使用 `--ci`），再运行 `node scripts/check-web.mjs`。后者检查独立脚本语法，并使用前端开发依赖 TypeScript 验证实际的离线状态逻辑与显式重载行为。完整服务验收用 `./scripts/check-server.sh`，其中已包含前端构建、CSP、网页脚本语法、离线壳及离线状态检查。资源编译进二进制，改动后需重建并重启隔离夹具。
 
 日常快捷入口与偏好在 `frontend/src/modules/time/dates.ts`、`frontend/src/modules/finance/entry-defaults.ts`、`frontend/src/modules/mail/order.ts` 和 `frontend/src/core/preferences.ts`：待办快捷动作须携带查看版本并保留完整计划／关系，重复发生项保持稳定身份，记账默认值须检查账户有效性并清空金额／备注，页面加载与偏好恢复不得自动写入。共享外壳只控制侧栏、顶部状态和页签可见性。首页只做只读组合，不得新建业务权威或跨币种相加。
 
@@ -109,7 +109,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PH
 ~~~sh
 PHUB_TEST_MOX=1 \
 PHUB_TEST_MOX_CONFIG=/tmp/personal-hub-hosted.XXXXXX/mox.conf \
-cargo test --locked mail_hosted_actual_provision_imap_send_delivery_and_backup -- --ignored --nocapture
+cargo test --locked mail_hosted_actual_provision_receive_reconnect_and_backup -- --ignored --nocapture
 
 scripts/mail-hosted-hub-fixture.sh /tmp/personal-hub-hosted.XXXXXX/mox.conf
 ~~~
@@ -127,6 +127,8 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PH
 ~~~powershell
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-baseline.sh
 ~~~
+
+浏览器基准模式在私有临时目录生成 ui-invite.url 和 ui-owner.key。先用邀请链接进入，再用模拟密钥登录。打开日程后在 DevTools 中运行 scripts/performance-browser-probe.js，点击「刷新工作台」后用 personalHubRenderProbe.read() 读取毫秒数，结束调用 personalHubRenderProbe.stop()。
 
 不为纯文档或路径整理机械重跑完整浏览器/性能矩阵；仅在变更影响查询、展开、校验或渲染时使用相同数据与方法对照。日志和截图仅保存在本地忽略目录。MCP 自动化登记在 `tests/device_sync.rs`（`mcp/` 子目录），Windows 适配器的构建和本机启动配置见[MCP 合同](mcp.md)。
 

@@ -512,6 +512,16 @@ export function useReminders({
   }, []);
 
   useEffect(() => {
+    const notifications = notificationsRef.current;
+    const revision = revisionRef;
+    return () => {
+      revision.current++;
+      for (const notification of notifications) notification.close();
+      notifications.clear();
+    };
+  }, []);
+
+  useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState === "visible") void tick();
     };

@@ -206,7 +206,7 @@ function createModuleRuntime(
         ? "connecting"
         : own
           ? "online"
-          : "signed-out";
+          : isError ? "failed" : "signed-out";
     const available =
       Boolean(own) &&
       !io.busy &&
@@ -351,9 +351,7 @@ function createModuleRuntime(
       completion.errorMessage = message;
       settlementErrorText = message;
       setStatus(message, true);
-      if (currentOpts.pendingWrites?.show) {
-        currentOpts.pendingWrites.show(hubError, item, setStatus);
-      }
+      store.notify("warning", "已保存，等待刷新", message);
       return result;
     }
   }
@@ -559,7 +557,7 @@ function createModuleRuntime(
 
   async function runAccess(
     action: (epoch: number) => Promise<void>,
-    { connecting = false, silentUnauthorized = false } = {},
+    { connecting = false } = {},
   ): Promise<void> {
     const epoch = runEpoch;
     if (!isEpochActive(epoch) || io.accessing || io.busy) return;
@@ -585,7 +583,7 @@ function createModuleRuntime(
       } else if (connecting) {
         disconnect();
       }
-      if (isEpochActive(epoch) && (!silentUnauthorized || hubError.status !== 401)) {
+      if (isEpochActive(epoch) && hubError.status !== 401) {
         const message =
           hubError.message ||
           (error instanceof Error ? error.message : "无法接入当前模块。");
@@ -655,7 +653,9 @@ function createModuleRuntime(
       if (isEpochActive(epoch)) emit();
     };
     const onOnline = () => {
-      if (isEpochActive(epoch) && io.session?.offline) void reconnectOnline();
+      if (!isEpochActive(epoch)) return;
+      emit();
+      if (io.session?.offline) void reconnectOnline();
     };
     const onBrowserOffline = () => {
       if (isEpochActive(epoch)) emit();
@@ -682,7 +682,6 @@ function createModuleRuntime(
       },
       {
         connecting: true,
-        silentUnauthorized: true,
       },
     );
   }

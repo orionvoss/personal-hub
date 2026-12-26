@@ -21,7 +21,7 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Run full acceptance before packaging
+      - name: Run full acceptance including web and offline checks before packaging
         run: |
           rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install stable --profile minimal --component rustfmt,clippy
           scripts/check-server.sh

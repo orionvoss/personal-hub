@@ -83,12 +83,16 @@ export function EventSeriesDialog({
   } | null>(null);
   const serialRef = useRef(0);
 
+  const listSerial = useRef(0);
+  const [listLoading, setListLoading] = useState(false);
+  const appliedReload = useRef(reloadNonce);
+
   const loadPage = useCallback(
     async (cursor: string, queryText: string, targetPageIndex: number) => {
       const own = io.session;
       if (!own) return;
-      const ticket = ++serialRef.current;
-      setLoading(true);
+      const ticket = ++listSerial.current;
+      setListLoading(true);
       setLocalError("");
       try {
         const params = new URLSearchParams({ limit: "25", q: queryText });
@@ -96,18 +100,18 @@ export function EventSeriesDialog({
         const result = await io.api<EventSeriesListResponse>(
           `/event-series?${params}`,
         );
-        if (own !== io.session || ticket !== serialRef.current) return;
+        if (own !== io.session || ticket !== listSerial.current) return;
         result.series.forEach((s) => safeInteger(s.version));
         setSeriesRows(result.series);
         setNextAfter(result.next_after);
         setHasMore(result.has_more);
         setPageIndex(targetPageIndex);
       } catch (error) {
-        if (own === io.session && ticket === serialRef.current) {
+        if (own === io.session && ticket === listSerial.current) {
           setLocalError(timeErrorMessage(error));
         }
       } finally {
-        if (ticket === serialRef.current) setLoading(false);
+        if (ticket === listSerial.current) setListLoading(false);
       }
     },
     [io],
@@ -159,13 +163,14 @@ export function EventSeriesDialog({
   }, [open, io.session, loadPage]);
 
   useEffect(() => {
-    if (!open || reloadNonce === 0 || !detail?.series.id) return;
+    if (!open || appliedReload.current === reloadNonce || !detail?.series.id) return;
+    appliedReload.current = reloadNonce;
     queueMicrotask(() => {
       void loadDetail(detail.series.id);
     });
   }, [open, reloadNonce, detail?.series.id, loadDetail]);
 
-  const blocked = busy || loading || isPendingWrite || !io.session;
+  const blocked = busy || listLoading || loading || isPendingWrite || !io.session;
   const trimmedQuery = trimUnicodeWhitespace(appliedQuery);
   const errorText = localError || externalError || "";
 
@@ -223,6 +228,7 @@ export function EventSeriesDialog({
         onOpenChange={(next) => {
           if (!next) {
             serialRef.current++;
+            listSerial.current++;
             onClose();
           }
         }}
@@ -277,7 +283,7 @@ export function EventSeriesDialog({
           <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-xl border border-line-subtle bg-input/50 p-2">
             {seriesRows.length === 0 ? (
               <p className="py-6 text-center text-xs text-ink-muted">
-                {loading ? "正在加载…" : "没有符合查找条件的活系列。"}
+                {listLoading ? "正在加载…" : "没有符合查找条件的活系列。"}
               </p>
             ) : (
               seriesRows.map((row) => {

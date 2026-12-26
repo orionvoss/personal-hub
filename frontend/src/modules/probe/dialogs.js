@@ -198,8 +198,9 @@ export function createDialogs($, signal) {
           return;
         }
         const preset = $("speedtest-preset").value;
-        stDlg.close();
-        await onConfirmSpeedtest(preset, serverId);
+        await onConfirmSpeedtest(preset, serverId, () => {
+          if (stDlg.open && version === speedtestDialogVersion) stDlg.close();
+        });
       } catch (err) {
         if (stDlg.open && version === speedtestDialogVersion) errEl.textContent = err.message || "触发失败";
       } finally {

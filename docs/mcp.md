@@ -13,7 +13,7 @@ MCP 以 stdio 运行，以独立的所有者会话按需调用业务接口。所
 | Windows 启动 | AI 客户端直接启动 personal-hub.exe mcp |
 | 领域 HTTP 客户端 | reqwest 0.13.5，固定 HTTPS origin，使用系统信任证书与 TLS 1.2 或更高版本。开发回环 HTTP 仍可用。禁代理、重定向和自动重试 |
 | Schema | JSON Schema 2020-12，jsonschema 0.60.2 执行验证，关闭 HTTP/文件 schema 获取；不只是说明文字 |
-| Personal Hub 同步 | 变化协议 **16**，与 MCP 日期版本独立。schema **30**，备份格式 **1** 仅接纳 schema **30** |
+| Personal Hub 同步 | 变化协议 **16**，与 MCP 日期版本独立。主库当前为 schema **32**，支持从 30 顺序迁移。备份格式 **1** 支持恢复 schema **30–32** |
 
 SDK 当前也支持更新的规范，但本适配器仅声明上述实际验收的两种日期版本，不据此宣称支持 2026 规范的无会话发现等新行为。未声明 prompts/resources/sampling/tasks，未开放通用调用器。来源：[MCP 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[工具与结构化结果](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[取消](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)、[官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。
 
@@ -82,7 +82,7 @@ stdio 的 stdout 仅输出 MCP 协议，诊断写入 stderr。启动子进程后
 
 发送前把工具名、原参数、HTTP 方法/路径、完整字符串正文、键、版本和原世代写入私有日志。500、超时、网络失败、响应解析失败、取消或响应丢失全部保留为 unknown；同一上下文禁止其他业务写入。用 `operation_status(request_id)` 查询，用 `retry_operation(request_id)` 按原正文最多重试一次，不重新取今天、重新解析自然语言或合并网页的新状态。成功记录原响应；同键异义拒绝。客户端未收到成功响应时再次用相同工具/原参数调用也会命中同一冻结请求或原已确认结果。
 
-`state.rs` 保存模型和一致性校验，`state/integrity.rs` 以固定 64 KiB 缓冲将原 JSON 顺序流入 SHA-256，`state/journal.rs` 负责加载与保存。摘要仍使用格式 1 的空 `integrity` 字段，摘要计算和保存都在返回前恢复原内存字段；不再复制整份状态或先构造完整 JSON 字节数组。`private_fs.rs` 使用 64 KiB 写缓冲，依次完成缓冲刷新、文件同步和原子替换。磁盘上仍是完整 `state.json`，格式、摘要字节、私有权限和失败后停止操作的规则不变，不引入第二套增量日志。
+`src/mcp/state.rs` 负责模型、一致性校验及日志加载与保存，计算摘要时以固定 64 KiB 缓冲将 JSON 流入 SHA-256。摘要仍使用格式 1 的空 `integrity` 字段，摘要计算和保存都在返回前恢复原内存字段；不再复制整份状态或先构造完整 JSON 字节数组。`private_fs.rs` 使用 64 KiB 写缓冲，依次完成缓冲刷新、文件同步和原子替换。磁盘上仍是完整 `state.json`，格式、摘要字节、私有权限和失败后停止操作的规则不变，不引入第二套增量日志。
 
 MCP 取消只停止等待，服务端可能已经提交。使用 operation_status 查询，结果未知时仅通过 retry_operation 重试原请求。状态损坏或世代改变时由所有者核对。
 

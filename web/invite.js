@@ -13,7 +13,7 @@ async function exchange() {
     await registration?.unregister();
     if ("caches" in window) {
       for (const name of await caches.keys())
-        if (name.startsWith("personal-hub-static-shell-v1-")) await caches.delete(name);
+        if (name === "personal-hub-signed-out" || name.startsWith("personal-hub-static-shell-v1-")) await caches.delete(name);
     }
     location.replace("/login");
   } catch {

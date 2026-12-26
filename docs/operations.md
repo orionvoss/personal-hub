@@ -27,6 +27,7 @@
 ~~~powershell
 $previewDb = '/root/Project/data/key-preview/personal-hub.sqlite3'
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh install -d -m 700 /root/Project/data/key-preview
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh scripts/build-frontend.sh
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo build --locked
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "PERSONAL_HUB_DB_PATH=$previewDb" /root/Project/target/debug/personal-hub owner init
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u PERSONAL_HUB_PUBLIC_ORIGIN "PERSONAL_HUB_DB_PATH=$previewDb" PERSONAL_HUB_BIND=127.0.0.1:3001 /root/Project/target/debug/personal-hub entry invite
@@ -46,7 +47,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 | `owner rotate` | 更换登录密钥并撤销全部会话 |
 | `owner revoke-all` | 撤销全部会话，继续使用同一密钥登录 |
 
-首次访问和备份恢复见[私人入口管理](deployment.md#https-入口)。所有者各会话对四个模块同权，客户端按模块选取数据。退出登录立即撤销当前会话。下一次成功登录清理所有失效会话，不清除邀请、有效入口或业务回执。网页绝对／闲置期限为 30／7 天，程序为 90／30 天。
+首次访问和备份恢复见[私人入口管理](deployment.md#https-入口)。所有者各会话对四个模块同权，客户端按模块选取数据。在线退出立即撤销当前会话。离线退出先阻断本机访问，恢复联网后补发注销。下一次成功登录清理所有失效会话，不清除邀请、有效入口或业务回执。网页绝对／闲置期限为 30／7 天，程序为 90／30 天。
 
 ## 日程页面实际操作
 
@@ -107,10 +108,11 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 
 ~~~powershell
 $dbPath = '/root/Project/data/selected.sqlite3'
-wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env "PERSONAL_HUB_DB_PATH=$dbPath" PERSONAL_HUB_BIND=127.0.0.1:3100 target/debug/personal-hub
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u PERSONAL_HUB_PUBLIC_ORIGIN "PERSONAL_HUB_DB_PATH=$dbPath" PERSONAL_HUB_BIND=127.0.0.1:3100 target/debug/personal-hub entry invite
+wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u PERSONAL_HUB_PUBLIC_ORIGIN "PERSONAL_HUB_DB_PATH=$dbPath" PERSONAL_HUB_BIND=127.0.0.1:3100 target/debug/personal-hub
 ~~~
 
-此时浏览器访问 http://127.0.0.1:3100/calendar。另一新进程可验证这个实例的健康：
+用该命令签发的一次性邀请链接进入，使用此库的访问密钥登录后再打开 http://127.0.0.1:3100/calendar。另一新进程可验证这个实例的健康：
 
 ~~~powershell
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh curl --noproxy 127.0.0.1 -fsS -i http://127.0.0.1:3100/health

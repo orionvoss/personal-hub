@@ -65,7 +65,12 @@ export function SessionsDialog({
 
   const handleConfirmRevoke = async () => {
     const target = confirmTarget;
-    if (!target || !session || session.offline || revoking) return;
+    if (!target || revoking) return;
+    if (!session || session.offline || !navigator.onLine) {
+      setConfirmTarget(null);
+      setError("撤销会话需要联网，请恢复连接后重试。");
+      return;
+    }
     setRevoking(true);
     setError("");
     try {
@@ -79,8 +84,9 @@ export function SessionsDialog({
         "会话已撤销",
         `${target.program ? "程序" : "浏览器"}会话已立即失效。`,
       );
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "撤销失败，请重试。");
+    } catch {
+      setConfirmTarget(null);
+      setError("撤销失败，请核对网络与会话后重试。");
     } finally {
       setRevoking(false);
     }

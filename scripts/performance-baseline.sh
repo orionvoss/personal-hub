@@ -3,6 +3,9 @@
 set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
 project_root=$(cd -- "$script_dir/.." && pwd -P)
+if [[ ! -f "$project_root/frontend/dist/index.html" || ! -d "$project_root/frontend/dist/assets/app" ]]; then
+    "$project_root/scripts/build-frontend.sh"
+fi
 cd -- "$project_root"
 "$script_dir/dev-env.sh" cargo build --release --locked
 if command -v python3 >/dev/null 2>&1; then

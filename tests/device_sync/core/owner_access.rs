@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn program_token_in_browser_cookie_redirects_to_login() {
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let mut s = Server::start(&f);
+    let program = key_login(&f, &s, &key, None, true);
+    let token = program.body["session_token"].as_str().unwrap();
+    let headers = f.header(
+        "mixed",
+        &format!("Cookie: {}; phub_session={token}\n", browser_entry(&f)),
+    );
+    let response = call(&f, &s, &headers, "GET", "/", None);
+    assert_eq!(response.status, 303);
+    assert!(
+        response
+            .headers
+            .to_ascii_lowercase()
+            .contains("location: /login?next=/")
+    );
+    s.stop();
+}
+
+#[test]
 fn owner_key_initialization_cookie_csrf_shared_session_logout_and_expiry() {
     let f = Fixture::new();
     let non_terminal = f.admin(&["owner", "init"]);

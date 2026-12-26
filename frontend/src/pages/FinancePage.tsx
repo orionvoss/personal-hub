@@ -678,7 +678,7 @@ export function FinancePage() {
       try {
         const applied = periodAppliedRef.current;
         const current = periodsDataRef.current;
-        const pages =
+        let pages =
           direction > 0 && applied && current?.next
             ? [...applied.pages, current.next]
             : direction < 0 && applied
@@ -701,12 +701,26 @@ export function FinancePage() {
           params.set("at_sequence", String(basis.sequence));
           params.set("at_today", basis.today);
         }
-        const r = await io.api<BillPeriodsResponse>(
+        const readPage = () => io.api<BillPeriodsResponse>(
           `/finance/bill-periods?${params}`,
           "GET",
           undefined,
           own,
         );
+        let r: BillPeriodsResponse;
+        try {
+          r = await readPage();
+        } catch (error) {
+          if (!resume || (error as HubError).code !== "finance_refresh_required") throw error;
+          if (own !== io.session) return;
+          setPeriodReturnTo(null);
+          periodReturnToRef.current = null;
+          pages = [null];
+          for (const key of ["after_date", "after_id", "at_sequence", "at_today"]) {
+            params.delete(key);
+          }
+          r = await readPage();
+        }
         if (own !== io.session) return;
         const seq = validateSafeSequence(r.reference_sequence);
         setPeriodsData(r);
@@ -867,7 +881,8 @@ export function FinancePage() {
             own,
             filter: historyFilterRef.current,
             offset: historyOffsetRef.current,
-            atSequence: historyOffsetRef.current > 0 ? historySeqRef.current : null,
+            // Discover the current sequence before restoring a later offset.
+            atSequence: null,
           }),
         );
       } else if (tab === "accounts") {
@@ -946,7 +961,13 @@ export function FinancePage() {
       const qs = params.toString();
       navigate(`/finance${qs ? `?${qs}` : ""}`, { replace: true });
       if (valid) {
+        if (!navigator.onLine || io.session?.offline) {
+          notify("warning", "暂时无法新建交易", "请联网后重新发起新建。");
+          return;
+        }
+        if (activeTabRef.current !== "history") loadedViewsRef.current.delete("history");
         createIntentRef.current = true;
+        activeTabRef.current = "history";
         queueMicrotask(() => {
           setActiveTab("history");
           writeRememberedFinanceTab("history");
@@ -984,7 +1005,7 @@ export function FinancePage() {
         });
       });
     }
-  }, [search, locationKey, navigate, notify]);
+  }, [search, locationKey, navigate, notify, io]);
 
   // Load read-only deep link object once session is ready.
   useEffect(() => {
@@ -1245,19 +1266,31 @@ export function FinancePage() {
 
   // Execute queued ?create=transaction intent once session & reference are ready.
   useEffect(() => {
-    if (
-      !createIntentRef.current ||
-      !moduleState.online ||
-      !reference ||
-      activeTab !== "history"
-    ) {
+    if (!createIntentRef.current || activeTab !== "history") return;
+    if (moduleState.mode === "offline" || moduleState.mode === "signed-out" ||
+        moduleState.mode === "failed" || !navigator.onLine) {
+      createIntentRef.current = false;
+      notify("warning", "暂时无法新建交易", "请登录并联网后重试。");
       return;
     }
+    if (!moduleState.online) return;
     createIntentRef.current = false;
-    queueMicrotask(() => {
-      void openTransactionEditor(null, false);
+    const own = io.session;
+    queueMicrotask(async () => {
+      if (!own || own !== io.session) return;
+      if (!loadedViewsRef.current.has("history")) {
+        try {
+          await loadTab("history", { own });
+        } catch (error) {
+          if (own === io.session) runtime.setStatus(financeReadMessage(error), true);
+          return;
+        }
+      }
+      if (own === io.session && !own.offline && navigator.onLine) {
+        await openTransactionEditor(null, false);
+      }
     });
-  }, [moduleState.online, reference, activeTab, openTransactionEditor]);
+  }, [locationKey, moduleState.online, moduleState.mode, activeTab, openTransactionEditor, io, notify, loadTab, runtime]);
 
   const openAccountEditor = useCallback(
     async (accountId: string | null) => {
@@ -1425,7 +1458,7 @@ export function FinancePage() {
     const own = io.session;
     if (
       own &&
-      !loadedViewsRef.current.has(nextTab) &&
+      (nextTab === "history" || !loadedViewsRef.current.has(nextTab)) &&
       !io.busy &&
       !io.accessing &&
       !io.pending &&

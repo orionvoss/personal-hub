@@ -111,7 +111,7 @@ export function ReferencePicker({
     return () => {
       cancelled = true;
     };
-  }, [io, linksKey, links]);
+  }, [io, io.session, offline, linksKey, links]);
 
   const handleSearch = async () => {
     if (disabled || offline || searching) return;

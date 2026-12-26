@@ -22,11 +22,7 @@ const PAGES: &[StaticAsset] = &[
 const WORKER: &str = include_str!("../../web/service-worker.js");
 
 fn files() -> impl Iterator<Item = StaticAsset> {
-    PAGES
-        .iter()
-        .chain(FRONTEND_ASSETS)
-        .chain(SHARED_ASSETS)
-        .copied()
+    PAGES.iter().chain(FRONTEND_ASSETS).copied()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -69,7 +65,7 @@ static WORKER_PROGRAM: LazyLock<(String, String)> = LazyLock::new(|| {
 });
 
 pub(super) fn routes() -> Router<Arc<Database>> {
-    asset_routes(files()).route(
+    asset_routes(files().chain(SHARED_ASSETS.iter().copied())).route(
         "/service-worker.js",
         get(|headers: HeaderMap| async move {
             let (source, etag) = &*WORKER_PROGRAM;

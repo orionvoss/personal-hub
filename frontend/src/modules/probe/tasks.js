@@ -198,7 +198,7 @@ export function createTaskController({
     }
   }
 
-  async function submitMeasurement(task, extra = {}) {
+  async function submitMeasurement(task, extra = {}, onAccepted) {
     if (tracking) {
       notice("已有检测正在进行，请稍候。", { tone: "info" });
       return;
@@ -257,6 +257,7 @@ export function createTaskController({
 
       if (accepted.server_id !== page.server.id || !accepted.task_id) throw failure("invalid_response");
       job.id = accepted.task_id;
+      onAccepted?.();
 
       if (accepted.state === "completed") {
         invalidateDetailRequest();
@@ -280,6 +281,7 @@ export function createTaskController({
       if (tracking !== job) return;
       stopTracking({ clearNotice: false });
       if (err?.aborted) return;
+      if (onAccepted && !job.id) throw err;
       notice(err.message || `${label}失败。`, { tone: "error" });
     }
   }

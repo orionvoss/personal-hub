@@ -111,7 +111,7 @@ export interface OwnerSessionsResponse {
   sessions: OwnerSessionItem[];
 }
 
-export type ConnectionMode = "connecting" | "online" | "offline" | "signed-out";
+export type ConnectionMode = "connecting" | "online" | "offline" | "failed" | "signed-out";
 
 export type SearchKind =
   | "todo"

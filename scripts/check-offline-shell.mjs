@@ -40,6 +40,9 @@ function runtime(source, store, version, options = {}) {
     downloads.push([path, settings]);
     if (options.denied) return new Response("Not Found", { status: options.denied });
     if (options.offline) throw new Error("offline");
+    if (typeof path !== "string") return new Response("live", {
+      headers: options.entry ? { "x-entry-state": options.entry } : {},
+    });
     return new Response(options.mismatch && path.endsWith(".js") ? "wrong build" : bodies.get(path));
   };
   new Script(source).runInContext(createContext({ SHELL_MANIFEST: manifest, self, caches, fetch, crypto: webcrypto, URL, Response }));
@@ -114,7 +117,21 @@ export async function checkOfflineShell() {
   assert.equal(await (await offline.run("fetch", request("/assets/example.js", "GET", "cors"))).text(), "static module");
   for (const args of [["/auth/session"], ["/todos"], ["/finance/commands", "POST"], ["/calendar", "POST"], ["/missing"], ["/calendar?private=1"]])
     assert.equal(await offline.run("fetch", request(...args)), undefined);
+  for (const path of ["/calendar", "/assets/example.js"]) {
+    const direct = request(path, "GET", "same-origin");
+    direct.request.destination = "";
+    assert.equal(await offline.run("fetch", direct), undefined);
+  }
   assert.equal(offline.downloads.length, 1);
+  const active = runtime(source, store, "first", { entry: "active" });
+  assert.equal(await (await active.run("fetch", request("/calendar"))).text(), "static html");
+  for (const entry of ["denied", undefined]) {
+    const gate = runtime(source, store, "first", { entry });
+    assert.equal(await (await gate.run("fetch", request("/calendar"))).text(), "live");
+    assert.equal((await offline.run("fetch", request("/calendar"))).status, 404);
+    await active.run("fetch", request("/calendar"));
+    assert(store.has("personal-hub-signed-out"), "live cookie alone cannot authorize offline access");
+  }
   for (const denied of [401, 404]) {
     const revoked = runtime(source, store, "first", { denied });
     assert.equal((await revoked.run("fetch", request("/calendar"))).status, denied);

@@ -9,6 +9,9 @@ mox_config=$(realpath -- "$1")
 if [[ ! "$mox_config" =~ ^/tmp/personal-hub-hosted\.[A-Za-z0-9]+/mox\.conf$ || ! -f "$mox_config" ]]; then
     printf 'Only an existing private Mox fixture configuration is accepted.\n' >&2; exit 64
 fi
+if [[ ! -f "$project_root/frontend/dist/index.html" || ! -d "$project_root/frontend/dist/assets/app" ]]; then
+    "$project_root/scripts/build-frontend.sh"
+fi
 exec "$script_dir/dev-env.sh" bash -s -- "$project_root" "$mox_config" <<'FIXTURE'
 set -euo pipefail
 umask 077

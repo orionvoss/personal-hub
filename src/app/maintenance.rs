@@ -90,8 +90,9 @@ pub(super) fn run(command: Command) -> Result<()> {
     if scalar(&tx, "PRAGMA application_id")? != i64::from(storage::APPLICATION_ID) {
         return Err("incorrect application id".into());
     }
-    storage::validate_schema(&tx, scalar(&tx, "PRAGMA user_version")?.try_into()?)?;
-    if write && scalar(&tx, "PRAGMA user_version")? != i64::from(storage::SCHEMA_VERSION) {
+    let version = scalar(&tx, "PRAGMA user_version")?.try_into()?;
+    storage::validate_schema(&tx, version)?;
+    if write && version != storage::SCHEMA_VERSION {
         return Err("upgrade database before maintenance".into());
     }
     match command {
@@ -125,7 +126,7 @@ pub(super) fn run(command: Command) -> Result<()> {
             println!("removed={removed}");
         }
         Command::Inspect => {
-            println!("database=ok schema={}", storage::SCHEMA_VERSION);
+            println!("database=ok schema={version}");
             inspect_mail(&tx)?;
             let status =
                 inspect_probe(&cfg.probe_db_path).map_err(|_| "probe database unavailable")?;

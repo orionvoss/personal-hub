@@ -293,7 +293,10 @@ function uploadWithProgress(
       }
       finish(
         resolve as (v: Response | HubError) => void,
-        new Response(xhr.responseText || null, { status: xhr.status }),
+        new Response(xhr.responseText || null, {
+          status: xhr.status,
+          headers: { "x-entry-state": xhr.getResponseHeader("x-entry-state") ?? "" },
+        }),
       );
     };
     xhr.onabort = () =>
@@ -525,6 +528,7 @@ export function createPendingWrites(
           const hubError = error as HubError;
           if (knownRejection(hubError) && (await clear())) {
             config.rejected(hubError, item);
+            return;
           }
           throw error;
         }

@@ -107,6 +107,10 @@ export function MailReadingPane({
   const [previewState, setPreviewState] = useState<PreviewState>(DEFAULT_PREVIEW);
   const [downloadBusy, setDownloadBusy] = useState<string | null>(null);
   const previewSerialRef = useRef(0);
+  useEffect(() => {
+    const serial = previewSerialRef;
+    return () => { serial.current++; };
+  }, []);
   const subjectRef = useRef<HTMLHeadingElement>(null);
   const requestHeadingRef = useRef<HTMLHeadingElement>(null);
   const activeKey = detail ? `${detail.mail.id}:${detail.mail.version}` : "";
@@ -237,12 +241,13 @@ export function MailReadingPane({
       saveDownloadedFile(blob, name);
       onNotify("success", `已开始下载 ${name}`);
     } catch (error) {
+      if (own !== io.session || (error as { code?: string }).code === "cancelled") return;
       onNotify(
         "error",
         error instanceof Error ? error.message : "下载失败，请重试。",
       );
     } finally {
-      if (own === io.session) setDownloadBusy(null);
+      setDownloadBusy(null);
     }
   };
 

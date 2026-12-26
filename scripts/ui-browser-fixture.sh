@@ -5,6 +5,9 @@ set -euo pipefail
 if (( $# != 0 )); then printf 'Usage: %s\n' "$0" >&2; exit 64; fi
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
 project_root=$(cd -- "$script_dir/.." && pwd -P)
+if [[ ! -f "$project_root/frontend/dist/index.html" || ! -d "$project_root/frontend/dist/assets/app" ]]; then
+    "$project_root/scripts/build-frontend.sh"
+fi
 exec "$script_dir/dev-env.sh" bash -s -- "$project_root" <<'FIXTURE'
 set -euo pipefail
 umask 077

@@ -239,6 +239,7 @@ export function CalendarPage() {
   const loadSerialRef = useRef(0);
   const editSerialRef = useRef(0);
   const dateInputFocusedRef = useRef(false);
+  const pendingPanelRef = useRef<CalendarTabKey | null>(null);
   const pendingLaunchRef = useRef<PendingLaunch | null>(null);
   const lastConsumedLocationRef = useRef<number>(-1);
   const pendingWriteMetaRef = useRef<WriteMeta | null>(null);
@@ -444,14 +445,11 @@ export function CalendarPage() {
 
   const io = runtime.io;
 
-  const reminders = useReminders({
-    io,
-    time,
-    onRevealReminders: () => {
-      setActiveTab("reminders-panel");
-      writeRememberedCalendarTab("reminders-panel");
-    },
-  });
+  const onRevealReminders = useCallback(() => {
+    setActiveTab("reminders-panel");
+    writeRememberedCalendarTab("reminders-panel");
+  }, []);
+  const reminders = useReminders({ io, time, onRevealReminders });
 
   useEffect(() => {
     remindersRef.current = reminders;
@@ -897,7 +895,7 @@ export function CalendarPage() {
   );
 
   const openTodo = useCallback(
-    async (id: string, fromDraft?: TodoDraftState) => {
+    async (id: string, fromDraft?: TodoDraftState, reload = false) => {
       const own = io.session;
       if (!own || io.pending || io.busy || io.preparing) return;
       const ticket = ++editSerialRef.current;
@@ -915,7 +913,7 @@ export function CalendarPage() {
         );
         if (fromDraft) {
           setTodoBackStack((prev) => [...prev, { draft: fromDraft }]);
-        } else {
+        } else if (!reload) {
           setTodoBackStack([]);
           pairedDraftsRef.current = { event: null, todo: null };
         }
@@ -1037,12 +1035,28 @@ export function CalendarPage() {
       pairedDraftsRef.current.event = currentEventDraft;
       const savedTodo = pairedDraftsRef.current.todo;
       if (savedTodo) {
-        const syncedDate = currentEventDraft.startDate;
+        const repeat = savedTodo.quickRepeat;
+        const synced = syncWeeklyAnchorDate({
+          newDate: currentEventDraft.startDate || savedTodo.planStartDate,
+          isWeekly: repeat.frequency === "weekly",
+          suggested: repeat.suggested,
+          currentDays: repeat.weekdays,
+        });
+        const syncedDate = synced.alignedDate;
         const nextTodo: TodoDraftState = {
           ...savedTodo,
           title: currentEventDraft.title,
           planStartDate: syncedDate || savedTodo.planStartDate,
           planLastDate: syncedDate || savedTodo.planLastDate,
+          planStartChoice: null,
+          planEndChoice: null,
+          quickRepeat: {
+            ...repeat,
+            anchor: synced.anchor,
+            weekdays: synced.weekdays,
+            suggested: synced.suggested,
+            until: repeat.ending === "until" && repeat.until < syncedDate ? syncedDate : repeat.until,
+          },
         };
         setEventDialogOpen(false);
         setTodoError(null);
@@ -1135,6 +1149,7 @@ export function CalendarPage() {
   useEffect(() => {
     const hashTab = hashToTab(hash);
     if (hashTab) {
+      pendingPanelRef.current = hashTab;
       queueMicrotask(() => {
         setActiveTab(hashTab);
         activeTabRef.current = hashTab;
@@ -1208,6 +1223,7 @@ export function CalendarPage() {
       params.delete("id");
     }
 
+    if (nextTab) pendingPanelRef.current = nextTab;
     if (strip) {
       const qs = params.toString();
       const targetHash = nextTab ? `#${nextTab}` : hash;
@@ -1235,11 +1251,22 @@ export function CalendarPage() {
   // Execute queued deep link once session is available and unlocked.
   useEffect(() => {
     const launch = pendingLaunchRef.current;
-    if (!launch || !moduleState.session || !moduleState.available || loadingView) {
+    if (!moduleState.session || !moduleState.available || loadingView) return;
+    const panel = pendingPanelRef.current;
+    if (panel && activeTab !== panel) return;
+    pendingPanelRef.current = null;
+    if (panel && ((panel === "todos-panel" && !todosLoadedRef.current) ||
+        ((panel === "calendar-panel" || panel === "reminders-panel") && !calendarLoadedRef.current) ||
+        (panel === "projects-panel" && !launch))) {
+      queueMicrotask(() => void refreshView({ sync: false, reuse: true, overrideTab: panel }));
       return;
     }
-    if (launch.kind === "create" && moduleState.session.offline) return;
+    if (!launch) return;
     pendingLaunchRef.current = null;
+    if (launch.kind === "create" && (moduleState.session.offline || !navigator.onLine)) {
+      notify("warning", "暂时无法新建", "请联网后重试。");
+      return;
+    }
     const own = moduleState.session;
     queueMicrotask(() => {
       if (own !== io.session) return;
@@ -1264,6 +1291,9 @@ export function CalendarPage() {
       }
     });
   }, [
+    locationKey,
+    activeTab,
+    refreshView,
     moduleState.session,
     moduleState.available,
     loadingView,
@@ -1730,8 +1760,9 @@ export function CalendarPage() {
       </Tabs>
 
       {/* Event Editor Dialog */}
-      {eventDraft ? (
+      {eventDialogOpen && eventDraft ? (
         <EventEditorDialog
+          key={[eventDraft.editing?.id, eventDraft.editing?.position, eventDraft.editing?.version].join(":")}
           open={eventDialogOpen}
           draft={eventDraft}
           calendarZone={zone}
@@ -1772,6 +1803,7 @@ export function CalendarPage() {
 
       {/* Recurring Event Series Management Dialog */}
       <EventSeriesDialog
+        key={String(seriesDialogOpen)}
         open={seriesDialogOpen}
         io={io}
         time={time}
@@ -1814,8 +1846,9 @@ export function CalendarPage() {
       />
 
       {/* Todo Editor Dialog */}
-      {todoDraft ? (
+      {todoDialogOpen && todoDraft ? (
         <TodoEditorDialog
+          key={[todoDraft.editing?.id, todoDraft.editing?.version, todoBackStack.length].join(":")}
           open={todoDialogOpen}
           draft={todoDraft}
           calendarZone={zone}
@@ -1872,7 +1905,7 @@ export function CalendarPage() {
             })
           }
           onRetryPending={() => void runtime.sendPending()}
-          onReload={(id) => void openTodo(id)}
+          onReload={(id) => void openTodo(id, undefined, true)}
           onOpenParent={(parentId, currentDraft) =>
             void openTodo(parentId, currentDraft)
           }
@@ -1921,6 +1954,7 @@ export function CalendarPage() {
 
       {/* Todo Series Management Dialog */}
       <TodoSeriesDialog
+        key={String(todoSeriesOpen)}
         open={todoSeriesOpen}
         initialSeriesId={todoSeriesInitialId}
         defaultDate={reference?.today ?? selectedDate}

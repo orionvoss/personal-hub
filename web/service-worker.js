@@ -99,7 +99,8 @@ self.addEventListener("fetch", (event) => {
           await caches.open(blocked).catch(() => {});
           return live;
         }
-        await caches.delete(blocked).catch(() => {});
+        // A pending logout can still redirect /login back here with a live
+        // cookie. Only a verified session with an open local gate clears it.
       } else if ((await caches.keys()).includes(blocked)) {
         return new Response("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
       }

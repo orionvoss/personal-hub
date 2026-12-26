@@ -181,9 +181,9 @@ export function MaterialsPage() {
       const curSelected = selectedRef.current;
       if (curSelected) {
         const latest = currentMaterialFromState(own, curSelected.id);
-        if (latest?.deleted) {
+        if (latest?.deleted && latest.version > curSelected.version) {
           setSelected(null);
-        } else if (latest && latest.version !== curSelected.version) {
+        } else if (latest && latest.version > curSelected.version) {
           setSelected(structuredClone(latest));
         }
       }
@@ -276,9 +276,9 @@ export function MaterialsPage() {
         const curSelected = selectedRef.current;
         if (curSelected) {
           const latest = currentMaterialFromState(own, curSelected.id);
-          if (latest?.deleted) {
+          if (latest?.deleted && latest.version > curSelected.version) {
             setSelected(null);
-          } else if (latest && latest.version !== curSelected.version) {
+          } else if (latest && latest.version > curSelected.version) {
             setSelected(structuredClone(latest));
           }
         }
@@ -523,10 +523,9 @@ export function MaterialsPage() {
     }
   };
 
-  const syncedLatestForEditor = useMemo(() => {
-    if (!editing || !moduleState.session) return null;
-    return currentMaterialFromState(moduleState.session, editing.id);
-  }, [editing, moduleState.session]);
+  const syncedLatestForEditor = editing && moduleState.session
+    ? currentMaterialFromState(moduleState.session, editing.id)
+    : null;
 
   const totalCount = moduleState.session?.offline
     ? allSnapshots.length

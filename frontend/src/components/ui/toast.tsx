@@ -5,7 +5,8 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { ToastItem, ToastTone } from "@/core/types";
 import { cn } from "@/lib/utils";
 
@@ -35,12 +36,39 @@ export function ToastViewport({
   toasts: ToastItem[];
   onDismiss: (id: number) => void;
 }) {
-  if (!toasts.length) return null;
-  return (
+  const [host, setHost] = useState<Element>(document.body);
+  const viewport = useRef<HTMLDivElement>(null);
+  const visible = toasts.length > 0;
+
+  // A modal makes siblings inert, even when they are in the top layer.
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const update = () => {
+      const modals = document.querySelectorAll("dialog[open]");
+      setHost(document.activeElement?.closest("dialog[open]") ??
+        modals[modals.length - 1] ?? document.body);
+    };
+    const observer = new MutationObserver(update);
+    observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"], childList: true });
+    queueMicrotask(update);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  useLayoutEffect(() => {
+    const node = viewport.current;
+    if (node?.isConnected && node.showPopover && !node.matches(":popover-open")) {
+      node.showPopover();
+    }
+  }, [host, visible]);
+
+  if (!visible) return null;
+  return createPortal(
     <div
+      ref={viewport}
+      popover="manual"
       aria-live="polite"
       aria-label="系统通知"
-      className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(360px,calc(100vw-32px))] flex-col gap-2"
+      className="pointer-events-none fixed inset-auto right-4 bottom-4 z-[60] m-0 border-0 bg-transparent p-0 flex w-[min(360px,calc(100vw-32px))] flex-col gap-2"
     >
       {toasts.map((item) => {
         const config = toneStyles[item.tone];
@@ -74,7 +102,8 @@ export function ToastViewport({
           </div>
         );
       })}
-    </div>
+    </div>,
+    host,
   );
 }
 

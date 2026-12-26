@@ -809,13 +809,13 @@ export function mountMonitor(root, session, request, confirmAction) {
         return null;
       }
     },
-    onConfirmSpeedtest: async (preset, serverId) => {
+    onConfirmSpeedtest: async (preset, serverId, onAccepted) => {
       const srv = getReadyDetailServer();
       if (!srv || state.detailTab !== "network" || !serverId || srv.id !== serverId) {
         throw failure("server_not_found");
       }
       if (tasks.isTracking()) throw new Error("请等待当前检测结束。");
-      await submitMeasurement("speedtest", { preset, confirm_traffic: true });
+      await submitMeasurement("speedtest", { preset, confirm_traffic: true }, onAccepted);
     },
   });
 

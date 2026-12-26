@@ -140,7 +140,13 @@ pub(crate) async fn get_metrics_series(
     let range_owned = range.to_owned();
     let now = unix_now_secs();
     db.call("query metrics series", move |conn| {
-        query_metrics_series_sync(conn, &sid, &range_owned, now)
+        let mut data = query_metrics_series_sync(conn, &sid, &range_owned, now)?;
+        data["sample_interval_secs"] = json!(
+            super::load_agent_config(conn)?
+                .intervals
+                .resource_interval_secs
+        );
+        Ok(data)
     })
     .await
 }
@@ -191,8 +197,9 @@ fn query_net_quality_sync(
     // Load the exact latest measurement round separately so it is never truncated or mixed across rounds.
     let latest_ts: Option<i64> = conn
         .query_row(
-            "SELECT MAX(ts) FROM net_quality_samples WHERE server_id=?1",
-            [server_id],
+            "SELECT MAX(ts) FROM net_quality_samples
+             WHERE server_id=?1 AND ip_version=?2 AND target_id NOT IN ('ct-sh','cm-sh')",
+            params![server_id, family],
             |r| r.get(0),
         )
         .optional()?
@@ -384,6 +391,7 @@ pub(crate) async fn get_net_quality(
         let cfg = super::load_agent_config(conn)?;
         let query = |family| -> rusqlite::Result<Value> {
             let mut data = query_net_quality_sync(family, conn, &sid, &range_owned, tz, now)?;
+            data["sample_interval_secs"] = json!(cfg.intervals.net_quality_interval_secs);
             current_targets(&mut data, family, &cfg.enabled_net_targets);
             Ok(data)
         };
@@ -474,6 +482,25 @@ mod tests {
             [],
         )
         .unwrap();
+        conn.execute(
+            "UPDATE net_quality_samples SET ts=ts+2 WHERE target_id='ct-sh'",
+            [],
+        )
+        .unwrap();
+        for (family, ts) in [(4, now), (6, now + 1)] {
+            let q = query_net_quality_sync(
+                family,
+                &conn,
+                "s",
+                "24h",
+                chrono_tz::Asia::Shanghai,
+                now + 2,
+            )
+            .unwrap();
+            assert_eq!(q["latest"].as_array().unwrap().len(), 1);
+            assert_eq!(q["latest"][0]["ts"], ts);
+            assert_eq!(q["latest"][0]["ip_version"], family);
+        }
         assert_eq!(
             carrier_history(&conn, "s", 1, 4).unwrap()[0]["telecom"]["fail_pct"],
             10.0

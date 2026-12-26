@@ -58,7 +58,9 @@ export function Select({
   "aria-label": ariaLabel,
   "aria-describedby": ariaDescribedBy,
 }: SelectProps) {
-  const [open, setOpen] = useState(false);
+  const [expanded, setOpen] = useState(false);
+  const open = expanded && !disabled;
+  if (disabled && expanded) setOpen(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [inDialog, setInDialog] = useState(false);
@@ -192,7 +194,7 @@ export function Select({
     } else if (event.key === "End") {
       event.preventDefault();
       setActiveIndex(Math.max(0, filtered.length - 1));
-    } else if (event.key === "Enter") {
+    } else if (event.key === "Enter" || (!searchable && event.key === " ")) {
       const target = filtered[activeIndex];
       if (target) {
         event.preventDefault();
@@ -247,6 +249,7 @@ export function Select({
                 key={opt.value}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={isSelected}
                 data-option-index={index}
                 onMouseEnter={() => setActiveIndex(index)}
@@ -278,7 +281,16 @@ export function Select({
   ) : null;
 
   return (
-    <div ref={rootRef} className={cn("relative", className)}>
+    <div
+      ref={rootRef}
+      className={cn("relative", className)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Tab") setOpen(false);
+      }}
+    >
       <button
         ref={triggerRef}
         id={id}

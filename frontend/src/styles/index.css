@@ -196,7 +196,7 @@ dialog.hub-dialog:not([open]) {
     max-width: min(420px, calc(100vw - 24px));
     margin-block: 6px;
     margin-inline: 0;
-    position-try-fallbacks: flip-block;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
 }
 

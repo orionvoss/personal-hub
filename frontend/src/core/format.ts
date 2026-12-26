@@ -35,10 +35,10 @@ export function getTodayInZone(zone: string, now = new Date()): string {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-export function formatWeekdayInZone(isoDay: string, zone: string): string {
+export function formatWeekdayInZone(isoDay: string): string {
   try {
     return new Intl.DateTimeFormat("zh-CN", {
-      timeZone: zone,
+      timeZone: "UTC",
       month: "long",
       day: "numeric",
       weekday: "long",

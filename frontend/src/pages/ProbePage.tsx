@@ -50,8 +50,13 @@ export default function ProbePage() {
     };
   }, [runtime, session]);
 
-  if (!session || session.offline) {
-    return <p className="text-sm text-ink-secondary">探针需要在线连接才能读取实时数据。</p>;
+  if (!session) {
+    return state.mode === "connecting"
+      ? <p className="text-sm text-ink-secondary">正在连接探针…</p>
+      : null;
+  }
+  if (session.offline) {
+    return <p className="text-sm text-ink-secondary">当前离线，探针需要在线连接才能读取实时数据。</p>;
   }
   return (
     <>

@@ -142,7 +142,7 @@ export function MaterialEditorDialog({
 
   const baseVersion = editing.snapshot?.version ?? 0;
   const newerSynced =
-    syncedLatest && syncedLatest.version !== baseVersion ? syncedLatest : null;
+    syncedLatest && syncedLatest.version > baseVersion ? syncedLatest : null;
   const versionWarningTarget = conflictSnapshot ?? newerSynced;
   const locked = uploading || busy;
   const fieldsDisabled = !available || uploading;

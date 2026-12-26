@@ -2,6 +2,29 @@
 use super::*;
 use std::{ffi::OsString, io::Read, net::TcpStream, os::unix::ffi::OsStringExt};
 
+#[test]
+fn inspect_reports_actual_schema_without_upgrading() {
+    let f = Fixture::new();
+    let db = f.connection();
+    db.execute_batch(include_str!("../../../migrations/initial.sql"))
+        .unwrap();
+    db.pragma_update(None, "application_id", 0x5048_5542)
+        .unwrap();
+    db.pragma_update(None, "user_version", 30).unwrap();
+    let result = f.admin(&["inspect"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&result.stdout)
+            .lines()
+            .any(|line| line == "database=ok schema=30")
+    );
+    assert_eq!(f.count("PRAGMA user_version"), 30);
+}
+
 fn healthy(f: &Fixture, s: &Server) {
     let r = request(f, &s.address, None, "GET", "/health", None);
     assert_eq!(r.status, 200);

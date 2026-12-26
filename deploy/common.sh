@@ -136,8 +136,8 @@ phub_payload() {
     for doc in 01-product-scope.md 02-architecture.md 26-owner-access-sync-design.md selfhost-mail.md operations.md development.md deployment.md performance.md mcp.md mail.md material.md web.md time.md finance.md probe.md; do
         [[ ! -f $source/docs/$doc ]] || install -m 600 "$source/docs/$doc" "$dest/docs/$doc"
     done
-    # Required notices travel with the styles embedded in the executable.
-    for doc in README.md basecoat-1.1.0.txt tailwindcss-4.3.1.txt; do
+    # Required notices travel with the frontend embedded in the executable.
+    for doc in README.md frontend.txt; do
         install -m 600 "$source/licenses/$doc" "$dest/licenses/$doc"
     done
     install -m 600 "$source/README.md" "$dest/README.md"

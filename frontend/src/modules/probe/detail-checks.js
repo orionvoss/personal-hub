@@ -94,8 +94,10 @@ export function renderServicesTab(body, detail, actions) {
       tab.onclick = () => {
         if (version === v) return;
         detail.family = v;
+        const pending = body.querySelector("#probe-task-progress");
         body.replaceChildren();
         renderServicesTab(body, detail, actions);
+        if (pending) body.append(pending);
         body.querySelector('[aria-pressed="true"]').focus();
       };
       tabs.append(tab);

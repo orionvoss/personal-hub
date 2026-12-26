@@ -4,18 +4,28 @@ import { cn } from "@/lib/utils";
 
 export const Tabs = TabsPrimitive.Root;
 
+// Radix supplies inline focus and animation styles. Keep its keyboard
+// behavior, but let the static stylesheet control presentation.
+function TabContainer({ style: _style, ...props }: ComponentProps<"div">) {
+  return <div {...props} />;
+}
+
 export function TabsList({
+  children,
   className,
   ...props
 }: ComponentProps<typeof TabsPrimitive.List>) {
   return (
     <TabsPrimitive.List
       className={cn(
-        "inline-flex items-center gap-1 rounded-lg border border-line-subtle bg-input p-1",
+        "inline-flex items-center gap-1 rounded-lg border border-line-subtle bg-input p-1 outline-none",
         className,
       )}
       {...props}
-    />
+      asChild
+    >
+      <TabContainer>{children}</TabContainer>
+    </TabsPrimitive.List>
   );
 }
 
@@ -38,6 +48,7 @@ export function TabsTrigger({
 }
 
 export function TabsContent({
+  children,
   className,
   ...props
 }: ComponentProps<typeof TabsPrimitive.Content>) {
@@ -45,6 +56,9 @@ export function TabsContent({
     <TabsPrimitive.Content
       className={cn("mt-3 focus-visible:outline-none", className)}
       {...props}
-    />
+      asChild
+    >
+      <TabContainer>{children}</TabContainer>
+    </TabsPrimitive.Content>
   );
 }

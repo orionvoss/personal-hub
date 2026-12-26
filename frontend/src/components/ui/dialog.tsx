@@ -29,6 +29,8 @@ export function Dialog({
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
 
+  const backdropPress = useRef(false);
+
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
@@ -51,8 +53,14 @@ export function Dialog({
       onClose={() => {
         if (open) onOpenChange(false);
       }}
+      onPointerDown={(event) => {
+        backdropPress.current = event.target === event.currentTarget && event.button === 0;
+      }}
+      onPointerUp={(event) => {
+        backdropPress.current &&= event.target === event.currentTarget;
+      }}
       onClick={(event) => {
-        if (closeOnBackdrop && event.target === ref.current) {
+        if (closeOnBackdrop && backdropPress.current && event.target === event.currentTarget) {
           onOpenChange(false);
         }
       }}

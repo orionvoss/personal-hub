@@ -15,7 +15,7 @@ src/
   app/                     # 命令分流、生命周期、路由组装与统一静态资源表
     maintenance.rs         # 本机只读检查、存储统计、无引用上传回收
     mod.rs                 # 应用启动、路由组装与公共状态
-    assets.rs              # 首页、共享与四领域资源清单及离线 Shell manifest
+    assets.rs              # 六个工作台入口、构建资源与离线壳清单
     runtime.rs             # 服务生命周期、单连接准入、SIGINT/SIGTERM 停机与阻塞排空
   mcp/                     # stdio/工具 Schema、固定 HTTP、基线、私有日志及写入协调
     mod.rs, config.rs      # MCP 命令入口、协议周期与配置校验
@@ -49,11 +49,11 @@ src/
       bills/               # 月计划与账期处理事实；mod、http、tests
     material/              # 笔记/文件/书签、不可变 BLOB、历史核对；mod、validation、http
     mail/                  # mod、config、secrets、storage、effects、rules、commands、queries、oauth、hosted_auth、http、preview
-      driver/              # 同步、动作分派与来源驱动：mod、actions、sync、gmail、hosted
-      providers/           # 来源协议与 MIME：mod、cloud、gmail、graph、hosted、hosted_imap、mime
+      driver/              # 同步、动作分派与来源驱动：mod、sync、gmail、hosted
+      providers/           # 来源协议与 MIME：mod、gmail、graph、hosted、hosted_imap、mime
       validation/          # mod、private、tests 邮件历史与 BLOB/搜索核对
-    probe/                 # 独立监控模块：storage、ingest、secrets、ip_quality/、runtime/、http/、queries/
-migrations/initial.sql     # 版本 30 基线，随后执行 031.sql 等增量脚本
+    probe/                 # 独立监控模块：storage、ingest、ip_quality/、runtime/、http/、queries/
+migrations/initial.sql     # 版本 30 基线，随后顺序执行 031.sql、032.sql
 frontend/src/
   app/、pages/             # 工作台路由与按需加载的入口
   modules/                 # time、finance、material、mail、probe
@@ -119,7 +119,7 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 工作台使用 React、TypeScript 与 Vite。首页、日程、记账、资料、邮件、探针六个入口共用单页文档，路由按需加载。六个文档均允许 `frame-src 'self'`，从任一入口切到邮件都可使用同源沙箱预览。独立门禁和静态响应不开放该指令。
 
-`build.rs` 将 `frontend/dist/` 嵌入 Rust 二进制，运行时无需 Node.js。`src/app/assets.rs` 使用六个入口、`FRONTEND_ASSETS` 和门禁所需的 `SHARED_ASSETS` 生成路由与 Service Worker 的 SHA-256 清单。HTML 使用 `Cache-Control: no-store`，静态资源使用 `private, no-cache`、`Vary: Cookie` 与 ETag。浏览器授权检查先于协商缓存。
+`build.rs` 将 `frontend/dist/` 嵌入 Rust 二进制，运行时无需 Node.js。`src/app/assets.rs` 只将六个入口和构建产物列入 Service Worker 的 SHA-256 清单。登录依赖单独注册静态路由。HTML 使用 `Cache-Control: no-store`，静态资源使用 `private, no-cache`、`Vary: Cookie` 与 ETag。浏览器授权检查先于协商缓存。
 
 服务端收到 `SIGINT` 或 `SIGTERM` 后停止接入，允许活跃 HTTP 连接最多 10 秒收尾。SQLite 关闭前异步等待最后一个数据库所有者释放，最多 5 秒。收到释放通知后等待已开始的数据库工作完成，再关闭连接。所有者释放超时会返回错误。
 

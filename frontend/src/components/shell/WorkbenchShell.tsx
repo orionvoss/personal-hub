@@ -108,7 +108,7 @@ export function WorkbenchShell({
               <StatusBanner tone="warning">
                 有一个保存结果尚待确认，请核对原请求后再继续操作。
               </StatusBanner>
-            ) : isError ? (
+            ) : isError || mode === "signed-out" ? (
               <StatusBanner
                 tone="error"
                 action={
@@ -119,7 +119,7 @@ export function WorkbenchShell({
                   ) : null
                 }
               >
-                {statusMessage}
+                {mode === "signed-out" ? "未登录或会话已失效，请重新登录。" : statusMessage}
               </StatusBanner>
             ) : effectiveOffline ? (
               <StatusBanner

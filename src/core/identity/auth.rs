@@ -92,15 +92,15 @@ pub(super) fn check_browser_shell(
     let Some(cred) = credential else {
         return Ok(ShellState::EntryOnly);
     };
-    let valid: Option<(Vec<u8>, bool, i64)> = tx
+    let valid: Option<(Vec<u8>, bool, Option<i64>)> = tx
         .prepare_cached(
             "SELECT s.token_hash,
                     (s.revoked OR s.epoch!=o.epoch OR s.expires_at<=?3
-                     OR s.last_seen<=?3-604800 OR s.program!=0),
+                     OR s.last_seen<=?3-604800),
                     s.entry_id
              FROM owner_sessions s
              JOIN owner_access o ON o.singleton=1 AND o.verifier IS NOT NULL
-             WHERE s.receipt_namespace=?1 AND s.token_hash=?2",
+             WHERE s.receipt_namespace=?1 AND s.token_hash=?2 AND s.program=0",
         )?
         .query_row(
             rusqlite::params![&cred.receipt_namespace, cred.digest.as_slice(), current],
@@ -111,7 +111,7 @@ pub(super) fn check_browser_shell(
         return Ok(ShellState::EntryOnly);
     };
     if invalid
-        || session_entry_id != entry_id
+        || session_entry_id != Some(entry_id)
         || !bool::from(expected.as_slice().ct_eq(cred.digest.as_slice()))
     {
         return Ok(ShellState::EntryOnly);

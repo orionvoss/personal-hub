@@ -208,7 +208,8 @@ export function updateSummaryChart(metricsSeries, metricsRange, loading, onRange
     body.append(buildLineChart({
       labels: pts.map((p) => p.ts),
       range: metricsRange,
-      interval: { "24h": 120, "7d": 900, "30d": 3600 }[metricsRange],
+      interval: Math.max(metricsSeries?.sample_interval_secs ?? 120,
+        { "24h": 120, "7d": 900, "30d": 3600 }[metricsRange]),
       unit: "%",
       maxY: 100,
       series: [
@@ -360,7 +361,7 @@ export function updateNetQualitySection(netQuality, netRange, loading, onRange, 
     buildLineChart({
       labels,
       range: netRange,
-      interval: bSecs,
+      interval: Math.max(bSecs, netQuality?.sample_interval_secs ?? 900),
       unit: "ms",
       series: [
         { name: "电信", values: bucketLookup("telecom"), lineClass: "probe-line-ct", dotClass: "probe-legend-ct" },

@@ -356,6 +356,18 @@ fn mail_hosted_browser_fixture() {
         "HOSTED_UI_KEY_FILE={}",
         f.header("ui-owner.key", &key).display()
     );
+    let invite = f
+        .command()
+        .env("PERSONAL_HUB_BIND", &s.address)
+        .args(["entry", "invite"])
+        .output()
+        .unwrap();
+    assert!(invite.status.success());
+    let link = f.header(
+        "ui-invite.url",
+        std::str::from_utf8(&invite.stdout).unwrap(),
+    );
+    println!("HOSTED_UI_INVITE_FILE={}", link.display());
     println!("HOSTED_UI_DIRECTORY={}", f.directory.path().display());
     println!("HOSTED_UI_PROVIDER_ORIGIN={}", peer.origin());
     println!("HOSTED_UI_ACCOUNT={id}");

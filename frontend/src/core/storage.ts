@@ -377,7 +377,7 @@ export function createSharedAuth(): SharedAuthClient {
     blocked = gate.blocked;
     if (gate.blocked) {
       notifyBlocked();
-      if (gate.logoutPending) await finishLogout();
+      if (gate.logoutPending && navigator.onLine !== false) await finishLogout();
       throw authFailure("unauthorized", 401);
     }
     if (
@@ -392,6 +392,7 @@ export function createSharedAuth(): SharedAuthClient {
         timeZone: verifiedTimeZone,
       };
     }
+    if (navigator.onLine === false) throw authFailure("network");
     if (!verifying) {
       verifying = (async () => {
         try {
@@ -401,6 +402,7 @@ export function createSharedAuth(): SharedAuthClient {
             throw authFailure("unauthorized", 401);
           }
           blocked = false;
+          await globalThis.caches?.delete(SIGNED_OUT_CACHE).catch(() => {});
           return info;
         } catch (error) {
           const hubError = error as HubError;
@@ -440,8 +442,7 @@ export function createSharedAuth(): SharedAuthClient {
     method = "GET",
     body?: unknown,
   ): Promise<T> {
-    await assertAccess();
-    const info = getVerifiedInfo() ?? (await verifySession());
+    const info = await ownerAccess(() => verifySession());
     const reqHeaders: Record<string, string> = {
       ...headers(info.clientId),
       "X-Personal-Hub-Generation": info.generation,
@@ -468,6 +469,7 @@ export function createSharedAuth(): SharedAuthClient {
     if (globalThis.caches) {
       await caches.open(SIGNED_OUT_CACHE).catch(() => {});
     }
+    if (navigator.onLine === false) return { remotePending: true };
     return ownerAccess(async () => {
       try {
         await finishLogout();
@@ -549,52 +551,34 @@ export function createModuleAccess(
   let disposed = false;
 
   const priorRelease = pendingReleases.get(area);
-  let resolveLockDone: (() => void) | null = null;
-  const lockDone = new Promise<void>((resolve) => {
-    resolveLockDone = resolve;
+  // Wait for the entire request, including browser-side lock release.
+  let acquired!: () => void;
+  let failed!: (error: unknown) => void;
+  const ready = new Promise<void>((resolve, reject) => {
+    acquired = resolve;
+    failed = reject;
   });
-
-  const ready = (async () => {
+  const lockDone = (async () => {
     if (priorRelease) await priorRelease;
     if (closing) throw authFailure("cancelled");
     if (!navigator.locks) {
       throw new Error("浏览器需要支持 Web Locks，才能安全保存待确认操作。");
     }
-    await new Promise<void>((resolve, reject) => {
-      const request = navigator.locks.request(
-        "personal-hub-" + area,
-        {
-          ifAvailable: true,
-          mode: area === "entry" ? "shared" : "exclusive",
-        },
-        async (lock) => {
-          if (!lock) {
-            resolveLockDone?.();
-            reject(
-              new Error("此页面已在其他标签使用。请回到该标签，或先关闭它。"),
-            );
-            return;
-          }
-          if (closing) {
-            resolveLockDone?.();
-            reject(authFailure("cancelled"));
-            return;
-          }
-          held = true;
-          resolve();
-          await new Promise<void>((done) => {
-            release = done;
-          });
-          held = false;
-          resolveLockDone?.();
-        },
-      );
-      request.catch((error) => {
-        resolveLockDone?.();
-        reject(error);
-      });
-    });
-  })();
+    await navigator.locks.request(
+      "personal-hub-" + area,
+      { ifAvailable: true, mode: area === "entry" ? "shared" : "exclusive" },
+      async (lock) => {
+        if (closing) throw authFailure("cancelled");
+        if (!lock) {
+          throw new Error("此页面已在其他标签使用。请回到该标签，或先关闭它。");
+        }
+        held = true;
+        acquired();
+        await new Promise<void>((done) => { release = done; });
+        held = false;
+      },
+    );
+  })().catch(failed);
   ready.catch(() => {});
 
   const onBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -811,15 +795,6 @@ export function createModuleAccess(
     await ready;
     if (closing) throw authFailure("cancelled");
     let saved = await load();
-    await shared.assertAccess();
-    if (saved.localAccess === false && !areaInvalid(saved)) {
-      saved = await updateState((current) => ({
-        ...current,
-        localAccess: true,
-        logoutPending: false,
-        invalidReason: null,
-      }));
-    }
     try {
       const info = await shared.verifySession({ force: !allowOffline });
       await shared.assertAccess();
@@ -839,6 +814,7 @@ export function createModuleAccess(
         saved = await updateState({
           client,
           generation: info.generation,
+          logoutPending: false,
           localAccess: true,
           invalidReason: null,
         });

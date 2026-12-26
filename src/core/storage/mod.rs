@@ -194,8 +194,14 @@ mod concurrency {
             })
             .build()
             .unwrap();
+        // Setup can still be starting spare blocking workers when an earlier
+        // operation completes. Isolate it from the pool measured below.
+        let (_directory, database) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(fixture());
         runtime.block_on(async {
-            let (_directory, database) = fixture().await;
             let (active, release) = hold_transaction(&database).await;
             let initial_threads = threads.load(Ordering::SeqCst);
             let executed = Arc::new(AtomicUsize::new(0));

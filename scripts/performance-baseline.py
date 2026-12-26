@@ -319,6 +319,7 @@ def profile(binary, plan_helper, name, args):
         root.chmod(0o700)
         db = root / "fixture.sqlite3"
         env = dict(os.environ, PERSONAL_HUB_DB_PATH=str(db), PERSONAL_HUB_BIND="127.0.0.1:0")
+        env.pop("PERSONAL_HUB_PUBLIC_ORIGIN", None)
         header = root / "perf.header"
         # This private benchmark creates a real mock access key and an independent
         # synthetic HTTP session; no product credential-file provisioning exists.
@@ -384,7 +385,12 @@ def profile(binary, plan_helper, name, args):
             host, port = address.rsplit(":", 1)
 
             if args.serve_browser:
-                print(f"Isolated browser fixture: {root}; mock access key: {keys[0]}; http://{address}/calendar", flush=True)
+                invite = subprocess.run([str(binary), "entry", "invite"],
+                                        env=dict(env, PERSONAL_HUB_BIND=address), cwd=root,
+                                        capture_output=True, check=True, timeout=30)
+                (root / "ui-invite.url").write_bytes(invite.stdout)
+                (root / "ui-owner.key").write_text(keys[0])
+                print(f"Isolated browser fixture: {root}; open ui-invite.url, sign in with ui-owner.key, then visit http://{address}/calendar", flush=True)
                 while process.poll() is None:
                     time.sleep(.25)
                 return None

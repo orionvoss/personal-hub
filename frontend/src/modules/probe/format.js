@@ -67,7 +67,7 @@ export function formatShortTime(tsSecs, range) {
   if (!tsSecs) return "";
   const opts = range === "24h"
     ? { timeZone: readDisplayZone(), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }
-    : { timeZone: readDisplayZone(), month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" };
+    : { timeZone: readDisplayZone(), month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
   return new Date(tsSecs * 1000).toLocaleString("zh-CN", opts);
 }
 

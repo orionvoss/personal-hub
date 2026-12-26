@@ -77,6 +77,8 @@ export function buildLineChart({ series, labels, range, interval, unit = "", max
     svg.append(t);
   }
 
+  // Allow collection jitter and bucket rounding, but never bridge two periods.
+  const maxGap = interval * 1.5;
   // Lines (breaking segments on null/missing values — never fake continuity!)
   for (const s of series) {
     let d = "";
@@ -87,8 +89,8 @@ export function buildLineChart({ series, labels, range, interval, unit = "", max
         penDown = false;
         continue;
       }
-      if (labels[i] - labels[i - 1] > interval) penDown = false;
-      if (!penDown && (!Number.isFinite(s.values[i + 1]) || labels[i + 1] - labels[i] > interval)) {
+      if (labels[i] - labels[i - 1] > maxGap) penDown = false;
+      if (!penDown && (!Number.isFinite(s.values[i + 1]) || labels[i + 1] - labels[i] > maxGap)) {
         svg.append(svgEl("circle", { cx: xAt(i), cy: yAt(v), r: 2, class: s.lineClass, fill: "none" }));
       }
       d += (penDown ? " L" : "M") + xAt(i).toFixed(1) + " " + yAt(v).toFixed(1);
