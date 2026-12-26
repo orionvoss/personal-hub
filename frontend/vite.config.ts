@@ -17,12 +17,12 @@ export default defineConfig({
     assetsDir: "assets/app",
     assetsInlineLimit: 0,
     sourcemap: false,
-    cssCodeSplit: false,
     modulePreload: { polyfill: false },
   },
   server: {
     proxy: {
       "/auth": "http://127.0.0.1:3391",
+      "/probe/api": "http://127.0.0.1:3391",
       "/settings": "http://127.0.0.1:3391",
       "/todos": "http://127.0.0.1:3391",
       "/events": "http://127.0.0.1:3391",

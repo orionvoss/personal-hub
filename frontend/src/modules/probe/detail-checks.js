@@ -1,4 +1,4 @@
-import { node } from "/assets/shared/dom.js";
+import { node } from "./dom.js";
 import {
   formatDateTime,
   formatShortTime,

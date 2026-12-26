@@ -16,7 +16,6 @@ export interface NavItem {
   label: string;
   icon: typeof Home;
   description: string;
-  migrated: boolean;
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -25,42 +24,36 @@ export const NAV_ITEMS: NavItem[] = [
     label: "工作台",
     icon: Home,
     description: "今日待办、最近流水与全局入口",
-    migrated: true,
   },
   {
     href: "/calendar",
     label: "日程",
     icon: CalendarDays,
     description: "待办、重复任务、事件与项目规划",
-    migrated: true,
   },
   {
     href: "/finance",
     label: "记账",
     icon: Wallet,
     description: "账户、流水、预算与周期账单",
-    migrated: true,
   },
   {
     href: "/materials",
     label: "资料",
     icon: FileText,
     description: "笔记、文件附件与书签归档",
-    migrated: true,
   },
   {
     href: "/mail",
     label: "邮件",
     icon: Mail,
     description: "只读收信、阅读与本地整理",
-    migrated: true,
   },
   {
     href: "/probe",
     label: "探针",
     icon: Activity,
     description: "节点状态、延迟监测与服务检测",
-    migrated: false,
   },
 ];
 

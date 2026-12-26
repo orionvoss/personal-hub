@@ -45,23 +45,21 @@ src/
       todo_series/         # 重复待办模板与实例物化；mod.rs 与 http.rs
       recurrence/          # 重复事件系列；mod、queries、http、tests
       validation/          # mod、calendar、tasks 日程历史与收据核对
-    finance/               # mod、money、rules、storage、queries、validation、http、page
+    finance/               # mod、money、rules、storage、queries、validation、http
       bills/               # 月计划与账期处理事实；mod、http、tests
-    material/              # 笔记/文件/书签、不可变 BLOB、历史核对与页面；mod、validation、http、page
+    material/              # 笔记/文件/书签、不可变 BLOB、历史核对；mod、validation、http
     mail/                  # mod、config、secrets、storage、effects、rules、commands、queries、oauth、hosted_auth、http、preview
       driver/              # 同步、动作分派与来源驱动：mod、actions、sync、gmail、hosted
       providers/           # 来源协议与 MIME：mod、cloud、gmail、graph、hosted、hosted_imap、mime
       validation/          # mod、private、tests 邮件历史与 BLOB/搜索核对
-    probe/                 # 独立监控模块：page、storage、ingest、secrets、ip_quality/、runtime/、http/、queries/
+    probe/                 # 独立监控模块：storage、ingest、secrets、ip_quality/、runtime/、http/、queries/
 migrations/initial.sql     # 版本 30 基线，随后执行 031.sql 等增量脚本
-web/
-  domains.js               # 变化校验、离线读取、引用（供未迁移旧模块使用）
-  probe/                   # 探针面板：page.js、tasks.js、detail.js、detail-checks.js、settings.js 等
-  shared/                  # DOM、全站访问门、持久上下文、未确认请求、模块缓存与静态壳（无领域硬编码）
-    basecoat-1.1.0.min.css # 锁定版本的预编译组件样式，本地内置；许可在 licenses/
-    workspace.css          # 共享深色设计变量、控件、侧栏和顶栏
-    shell.js               # 公共导航、状态详情、标签页与可见区域展开；不拥有领域写入
-    preferences.js         # 可选本机界面/录入偏好；不保存业务正文、凭据或写请求
+frontend/src/
+  app/、pages/             # 工作台路由与按需加载的入口
+  modules/                 # time、finance、material、mail、probe
+  core/、components/       # 会话、同步、偏好、导航与共享控件
+web/                       # 独立登录、邀请与 service-worker.js
+  shared/                  # 登录前置脚本
 tests/device_sync.rs       # 单一进程/HTTP 测试二进制的模块入口
 tests/device_sync/
   mcp/                     # mod、account、domains、finance、recovery、time
@@ -81,11 +79,11 @@ deploy/dual-vps/           # 双机（A 中转 + B 主控）WireGuard、nftables
 
 ## 文件组织与阅读顺序
 
-从 `src/app/mod.rs` 看服务组装，再进入对应 `src/modules/<领域>/` 的入口、HTTP、规则和存储；网页在同名 `web/<领域>/`，真实进程场景在同名 `tests/device_sync/`。日程的时期、项目、子任务和重复待办均留在 `time` 内；MCP 是薄适配层，不保存第二份领域权威，其工具合同和请求准备同样按四领域归类。
+从 `src/app/mod.rs` 看服务组装，再进入对应 `src/modules/<领域>/` 的入口、HTTP、规则和存储；网页在同名 `frontend/src/modules/<领域>/`，真实进程场景在同名 `tests/device_sync/`。日程的时期、项目、子任务和重复待办均留在 `time` 内；MCP 是薄适配层，不保存第二份领域权威，其工具合同和请求准备同样按四领域归类。
 
-依赖严格单向：通用认证、存储、HTTP、日期解析、同步、搜索、备份协调放在 `src/core/`（不导入具体业务领域，通过编译期静态适配描述介入各领域）；共享网页访问状态、请求和 DOM 工具放在 `web/shared/`（不导入业务目录或硬编码领域路由），由 `web/domains.js` 静态组装四领域前端适配；测试夹具放在 `tests/support/`。同级领域间不直接横向导入，跨模块的固定查询／一致性适配由 `core` 中明确命名的静态适配接口协调。
+依赖严格单向：通用认证、存储、HTTP、日期解析、同步、搜索、备份协调放在 `src/core/`（不导入具体业务领域，通过编译期静态适配描述介入各领域）；工作台的会话、请求和同步由 `frontend/src/core/` 管理；测试夹具放在 `tests/support/`。同级领域间不直接横向导入，跨模块的固定查询／一致性适配由 `core` 中明确命名的静态适配接口协调。
 
-单个文件尽量承担所属模块的一项完整职责或完整业务流，避免过碎子目录跳转或将整个模块塞进单个大文件。入口文件负责组装和导出，领域特有规则留在领域内部，不为了缩短文件放入公共工具。测试按行为分类，共用夹具只保留一份，完整业务场景不拆碎断言。网页 HTML/CSS 片段可在 Rust 编译期拼接，保持原 URL、内容顺序和请求数；JavaScript 使用原生 ES 模块，无前端构建服务或运行时依赖。
+单个文件尽量承担所属模块的一项完整职责或完整业务流，避免过碎子目录跳转或将整个模块塞进单个大文件。入口文件负责组装和导出，领域特有规则留在领域内部，不为了缩短文件放入公共工具。测试按行为分类，共用夹具只保留一份，完整业务场景不拆碎断言。工作台由 Vite 分片构建，门禁保留原生 ES 模块。
 
 ## MCP 适配边界
 
@@ -119,9 +117,9 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 ## 页面模块、统一工作区与优雅停机
 
-新版工作台前端工程位于 `frontend/`（TypeScript + React + Vite + Tailwind CSS，产物输出到忽略目录 `frontend/dist/`，经 `build.rs` 在编译期以 `include_str!` 嵌入 Rust 二进制，静态资源位于 `/assets/app/*`），已接管 `/` 工作台首页、`/materials` 资料模块、`/finance` 记账模块、`/calendar` 日程模块与 `/mail` 邮件模块（支持完全无刷新切换与按模块隔离的同步上下文，路由级按需懒加载，五大工作台入口文档统一带有 `frame-src 'self'` 以支持无刷新切换后的邮件 HTML 沙箱预览）；线上运行期零 Node.js 依赖。其余未迁移模块仅剩 `/probe`，与独立登录/邀请门禁页（`/login`、`/invite`）继续沿用原实现，过渡期通过完整页面跳转访问，且不开放 `frame-src`。未迁移的探针在 `src/modules/probe/page.rs` 维护一份 `ASSETS` 清单，与 `core/http/assets.rs`（`SHARED_ASSETS`）、`build.rs` 生成的 `FRONTEND_ASSETS` 及 `src/app/assets.rs`（`HOME_ASSETS`）共同构成唯一资产源，同时生成 HTTP 路由（统一安全头）和 `/service-worker.js` 的 SHA-256 `SHELL_MANIFEST`。HTML 页面保持 `Cache-Control: no-store`；JS/CSS/Service Worker 返回 `Cache-Control: private, no-cache`、`Vary: Cookie` 与 `ETag` 支持 `304` 协商缓存，浏览器入口授权被撤销后，即使携带 `If-None-Match` 也立即返回 `404`。资源变更自动更新离线壳版本。
+工作台使用 React、TypeScript 与 Vite。首页、日程、记账、资料、邮件、探针六个入口共用单页文档，路由按需加载。六个文档均允许 `frame-src 'self'`，从任一入口切到邮件都可使用同源沙箱预览。独立门禁和静态响应不开放该指令。
 
-工作区使用本地 Basecoat、原生控件和共享外壳。页面保存直接请求领域接口，各模块负责自身表单状态。会话、待核对请求和缓存由共享代码管理。
+`build.rs` 将 `frontend/dist/` 嵌入 Rust 二进制，运行时无需 Node.js。`src/app/assets.rs` 使用六个入口、`FRONTEND_ASSETS` 和门禁所需的 `SHARED_ASSETS` 生成路由与 Service Worker 的 SHA-256 清单。HTML 使用 `Cache-Control: no-store`，静态资源使用 `private, no-cache`、`Vary: Cookie` 与 ETag。浏览器授权检查先于协商缓存。
 
 服务端收到 `SIGINT` 或 `SIGTERM` 后停止接入，允许活跃 HTTP 连接最多 10 秒收尾。SQLite 关闭前异步等待最后一个数据库所有者释放，最多 5 秒。收到释放通知后等待已开始的数据库工作完成，再关闭连接。所有者释放超时会返回错误。
 
@@ -139,7 +137,7 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 `mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。Graph 按无失败文件夹即时落盘游标并隔离单封非致命错误，任务结束时在同一事务提交账户状态与任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，Mox 用回环 IMAP 拉取。Hub 使用独立本地已读、标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件。网页正文缓存使用绑定回执命名空间和世代的独立 IndexedDB 记录。[邮件合同](mail.md) · [OAuth 说明](mail.md#gmail-与-outlook-oauth-只读授权) · [自建邮箱](selfhost-mail.md)
 
-- `personal-hub`（主服务）与 `personal-hub-agent`（轻量远程采集）在同一 Cargo workspace 内共享 `probe-core/`（`/proc`/`/sys`/`statvfs`、协议、三网 TCPing、16 项服务检测与手动测速）。探针模块在 `src/modules/probe/`、`web/probe/` 与 `deploy/agent/`，数据独立保存于 `probe.sqlite3`，不进入现有业务变化流与主库备份合同（详见[探针](probe.md)）。
+- `personal-hub`（主服务）与 `personal-hub-agent`（轻量远程采集）在同一 Cargo workspace 内共享 `probe-core/`（`/proc`/`/sys`/`statvfs`、协议、三网 TCPing、16 项服务检测与手动测速）。探针模块在 `src/modules/probe/`、`frontend/src/modules/probe/` 与 `deploy/agent/`，数据独立保存于 `probe.sqlite3`，不进入现有业务变化流与主库备份合同（详见[探针](probe.md)）。
 
 ## 数据库与读取
 

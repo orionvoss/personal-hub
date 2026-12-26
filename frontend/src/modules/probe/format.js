@@ -1,4 +1,4 @@
-import { readDisplayZone } from "/assets/shared/preferences.js";
+import { readDisplayZone } from "@/core/preferences";
 
 export function formatBytes(bytes) {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return "—";

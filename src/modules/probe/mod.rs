@@ -7,7 +7,6 @@ pub(crate) mod billing;
 pub(crate) mod http;
 pub(crate) mod ingest;
 pub(crate) mod ip_quality;
-pub(crate) mod page;
 pub(crate) mod queries;
 pub(crate) mod runtime;
 pub(crate) mod storage;

@@ -53,8 +53,8 @@ function runtime(source, store, version, options = {}) {
   };
 }
 
-async function registrationRequiresExplicitReload(source) {
-  const events = new Map(), elements = [], messages = [], announcements = [];
+async function registrationRequiresExplicitReload() {
+  const events = new Map(), messages = [], announcements = [];
   let reloads = 0;
   const waiting = { state: "installed", postMessage: (message) => messages.push(message) };
   const result = { waiting, active: {}, installing: null, addEventListener() {}, update: async () => {} };
@@ -67,29 +67,33 @@ async function registrationRequiresExplicitReload(source) {
       return result;
     },
   } };
-  const document = {
-    createElement(tag) { const element = { tag, setAttribute() {}, append() {} }; elements.push(element); return element; },
-    dispatchEvent(event) { announcements.push(event); },
-    body: { append() {} },
-  };
-  const context = createContext({
-    CustomEvent: class { constructor(type, { detail }) { this.type = type; this.detail = detail; } },
-    isSecureContext: true, navigator, document, window: { location: { reload() { reloads++; } } },
-  });
-  new Script(source.replace("export function", "function")).runInContext(context);
-  await context.registerOfflineShell();
-  assert.equal(messages.length, 0);
-  assert.equal(reloads, 0);
-  const update = elements.find((element) => element.tag === "button");
-  assert.equal(update.hidden, false);
-  assert.equal(announcements.length, 1);
-  assert.equal(announcements[0].type, "personal-hub-shell-update");
-  assert.equal(announcements[0].detail.confirmation, update);
-  update.onclick();
-  assert.equal(messages[0].type, "activate-saved-shell");
-  assert.equal(reloads, 0);
-  events.get("controllerchange")();
-  assert.equal(reloads, 1);
+  const { registerShellController } = await import("../frontend/src/core/service-worker.ts");
+  const saved = Object.getOwnPropertyDescriptors(globalThis);
+  try {
+    Object.defineProperties(globalThis, {
+      isSecureContext: { value: true, configurable: true },
+      navigator: { value: navigator, configurable: true },
+      window: { value: { location: { reload() { reloads++; } } }, configurable: true },
+    });
+    const controller = registerShellController((status) => announcements.push(status));
+    await Promise.resolve();
+    assert.equal(messages.length, 0);
+    assert.equal(reloads, 0);
+    assert.equal(announcements.length, 1);
+    assert.equal(announcements[0].state, "update-available");
+    assert.equal(announcements[0].hasUpdate, true);
+    controller.applyUpdate();
+    assert.equal(messages[0].type, "activate-saved-shell");
+    assert.equal(reloads, 0);
+    events.get("controllerchange")();
+    assert.equal(reloads, 1);
+    controller.unsubscribe();
+  } finally {
+    for (const key of ["navigator", "window", "isSecureContext"]) {
+      if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
+      else delete globalThis[key];
+    }
+  }
 }
 
 export async function checkOfflineShell() {
@@ -140,7 +144,7 @@ export async function checkOfflineShell() {
   await runtime(source, store, "third").run("install");
   await second.run("activate");
   assert.deepEqual([...store.keys()], ["unrelated-cache", prefix + "second", prefix + "third"]);
-  await registrationRequiresExplicitReload(await readFile(new URL("../web/shared/service-worker.js", import.meta.url), "utf8"));
+  await registrationRequiresExplicitReload();
 }
 
 if (typeof process !== "undefined" && process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

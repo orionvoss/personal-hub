@@ -1,7 +1,9 @@
+import { isNetworkFailure } from "/assets/shared/offline.js";
+import { $ } from "/assets/shared/dom.js";
 import { createAccess } from "/assets/shared/access.js";
 
-const access = createAccess("entry");
-const form = document.querySelector("form"), field = form.querySelector("input");
+const access = createAccess();
+const form = document.querySelector("form"), field = $("login-key");
 const [toggle, submit] = form.querySelectorAll("button"), status = form.querySelector("p");
 const next = new URLSearchParams(location.search).get("next");
 const destinations = ["/", "/calendar", "/finance", "/materials", "/mail", "/probe"];
@@ -22,7 +24,7 @@ form.onsubmit = async (event) => {
     await access.login(key);
     location.replace(destinations.includes(next) ? next : "/");
   } catch (error) {
-    status.textContent = error.code === "network" ? "无法连接，请检查网络。"
+    status.textContent = isNetworkFailure(error) ? "无法连接，请检查网络。"
       : error.status === 429 ? "尝试次数过多，请稍后再试。"
       : error.status === 401 || !/^phubk2_[a-f0-9]{64}$/.test(key) ? "登录失败，请核对访问密钥。"
       : "暂时无法登录，请刷新后重试。";

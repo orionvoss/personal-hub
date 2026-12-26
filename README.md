@@ -1,6 +1,6 @@
 # Personal Hub
 
-Rust 模块化单体的个人自托管管理系统（Cargo workspace：`personal-hub`、`probe-core`、`agent`）。单个主服务、SQLite 数据库和内置原生网页提供 **日程、记账、资料、邮件** 四个内置核心模块及独立的 **探针** 模块，运行无需 Python、Node 或前端构建服务；自建域名邮箱时另运行 Mox，负责入站 SMTP 收信与 IMAP 原件保存。
+Rust 模块化单体的个人自托管管理系统（Cargo workspace：`personal-hub`、`probe-core`、`agent`）。单个主服务、SQLite 数据库和内置单页工作台提供 **日程、记账、资料、邮件** 四个内置核心模块及独立的 **探针** 模块，运行无需 Python、Node 或前端构建服务；自建域名邮箱时另运行 Mox，负责入站 SMTP 收信与 IMAP 原件保存。
 
 > 单所有者开发版，使用空目录初始化。网页和 MCP 在本机从同一把 `phubk2_` 访问密钥派生登录凭据。所有会话对四个业务模块同权，各客户端可按需读取。工作台可查看和撤销会话。
 

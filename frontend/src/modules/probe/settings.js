@@ -1,9 +1,10 @@
-import { node } from "/assets/shared/dom.js";
+import { node } from "./dom.js";
 import { formatBytes } from "./format.js";
 
 function numField(labelText, id, value, min, max) {
   const lab = node("label", labelText);
   const input = document.createElement("input");
+  input.required = true;
   input.type = "number";
   input.id = id;
   input.min = String(min);
@@ -101,6 +102,8 @@ export function renderSettingsView(container, data, callbacks) {
         nic_filter: cfg.nic_filter || null,
         offline_timeout_secs: Number(fOff.input.value),
       });
+    } catch (error) {
+      callbacks.show(error);
     } finally {
       if (saveBtn.isConnected) {
         saveBtn.disabled = false;
@@ -119,6 +122,8 @@ export function renderSettingsView(container, data, callbacks) {
   );
   const pruneRow = node("div", undefined, "probe-inline-actions");
   const daysInp = document.createElement("input");
+  daysInp.required = true;
+  daysInp.setAttribute("aria-label", "保留天数");
   daysInp.type = "number";
   daysInp.min = "1";
   daysInp.max = "3650";
@@ -127,12 +132,15 @@ export function renderSettingsView(container, data, callbacks) {
   pruneBtn.type = "button";
   pruneBtn.onclick = async () => {
     const days = Number(daysInp.value);
-    if (!confirm(`清理早于 ${days} 天的监控历史？`)) return;
+    if (!daysInp.reportValidity()) return;
+    if (!await callbacks.ask("清理历史", `清理早于 ${days} 天的监控历史？`)) return;
     if (pruneBtn.disabled) return;
     pruneBtn.disabled = true;
     pruneBtn.textContent = "清理中…";
     try {
       await callbacks.onPrune(days);
+    } catch (error) {
+      callbacks.show(error);
     } finally {
       if (pruneBtn.isConnected) {
         pruneBtn.disabled = false;

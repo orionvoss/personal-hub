@@ -1,4 +1,4 @@
-import { node } from "/assets/shared/dom.js";
+import { node } from "./dom.js";
 import {
   barToneClass,
   formatMs,
@@ -17,11 +17,11 @@ import {
 function makeMeter(label, pct, value = formatPct(pct)) {
   const row = node("div", undefined, "probe-meter-row");
   const lab = node("span", label, "probe-meter-label");
-  const track = node("div", undefined, "probe-bar-track");
-  const fill = node("div", undefined, "probe-bar-fill " + barToneClass(pct));
-  const clamped = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
-  fill.style.width = clamped + "%";
-  track.append(fill);
+  const track = node("progress", undefined, "probe-bar-track " + barToneClass(pct));
+  track.setAttribute("aria-label", label);
+  track.max = 100;
+  track.value = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
+  track.setAttribute("aria-valuetext", value);
   const val = node(
     "span",
     value,
@@ -99,6 +99,7 @@ export function renderOverview(data, state, onOpenServer) {
   document.getElementById("count-offline").textContent = String(counts.offline);
 
   for (const pill of document.querySelectorAll("[data-status-filter]")) {
+    pill.setAttribute("aria-pressed", String(pill.dataset.statusFilter === state.statusFilter));
     pill.classList.toggle("is-active", pill.dataset.statusFilter === state.statusFilter);
   }
 
@@ -145,7 +146,11 @@ export function renderOverview(data, state, onOpenServer) {
   grid.replaceChildren();
   empty.hidden = list.length > 0;
   document.getElementById("probe-history-key").hidden = !list.some((s) => s.net_history?.length);
-  if (!list.length) return;
+  if (!list.length) {
+    empty.querySelector("h2").textContent = all.length ? "没有符合筛选的服务器" : "暂无服务器";
+    empty.querySelector("p").textContent = all.length ? "切换到全部查看其他节点。" : "点击「添加服务器」接入远程节点。";
+    return;
+  }
 
   for (const s of list) {
     const card = node("article", undefined, "probe-card" + (s.online ? "" : " is-offline"));

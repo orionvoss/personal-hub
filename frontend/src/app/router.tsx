@@ -16,9 +16,8 @@ export const SPA_ROUTES = new Set<string>([
   "/finance",
   "/calendar",
   "/mail",
+  "/probe",
 ]);
-
-export const LEGACY_ROUTES = new Set<string>(["/probe"]);
 
 export function isSpaPath(href: string): boolean {
   try {
@@ -57,10 +56,6 @@ export function RouterProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onPopState = () => {
-      if (!SPA_ROUTES.has(window.location.pathname)) {
-        window.location.reload();
-        return;
-      }
       setLocation((prev) => readLocation(prev.locationKey + 1));
     };
     const onHashChange = () => {
@@ -83,27 +78,20 @@ export function RouterProvider({ children }: { children: ReactNode }) {
 
   const navigate = useCallback(
     (href: string, options?: { replace?: boolean }) => {
-      if (isSpaPath(href)) {
-        const url = new URL(href, window.location.origin);
-        const nextUrl = `${url.pathname}${url.search}${url.hash}`;
-        if (options?.replace) {
-          window.history.replaceState(window.history.state, "", nextUrl);
-        } else {
-          window.history.pushState(null, "", nextUrl);
-        }
-        setLocation((prev) => ({
-          pathname: url.pathname,
-          search: url.search,
-          hash: url.hash,
-          locationKey: prev.locationKey + 1,
-        }));
-        return;
-      }
+      if (!isSpaPath(href)) throw new Error("未知的工作台路由。");
+      const url = new URL(href, window.location.origin);
+      const nextUrl = `${url.pathname}${url.search}${url.hash}`;
       if (options?.replace) {
-        window.location.replace(href);
+        window.history.replaceState(window.history.state, "", nextUrl);
       } else {
-        window.location.assign(href);
+        window.history.pushState(null, "", nextUrl);
       }
+      setLocation((prev) => ({
+        pathname: url.pathname,
+        search: url.search,
+        hash: url.hash,
+        locationKey: prev.locationKey + 1,
+      }));
     },
     [],
   );

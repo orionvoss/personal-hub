@@ -1,4 +1,4 @@
-//! Common static responses, shared browser asset catalog, and routing; domain catalogs live beside their modules.
+//! Hardened static responses and shared login dependencies.
 use crate::core::storage::Database;
 use axum::{
     Router,
@@ -16,54 +16,6 @@ pub(crate) type StaticAsset = (&'static str, &'static str);
 
 pub(crate) const ASSETS: &[StaticAsset] = &[
     (
-        "/assets/shared/basecoat-1.1.0.min.css",
-        include_str!("../../../web/shared/basecoat-1.1.0.min.css"),
-    ),
-    (
-        "/assets/shared/workspace.css",
-        include_str!("../../../web/shared/workspace.css"),
-    ),
-    (
-        "/assets/shared/date-picker.js",
-        include_str!("../../../web/shared/date-picker.js"),
-    ),
-    (
-        "/assets/shared/date-picker.css",
-        include_str!("../../../web/shared/date-picker.css"),
-    ),
-    (
-        "/assets/shared/shell.js",
-        include_str!("../../../web/shared/shell.js"),
-    ),
-    (
-        "/assets/shared/workspace.js",
-        include_str!("../../../web/shared/workspace.js"),
-    ),
-    (
-        "/assets/shared/theme-init.js",
-        include_str!("../../../web/shared/theme-init.js"),
-    ),
-    (
-        "/assets/shared/search.js",
-        include_str!("../../../web/shared/search.js"),
-    ),
-    (
-        "/assets/shared/preferences.js",
-        include_str!("../../../web/shared/preferences.js"),
-    ),
-    (
-        "/assets/shared/references.js",
-        include_str!("../../../web/shared/references.js"),
-    ),
-    (
-        "/assets/shared/access.css",
-        include_str!("../../../web/shared/access.css"),
-    ),
-    (
-        "/assets/shared/hub-key.js",
-        include_str!("../../../web/shared/hub-key.js"),
-    ),
-    (
         "/assets/shared/access.js",
         include_str!("../../../web/shared/access.js"),
     ),
@@ -72,24 +24,20 @@ pub(crate) const ASSETS: &[StaticAsset] = &[
         include_str!("../../../web/shared/dom.js"),
     ),
     (
-        "/assets/shared/requests.js",
-        include_str!("../../../web/shared/requests.js"),
-    ),
-    (
-        "/assets/shared/sync.js",
-        include_str!("../../../web/shared/sync.js"),
-    ),
-    (
-        "/assets/shared/service-worker.js",
-        include_str!("../../../web/shared/service-worker.js"),
+        "/assets/shared/hub-key.js",
+        include_str!("../../../web/shared/hub-key.js"),
     ),
     (
         "/assets/shared/offline.js",
         include_str!("../../../web/shared/offline.js"),
     ),
     (
-        "/assets/shared/offline.css",
-        include_str!("../../../web/shared/offline.css"),
+        "/assets/shared/preferences.js",
+        include_str!("../../../web/shared/preferences.js"),
+    ),
+    (
+        "/assets/shared/requests.js",
+        include_str!("../../../web/shared/requests.js"),
     ),
 ];
 
@@ -151,7 +99,7 @@ pub(crate) fn page_asset(path: &str, body: &'static str) -> Response {
     let mut response = asset("text/html; charset=utf-8", body);
     if matches!(
         path,
-        "/" | "/materials" | "/finance" | "/calendar" | "/mail"
+        "/" | "/materials" | "/finance" | "/calendar" | "/mail" | "/probe"
     ) {
         let policy = response
             .headers_mut()

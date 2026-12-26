@@ -1,4 +1,4 @@
-import { node } from "/assets/shared/dom.js";
+import { node } from "./dom.js";
 import { buildLineChart, buildTrafficBarChart } from "./charts.js";
 import {
   carrierLabel,
@@ -115,6 +115,10 @@ export function renderDetailView({
   updateDetailSubtitle(detail);
 
   const body = document.getElementById("detail-body");
+  const expanded = new Set(Array.from(body.querySelectorAll(".probe-service details[open]"),
+    (item) => item.closest(".probe-service").dataset.service));
+  const focused = document.activeElement;
+  const service = focused?.closest(".probe-service")?.dataset.service;
   body.replaceChildren();
 
   if (activeTab === "summary") {
@@ -125,6 +129,12 @@ export function renderDetailView({
     renderTrafficTab(body, detail);
   } else if (activeTab === "services") {
     renderServicesTab(body, detail, actions);
+    for (const card of body.querySelectorAll(".probe-service")) {
+      if (expanded.has(card.dataset.service)) card.querySelector("details").open = true;
+      if (service === card.dataset.service) {
+        card.querySelector(focused.matches("summary") ? "summary" : ".probe-retest").focus({ preventScroll: true });
+      }
+    }
   } else if (activeTab === "info") {
     renderInfoTab(body, detail);
   }
@@ -156,7 +166,7 @@ export function updateSummaryStats(detail, flash = false) {
   const diskTotal = d?.disk_total_bytes ?? m?.disk_total_bytes ?? null;
   const diskAvail = d?.disk_avail_bytes ?? m?.disk_avail_bytes ?? null;
   const cpuSub = m
-    ? (m.cpu_steal_pct > 0 ? `Steal ${formatPct(m.cpu_steal_pct)} · ` : "") + `负载 ${m.load1}/${m.load5}/${m.load15}`
+    ? `Steal ${formatPct(m.cpu_steal_pct)} · 负载 ${m.load1}/${m.load5}/${m.load15}`
     : "";
   const cpuTitle = m ? `Steal ${formatPct(m.cpu_steal_pct)} · 负载 ${m.load1} / ${m.load5} / ${m.load15}` : "";
   grid.replaceChildren(
@@ -198,6 +208,7 @@ export function updateSummaryChart(metricsSeries, metricsRange, loading, onRange
     body.append(buildLineChart({
       labels: pts.map((p) => p.ts),
       range: metricsRange,
+      interval: { "24h": 120, "7d": 900, "30d": 3600 }[metricsRange],
       unit: "%",
       maxY: 100,
       series: [
@@ -325,6 +336,9 @@ export function updateNetQualitySection(netQuality, netRange, loading, onRange, 
   pTable.append(ptb);
   pWrap.append(pTable);
   peakHost.replaceChildren(pWrap);
+  const excluded = peakRows.reduce((sum, row) =>
+    sum + (row.peak_unmeasurable_samples || 0) + (row.offpeak_unmeasurable_samples || 0), 0);
+  if (excluded) peakHost.append(node("p", "已排除不可测样本 " + excluded + " 条", "meta"));
 
   const seriesMap = netQuality?.series || {};
   const tsSet = new Set();
@@ -346,6 +360,7 @@ export function updateNetQualitySection(netQuality, netRange, loading, onRange, 
     buildLineChart({
       labels,
       range: netRange,
+      interval: bSecs,
       unit: "ms",
       series: [
         { name: "电信", values: bucketLookup("telecom"), lineClass: "probe-line-ct", dotClass: "probe-legend-ct" },
@@ -507,7 +522,7 @@ function renderNetworkTab(body, detail, netQuality, netRange, loading, actions) 
   const peakHost = node("div");
   peakHost.id = "probe-net-peak";
   const known = families(detail.server);
-  peakHost.dataset.family = known[0] ?? 4;
+  peakHost.dataset.family = known.includes(detail.netFamily) ? detail.netFamily : known[0] ?? 4;
   if (known.length > 1) {
     const tabs = node("div", undefined, "probe-inline-actions");
     tabs.id = "probe-net-family";
@@ -515,6 +530,7 @@ function renderNetworkTab(body, detail, netQuality, netRange, loading, actions) 
       const tab = node("button", "IPv" + v, "probe-family");
       tab.type = "button";
       tab.dataset.family = v;
+      tab.addEventListener("click", () => { detail.netFamily = v; });
       tabs.append(tab);
     }
     titleBox.append(tabs);

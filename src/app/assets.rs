@@ -1,9 +1,8 @@
-//! Assemble static home, shared, and domain asset catalogs once for HTTP routes and the offline shell.
+//! Single catalog for workbench routes and the offline shell.
 use crate::core::{
     http::{SHARED_ASSETS, StaticAsset, asset_routes, cached_asset, etag_for, page_asset},
     storage::Database,
 };
-use crate::modules::probe;
 use axum::{Router, http::HeaderMap, routing::get};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -11,62 +10,23 @@ use std::sync::{Arc, LazyLock};
 
 include!(concat!(env!("OUT_DIR"), "/frontend_assets.rs"));
 
-const HOME_ASSETS: &[StaticAsset] = &[
-    ("/assets/domains.js", include_str!("../../web/domains.js")),
+const PAGES: &[StaticAsset] = &[
     ("/", FRONTEND_INDEX_HTML),
     ("/materials", FRONTEND_INDEX_HTML),
     ("/finance", FRONTEND_INDEX_HTML),
     ("/calendar", FRONTEND_INDEX_HTML),
     ("/mail", FRONTEND_INDEX_HTML),
-];
-
-const GROUPS: &[&[StaticAsset]] = &[
-    HOME_ASSETS,
-    FRONTEND_ASSETS,
-    SHARED_ASSETS,
-    probe::page::ASSETS,
+    ("/probe", FRONTEND_INDEX_HTML),
 ];
 
 const WORKER: &str = include_str!("../../web/service-worker.js");
-const WORKSPACE_HEADER: &str = include_str!("../../web/shared/workspace-header.html");
-
-fn sources() -> impl Iterator<Item = StaticAsset> {
-    GROUPS.iter().flat_map(|group| group.iter().copied())
-}
-
-static PAGES: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
-    sources()
-        .filter(|(path, _)| !path.starts_with("/assets/"))
-        .map(|(path, source)| (path, workspace_page(path, source)))
-        .collect()
-});
-
-fn workspace_page(path: &str, source: &str) -> String {
-    if matches!(
-        path,
-        "/" | "/materials" | "/finance" | "/calendar" | "/mail"
-    ) {
-        return source.to_owned();
-    }
-    let (title, refresh) = match path {
-        "/probe" => ("探针", "刷新数据"),
-        _ => unreachable!("workspace page {path}"),
-    };
-    let (before, after) = source
-        .split_once("<!-- workspace-header -->")
-        .expect("workspace page header");
-    let link = format!("href=\"{path}\" data-workspace-link");
-    let header = WORKSPACE_HEADER
-        .replacen(&link, &format!("{link} aria-current=\"page\""), 1)
-        .replace("{{title}}", title)
-        .replace("{{refresh}}", refresh);
-    format!("{before}{header}{after}")
-}
 
 fn files() -> impl Iterator<Item = StaticAsset> {
-    sources()
-        .filter(|(path, _)| path.starts_with("/assets/"))
-        .chain(PAGES.iter().map(|(path, source)| (*path, source.as_str())))
+    PAGES
+        .iter()
+        .chain(FRONTEND_ASSETS)
+        .chain(SHARED_ASSETS)
+        .copied()
 }
 
 fn hex(bytes: &[u8]) -> String {

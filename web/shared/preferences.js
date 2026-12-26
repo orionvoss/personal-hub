@@ -35,13 +35,3 @@ export function saveDisplayZone(value) {
   window.dispatchEvent(new CustomEvent("personal-hub-display-zone", { detail: { zone } }));
   return true;
 }
-
-export function localTimestamp(instant) {
-  return new Date(instant).toLocaleString("zh-CN", { timeZone: readDisplayZone(), hourCycle: "h23" });
-}
-
-if (typeof window !== "undefined") window.addEventListener("storage", (event) => {
-  if (event.key !== prefix + "display-zone") return;
-  activeDisplayZone = undefined;
-  window.dispatchEvent(new CustomEvent("personal-hub-display-zone", { detail: { zone: readDisplayZone() } }));
-});

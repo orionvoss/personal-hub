@@ -1,11 +1,7 @@
-import { node } from "/assets/shared/dom.js";
+import { node } from "./dom.js";
 import { formatBytes, formatMs, formatShortTime } from "./format.js";
 
-const SVG_NS = document.querySelector("svg")?.namespaceURI || (() => {
-  const d = document.createElement("div");
-  d.innerHTML = "<svg></svg>";
-  return d.firstChild.namespaceURI;
-})();
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 function svgEl(tag, attrs = {}) {
   const el = document.createElementNS(SVG_NS, tag);
@@ -16,16 +12,17 @@ function svgEl(tag, attrs = {}) {
 }
 
 /** Build an interactive multi-line SVG chart supporting hover & touch tooltips. */
-export function buildLineChart({ series, labels, range, unit = "", maxY = null, emptyText = "暂无足够采样数据" }) {
+export function buildLineChart({ series, labels, range, interval, unit = "", maxY = null, emptyText = "暂无足够采样数据" }) {
   const wrap = node("div", undefined, "probe-chart-wrap");
   if (!labels || !labels.length || !series.some((s) => s.values.some((v) => Number.isFinite(v)))) {
     wrap.append(node("p", emptyText, "meta"));
     return wrap;
   }
 
-  const width = 760;
+  const compact = window.matchMedia("(max-width: 600px)").matches;
+  const width = compact ? 380 : 760;
   const height = 220;
-  const padL = 44;
+  const padL = 56;
   const padR = 14;
   const padT = 16;
   const padB = 26;
@@ -42,7 +39,8 @@ export function buildLineChart({ series, labels, range, unit = "", maxY = null, 
     peak = peak > 0 ? peak * 1.15 : 10;
   }
 
-  const xAt = (i) => padL + (labels.length === 1 ? innerW / 2 : (i / (labels.length - 1)) * innerW);
+  const span = labels.at(-1) - labels[0];
+  const xAt = (i) => padL + (span ? (labels[i] - labels[0]) / span : 0.5) * innerW;
   const yAt = (v) => padT + innerH - (Math.max(0, Math.min(peak, v)) / peak) * innerH;
 
   const svg = svgEl("svg", {
@@ -61,21 +59,21 @@ export function buildLineChart({ series, labels, range, unit = "", maxY = null, 
       stroke: "#2d3748", "stroke-width": 1, "stroke-dasharray": i === 0 ? "" : "3 3",
     }));
     const t = svgEl("text", {
-      x: padL - 6, y: y + 4, "text-anchor": "end", fill: "#aab6cb", "font-size": 10,
+      x: padL - 6, y: y + 4, "text-anchor": "end", fill: "#aab6cb", "font-size": 11,
     });
     t.textContent = (val >= 100 ? Math.round(val) : Math.round(val * 10) / 10) + unit;
     svg.append(t);
   }
 
   // X axis labels (4–5 ticks)
-  const tickCount = Math.min(5, labels.length);
+  const tickCount = Math.min(compact ? 3 : 5, labels.length);
   for (let i = 0; i < tickCount; i++) {
-    const idx = tickCount === 1 ? 0 : Math.round((i / (tickCount - 1)) * (labels.length - 1));
+    const ratio = tickCount === 1 ? .5 : i / (tickCount - 1);
     const t = svgEl("text", {
-      x: xAt(idx), y: height - 6, "text-anchor": i === 0 ? "start" : i === tickCount - 1 ? "end" : "middle",
-      fill: "#aab6cb", "font-size": 10,
+      x: padL + ratio * innerW, y: height - 6, "text-anchor": i === 0 ? "start" : i === tickCount - 1 ? "end" : "middle",
+      fill: "#aab6cb", "font-size": 11,
     });
-    t.textContent = formatShortTime(labels[idx], range);
+    t.textContent = formatShortTime(labels[0] + ratio * span, range);
     svg.append(t);
   }
 
@@ -88,6 +86,10 @@ export function buildLineChart({ series, labels, range, unit = "", maxY = null, 
       if (!Number.isFinite(v)) {
         penDown = false;
         continue;
+      }
+      if (labels[i] - labels[i - 1] > interval) penDown = false;
+      if (!penDown && (!Number.isFinite(s.values[i + 1]) || labels[i + 1] - labels[i] > interval)) {
+        svg.append(svgEl("circle", { cx: xAt(i), cy: yAt(v), r: 2, class: s.lineClass, fill: "none" }));
       }
       d += (penDown ? " L" : "M") + xAt(i).toFixed(1) + " " + yAt(v).toFixed(1);
       penDown = true;
@@ -119,10 +121,10 @@ export function buildLineChart({ series, labels, range, unit = "", maxY = null, 
     const { x, y } = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
     if (x < padL || x > width - padR || y < padT || y > height - padB) return hideCursor();
 
-    const ratio = (x - padL) / innerW;
-    const idx = Math.round(ratio * (labels.length - 1));
-    cursorLine.setAttribute("x1", x);
-    cursorLine.setAttribute("x2", x);
+    const idx = labels.reduce((best, _, i) =>
+      Math.abs(xAt(i) - x) < Math.abs(xAt(best) - x) ? i : best, 0);
+    cursorLine.setAttribute("x1", xAt(idx));
+    cursorLine.setAttribute("x2", xAt(idx));
     cursorLine.setAttribute("opacity", "0.7");
 
     const lines = [formatShortTime(labels[idx], range)];
@@ -137,7 +139,7 @@ export function buildLineChart({ series, labels, range, unit = "", maxY = null, 
 
   svg.addEventListener("pointermove", showCursor);
   svg.addEventListener("pointerdown", showCursor);
-  svg.addEventListener("pointerleave", hideCursor);
+  svg.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") hideCursor(); });
   svg.addEventListener("pointercancel", hideCursor);
 
   wrap.append(svg, tooltip);
@@ -159,9 +161,10 @@ export function buildTrafficBarChart(dailyRows) {
     wrap.append(node("p", "暂无每日流量统计数据", "meta"));
     return wrap;
   }
-  const width = 760;
+  const compact = window.matchMedia("(max-width: 600px)").matches;
+  const width = compact ? 380 : 760;
   const height = 210;
-  const padL = 58;
+  const padL = 62;
   const padR = 12;
   const padT = 16;
   const padB = 26;
@@ -182,13 +185,13 @@ export function buildTrafficBarChart(dailyRows) {
     svg.append(svgEl("line", {
       x1: padL, y1: y, x2: width - padR, y2: y, stroke: "#2d3748", "stroke-width": 1,
     }));
-    const t = svgEl("text", { x: padL - 6, y: y + 4, "text-anchor": "end", fill: "#aab6cb", "font-size": 10 });
+    const t = svgEl("text", { x: padL - 6, y: y + 4, "text-anchor": "end", fill: "#aab6cb", "font-size": 11 });
     t.textContent = formatBytes(val);
     svg.append(t);
   }
 
   const slot = innerW / rows.length;
-  const barW = Math.max(2, Math.min(12, slot * 0.36));
+  const barW = Math.max(2, Math.min(12, (slot - 3) / 2));
   const tooltip = node("div", "", "probe-chart-tooltip");
   tooltip.hidden = true;
 
@@ -216,12 +219,12 @@ export function buildTrafficBarChart(dailyRows) {
     svg.append(rxBar, txBar, hit);
 
     if (idx === 0 || idx === rows.length - 1 || idx === Math.floor(rows.length / 2)) {
-      const t = svgEl("text", { x: gx, y: height - 6, "text-anchor": "middle", fill: "#aab6cb", "font-size": 10 });
+      const t = svgEl("text", { x: gx, y: height - 6, "text-anchor": "middle", fill: "#aab6cb", "font-size": 11 });
       t.textContent = r.day.slice(5);
       svg.append(t);
     }
   });
-  svg.addEventListener("pointerleave", () => { tooltip.hidden = true; });
+  svg.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") tooltip.hidden = true; });
   wrap.append(svg, tooltip);
 
   const legend = node("div", undefined, "probe-legend");

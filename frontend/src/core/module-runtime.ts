@@ -72,6 +72,7 @@ export interface ModuleRuntimeOptions {
   onActivated?: (own: SyncSession, saved: StoredAreaState) => Promise<void> | void;
   onRefreshed?: (own: SyncSession) => Promise<void> | void;
   onDisconnected?: () => void;
+  beforeLogout?: () => void;
   onSnapshotsChanged?: (own: SyncSession) => void;
   onChangesApplied?: (changes: SyncChange[], own: SyncSession) => void;
 }
@@ -626,6 +627,7 @@ function createModuleRuntime(
     refresh: () => refresh({ sync: true }),
     reconnectOnline,
     beforeLogout: () => {
+      currentOpts.beforeLogout?.();
       io.beforeLogout?.();
     },
     onAuthInvalidated: () => {

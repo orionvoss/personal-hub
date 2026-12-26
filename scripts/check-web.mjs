@@ -1,5 +1,4 @@
-// Native browser sources have no bundler. Check syntax plus the small number of
-// shared persistence/security boundaries without a browser-framework dependency.
+// Check standalone gate/worker scripts and exercise the workbench offline code.
 import { readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";

@@ -13,7 +13,7 @@ import {
 } from "./types";
 
 // Shared IndexedDB database name, store, keys, locks, and channel match web/shared/access.js
-// so migrated SPA modules and legacy pages share one consistent local state.
+// so the login gate and all workbench routes agree on access state.
 const DB_NAME = "personal-hub-client-v24";
 const STORE_NAME = "contexts";
 const GATE_KEY = "shared:access-gate";

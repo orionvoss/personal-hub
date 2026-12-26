@@ -3,7 +3,10 @@ import { RouterProvider, useRouter } from "./app/router";
 import { WorkbenchShell } from "./components/shell/WorkbenchShell";
 import { Skeleton } from "./components/ui/skeleton";
 import { HubProvider } from "./core/hub-context";
-import { HomePage } from "./pages/HomePage";
+const HomePage = lazy(() =>
+  import("./pages/HomePage").then((m) => ({ default: m.HomePage })),
+);
+const ProbePage = lazy(() => import("./pages/ProbePage"));
 
 const MaterialsPage = lazy(() =>
   import("./pages/MaterialsPage").then((m) => ({ default: m.MaterialsPage })),
@@ -33,6 +36,7 @@ function ActiveRoute() {
   const isFinance = pathname === "/finance";
   const isCalendar = pathname === "/calendar";
   const isMail = pathname === "/mail";
+  const isProbe = pathname === "/probe";
   const pageTitle = isMaterials
     ? "资料"
     : isFinance
@@ -41,7 +45,9 @@ function ActiveRoute() {
         ? "日程"
         : isMail
           ? "邮件"
-          : "工作台";
+          : isProbe
+            ? "探针"
+            : "工作台";
 
   useEffect(() => {
     document.title = `${pageTitle} · Personal Hub`;
@@ -50,7 +56,7 @@ function ActiveRoute() {
   return (
     <WorkbenchShell
       pageTitle={pageTitle}
-      hidePendingBanner={isMaterials || isFinance || isCalendar || isMail}
+      hidePendingBanner={isMaterials || isFinance || isCalendar || isMail || isProbe}
     >
       <Suspense fallback={<RouteFallback />}>
         {isMaterials ? (
@@ -61,6 +67,8 @@ function ActiveRoute() {
           <CalendarPage />
         ) : isMail ? (
           <MailPage />
+        ) : isProbe ? (
+          <ProbePage />
         ) : (
           <HomePage />
         )}

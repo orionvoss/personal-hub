@@ -20,7 +20,7 @@ Windows PowerShell 中的完整开发验收入口：
 wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 ~~~
 
-该入口按顺序执行仓库全部 Shell 脚本语法检查（覆盖 `deploy/common.sh`、`scripts/*.sh`（含 `bootstrap-agent.sh` 内层脚本）、`scripts/personal-hubctl`、`scripts/update-personal-hub` 与 `tests/device_sync/probe-install.sh`）、前端工程构建与 CSP 产物校验（`scripts/build-frontend.sh`，CI 下执行 `--ci` 锁定安装）、`fmt --check`、全目标严格 `clippy --workspace --all-targets --locked -D warnings`、构建与 `cargo test --workspace --locked`。真实进程的配置、启动、重启、退出、新库初始化、健康及静态资源回归已归入 `tests/device_sync/core/{startup,assets}.rs`；全新安装、备份恢复与升级在 `core/install.rs` 中由 `cargo test` 一次执行。线上运行期依然是单一 Rust 二进制，零 Node.js 依赖；构建期使用 Node.js 24 LTS（CI 与发布工作流已同步固定）。Rust 资源场景核对新版 `frontend/dist/` 与未迁移旧模块的全部静态文件、同源安全响应头、ETag/门禁隔离和离线外壳清单。
+该入口按顺序执行仓库全部 Shell 脚本语法检查（覆盖 `deploy/common.sh`、`scripts/*.sh`（含 `bootstrap-agent.sh` 内层脚本）、`scripts/personal-hubctl`、`scripts/update-personal-hub` 与 `tests/device_sync/probe-install.sh`）、前端工程构建与 CSP 产物校验（`scripts/build-frontend.sh`，CI 下执行 `--ci` 锁定安装）、`fmt --check`、全目标严格 `clippy --workspace --all-targets --locked -D warnings`、构建与 `cargo test --workspace --locked`。真实进程的配置、启动、重启、退出、新库初始化、健康及静态资源回归已归入 `tests/device_sync/core/{startup,assets}.rs`；全新安装、备份恢复与升级在 `core/install.rs` 中由 `cargo test` 一次执行。线上运行期依然是单一 Rust 二进制，零 Node.js 依赖；构建期使用 Node.js 24 LTS（CI 与发布工作流已同步固定）。Rust 资源场景核对`frontend/dist/` 与独立门禁资源、同源安全响应头、ETag/门禁隔离和离线外壳清单。
 
 工具链由根目录 `rust-toolchain.toml` 统一固定为 `stable`（含 `rustfmt`、`clippy`）。CI 对服务端、Agent、探针、测试、前端、网页、部署、脚本及工作流改动调用同一入口，覆盖四模块、核心、探针与 MCP 的全部常规集成测试。纯文档改动跳过编译，网页检查另行运行。手动发布在 main 的同一提交先执行该入口，失败即停止打包与发布。
 
@@ -82,17 +82,15 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 
 性能 Rust 辅助程序与浏览器探针测量对象不同，环境检查使用空缓存验证依赖下载，不并入日常验收。清理脚本前同时检查源码调用和本表的手工入口，不能把未被 `check-server.sh` 调用视为无用。
 
-## 原生前端维护
+## 工作台与门禁维护
 
-`web/probe/` 为尚未迁移的旧版模块目录，页面/样式和功能实现集中于该目录；通用浏览器能力在 `web/shared/`。无包管理清单、前端构建系统或运行时依赖；修改内置资源后须正常 `cargo build` 并重启隔离夹具再重新加载浏览器（服务不从磁盘热读 `web/`）。资料模块（`/materials`）、记账模块（`/finance`）、日程模块（`/calendar`）与邮件模块（`/mail`）均已迁入 `frontend/`，旧 `web/material/`、`web/finance/`、`web/finance.js`、`web/finance-snapshot.js`、`web/time/`、`web/calendar.js` 与 `web/mail/` 已移除。
+六个页面入口位于 `frontend/src/pages/`，共享会话与离线逻辑位于 `frontend/src/core/`。探针只在线读取和提交任务。独立登录、邀请及 Service Worker 源文件保留在 `web/`，新增登录依赖须同时核对静态路由、前置白名单与导入图。
 
-各领域的 `session.js` 拥有连接、编辑票据和界面锁，业务写入都走 `commit`/`sendPending`。`shared/access.js` 管理 Cookie 登录、每页独立 IndexedDB 与 Web Locks；`shared/requests.js` 统一请求发送、回执分类及持久槽更新；`shared/sync.js` 按整页验证、持久保存、确认顺序恢复。新增领域资源只登记对应领域 Rust `page.rs` 的 `ASSETS`；首页与公共资源分别登记 `app/assets.rs`、`core/http/assets.rs`，`app/assets.rs` 为路由与离线 manifest 共用组装入口。`core/assets` 测试遍历 `web` 文件与 import，验证 MIME、安全头及缓存。
+使用 Node.js 24，先运行 `./scripts/build-frontend.sh`（CI 使用 `--ci`），再运行 `node scripts/check-web.mjs`。后者检查独立脚本语法，并使用前端开发依赖 TypeScript 验证实际的离线状态逻辑与显式重载行为。完整服务验收用 `./scripts/check-server.sh`，其中已包含前端构建与 CSP 检查。资源编译进二进制，改动后需重建并重启隔离夹具。
 
-UI 使用锁定版本的 `web/shared/basecoat-1.1.0.min.css`、共享 `workspace.css` 和原生 `shell.js`，CSS 加载顺序为 Basecoat → 共享工作区 → 领域布局；颜色使用共享设计变量。Basecoat 许可在 `licenses/basecoat-1.1.0.txt`，升级须同步核对上游版本、许可、CSP 兼容及资源大小。
+日常快捷入口与偏好在 `frontend/src/modules/time/dates.ts`、`frontend/src/modules/finance/entry-defaults.ts`、`frontend/src/modules/mail/order.ts` 和 `frontend/src/core/preferences.ts`：待办快捷动作须携带查看版本并保留完整计划／关系，重复发生项保持稳定身份，记账默认值须检查账户有效性并清空金额／备注，页面加载与偏好恢复不得自动写入。共享外壳只控制侧栏、顶部状态和页签可见性。首页只做只读组合，不得新建业务权威或跨币种相加。
 
-日常快捷入口与偏好在 `frontend/src/modules/time/dates.ts`、`frontend/src/modules/finance/entry-defaults.ts`、`frontend/src/modules/mail/order.ts` 和 `shared/preferences.js`：待办快捷动作须携带查看版本并保留完整计划／关系，重复发生项保持稳定身份，记账默认值须检查账户有效性并清空金额／备注，页面加载与偏好恢复不得自动写入。共享外壳只控制侧栏、顶部状态和页签可见性；打开折叠区或隐藏视图调用 `revealPanel()`，保留原对象 ID、表单事件与提交锁。首页只做只读组合，不得新建业务权威或跨币种相加。
-
-按一项功能组织单个文件，复杂功能再拆子文件，边界见[架构](02-architecture.md#文件组织与阅读顺序)。后续维护优先使用现有 Rust／PowerShell 工具，不新增 Python／Node 构建或运行依赖；`scripts/check-web.mjs` 等历史辅助检查仅作开发参考，不作为安装或发布门禁。
+按一项功能组织单个文件，复杂功能再拆子文件，边界见[架构](02-architecture.md#文件组织与阅读顺序)。
 
 ## 浏览器与性能
 

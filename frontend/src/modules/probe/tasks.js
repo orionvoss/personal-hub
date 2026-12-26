@@ -27,6 +27,12 @@ export function createTaskController({
 }) {
   let tracking = null;
 
+  function restoreBusy() {
+    if (!tracking) return;
+    setButtonsBusy(true, tracking.actionKey);
+    if (tracking.serviceBusy !== undefined) setServiceBusy(tracking.serviceBusy, true);
+  }
+
   function stopTracking({ clearNotice = false } = {}) {
     if (!tracking) return;
     const active = tracking;
@@ -105,6 +111,7 @@ export function createTaskController({
         detail.server_time = Math.max(detail.server_time || 0, result.last_seen_at);
         syncOverviewServer(server.id, { last_seen_at: result.last_seen_at, online: true });
       }
+      server.online = true;
       updateDetailSubtitle(detail);
       if (state.detailTab === "summary") {
         updateSummaryStats(detail, true);
@@ -120,6 +127,7 @@ export function createTaskController({
       if (signal.aborted) return;
       if (series.server_id !== server.id) throw failure("invalid_response");
       if (state.detailData !== page) throw new Error("视图已变化，请刷新查看结果。");
+      if (range !== state.netRange) return;
       page.netQuality = series;
       if (state.detailTab === "network") {
         updateNetQualitySection(series, range, false, page.actions.onNetRange, true);
@@ -205,8 +213,8 @@ export function createTaskController({
     tracking = job;
     const signal = job.controller.signal;
     const actionKey = task === "service_check" ? (extra.service_id ? "service_item" : "service_all") : task;
-    setButtonsBusy(true, actionKey);
-    if (job.serviceBusy !== undefined) setServiceBusy(job.serviceBusy, true);
+    job.actionKey = actionKey;
+    restoreBusy();
 
     const cancelCurrent = () => {
       if (tracking !== job || !job.id) return;
@@ -236,7 +244,13 @@ export function createTaskController({
           notice("暂无可查询的公网 IP。", { tone: "info" });
           return;
         }
-        notice("正在查询网络属性…", { tone: "working", persist: true });
+        notice("正在查询网络属性…", {
+          tone: "working", persist: true,
+          cancelAction: () => {
+            stopTracking();
+            notice("已停止等待，服务器仍可能完成属性查询。");
+          },
+        });
         await trackIpQuality(job, page, accepted, targetFamilies, signal);
         return;
       }
@@ -272,6 +286,7 @@ export function createTaskController({
 
   return {
     stopTracking,
+    restoreBusy,
     isTracking: () => Boolean(tracking),
     activeTaskId: () => tracking?.id || null,
     removeActiveTask,

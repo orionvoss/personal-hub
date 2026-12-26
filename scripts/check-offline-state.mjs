@@ -1,6 +1,7 @@
-// Representative local-state invariants; no browser, server, user profile or external dependency.
+// Run the actual workbench and login sources against isolated browser state.
+import { createRequire } from "node:module";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { Script, createContext } from "node:vm";
 import { pathToFileURL } from "node:url";
 import { hkdfSync, webcrypto } from "node:crypto";
@@ -16,7 +17,8 @@ const initial = () => ({ format: 2, client, generation, cursor: 0, snapshots: []
 function surface() {
   const handlers = new Map();
   return {
-    addEventListener(name, fn) { if (!handlers.has(name)) handlers.set(name, []); handlers.get(name).push(fn); },
+    removeEventListener(name, fn) { handlers.get(name)?.delete(fn); },
+    addEventListener(name, fn) { if (!handlers.has(name)) handlers.set(name, new Set()); handlers.get(name).add(fn); },
     dispatchEvent(event) { for (const fn of handlers.get(event.type) || []) fn(event); return true; },
     location: { reload() {} },
   };
@@ -49,14 +51,34 @@ function fakeDatabase(seed) {
     queueMicrotask(() => request.onsuccess()); return request;
   } } };
 }
-async function module(name, names, dependencies = {}) {
-  const source = await readFile(new URL("../web/shared/" + name + ".js", import.meta.url), "utf8");
-  const context = createContext({ structuredClone, TextEncoder, URL, AbortController, setTimeout, clearTimeout,
-    crypto: webcrypto, CustomEvent: class { constructor(type) { this.type = type; } }, ...dependencies });
-  // Static imports may span several lines after formatting.
-  new Script(source.replace(/^import\s+(?:[^;]*?\s+from\s+)?["'][^"'\r\n]+["'];[ \t]*\r?$/gm, "").replace(/^export /gm, "") +
-    "\nglobalThis.exports = {" + names.join(",") + "};", { filename: name + ".js" }).runInContext(context);
-  return context.exports;
+const ts = createRequire(new URL("../frontend/package.json", import.meta.url))("typescript");
+const scripts = new Map();
+
+// Separate module instances reproduce separate browser tabs, including module-level IDB state.
+function browserModules(env) {
+  const context = createContext({ structuredClone, TextEncoder, URL, URLSearchParams, AbortController,
+    setTimeout, clearTimeout, crypto: webcrypto, CustomEvent, ...env, fetch: (...args) => env.fetch(...args) });
+  const modules = new Map();
+  function load(path, base = import.meta.url) {
+    const url = path.startsWith("@/")
+      ? new URL("../frontend/src/" + path.slice(2), import.meta.url)
+      : path.startsWith("/assets/")
+        ? new URL("../web/" + path.slice(8), import.meta.url)
+        : new URL(path, base);
+    if (!url.pathname.endsWith(".js")) url.pathname += ".ts";
+    if (modules.has(url.href)) return modules.get(url.href);
+    if (!scripts.has(url.href)) {
+      const { outputText } = ts.transpileModule(readFileSync(url, "utf8"), {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+      });
+      scripts.set(url.href, new Script("(function(exports, require) {\n" + outputText + "\n})", { filename: url.pathname }));
+    }
+    const exports = {};
+    modules.set(url.href, exports);
+    scripts.get(url.href).runInContext(context)(exports, (name) => load(name, url));
+    return exports;
+  }
+  return load;
 }
 
 async function localRuntime(seed = initial(), options = {}) {
@@ -70,39 +92,36 @@ async function localRuntime(seed = initial(), options = {}) {
       const result = await (typeof options === "function" ? options : run)({}); releases++; return result;
     } } }, BroadcastChannel: options.BroadcastChannel };
   env.fetch = async () => { throw new Error("offline"); };
-  const offline = await module("offline", ["cacheableView", "cachedView", "rememberView", "isNetworkFailure", "offlineChanged"], env);
-  const requests = await module("requests", ["requestJSON", "createBinaryApi", "createPendingWrites", "validVersionReceipt", "writeResultUnknown"], { ...env, ...offline,
-    fetch: (...args) => env.fetch(...args) });
-  const hubKey = await module("hub-key", ["deriveLoginKey"]);
-  const accessModule = await module("access", ["createAccess"], { ...env, ...offline, ...requests, ...hubKey,
-    saveDisplayZone() {}, registerOfflineShell() {} });
-  const access = accessModule.createAccess(area); await access.load();
+  const load = browserModules(env);
+  const offline = load("@/core/offline");
+  const requests = load("@/core/api");
+  const hubKey = load("/assets/shared/hub-key.js");
+  const { createSharedAuth, createModuleAccess } = load("@/core/storage");
+  const sharedAuth = createSharedAuth();
+  const access = createModuleAccess(area, sharedAuth);
+  await access.load();
+  async function login(key) {
+    const entry = load("/assets/shared/access.js").createAccess();
+    await entry.login(key);
+    return access.restore({ allowOffline: false });
+  }
   const own = { clientId: client.id, generation, cursor: 0, state: new Map(), controller: new AbortController(), offline: false };
   const io = { access, session: own, pending: null, busy: false, accessing: false, lock() {} };
-  return { env, io, access, offline, requests, ...hubKey, get releases() { return releases; } };
+  return { env, io, access, login, sharedAuth, offline, requests, ...hubKey, get releases() { return releases; } };
 }
 
-async function checkDomains() {
-  const {
-    timeOffline,
-    timeReferences,
-    financeOffline,
-    financeReferences,
-    mailReferences,
-  } = await module(
-    "../domains",
-    [
-      "timeOffline",
-      "timeReferences",
-      "financeOffline",
-      "financeReferences",
-      "mailReferences",
-    ],
-    {
-      URLSearchParams,
-      createReferenceTools: () => ({}),
-    },
-  );
+function checkDomains(load) {
+  const { timeOffline } = load("@/modules/time/validation");
+  const { financeOffline } = load("@/modules/finance/validation");
+  const { cachedReference, referenceHref, REFERENCE_KIND_LIST } = load("@/core/references");
+  const references = REFERENCE_KIND_LIST.map(([kind]) => ({
+    kind,
+    href: (id) => referenceHref(kind, id),
+    cachedTitle: (item) => cachedReference({ state: new Map([[kind + ":test", item]]) }, { kind, id: "test" }).title,
+  }));
+  const timeReferences = references.filter(({ kind }) => ["todo", "project", "event"].includes(kind));
+  const financeReferences = references.filter(({ kind }) => kind === "finance");
+  const mailReferences = references.filter(({ kind }) => kind === "mail");
   assert.deepEqual(
     Array.from(timeReferences, (entry) => entry.kind),
     ["todo", "project", "event"],
@@ -179,7 +198,7 @@ async function checkDomains() {
   );
   assert.equal(mailReferences[0].cachedTitle({ kind: "folder", data: {} }), "邮件文件夹");
   assert.equal(mailReferences[0].cachedTitle({ kind: "account", data: {} }), "邮箱");
-  return { timeOffline, financeOffline, financeReferences, mailReferences };
+  return { timeOffline, financeOffline };
 }
 
 async function checkCacheRecovery(activateModule, timeSync) {
@@ -246,72 +265,18 @@ async function checkCacheRecovery(activateModule, timeSync) {
 }
 
 export async function checkOfflineState() {
-  const { timeOffline, financeOffline } = await checkDomains();
+  const load = browserModules({ window: surface() });
+  const { activateModule } = load("@/core/sync");
+  const { timeOffline, financeOffline } = checkDomains(load);
+  const { validMailReceipt } = load("@/modules/mail/validation");
+  const { validTimeReceipt } = load("@/modules/time/validation");
   // Whole-state read/modify/write calls must compose, even before the first transaction completes.
   const serial = await localRuntime();
-  const receiptHelpers = { validVersionReceipt: serial.requests.validVersionReceipt };
   const timeSync = {
     entities: {
       todo(todo, safe) { safe(todo.version); },
     },
   };
-  const validTimeReceipt = (item, data) => {
-    const [, area, target] = item.path.split("/");
-    const field = { projects: "project", todos: "todo", events: "event", "event-series": "series", "todo-series": "todo_series" }[area];
-    return !!field && serial.requests.validVersionReceipt(data, field, item.body.id ?? target, item.body.base_version);
-  };
-  const validMailReceipt = (item, data) => {
-    const isObject = (value) => value && typeof value === "object" && !Array.isArray(value);
-    const hasExact = (value, keys) =>
-      isObject(value) && Object.keys(value).sort().join("|") === keys.split(" ").sort().join("|");
-    const sync = /^\/mail\/accounts\/([\w-]+)\/sync$/.exec(item.path);
-    if (sync) {
-      const saved = data?.sync;
-      return (
-        hasExact(saved, "account_id request_id started_at") &&
-        saved.account_id === sync[1] &&
-        saved.request_id === item.body.request_id &&
-        Number.isSafeInteger(saved.started_at) &&
-        saved.started_at > 0
-      );
-    }
-    const mail = data?.mail;
-    if (
-      !hasExact(mail, "id kind version deleted data") ||
-      typeof mail.id !== "string" ||
-      !/^[\w-]{1,64}$/.test(mail.id) ||
-      !Number.isSafeInteger(mail.version) ||
-      mail.version < 1 ||
-      typeof mail.deleted !== "boolean"
-    ) {
-      return false;
-    }
-    if (!mail.deleted) {
-      const requiredKeys = {
-        account: "provider config_id label enabled remote_id address status error last_sync_at",
-        folder: "account_id remote_id parent_remote_id display_name remote_missing",
-        message: "account_id remote_id folder_ids remote_revision subject from to cc reply_to received_at sent_at is_read is_draft remote_missing body raw mime attachments content_complete content_error local",
-      }[mail.kind];
-      if (!requiredKeys || !isObject(mail.data)) return false;
-      const expectedKeys =
-        mail.kind === "message"
-          ? requiredKeys +
-            (Object.hasOwn(mail.data, "thread_id") ? " thread_id" : "") +
-            (Object.hasOwn(mail.data, "bcc") ? " bcc" : "")
-          : requiredKeys;
-      if (!hasExact(mail.data, expectedKeys)) return false;
-    } else if (mail.data !== null) {
-      return false;
-    }
-    const body = item.body;
-    return receiptHelpers.validVersionReceipt(
-      data,
-      "mail",
-      body.mail_object_id ?? body.id ?? item.path.split("/")[3],
-      body.base_version,
-    );
-  };
-
   await Promise.all([
     serial.access.save({ cursor: 1, snapshots: [["todo:t", { id: "t", version: 1 }]] }, client.id),
     serial.access.save({ pending: { path: "/todos/t", method: "PATCH", body: {}, generation } }, client.id),
@@ -413,7 +378,6 @@ export async function checkOfflineState() {
   assert.equal(rejectedCount, 1); assert.equal((await rejectedMail.access.load()).pending, null);
 
   const syncing = await localRuntime();
-  const { activateModule } = await module("sync", ["activateModule"], { ...syncing.env, ...syncing.offline });
   const paths = [];
   syncing.io.api = async (path) => {
     paths.push(path);
@@ -467,6 +431,7 @@ export async function checkOfflineState() {
   cached.io.session.state.set("finance:f", { id: "f", kind: "account", version: 2, deleted: false });
   const detail = await cached.offline.cachedView(cached.access, cached.io.session,
      "/finance/entries/f", "GET", undefined, failure, financeOffline);
+  assert.equal(detail.finance.id, "f");
   cached.env.fetch = async () => new Response("not JSON", { status: 401 });
   await assert.rejects(cached.requests.requestJSON("/auth/session", { method: "GET" }, failure),
     (error) => error.code === "unauthorized" && error.status === 401);
@@ -505,7 +470,7 @@ export async function checkOfflineState() {
   time.access.onBlocked(() => { disconnectedTime++; }); finance.access.onBlocked(() => { disconnectedFinance++; });
   assert.equal((await finance.access.logout()).remotePending, true);
   await tick(); assert(disconnectedTime > 0);
-  await assert.rejects(time.access.restore(), (error) => error.code === "network");
+  await assert.rejects(time.sharedAuth.verifySession(), (error) => error.code === "network");
   await assert.rejects(time.access.assertAccess(), (error) => error.code === "unauthorized");
   const calls = [];
   const connected = async (path, options) => {
@@ -523,11 +488,11 @@ export async function checkOfflineState() {
     return Response.json(data);
   };
   time.env.fetch = connected;
-  await assert.rejects(time.access.restore(), (error) => error.code === "unauthorized");
+  await assert.rejects(time.sharedAuth.verifySession(), (error) => error.code === "unauthorized");
   assert.deepEqual(calls, ["/auth/session", "/auth/logout"], "An existing cookie cannot bypass a blocked shared gate");
   const fresh = await localRuntime({ ...initial(), client: null, generation: null });
   fresh.env.fetch = connected;
-  const loggedIn = await fresh.access.login(syntheticKey);
+  const loggedIn = await fresh.login(syntheticKey);
   assert.equal(loggedIn.client.id, client.id);
   assert.deepEqual([...fresh.env.values.keys()].sort(), ["shared:access-gate", "test"]);
   const persisted = JSON.stringify([...fresh.env.values]);
@@ -538,7 +503,7 @@ export async function checkOfflineState() {
   assert.equal(await fresh.deriveLoginKey(syntheticKey), "phuba1_" + expected.toString("hex"));
   await assert.rejects(() => fresh.deriveLoginKey("phubk1_" + syntheticKey.slice(7)));
   await time.access.invalidateLocal("sync_generation_mismatch");
-  finance.env.fetch = connected; await finance.access.login(syntheticKey);
+  finance.env.fetch = connected; await finance.login(syntheticKey);
   await finance.access.assertAccess();
   assert.equal((await time.access.load()).invalidReason, "sync_generation_mismatch");
   time.env.fetch = async () => { throw new Error("offline"); };

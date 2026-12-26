@@ -94,13 +94,14 @@ function cachedTitleFor(kind: SearchKind, snapshot: SnapshotRecord): string {
         data.note;
       return typeof candidate === "string" && candidate
         ? candidate
-        : REFERENCE_KINDS[kind];
+        : snapshot.kind === "budget" ? "月预算" : REFERENCE_KINDS[kind];
     }
     case "mail": {
       const candidate = data.subject ?? data.display_name ?? data.label ?? data.address;
-      return typeof candidate === "string" && candidate
-        ? candidate
-        : REFERENCE_KINDS[kind];
+      if (typeof candidate === "string" && candidate) return candidate;
+      if (snapshot.kind === "folder") return "邮件文件夹";
+      if (snapshot.kind === "account") return "邮箱";
+      return REFERENCE_KINDS[kind];
     }
   }
 }
