@@ -405,22 +405,6 @@ export function parseTagsInput(value: string): string[] {
   ];
 }
 
-export function parseLinksText(value: string): { kind: string; id: string }[] {
-  return value
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const idx = line.indexOf(":");
-      if (idx === -1) return { kind: "", id: line };
-      return { kind: line.slice(0, idx).trim(), id: line.slice(idx + 1).trim() };
-    });
-}
-
-export function formatLinksText(links: MaterialLink[]): string {
-  return links.map((link) => `${link.kind}:${link.id}`).join("\n");
-}
-
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} 字节`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;

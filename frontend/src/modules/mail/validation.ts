@@ -11,7 +11,6 @@ import {
 import type {
   FolderTreeNode,
   MailAccountData,
-  MailAccountSnapshot,
   MailAccountStatus,
   MailAttachment,
   MailBlobRef,
@@ -21,7 +20,6 @@ import type {
   MailLink,
   MailLocal,
   MailMessageData,
-  MailMessageSnapshot,
   MailProvider,
   MailSnapshot,
 } from "./types";
@@ -31,7 +29,6 @@ const encoder = new TextEncoder();
 export const MAX_MAIL_TAGS = 32;
 export const MAX_MAIL_TAG_BYTES = 64;
 export const MAX_MAIL_LINKS = 32;
-export const MAX_MAIL_QUERY_BYTES = 256;
 export const MAX_MAIL_LABEL_BYTES = 256;
 export const MAX_MAIL_BLOB_BYTES = 33_554_432;
 export const MAX_MAIL_FOLDER_DEPTH = 12;
@@ -761,22 +758,4 @@ export function formatBytesCompact(bytes: number): string {
   if (bytes < 1024) return `${bytes} 字节`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
-}
-
-export function isAccountSnapshot(
-  snapshot: MailSnapshot,
-): snapshot is MailAccountSnapshot {
-  return snapshot.kind === "account";
-}
-
-export function isFolderSnapshot(
-  snapshot: MailSnapshot,
-): snapshot is MailFolderSnapshot {
-  return snapshot.kind === "folder";
-}
-
-export function isMessageSnapshot(
-  snapshot: MailSnapshot,
-): snapshot is MailMessageSnapshot {
-  return snapshot.kind === "message";
 }

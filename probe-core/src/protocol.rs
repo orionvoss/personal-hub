@@ -5,8 +5,6 @@ use serde::{Deserialize, Serialize};
 pub const MAX_REPORT_BATCH_ITEMS: usize = 64;
 pub const MAX_REGISTER_BODY_BYTES: usize = 16 * 1024;
 pub const MAX_REPORT_BODY_BYTES: usize = 512 * 1024;
-pub const MAX_NET_SAMPLES_PER_ROUND: usize = 32;
-pub const MAX_SERVICE_CHECKS_PER_BATCH: usize = 64;
 pub const MAX_NIC_ENTRIES: usize = 32;
 pub const MAX_DISK_MOUNTS: usize = 32;
 
@@ -358,13 +356,6 @@ impl SpeedtestPreset {
         match self {
             Self::Small => 10 * 1024 * 1024,
             Self::Medium => 20 * 1024 * 1024,
-        }
-    }
-
-    pub fn estimated_mb(self) -> u32 {
-        match self {
-            Self::Small => 35,
-            Self::Medium => 70,
         }
     }
 

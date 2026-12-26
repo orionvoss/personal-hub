@@ -1,12 +1,12 @@
 import { AlertTriangle, ChevronDown, Plus, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { ReferencePicker } from "@/components/references/ReferencePicker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import type { WorkspaceIO } from "@/core/types";
-import { ReferencePicker } from "./ReferencePicker";
 import type {
   MaterialEntryData,
   MaterialFileRef,
@@ -742,6 +742,7 @@ export function MaterialEditorDialog({
                 disabled={fieldsDisabled}
                 offline={offline}
                 onChange={setLinks}
+                saveHint="已加入关联列表，保存资料后生效。"
               />
             </div>
           ) : null}

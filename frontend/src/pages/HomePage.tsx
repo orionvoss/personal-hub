@@ -197,7 +197,7 @@ export function HomePage() {
         let [due, planned] = await readToday(day);
         if (ticket !== serialRef.current || own !== io.session) return;
 
-        // Cross-midnight consistency check (mirrors legacy web/home/dashboard.js)
+        // Cross-midnight consistency check
         if (!own.offline && due.reference.today !== day) {
           day = due.reference.today;
           [due, planned] = await readToday(day);
