@@ -159,7 +159,7 @@ pub fn validate_server_url(raw: &str) -> Result<reqwest::Url, String> {
     {
         return Err("server URL must not contain credentials, query, or fragment".to_owned());
     }
-    if url.scheme() == "https" {
+    if url.scheme() == "https" || probe_core::private_agent_addr(raw).is_some() {
         return Ok(url);
     }
     if url.scheme() == "http" && allow_insecure_loopback() {
@@ -169,12 +169,41 @@ pub fn validate_server_url(raw: &str) -> Result<reqwest::Url, String> {
             .trim_matches(['[', ']']);
         let ip: std::net::IpAddr = host
             .parse()
-            .map_err(|_| "insecure HTTP only allowed for literal loopback IP".to_owned())?;
+            .map_err(|_| "HTTP requires a literal private IPv4 or test loopback IP".to_owned())?;
         if ip.is_loopback() {
             return Ok(url);
         }
     }
-    Err("server URL must use HTTPS (set PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK=1 only for local loopback tests)".to_owned())
+    Err("server URL must use HTTPS or HTTP on an RFC1918 IPv4 address (set PERSONAL_HUB_AGENT_ALLOW_INSECURE_LOOPBACK=1 only for local loopback tests)".to_owned())
+}
+
+#[test]
+fn agent_server_url_allows_https_and_only_literal_private_http_origins() {
+    for origin in [
+        "https://agent.example.org",
+        "http://10.8.0.1:3001",
+        "http://172.16.0.1:3001/",
+        "http://192.168.1.1",
+    ] {
+        assert!(validate_server_url(origin).is_ok(), "{origin}");
+    }
+    for origin in [
+        "http://agent.example.org",
+        "http://203.0.113.1:3001",
+        "http://172.32.0.1",
+        "http://0.0.0.0:3001",
+        "http://[::]:3001",
+        "http://[::ffff:10.8.0.1]",
+        "http://169.254.1.1",
+        "http://10.1",
+        "http://10.8.0.1:0",
+        "http://user@10.8.0.1",
+        "http://10.8.0.1/path",
+        "http://10.8.0.1?query",
+        "http://10.8.0.1#fragment",
+    ] {
+        assert!(validate_server_url(origin).is_err(), "{origin}");
+    }
 }
 
 pub fn read_token_file(path: &Path) -> Result<String, String> {

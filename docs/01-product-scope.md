@@ -1,7 +1,7 @@
 # 产品范围与既定需求
 
 Personal Hub 是单人自托管系统。一个 Rust 主服务提供 SQLite 业务存储、HTTPS 网页与原生客户端 API。
-网页仅供通过[私人邀请](deployment.md#https-入口)授权的浏览器使用，之后仍须输入所有者密钥。探针 Agent 使用独立通信域名。
+网页仅供通过[私人邀请](deployment.md#https-入口)授权的浏览器使用，之后仍须输入所有者密钥。探针 Agent 可通过 WireGuard 内网地址或独立 HTTPS 域名接入。
 
 
 当前版本只初始化新库。真实邮箱授权和 VPS 入站留待部署验证。

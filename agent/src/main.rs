@@ -143,14 +143,8 @@ async fn cmd_register(args: &[String]) -> Result<(), String> {
         _ => return Err("specify exactly one of --token-file or --token-stdin".to_owned()),
     };
 
-    let mut cb = reqwest::Client::builder()
+    let client = transport::http_client_builder(server_url.as_str())
         .timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(format!("personal-hub-agent/{AGENT_VERSION}"));
-    if config::allow_insecure_loopback() {
-        cb = cb.no_proxy();
-    }
-    let client = cb
         .build()
         .map_err(|e| format!("cannot build HTTP client: {e}"))?;
 

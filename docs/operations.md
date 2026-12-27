@@ -81,14 +81,14 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 | 配置/行为 | 当前语义 |
 |---|---|
 | PERSONAL_HUB_BIND 未设置 | 127.0.0.1:3000 |
-| 显式监听 | 仅回环数字 IP:端口；IPv6 用 [::1]:3000；端口 0 由 OS 分配 |
+| PERSONAL_HUB_BIND 显式监听 | 仅回环数字 IP:端口；IPv6 用 [::1]:3000；端口 0 由 OS 分配 |
 | PERSONAL_HUB_DB_PATH 未设置 | 启动目录下 data/personal-hub.sqlite3 |
 | 自定义数据库 | 管理命令和服务必须传入同一路径 |
 | PERSONAL_HUB_PUBLIC_ORIGIN | 未设置仅回环 HTTP 开发；设置时须精确 HTTPS origin，无路径/凭据/查询，启用 Secure Cookie |
-| PERSONAL_HUB_AGENT_ORIGIN | 独立的探针 HTTPS 源；缺失或无效时不生成一键安装命令 |
+| PERSONAL_HUB_AGENT_ORIGIN | 独立 HTTPS 源或 [WireGuard 内网 HTTP 源](deployment.md#wireguard-内网-agent)。后者同时指定 Agent 监听地址。缺失或无效时不生成一键安装命令 |
 | 相对/含空格路径 | 按启动目录解析，保留完整路径 |
 | 正常启动 | 读取配置，初始化新库或校验当前结构，再启动 HTTP 服务。重复启动保持世代，版本 30 之前和高于当前版本的库会被拒绝 |
-| 失败/退出 | 无效配置、打开或监听失败退出 1；Ctrl+C 正常退出 0 |
+| 失败/退出 | 主站配置无效、主库打开失败或主站监听失败退出 1。Agent 监听失败不阻塞主站。Ctrl+C 正常退出 0 |
 | 配置来源 | 进程环境；不加载 .env，不更改父进程或系统设置 |
 | 日志 | 生命周期、路径、版本；不记录业务正文、凭据、认证头或摘要 |
 
@@ -120,7 +120,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh curl -
 
 GET /health 保持 200、application/json、精确 15 字节 {"status":"ok"}，仅表示进程存活。
 
-Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设置 PERSONAL_HUB_PUBLIC_ORIGIN=https://hub.example.invalid（用实际域名替换）。DNS 指向服务器 IP，TLS 反向代理使用该域名的可信证书并保留原 Host 和 Origin。代理限制请求大小并对会话接口禁用缓存，明文后端仅在服务器回环监听。网页登录与 MCP 登录的 Host 和 Origin 必须与配置的 HTTPS 入口匹配。生产域名和代理由部署时配置。
+Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设置 PERSONAL_HUB_PUBLIC_ORIGIN=https://hub.example.invalid（用实际域名替换）。DNS 指向服务器 IP，TLS 反向代理使用该域名的可信证书并保留原 Host 和 Origin。代理限制请求大小并对会话接口禁用缓存，主站后端仅在服务器回环监听。网页登录与 MCP 登录的 Host 和 Origin 必须与配置的 HTTPS 入口匹配。生产域名和代理由部署时配置。
 
 Gmail 使用 `PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID`、`_CLIENT_SECRET`、`_REDIRECT_URI`，服务器完成 Google Web OAuth；Outlook/Gmail 的 scope、Testing 限制和最少配置步骤见[OAuth 配置](mail.md#gmail-与-outlook-oauth-只读授权)。断开仅删除 Hub 连接凭据和授权状态，不撤销提供方账户里整个应用的授权。
 

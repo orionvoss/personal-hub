@@ -47,7 +47,7 @@ prefix/
   run/ logs/             # 管理锁、精确进程记录、私有服务日志
 ```
 
-编辑 `config/personal-hub.env`。格式是逐行 `KEY=原文`，不加引号、不写 `export`、不使用 `$变量`、反引号或 shell 替换；解析器不执行配置代码，只允许列出的应用变量。值中的空格按原样保留，空值视为未设置。管理入口以该文件为唯一应用环境来源，不继承调用 shell 的 `PERSONAL_HUB_*` 值。数据库路径保持在安装前缀内；后端监听仅支持 `127.0.0.1:端口` 或 `[::1]:端口`。
+编辑 `config/personal-hub.env`。格式是逐行 `KEY=原文`，不加引号、不写 `export`、不使用 `$变量`、反引号或 shell 替换；解析器不执行配置代码，只允许列出的应用变量。值中的空格按原样保留，空值视为未设置。管理入口以该文件为唯一应用环境来源，不继承调用 shell 的 `PERSONAL_HUB_*` 值。数据库路径保持在安装前缀内；主站监听仅支持 `127.0.0.1:端口` 或 `[::1]:端口`。
 
 然后在本机交互终端明确初始化：
 
@@ -77,9 +77,26 @@ prefix/
 
 Hub 同时处理 SIGINT 和 SIGTERM。收到信号后先停止接入，HTTP 连接最多允许 10 秒传输收尾，再关闭仍阻塞的读写；已正常排空时立即继续停机，不等待满 10 秒。数据库事务及后台邮件操作仍按各自恢复流程收尾，因此这不是整个进程的统一退出上限。连接中断后的写请求须用原 request_id 核对回执；相关停机审计说明归档在 Git 标签 `archive/milestone-reports-2026-11`。
 
+## WireGuard 内网 Agent
+
+在 `config/personal-hub.env` 保留主站的回环监听和公网 HTTPS 源。将下例的域名和私有地址换成实际值，Agent 地址应为主服务器自己的 WireGuard IPv4。
+
+~~~ini
+PERSONAL_HUB_BIND=127.0.0.1:3000
+PERSONAL_HUB_PUBLIC_ORIGIN=https://hub.example.com
+PERSONAL_HUB_AGENT_ORIGIN=http://192.168.90.1:3001
+~~~
+
+- 网页和 MCP 继续经 Nginx 的公网 HTTPS 入口转到回环地址，保留主站 Host 和 Origin。公网入口屏蔽 `/health` 和 `/probe/agent/`，不转发到内网端口。
+- Agent 直连上述私有地址，无需 Agent 域名、证书或反向代理。由部署环境保证流量经 WireGuard 加密并限制可达节点，禁止将端口映射或开放到公网。应用只接受 RFC1918 数字 IPv4，拒绝通配地址和端口 0。省略端口时使用 HTTP 默认端口 80。
+- 同一 Hub 进程在私有地址上只提供 `POST /probe/agent/register`、`POST /probe/agent/report` 和 `GET /probe/agent/tasks`。主站不挂载这三个接口，更改 Host 也无法访问。两种 Agent 接入方式二选一。
+- 启动时地址尚未就绪，Hub 每 5 秒重试绑定，主站可独立使用。其他绑定错误（如端口占用）记入日志，排除后重启 Hub。主站 `/health` 只反映主站就绪，另查日志 `private Agent listener ready` 和[探针页面](probe.md)的上报状态。
+
 ## HTTPS 入口
 
 生产目标为 Debian 13 x86_64，最低规划 1 核、2 GB 内存和 1 GB Swap。以下均为示例，首次启用时保留 SSH 管理终端、原 Hub 密钥及升级前备份。
+
+以下双域名步骤适用于 Agent 也走 HTTPS 的部署。使用 WireGuard 内网 Agent 时仅为主站配置 HTTPS，沿用上节的 Agent 地址。
 
 1. 先保存编辑、关闭旧网页。hub.example.com 和 agent.example.com 的 A／AAAA 暂时都指向 B，根域和 www 不设站点，mail 保留给邮件。核对旧站已设置正确的主站 HTTPS 源。若更换主站域名，同步调整邮件提供方和本机回调 URL 至主站 /mail/oauth/callback。浏览器本地数据按源隔离，换域前先处理旧源的未确认操作。
 2. 新安装请先按前文完成安装和 `owner init`。已有实例请先核对数据库版本。主库支持从 schema 30、31 顺序迁移到 32，备份格式 1 支持恢复 schema 30–32。确认 `bin/personal-hubctl` 指向 `current` 下的脚本。
@@ -234,7 +251,7 @@ cargo test --locked --test device_sync \
 
 上线时由所有者指定 VPS、域名、真实测试邮箱和操作窗口。在独立路径初始化新库，保留旧前缀和回退版本。
 
-1. 核对发布包的源码提交、架构和摘要。验证私有目录权限、Caddy 配置及 HTTPS 后访问首页。确认 Hub 只监听回环，邮件 TCP 25 与 STARTTLS 从 VPS 外部可达，IMAP 1143 只在回环可达。使用实际 Hub 服务用户核对 Mox 控制 socket、开户重试和已有账号连接。[自建邮箱配置](selfhost-mail.md)
+1. 核对发布包的源码提交、架构和摘要。验证私有目录权限、反向代理配置及 HTTPS 后访问首页。确认主站只监听回环，内网 Agent 端口仅在指定私有地址可达，邮件 TCP 25 与 STARTTLS 从 VPS 外部可达，IMAP 1143 只在回环可达。使用实际 Hub 服务用户核对 Mox 控制 socket、开户重试和已有账号连接。[自建邮箱配置](selfhost-mail.md)
 2. 分别用授权的 Gmail 和 Outlook 账号检查只读授权、令牌刷新和人工触发的拉取。查看邮件计数、附件与已存 MIME，核对来源已读未随 Hub 阅读变动。Gmail RAW 和 Outlook Graph 的 MIME 表示按各自合同核对。[授权与权限](mail.md#gmail-与-outlook-oauth-只读授权)
 3. 在独立恢复目录分别恢复 Hub 和 Mox，配对原邮件密钥、Mox 配置与证书文件。核对账户、邮件、附件、资料文件和当前快照，确认恢复后的 Hub 使用新世代并拒绝旧会话。旧客户端冻结请求保留供核对。[恢复流程](#一致备份与新路径恢复)
 4. 在一核、2 GB 内存、1 GB Swap 目标环境运行实际会使用的日常操作。记录 Hub、Mox、Caddy 的实际内存与总量，记录重开、切页、翻月、勾选、普通保存和各来源同步的结果。把邮件存量、可感知操作时间、实际存储占用和恢复耗时放在同一记录中，供后续决定分页索引、历史检查点及 BLOB 外置。

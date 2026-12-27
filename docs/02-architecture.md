@@ -5,7 +5,7 @@
 一个所有者，一把访问密钥，多个独立且同权的会话。浏览器共享 Cookie，MCP 使用自己的会话。所有客户端通过同一业务 API 访问同一份数据。
 
 Rust 模块化单体使用 Axum、Tokio 和 rusqlite。四个业务模块共享一个 SQLite 主库。探针采集与机器凭据保持隔离。仅在自建域名邮箱时使用 Mox 处理入站。
-网页入口由 `core/identity/entry.rs` 控制（22 位无填充 Base64URL 邀请凭证、180 天滑动授权），业务鉴权在原事务中复查会话有效性。Caddy 在同一回环服务前分隔工作台与 Agent，单机与双机模板见[HTTPS 入口](deployment.md#https-入口)。
+网页入口由 `core/identity/entry.rs` 控制（22 位无填充 Base64URL 邀请凭证、180 天滑动授权），业务鉴权在原事务中复查会话有效性。Agent 可使用[独立内网监听](deployment.md#wireguard-内网-agent)或[独立 HTTPS 站点](deployment.md#https-入口)。内网模式由同一进程分开挂载主站与 Agent 路由，共享探针运行状态和数据库。
 
 
 

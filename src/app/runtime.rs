@@ -206,9 +206,14 @@ async fn serve(
 
     let (force_close, stopped) = watch::channel(false);
     let probe_shutdown = Arc::clone(&probe);
+    let agent = serve_private_agent(
+        Arc::clone(&probe),
+        stopped.clone(),
+        probe.subscribe_shutdown(),
+    );
     let listener = DrainListener { listener, stopped };
-    axum::serve(listener, super::router(database, probe))
-        .with_graceful_shutdown(async move {
+    let main =
+        axum::serve(listener, super::router(database, probe)).with_graceful_shutdown(async move {
             tokio::select! {
                 _ = interrupt.recv() => info!("Ctrl+C received; shutting down"),
                 _ = terminate.recv() => info!("SIGTERM received; shutting down"),
@@ -224,10 +229,49 @@ async fn serve(
                 tokio::time::sleep(Duration::from_secs(10)).await;
                 let _ = force_close.send(true);
             });
-        })
-        .await?;
-
+        });
+    tokio::try_join!(main, agent)?;
     Ok(())
+}
+
+async fn serve_private_agent(
+    probe: Arc<crate::modules::probe::ProbeState>,
+    stopped: watch::Receiver<bool>,
+    mut shutdown: watch::Receiver<bool>,
+) -> io::Result<()> {
+    let Some(addr) = config::origins().agent_bind else {
+        return Ok(());
+    };
+    // The tunnel address may appear after the main site is ready.
+    let mut waiting = false;
+    let listener = loop {
+        match TcpListener::bind(addr).await {
+            Ok(listener) => break listener,
+            Err(error) if error.kind() == io::ErrorKind::AddrNotAvailable => {
+                if !waiting {
+                    tracing::warn!(address = %addr, "waiting for private Agent address; retrying every 5 seconds");
+                    waiting = true;
+                }
+                tokio::select! {
+                    _ = shutdown.changed() => return Ok(()),
+                    _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                }
+            }
+            Err(error) => {
+                error!(address = %addr, %error, "cannot bind private Agent listener; main site remains available");
+                return Ok(());
+            }
+        }
+    };
+    info!(address = %addr, "private Agent listener ready");
+    let router = crate::modules::probe::http::agent_routes()
+        .layer(axum::middleware::from_fn(super::log_server_error))
+        .with_state(probe);
+    axum::serve(DrainListener { listener, stopped }, router)
+        .with_graceful_shutdown(async move {
+            let _ = shutdown.changed().await;
+        })
+        .await
 }
 
 // Axum spawns connection tasks internally: dropping/timing out the serve future

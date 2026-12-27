@@ -17,16 +17,14 @@ struct ReportBatchRef<'a> {
     items: &'a [ReportItem],
 }
 
-pub(super) fn build_http_client() -> Result<reqwest::Client, String> {
+pub(super) fn http_client_builder(server_url: &str) -> reqwest::ClientBuilder {
     let mut cb = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(format!("personal-hub-agent/{AGENT_VERSION}"));
-    if crate::config::allow_insecure_loopback() {
+    if server_url.starts_with("http://") || crate::config::allow_insecure_loopback() {
         cb = cb.no_proxy();
     }
-    cb.build()
-        .map_err(|e| format!("cannot initialize HTTP client: {e}"))
+    cb
 }
 
 fn make_url(base: &str, path: &str) -> String {

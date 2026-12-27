@@ -48,6 +48,7 @@ impl ParsedOrigin {
 pub(crate) struct Origins {
     pub(crate) public: Option<ParsedOrigin>,
     pub(crate) agent: Option<ParsedOrigin>,
+    pub(crate) agent_bind: Option<std::net::SocketAddrV4>,
 }
 
 impl Origins {
@@ -56,10 +57,26 @@ impl Origins {
             Some(raw) => Some(parse_public_origin(raw)?),
             None => None,
         };
+        #[cfg(target_os = "linux")]
+        if let Some(addr) = agent_raw.and_then(probe_core::private_agent_addr) {
+            let agent = ParsedOrigin {
+                origin: format!("http://{addr}"),
+                authority: addr.to_string(),
+            };
+            return Ok(Self {
+                public,
+                agent: Some(agent),
+                agent_bind: Some(addr),
+            });
+        }
         let agent = agent_raw
             .and_then(parse_trusted_agent_origin)
             .filter(|agent| public.as_ref().map(ParsedOrigin::as_str) != Some(agent.as_str()));
-        Ok(Self { public, agent })
+        Ok(Self {
+            public,
+            agent,
+            agent_bind: None,
+        })
     }
 
     pub(crate) fn from_env() -> Result<Self, String> {

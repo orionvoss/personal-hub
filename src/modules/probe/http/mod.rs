@@ -83,7 +83,16 @@ pub(crate) fn routes(probe: Arc<ProbeState>) -> Router<Arc<crate::core::storage:
         )
         .layer(DefaultBodyLimit::max(64 * 1024));
 
-    let agent_api = Router::new()
+    let routes = if crate::core::config::origins().agent_bind.is_some() {
+        owner_api
+    } else {
+        owner_api.merge(agent_routes())
+    };
+    routes.with_state(probe)
+}
+
+pub(crate) fn agent_routes() -> Router<Arc<ProbeState>> {
+    Router::new()
         .route(
             "/probe/agent/register",
             post(agent::agent_register_handler)
@@ -95,10 +104,11 @@ pub(crate) fn routes(probe: Arc<ProbeState>) -> Router<Arc<crate::core::storage:
         )
         .route(
             "/probe/agent/tasks",
-            get(agent::agent_tasks_handler).layer(DefaultBodyLimit::max(1024)),
-        );
-
-    owner_api.merge(agent_api).with_state(probe)
+            // Axum otherwise also dispatches HEAD to the GET handler.
+            get(agent::agent_tasks_handler)
+                .head(|| async { axum::http::StatusCode::NOT_FOUND })
+                .layer(DefaultBodyLimit::max(1024)),
+        )
 }
 
 /// Authenticate owner browser/program session against the main Personal Hub database.

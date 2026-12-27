@@ -11,9 +11,9 @@
 ## 架构与数据隔离
 
 - **主服务器（Personal Hub）**：内置 `src/modules/probe/`（按职责拆分为 `storage.rs`、`ingest.rs`、`ip_quality/`、`runtime/`、`http/`、`queries/`）管理面板与本机采集器，复用 `probe-core/`（含 `services/{mod,rules}.rs`）与核心 `SqliteWorker`。所有探针数据保存在独立的 **`probe.sqlite3`** 中（打开时校验 `application_id`、迁移版本与必需表/列结构，不做日常全库完整性扫描），不进入四业务模块的设备同步游标与业务备份流。
-- **远程 VPS（`personal-hub-agent`）**：单可执行文件、单线程 Tokio 运行时，无公网监听端口，仅主动通过 HTTPS 向主服务器上报数据与轮询预定义任务。HTTP 传输与状态机分离于 `agent/src/transport.rs` 和 `runner.rs`；离线队列 `spool.rs` 采用单次序列化、按项计数淘汰及 `O_NOFOLLOW | O_CLOEXEC` 原子替换写入。
+- **远程 VPS（`personal-hub-agent`）**：单可执行文件、单线程 Tokio 运行时，无公网监听端口，主动通过 WireGuard 内网 HTTP 或独立 HTTPS 入口向主服务器上报数据与轮询预定义任务。HTTP 传输与状态机分离于 `agent/src/transport.rs` 和 `runner.rs`；离线队列 `spool.rs` 采用单次序列化、按项计数淘汰及 `O_NOFOLLOW | O_CLOEXEC` 原子替换写入。
 - 注册双方核对协议版本 1。发布构建通过环境变量 PHUB_RELEASE_VERSION 注入标签。上报按完整 JSON 字节数分批，400 或 413 拆批重试，单条仍被拒时写到独立的 .dead.json 队列（最多 256 项或 2 MiB），后续继续发送。401 等待 60 秒后重试。
-- **请求体上限**：Agent 专用域名按接口独立限制请求体（注册 `16 KiB`、上报 `512 KiB`、拉取任务 `1 KiB`），不复用主站 `32 MiB` 限制。
+- **请求体上限**：两种 Agent 入口都按接口独立限制请求体（注册 `16 KiB`、上报 `512 KiB`、拉取任务 `1 KiB`），不复用主站 `32 MiB` 限制。
 - **凭据隔离**：首次接入使用 10 分钟安装凭证（`phubi_`）或备用的 24 小时手动注册令牌（`phubr_`），注册后换取独立设备凭据（`phubp.`），服务端仅存储 SHA-256 摘要。当前版本移除了风险查询配置，升级时请先更新独立 Agent，再更新 Hub，避免旧 Agent 解析新配置失败。
 - **参数校验与工作台时区**：`sort_order`、`traffic_reset_day`、`traffic_quota_gb`、`offline_timeout_secs`、`older_than_days` 及查询参数严格校验范围和格式，拒绝非法输入而非静默截断回退。探针与主站共享工作台时区，配置读取失败时显式报错，不擅自回退为 `Asia/Hong_Kong`。
 
@@ -79,11 +79,12 @@ curl -q -6 --noproxy '*' --max-time 5 https://api64.ipify.org
 主程序沿用 `personal-hub-<标签>.tar.gz` 与 `personal-hub-linux-x86_64.sha256`；Agent 使用独立 `personal-hub-agent-<标签>.tar.gz` 与 `personal-hub-agent-linux-x86_64.sha256`。
 
 - **主服务器升级**：`update-personal-hub`（升级时若存在 `probe.sqlite3`，自动在 `backups/` 生成升级前探针备份）。
-- **首次安装**需要 Hub 设置独立的 `PERSONAL_HUB_AGENT_ORIGIN=https://agent.example.com`。只接受可信公网 HTTPS 源，不能含凭据、路径、查询或片段。缺失、无效或与主站相同均不生成命令，不从请求头推断。在探针中添加目标服务器，保存后点「复制安装命令」，在目标 Debian 13 x86_64 的 root Bash 中一次粘贴执行。命令从官方 Release 清单锁定版本，HTTPS 下载后校验外层 SHA-256、包内 SHA256SUMS 与版本，再使用包内安装器。精简系统需具备 curl、ca-certificates、tar、gzip、coreutils、util-linux、passwd、grep 和 systemd。
-- 一次安装凭证限该服务器，10 分钟有效，经标准输入传递。剪贴板或终端历史可能保留敏感内容，请勿分享。备用手动方式可在已验证的解包目录使用 `scripts/install-agent.sh --systemd --server HTTPS源 --server-id 服务器ID --token-file 私有文件路径`，令牌文件需 0600，使用后及时清理。重新生成、撤销或任一方式注册成功均使两份旧凭证失效。
+- **首次安装**前，在 Hub 将 `PERSONAL_HUB_AGENT_ORIGIN` 设为 [WireGuard 内网地址](deployment.md#wireguard-内网-agent)（如 `http://192.168.90.1:3001`）或独立公网 HTTPS 源（如 `https://agent.example.com`）。内网 HTTP 只接受 RFC1918 私有 IPv4，注册、上报和任务轮询均绕过系统代理。地址不能含凭据、路径、查询或片段。缺失、无效或与主站相同均不生成命令，不从请求头推断。在探针中添加目标服务器，保存后点「复制安装命令」，在目标 Debian 13 x86_64 的 root Bash 中一次粘贴执行。命令从官方 Release 清单锁定版本，HTTPS 下载后校验外层 SHA-256、包内 SHA256SUMS 与版本，再使用包内安装器。精简系统需具备 curl、ca-certificates、tar、gzip、coreutils、util-linux、passwd、grep 和 systemd。
+- 一次安装凭证限该服务器，10 分钟有效，经标准输入传递。剪贴板或终端历史可能保留敏感内容，请勿分享。备用手动方式可在已验证的解包目录使用 `scripts/install-agent.sh --systemd --server Agent通信地址 --server-id 服务器ID --token-file 私有文件路径`，令牌文件需 0600，使用后及时清理。重新生成、撤销或任一方式注册成功均使两份旧凭证失效。
 - 安装器创建专用普通用户 personal-hub-agent，配置和状态目录均为 0700，agent.json 为 0600，保存独立通信地址、服务器标识和注册凭据。安装后核对服务已启用且 active，回到网页手动刷新。已注册时拒绝覆盖配置及离线队列。如注册成功但启动失败，请检查日志，修复后执行 `systemctl enable --now personal-hub-agent.service`。确需重绑时先核对目标和离线队列，再撤销旧凭据。
 - 升级 Hub 会保留检测周期与其余服务选择、更新受影响的配置版本并取消已移除服务的旧待执行任务。
-- **Agent 独立升级**时，在目标 VPS 的 root 终端执行 `update-personal-hub-agent`。安装器已将升级脚本放在 `/usr/local/libexec/personal-hub-agent/upgrade-agent.sh`。命令从 GitHub Latest Release 获取并校验 Agent，保留 systemd 服务、`/etc/personal-hub-agent/agent.json` 中的注册身份和主站地址，以及离线队列 `/var/lib/personal-hub-agent/spool.json`。新版启动失败时自动恢复旧二进制。
+- **Agent 独立升级**时，在目标 VPS 的 root 终端执行 `update-personal-hub-agent`。安装器已将升级脚本放在 `/usr/local/libexec/personal-hub-agent/upgrade-agent.sh`。命令从 GitHub Latest Release 获取并校验 Agent，保留 systemd 服务、`/etc/personal-hub-agent/agent.json` 中的注册身份和 Agent 通信地址，以及离线队列 `/var/lib/personal-hub-agent/spool.json`。新版启动失败时自动恢复旧二进制。
+- **已有节点切换到内网**时，先升级到支持内网 HTTP 的 Agent 版本。切换 Hub 入口后，停止各节点的 Agent，仅修改其 `agent.json` 中的 `server_url`，保留机器凭据、权限和离线队列，重新启动并核对上报。无需重新注册。安装与升级包仍从 GitHub 经 HTTPS 下载。
 - **Agent 卸载**：`./uninstall-agent.sh`（加 `--purge` 同时删除配置、队列与专用用户）。
 - **状态与日志**：`systemctl status personal-hub-agent`、`journalctl -u personal-hub-agent -n 50`。
 - **升级失败保护与回退**：主程序升级脚本仅在备份及校验通过后切换 `current` 并保留旧版本目录与 `pre-upgrade-probe-*.sqlite3` 备份；如需恢复探针库，停止主服务后使用 `probe-restore` 恢复到新路径。开发工具链由根目录 `rust-toolchain.toml` 固定为 `stable`（含 `rustfmt`、`clippy`），CI 按改动范围检查。

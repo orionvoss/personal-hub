@@ -120,7 +120,7 @@ export function createDialogs($, signal) {
     $("enroll-quick").hidden = !data.install_command;
     $("enroll-hint").textContent = data.install_command
       ? "10 分钟内有效，截止 " + formatDateTime(data.install_expires_at) + "。"
-      : "请先配置独立公网 HTTPS 源 PERSONAL_HUB_AGENT_ORIGIN 并重启服务。";
+      : "请将 PERSONAL_HUB_AGENT_ORIGIN 设为私有 IPv4 的 HTTP 地址或独立公网 HTTPS 地址，然后重启服务。";
     $("enroll-status").textContent = "";
     $("enroll-dialog").showModal();
   }

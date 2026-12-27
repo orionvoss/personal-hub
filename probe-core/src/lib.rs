@@ -15,6 +15,20 @@ pub mod sysinfo;
 
 pub use protocol::*;
 
+/// Parse the literal address before URL normalization can expand shorthand or numeric hosts.
+pub fn private_agent_addr(raw: &str) -> Option<std::net::SocketAddrV4> {
+    use std::net::SocketAddrV4;
+
+    let authority = raw.strip_prefix("http://")?;
+    let authority = authority.strip_suffix('/').unwrap_or(authority);
+    let addr = if authority.contains(':') {
+        authority.parse::<SocketAddrV4>().ok()?
+    } else {
+        SocketAddrV4::new(authority.parse().ok()?, 80)
+    };
+    (addr.ip().is_private() && addr.port() != 0).then_some(addr)
+}
+
 /// Check whether explicit loopback test overrides are enabled.
 /// Production deployments must never set this variable.
 pub fn loopback_test_enabled() -> bool {

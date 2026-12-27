@@ -4,7 +4,7 @@
 use crate::{
     config::AgentFileConfig,
     spool::ReportSpool,
-    transport::{FlushOutcome, PollOutcome, build_http_client, flush_spool, poll_tasks},
+    transport::{FlushOutcome, PollOutcome, flush_spool, http_client_builder, poll_tasks},
 };
 use probe_core::{
     AGENT_VERSION, AgentConfig, PendingTask, ReportItem, TaskState, TaskType, TaskUpdate,
@@ -289,7 +289,10 @@ pub async fn run_agent(
     spool_path: PathBuf,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<(), String> {
-    let client = build_http_client()?;
+    let client = http_client_builder(&cfg.server_url)
+        .connect_timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| format!("cannot initialize HTTP client: {e}"))?;
     let mut spool = ReportSpool::load(spool_path);
     let mut runtime_cfg = AgentConfig::default();
     let fast_test = crate::config::allow_insecure_loopback();

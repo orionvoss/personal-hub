@@ -2136,6 +2136,8 @@ fn probe_independent_https_origin_and_method_boundary() {
         ("https://agent.example.com", true),
         ("https://hub.example.com", false),
         ("https://agent.example.com/extra", false),
+        ("http://203.0.113.1:3001", false),
+        ("http://0.0.0.0:3001", false),
     ] {
         let f = Fixture::new();
         let owner = f.add("owner");
@@ -2206,6 +2208,145 @@ fn probe_independent_https_origin_and_method_boundary() {
         }
         s.stop();
     }
+}
+
+#[test]
+#[ignore = "run in an isolated network namespace with 192.168.250.1/32 on lo"]
+fn probe_private_agent_listener_and_install() {
+    let f = Fixture::new();
+    let owner = f.add("owner");
+    let hub = f.header(
+        "hub.headers",
+        &format!(
+            "{}\nHost: hub.example.com\n",
+            fs::read_to_string(owner).unwrap()
+        ),
+    );
+    let addr = TcpListener::bind("192.168.250.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let origin = format!("http://{addr}");
+    let mut cmd = f.command();
+    cmd.env("PERSONAL_HUB_PUBLIC_ORIGIN", "https://hub.example.com")
+        .env("PERSONAL_HUB_AGENT_ORIGIN", &origin);
+    let mut s = Server::start_command(&f, cmd);
+    let forged = f.header(
+        "forged.headers",
+        &format!("Host: {addr}\nX-Forwarded-Host: {addr}\n"),
+    );
+    let owner_request = |method: &str, path: &str, body: Option<&Value>| {
+        request(&f, &s.address, Some(&hub), method, path, body)
+    };
+    let created = owner_request(
+        "POST",
+        "/probe/api/servers",
+        Some(&json!({"id":"edge","name":"Private"})),
+    );
+    assert_eq!(created.status, 201);
+    let command = created.body["install_command"].as_str().unwrap();
+    assert!(command.contains(&format!("--server '{origin}' --server-id 'edge'")));
+    for (method, path) in [
+        ("GET", "/"),
+        ("GET", "/login"),
+        ("POST", "/auth/login"),
+        ("GET", "/health"),
+        ("POST", "/mcp"),
+        ("GET", "/probe/api/overview"),
+        ("GET", "/finance/accounts"),
+    ] {
+        assert_eq!(
+            request(&f, &addr, Some(&hub), method, path, None).status,
+            404,
+            "{path}"
+        );
+    }
+    for (method, path, limit) in [
+        ("POST", "/probe/agent/register", 16 * 1024),
+        ("POST", "/probe/agent/report", 512 * 1024),
+        ("GET", "/probe/agent/tasks", 1024),
+    ] {
+        for header in [&hub, &forged] {
+            assert_eq!(
+                request(&f, &s.address, Some(header), method, path, None).status,
+                404,
+                "{path}"
+            );
+        }
+        assert_eq!(
+            request_text(&f, &addr, None, method, path, Some(&"x".repeat(limit + 1))).status,
+            413
+        );
+    }
+    let prefix = f.directory.path().join("agent");
+    let binary = agent_binary();
+    let mut install = Command::new("bash")
+        .args(["scripts/install-agent.sh", "--prefix"])
+        .arg(&prefix)
+        .arg("--binary")
+        .arg(&binary)
+        .args(["--server", &origin, "--server-id", "edge", "--token-stdin"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let token = command
+        .lines()
+        .find(|line| line.starts_with("phubi_"))
+        .unwrap();
+    install
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(token.as_bytes())
+        .unwrap();
+    assert!(install.wait().unwrap().success());
+    assert!(
+        Command::new("bash")
+            .args(["scripts/upgrade-agent.sh", "--prefix"])
+            .arg(&prefix)
+            .arg("--binary")
+            .arg(&binary)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let cfg = prefix.join("config/agent.json");
+    let saved: Value = serde_json::from_slice(&fs::read(&cfg).unwrap()).unwrap();
+    assert_eq!(saved["server_url"], origin);
+    let invalid = format!("phubp.edge.{}", "0".repeat(64));
+    let rejected = raw_http(&addr, "GET", "/probe/agent/tasks", Some(&invalid), None);
+    assert_eq!(rejected.0, 401);
+
+    let mut agent = Command::new(prefix.join("bin/personal-hub-agent"))
+        .args(["run", "--config"])
+        .arg(cfg)
+        .env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1")
+        .spawn()
+        .unwrap();
+    let online = (0..50).any(|_| {
+        thread::sleep(Duration::from_millis(100));
+        let r = owner_request("GET", "/probe/api/overview", None);
+        r.body["servers"].as_array().is_some_and(|servers| {
+            servers
+                .iter()
+                .any(|x| x["id"] == "edge" && x["metrics"].is_object())
+        })
+    });
+    // Queue work after the startup report so the idle Agent must poll for it.
+    let tasks = "/probe/api/servers/edge/tasks";
+    let task = owner_request("POST", tasks, Some(&json!({"task":"collect_metrics"})));
+    let id = task.body["task_id"].as_str().unwrap_or_default();
+    let result = owner_request("GET", &format!("{tasks}/{id}?wait=4"), None);
+    let _ = Command::new("kill")
+        .args(["-INT", &agent.id().to_string()])
+        .status();
+    assert!(agent.wait().unwrap().success());
+    assert!(online, "agent must report startup metrics after upgrade");
+    assert_eq!(task.status, 200);
+    assert_eq!(result.body["state"], "completed");
+    assert!(result.body["result"]["latest_metrics"].is_object());
+    s.stop();
 }
 
 #[test]

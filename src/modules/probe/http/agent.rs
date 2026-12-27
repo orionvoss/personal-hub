@@ -433,6 +433,8 @@ pub(super) async fn agent_tasks_handler(
     State(probe): State<Arc<ProbeState>>,
     headers: HeaderMap,
     q: Result<Query<AgentTasksQuery>, QueryRejection>,
+    // Consume the body so DefaultBodyLimit also applies to GET.
+    _body: axum::body::Bytes,
 ) -> Result<Reply, ApiError> {
     let authed_server_id = authenticate_agent(&probe, &headers).await?;
     let probe_db = probe.require_db()?;
