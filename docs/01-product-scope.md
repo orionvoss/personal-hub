@@ -49,9 +49,9 @@ Personal Hub 是单人自托管系统。一个 Rust 主服务提供 SQLite 业�
 
 ### 4. 邮件
 
-- 服务端与网页聚合 Gmail API v1、Microsoft Graph v1.0 和可选的自建 Mox。网页支持配置、连接、收信同步、查找、阅读、附件下载及 Hub 本地已读、标签、归档和跨模块关联。
-- 保存来源可取得的 MIME、正文和附件。Gmail 保存 RAW，Mox 保存 IMAP 原件，Outlook 保存 Graph 返回的 MIME 表示。
-- 真实账号授权、VPS 入站验证以及旧 cloud-mail 的独立归档流程留待实际部署。
+- 服务端与网页聚合 Gmail API v1、Microsoft Graph v1.0 和由 Hub 管理地址的自建邮箱（Cloudflare 主动投递）。网页支持配置、连接、收信同步、查找、阅读、附件下载及 Hub 本地已读、标签、归档和跨模块关联。
+- 保存来源可取得的 MIME、正文和附件。Gmail 保存 RAW，自建邮箱保存 Worker 收到的 MIME 原件，Outlook 保存 Graph 返回的 MIME 表示。
+- 真实账号授权、VPS 入站验证以及切换路由留待部署验收。原 cloud-mail 的历史邮件以后单独导入 Hub。
 
 ## 独立探针与 Agent
 
@@ -63,7 +63,7 @@ Personal Hub 是单人自托管系统。一个 Rust 主服务提供 SQLite 业�
 
 单所有者认证、会话撤销、对象版本、增量变化、幂等请求、跨模块关联、搜索、备份恢复与日志诊断。
 
-本地 stdio MCP 复用正式 HTTP 权威和认证事务，共 76 个工具，只读配置发现 33 个。邮件工具提供查询、本地整理和显式收信。每笔动账及触发收信都须用户明确授权。[MCP 合同](mcp.md)
+本地 stdio MCP 复用正式 HTTP 权威和认证事务，共 76 个工具，只读配置发现 33 个。邮件工具提供查询、本地整理和显式收信。每笔动账及触发外部邮箱拉取都须用户明确授权。[MCP 合同](mcp.md)
 
 ## 明确不做 / 暂缓
 

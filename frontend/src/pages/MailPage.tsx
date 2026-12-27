@@ -25,7 +25,6 @@ import type { CachedMailBodyEntry, HubError, SyncSession } from "@/core/types";
 import { fetchMailContent, loadCachedMailBodies, readSafeHtml } from "@/modules/mail/content";
 import { MailAccountDialog } from "@/modules/mail/MailAccountDialog";
 import { MailFoldersSidebar } from "@/modules/mail/MailFoldersSidebar";
-import { MailHostedDialog } from "@/modules/mail/MailHostedDialog";
 import { MailListPane } from "@/modules/mail/MailListPane";
 import { MailLocalEditorDialog } from "@/modules/mail/MailLocalEditorDialog";
 import {
@@ -129,10 +128,6 @@ export function MailPage() {
     useState<MailAccountSnapshot | null>(null);
   const [accountDialogKey, setAccountDialogKey] = useState(0);
 
-  const [hostedDialogOpen, setHostedDialogOpen] = useState(false);
-  const [hostedDialogTarget, setHostedDialogTarget] =
-    useState<MailAccountSnapshot | null>(null);
-  const [hostedDialogKey, setHostedDialogKey] = useState(0);
 
   const [disconnectTarget, setDisconnectTarget] =
     useState<MailAccountSnapshot | null>(null);
@@ -263,9 +258,6 @@ export function MailPage() {
         const own = item.own;
         if (own !== runtime.io.session) return;
         const isSync = /^\/mail\/accounts\/[\w-]+\/sync$/.test(item.path);
-        const isProvision = /^\/mail\/accounts\/[\w-]+\/hosted\/provision$/.test(
-          item.path,
-        );
         const savedMail = result.mail as MailSnapshot | undefined;
         const opType = (item.body.operation as { type?: string } | undefined)
           ?.type;
@@ -281,11 +273,7 @@ export function MailPage() {
           return;
         }
 
-        if (isProvision && savedMail?.kind === "account") {
-          setHostedDialogOpen(false);
-          setHostedDialogTarget(null);
-          notify("success", "自建邮箱已创建", savedMail.data?.address ?? "");
-        } else if (opType === "create_account" && savedMail?.kind === "account") {
+        if ((opType === "create_mailbox" || opType === "create_account") && savedMail?.kind === "account") {
           setAccountDialogOpen(false);
           setAccountDialogTarget(null);
           setSelectedAccount(savedMail.id);
@@ -302,7 +290,7 @@ export function MailPage() {
           notify("success", "邮箱设置已保存");
         } else if (opType === "disconnect_account") {
           setDisconnectTarget(null);
-          notify("success", "已断开邮箱连接", "已存邮件与本地整理已保留。");
+          notify("success", savedMail?.kind === "account" && savedMail.data?.provider === "cloudflare" ? "已删除邮箱地址" : "已断开邮箱连接", "已存邮件与本地整理已保留。");
         } else if (opType === "annotate" && savedMail?.kind === "message") {
           setLocalEditorOpen(false);
           setLocalEditorSnapshot(null);
@@ -422,8 +410,6 @@ export function MailPage() {
       setLocalConflict(null);
       setAccountDialogOpen(false);
       setAccountDialogTarget(null);
-      setHostedDialogOpen(false);
-      setHostedDialogTarget(null);
       setDisconnectTarget(null);
       setRefDialogOpen(false);
       setRefSnapshot(null);
@@ -444,7 +430,7 @@ export function MailPage() {
       if (
         typeof value.graph !== "boolean" ||
         typeof value.gmail !== "boolean" ||
-        typeof value.hosted !== "boolean" ||
+        !Array.isArray(value.inbound_domains) || !value.inbound_domains.every((d) => typeof d === "string") ||
         typeof value.credentials_ready !== "boolean"
       ) {
         throw new Error("邮件配置响应无效。");
@@ -452,8 +438,8 @@ export function MailPage() {
       setConfig(value);
       setConfigStatusText(
         value.credentials_ready
-          ? "连接凭据保护已就绪。"
-          : "服务端连接密钥尚未配置，请按部署文档配置后授权。",
+          ? "Gmail 和 Outlook 凭据保护已就绪。"
+          : "Gmail 和 Outlook 授权需要先配置邮件密钥。",
       );
     } catch (error) {
       if (own === runtime.io.session) {
@@ -1072,6 +1058,7 @@ export function MailPage() {
     version: number;
     label: string;
     provider: MailProvider;
+    address?: string;
     enabled: boolean;
   }) => {
     const operation = payload.version
@@ -1080,7 +1067,9 @@ export function MailPage() {
           label: payload.label,
           enabled: payload.enabled,
         }
-      : {
+      : payload.provider === "cloudflare"
+        ? { type: "create_mailbox", label: payload.label, address: payload.address }
+        : {
           type: "create_account",
           provider: payload.provider,
           config_id: payload.provider,
@@ -1096,12 +1085,7 @@ export function MailPage() {
 
   const handleAuthorizeAccount = async (account: MailAccountSnapshot) => {
     if (!moduleState.online || !account.data) return;
-    if (account.data.provider === "hosted") {
-      setHostedDialogTarget(structuredClone(account));
-      setHostedDialogKey((k) => k + 1);
-      setHostedDialogOpen(true);
-      return;
-    }
+    if (!["graph", "gmail"].includes(account.data.provider)) return;
     const own = runtime.io.session;
     runtime.setPreparing(true);
     try {
@@ -1128,54 +1112,7 @@ export function MailPage() {
     }
   };
 
-  const handleHostedProvision = (
-    account: MailAccountSnapshot,
-    address: string,
-  ) => {
-    if (!moduleState.online) return;
-    void runtime.commit(
-      `/mail/accounts/${encodeURIComponent(account.id)}/hosted/provision`,
-      "POST",
-      {
-        request_id: crypto.randomUUID(),
-        base_version: account.version,
-        address,
-      },
-    );
-  };
-
-  const handleHostedAuthorize = async (
-    account: MailAccountSnapshot,
-    address: string,
-    password: string,
-  ) => {
-    const own = runtime.io.session;
-    runtime.setPreparing(true);
-    try {
-      await runtime.io.api(
-        `/mail/accounts/${encodeURIComponent(account.id)}/hosted/authorize`,
-        "POST",
-        { address, password },
-      );
-      if (own === runtime.io.session) {
-        setHostedDialogOpen(false);
-        setHostedDialogTarget(null);
-        setNotice({
-          text: "自建邮箱已连接，请同步邮箱读取邮件。",
-          error: false,
-        });
-        notify("success", "自建邮箱已连接", "请点击「同步原邮箱」读取邮件。");
-      }
-    } finally {
-      if (own === runtime.io.session) {
-        runtime.setPreparing(false);
-      }
-    }
-    if (own === runtime.io.session) {
-      await runtime.refresh({ sync: true });
-    }
-  };
-
+  const deletingAddress = disconnectTarget?.data?.provider === "cloudflare";
   const handleConfirmDisconnect = () => {
     const target = disconnectTarget;
     if (!target || !moduleState.online) return;
@@ -1411,7 +1348,7 @@ export function MailPage() {
 
         <TabsContent value="mail-operations" className="mt-0">
           <MailSyncJobsTab
-            runs={syncRuns}
+            runs={syncRuns.filter((run) => accountFor(run.account_id)?.provider !== "hosted")}
             accounts={accounts}
             loadError={syncLoadError}
             displayZone={displayZone}
@@ -1494,28 +1431,15 @@ export function MailPage() {
         onSave={handleSaveAccount}
       />
 
-      <MailHostedDialog
-        key={hostedDialogOpen ? hostedDialogKey : "closed"}
-        open={hostedDialogOpen}
-        account={hostedDialogTarget}
-        config={config}
-        online={moduleState.online}
-        busy={moduleState.busy || moduleState.preparing}
-        onClose={() => {
-          setHostedDialogOpen(false);
-          setHostedDialogTarget(null);
-        }}
-        onProvision={handleHostedProvision}
-        onAuthorize={handleHostedAuthorize}
-      />
-
       <AlertDialog
         open={Boolean(disconnectTarget)}
         onOpenChange={(next) => {
           if (!next) setDisconnectTarget(null);
         }}
-        title="断开邮箱连接"
-        description={
+        title={deletingAddress ? "删除自建邮箱" : "断开邮箱连接"}
+        description={deletingAddress ? (
+          <>确定删除 {disconnectTarget?.data?.address}？此地址将停止收信，已存邮件和整理记录会保留。</>
+        ) :
           <>
             确定断开{" "}
             <span className="font-medium text-ink">
@@ -1524,7 +1448,7 @@ export function MailPage() {
             的连接？已存邮件与本地整理记录会保留，不会撤销提供方上的外部授权。
           </>
         }
-        confirmLabel="断开连接"
+        confirmLabel={deletingAddress ? "删除邮箱" : "断开连接"}
         cancelLabel="取消"
         destructive
         busy={moduleState.busy}

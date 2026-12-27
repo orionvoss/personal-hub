@@ -1,7 +1,7 @@
 import type { SearchKind } from "@/core/types";
 
 export type MailKind = "account" | "folder" | "message";
-export type MailProvider = "graph" | "gmail" | "hosted";
+export type MailProvider = "graph" | "gmail" | "cloudflare" | "hosted";
 export type MailAccountStatus =
   | "authorization_required"
   | "ready"
@@ -122,6 +122,7 @@ export type MailSnapshot =
   | MailMessageSnapshot;
 
 export type MailOperation =
+  | { type: "create_mailbox"; address: string; label: string }
   | {
       type: "create_account";
       provider: MailProvider;
@@ -148,9 +149,7 @@ export type MailOperation =
 export interface MailConfigResponse {
   graph: boolean;
   gmail: boolean;
-  hosted: boolean;
-  hosted_domains: string[];
-  hosted_provisioning: boolean;
+  inbound_domains: string[];
   credentials_ready: boolean;
 }
 

@@ -353,6 +353,10 @@ pub(crate) async fn gate(
             return Ok(missing());
         }
     }
+    // Preserve public Host checks. Delivery authenticates independently of browser sessions.
+    if path == "/mail/inbound/cloudflare" && req.method() == Method::POST {
+        return Ok(next.run(req).await);
+    }
     if agent {
         return Ok(
             if matches!(

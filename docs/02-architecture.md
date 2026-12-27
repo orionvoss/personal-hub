@@ -4,7 +4,7 @@
 
 一个所有者，一把访问密钥，多个独立且同权的会话。浏览器共享 Cookie，MCP 使用自己的会话。所有客户端通过同一业务 API 访问同一份数据。
 
-Rust 模块化单体使用 Axum、Tokio 和 rusqlite。四个业务模块共享一个 SQLite 主库。探针采集与机器凭据保持隔离。仅在自建域名邮箱时使用 Mox 处理入站。
+Rust 模块化单体使用 Axum、Tokio 和 rusqlite。四个业务模块共享一个 SQLite 主库。探针采集与机器凭据保持隔离。Cloudflare Email Worker 独立部署，仅负责自建邮箱入站中转。
 网页入口由 `core/identity/entry.rs` 控制（22 位无填充 Base64URL 邀请凭证、180 天滑动授权），业务鉴权在原事务中复查会话有效性。Agent 可使用[独立内网监听](deployment.md#wireguard-内网-agent)或[独立 HTTPS 站点](deployment.md#https-入口)。内网模式由同一进程分开挂载主站与 Agent 路由，共享探针运行状态和数据库。
 
 
@@ -48,12 +48,13 @@ src/
     finance/               # mod、money、rules、storage、queries、validation、http
       bills/               # 月计划与账期处理事实；mod、http、tests
     material/              # 笔记/文件/书签、不可变 BLOB、历史核对；mod、validation、http
-    mail/                  # mod、config、secrets、storage、effects、rules、commands、queries、oauth、hosted_auth、http、preview
-      driver/              # 同步、动作分派与来源驱动：mod、sync、gmail、hosted
-      providers/           # 来源协议与 MIME：mod、gmail、graph、hosted、hosted_imap、mime
+    mail/                  # mod、config、secrets、storage、effects、rules、commands、queries、oauth、inbound、http、preview
+      driver/              # 同步、动作分派与来源驱动：mod、sync、gmail
+      providers/           # 来源协议与 MIME：mod、gmail、graph、mime
       validation/          # mod、private、tests 邮件历史与 BLOB/搜索核对
     probe/                 # 独立监控模块：storage、ingest、ip_quality/、runtime/、http/、queries/
-migrations/initial.sql     # 版本 30 基线，随后顺序执行 031.sql、032.sql
+migrations/initial.sql     # 版本 30 基线，随后顺序执行 031.sql、032.sql、033.sql
+worker/                    # TypeScript、Wrangler、R2、Queues 与 Cron
 frontend/src/
   app/、pages/             # 工作台路由与按需加载的入口
   modules/                 # time、finance、material、mail、probe
@@ -67,7 +68,7 @@ tests/device_sync/
   time/                    # mod、calendar、events、projects、recurrence、recurrence_recovery、todo_series 及 todos/{mod,deadlines,execution,planning,recovery}
   finance/                 # mod、entries、recovery、bills、bills_recovery
   material.rs              # 笔记/文件/书签、分页及实际字节恢复
-  mail/                    # mod、providers、gmail、hosted、hosted_resources
+  mail/                    # mod、providers、gmail、inbound
 tests/support/             # mod、backup、http、mcp、process、replica、ui_browser_seed 及 mail_provider/{mod,providers}
 examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具、HTTP、样本与统计分离
 probe-core/                # 共享采集、协议、TCPing 与服务检测（services/{mod,rules}.rs）
@@ -75,7 +76,7 @@ agent/                     # 轻量远程采集 Agent（spool.rs、transport.rs�
 deploy/dual-vps/           # 双机（A 中转 + B 主控）WireGuard、nftables、Caddy 与 systemd 模板
 ~~~
 
-`mod.rs` 主要声明模块、必要导出和简短组装，具体规则留在职责明确的子文件。没有通用实体平台、trait 注册表、空业务模块或插件运行时。自建 Mox 负责 SMTP 入站、回环 IMAP 与原件保存，Hub 持有业务权威。
+`mod.rs` 主要声明模块、必要导出和简短组装，具体规则留在职责明确的子文件。没有通用实体平台、trait 注册表、空业务模块或插件运行时。Email Routing 触发 Worker，R2 暂存原件与信封，Queues 投递标识。Hub 负责地址、解析、持久化、搜索与同步。
 
 ## 文件组织与阅读顺序
 
@@ -135,7 +136,7 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 ## 邮件架构边界
 
-`mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。Graph 按无失败文件夹即时落盘游标并隔离单封非致命错误，任务结束时在同一事务提交账户状态与任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，Mox 用回环 IMAP 拉取。Hub 使用独立本地已读、标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件。网页正文缓存使用绑定回执命名空间和世代的独立 IndexedDB 记录。[邮件合同](mail.md) · [OAuth 说明](mail.md#gmail-与-outlook-oauth-只读授权) · [自建邮箱](selfhost-mail.md)
+`mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。Graph 按无失败文件夹即时落盘游标并隔离单封非致命错误，任务结束时在同一事务提交账户状态与任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，自建邮箱按 `mail_inbound_routes` 的信封地址与启用时间匹配，使用独立 HTTPS Bearer 凭据。投递身份与 MIME、变化和效果回执在同一事务提交。Hub 使用独立本地已读、标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件。网页正文缓存使用绑定回执命名空间和世代的独立 IndexedDB 记录。[邮件合同](mail.md) · [OAuth 说明](mail.md#gmail-与-outlook-oauth-只读授权) · [自建邮箱](selfhost-mail.md)
 
 - `personal-hub`（主服务）与 `personal-hub-agent`（轻量远程采集）在同一 Cargo workspace 内共享 `probe-core/`（`/proc`/`/sys`/`statvfs`、协议、三网 TCPing、16 项服务检测与手动测速）。探针模块在 `src/modules/probe/`、`frontend/src/modules/probe/` 与 `deploy/agent/`，数据独立保存于 `probe.sqlite3`，不进入现有业务变化流与主库备份合同（详见[探针](probe.md)）。
 

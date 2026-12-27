@@ -26,14 +26,13 @@ fn inspect_mail(db: &Connection) -> Result<()> {
     let mail =
         crate::modules::mail::config::Config::load().map_err(|_| "invalid mail configuration")?;
     println!(
-        "gmail_configured={} graph_configured={} mox_configured={}",
+        "gmail_configured={} graph_configured={} inbound_configured={}",
         mail.gmail.is_some(),
         mail.graph.is_some(),
-        mail.hosted.is_some()
+        mail.inbound.is_some()
     );
     let needed = mail.gmail.is_some()
         || mail.graph.is_some()
-        || mail.hosted.is_some()
         || scalar(db, "SELECT EXISTS(SELECT 1 FROM mail_credentials)")? != 0;
     let status = match mail.key_file {
         None => "not_configured",

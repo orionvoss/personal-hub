@@ -2144,6 +2144,8 @@ fn probe_independent_https_origin_and_method_boundary() {
         let mut cmd = f.command();
         cmd.env("PERSONAL_HUB_PUBLIC_ORIGIN", "https://hub.example.com")
             .env("PERSONAL_HUB_AGENT_ORIGIN", origin)
+            .env("PERSONAL_HUB_MAIL_INBOUND_DOMAINS", "example.test")
+            .env("PERSONAL_HUB_MAIL_INBOUND_TOKEN", random_hex())
             .env("PERSONAL_HUB_PROBE_DISABLE_AUTO", "1");
         let mut s = Server::start_command(&f, cmd);
         let hub = f.header(
@@ -2185,6 +2187,18 @@ fn probe_independent_https_origin_and_method_boundary() {
                     "{path}"
                 );
             }
+            assert_eq!(
+                request(
+                    &f,
+                    &s.address,
+                    Some(&agent),
+                    "POST",
+                    "/mail/inbound/cloudflare",
+                    None
+                )
+                .status,
+                404
+            );
             for (path, method, wrong) in [
                 ("/probe/agent/register", "POST", "GET"),
                 ("/probe/agent/report", "POST", "GET"),
@@ -2230,7 +2244,9 @@ fn probe_private_agent_listener_and_install() {
     let origin = format!("http://{addr}");
     let mut cmd = f.command();
     cmd.env("PERSONAL_HUB_PUBLIC_ORIGIN", "https://hub.example.com")
-        .env("PERSONAL_HUB_AGENT_ORIGIN", &origin);
+        .env("PERSONAL_HUB_AGENT_ORIGIN", &origin)
+        .env("PERSONAL_HUB_MAIL_INBOUND_DOMAINS", "example.test")
+        .env("PERSONAL_HUB_MAIL_INBOUND_TOKEN", random_hex());
     let mut s = Server::start_command(&f, cmd);
     let forged = f.header(
         "forged.headers",
@@ -2253,6 +2269,7 @@ fn probe_private_agent_listener_and_install() {
         ("POST", "/auth/login"),
         ("GET", "/health"),
         ("POST", "/mcp"),
+        ("POST", "/mail/inbound/cloudflare"),
         ("GET", "/probe/api/overview"),
         ("GET", "/finance/accounts"),
     ] {

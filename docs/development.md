@@ -12,7 +12,6 @@
 
 完整服务端验收入口为 scripts/check-server.sh，涵盖 Shell 语法、格式、严格 Clippy、构建和工作区测试。
 
-构建注意：当前锁定的 `imap-proto 0.10.2` 在 Rust 1.99.1 下编译与测试通过，但 Cargo 会提示其代码将在未来 Rust 版本不兼容；后续升级工具链时须复核上游修复或替代版本。
 
 Windows PowerShell 中的完整开发验收入口：
 
@@ -24,7 +23,7 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 
 工具链由根目录 `rust-toolchain.toml` 统一固定为 `stable`（含 `rustfmt`、`clippy`）。CI 对服务端、Agent、探针、测试、前端、网页、部署、脚本及工作流改动调用同一入口，覆盖四模块、核心、探针与 MCP 的全部常规集成测试。纯文档改动跳过编译，网页检查另行运行。手动发布在 main 的同一提交先执行该入口，失败即停止打包与发布。
 
-验收使用调用者的网络环境。需要 WSL 开发代理时运行 `scripts/dev-env.sh scripts/check-server.sh`。入口先构建整个工作区并传入 Agent 路径。单独执行探针集成测试时，测试进程自动用 Cargo 构建一次 Agent。普通用户直接验证只读配置目录、注册与上报，root 环境降权运行 Agent。模拟安装走私有前缀，普通用户夹具仅略过生产 systemd 安装的 root 检查。真实 Mox、资源测量及交互式浏览器夹具仍需单独运行。
+验收使用调用者的网络环境。需要 WSL 开发代理时运行 `scripts/dev-env.sh scripts/check-server.sh`。入口先构建整个工作区并传入 Agent 路径。单独执行探针集成测试时，测试进程自动用 Cargo 构建一次 Agent。普通用户直接验证只读配置目录、注册与上报，root 环境降权运行 Agent。模拟安装走私有前缀，普通用户夹具仅略过生产 systemd 安装的 root 检查。真实 Cloudflare 投递、资源测量及交互式浏览器夹具仍需单独运行。
 
 有范围明确的变更时，先运行受影响场景：
 
@@ -51,7 +50,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh cargo 
 | core/reconciliation.rs | 版本冲突、业务约束、回执回放和事务回滚 |
 | core/backup_{baselines,io}.rs | 恢复身份/完整副本、已提交 WAL、一致快照、文件发布、真实 I/O/锁失败、旧 schema |
 | core/{startup,assets}.rs | 默认/显式配置、路径与退出、新库初始化、停机排空及上传准入；遍历全部 web 资源，验证内容/MIME/CSP/安全头/缓存和原生导入图 |
-| mail/{mod,providers,gmail,hosted,hosted_resources}.rs | Graph/Gmail 只读协议、OAuth/PKCE、分页、退役入口拒绝和隔离 Mox 收件及恢复 |
+| mail/{mod,providers,gmail,inbound}.rs | Graph/Gmail 只读协议、OAuth/PKCE、分页、退役入口拒绝和独立 HTTPS 收件、去重及恢复 |
 | time/projects.rs、time/todo_series.rs | 项目/时期与子任务日期/归属/循环/冲突 与备份恢复；重复待办生命周期、物化/跳过/结束及历史恢复 |
 | time/todos/{mod,recovery,execution,deadlines,planning}.rs | 待办权威、严格门禁、版本/幂等/删除、多执行时段、截止/计划筛选与冲突、SQL 回滚、10×8 keep-alive 排空、新进程、恢复 |
 | time/events.rs、time/{recurrence,recurrence_recovery}.rs | 单次/重复的生命周期、时间边界、查询、门禁/限额、并发回滚、WAL 快照与严格损坏拒绝 |
@@ -104,17 +103,9 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PH
 
 桌面与手机宽度分别核对共享登录、导航、编辑、离线只读、原请求重试、版本冲突、退出。邮件使用隔离模拟服务验证正文、附件、整理及分页。
 
-真实 Hosted 的功能回归需要私有 Mox 与回环 DNS/SMTP 接收端（默认 `cargo test` 忽略，仅使用 `/tmp/personal-hub-hosted.*` 与 `mailbox-fixture.test`）：
+在 worker/ 中用 Node.js 24 执行 `npm ci && npm run check`，运行类型检查、本地绑定模拟与 Wrangler 打包预演。真实 Cloudflare 资源和公网投递只在后续部署验收。
 
-~~~sh
-PHUB_TEST_MOX=1 \
-PHUB_TEST_MOX_CONFIG=/tmp/personal-hub-hosted.XXXXXX/mox.conf \
-cargo test --locked mail_hosted_actual_provision_receive_reconnect_and_backup -- --ignored --nocapture
-
-scripts/mail-hosted-hub-fixture.sh /tmp/personal-hub-hosted.XXXXXX/mox.conf
-~~~
-
-邮件自动化回归依托 `tests/support/mail_provider/` 的独立 TCP 协议对端（覆盖 Graph v1.0、Gmail v1 与 `mcp/domains.rs`），真实 Hosted 集成通过上述隔离 Mox 入口验证，方法见[自建邮箱](selfhost-mail.md)与[邮件合同](mail.md)。若需单独驱动模拟邮箱或全功能浏览器回归，可分别使用忽略入口 `mail_provider_browser_fixture` 或：
+邮件自动化回归依托 `tests/support/mail_provider/` 的独立 TCP 协议对端（覆盖 Graph v1.0、Gmail v1 与 `mcp/domains.rs`），自建收件集成测试使用本机 HTTP 和合成 MIME，方法见[自建邮箱](selfhost-mail.md)与[邮件合同](mail.md)。若需单独驱动模拟邮箱或全功能浏览器回归，可分别使用忽略入口 `mail_provider_browser_fixture` 或：
 
 ~~~powershell
 wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env PHUB_BROWSER_PORT=3307 /root/Project/scripts/calendar-browser-fixture.sh
@@ -140,6 +131,6 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/performance-basel
 - 未经授权不修改宿主 Windows 配置、Windows 代理应用、其他 WSL 发行版、其他磁盘分区或用户原有项目。
 - 不随意更改模板网络、systemd、locale 或包管理器策略；若确认问题，优先最小修正且保留回退方式。
 - 不将临时实验行为记录为“已验证可靠的长期系统能力”。
-- Gmail／Outlook／自建 Mox 正式只读适配器及授权入口已实现并经隔离协议验证；开发任务不因此获准连接真实邮箱、读取真实邮件或变更真实邮箱部署。部署配置与能力差异见[邮件合同](mail.md)。
+- Gmail／Outlook 只读适配器及自建邮箱接收入口已实现并经隔离协议验证；开发任务不因此获准连接真实邮箱、读取真实邮件或变更真实邮箱部署。部署配置与能力差异见[邮件合同](mail.md)。
 
 开发验证与清理使用私有临时库和模拟凭据。源码交付按[Git 工作流](10-git-workflow.md)核对文件。初始环境验收记录保存在本地忽略的 `docs/environment-report-2026-10-23.md` 与 `docs/environment-evidence-2026-10-23/`。

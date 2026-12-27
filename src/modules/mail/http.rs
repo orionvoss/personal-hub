@@ -1,7 +1,7 @@
 //! Formal mail routes and shared authenticated mutation handling.
 use super::{
-    Kind, Local, Mutation, Operation, Provider, commands, config::Config, driver, hosted_auth,
-    oauth, preview, queries, rules, secrets::Secrets, storage,
+    Kind, Local, Mutation, Operation, Provider, commands, config::Config, driver, oauth, preview,
+    queries, rules, secrets::Secrets, storage,
 };
 use crate::core::{
     http::{ApiError, Reply},
@@ -43,16 +43,9 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         .route("/mail/commands", post(command))
         .route("/mail/accounts/{id}/oauth/start", post(oauth_start))
         .route("/mail/oauth/callback", get(oauth_callback))
-        .route(
-            "/mail/accounts/{id}/hosted/provision",
-            post(hosted_provision),
-        )
-        .route(
-            "/mail/accounts/{id}/hosted/authorize",
-            post(hosted_authorize),
-        )
         .route("/mail/blobs/{hash}", get(download))
         .layer(DefaultBodyLimit::max(128 * 1024))
+        .route("/mail/inbound/cloudflare", post(super::inbound::deliver))
 }
 
 type Body<T> = Result<Json<T>, JsonRejection>;
@@ -257,26 +250,6 @@ async fn sync_statuses(
     driver::status(db, headers, None).await
 }
 
-async fn hosted_provision(
-    State(db): State<Arc<Database>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    b: Body<hosted_auth::Provision>,
-) -> Result<Reply, ApiError> {
-    Credential::from_headers(&headers)?;
-    hosted_auth::provision(db, headers, id, body(b)?).await
-}
-
-async fn hosted_authorize(
-    State(db): State<Arc<Database>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    b: Body<hosted_auth::Authorize>,
-) -> Result<Reply, ApiError> {
-    Credential::from_headers(&headers)?;
-    hosted_auth::authorize(db, headers, id, body(b)?).await
-}
-
 async fn config(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<Reply, ApiError> {
     let credential = Credential::from_headers(&headers)?;
     identity::authorized_read(db, credential, move |_, device| {
@@ -285,9 +258,7 @@ async fn config(State(db): State<Arc<Database>>, headers: HeaderMap) -> Result<R
         Ok(Reply::ok(json!({
             "graph": c.graph.is_some(),
             "gmail": c.gmail.is_some(),
-            "hosted": c.hosted.is_some(),
-            "hosted_domains": c.hosted.as_ref().map(|h| h.domains.clone()).unwrap_or_default(),
-            "hosted_provisioning": c.hosted.as_ref().and_then(|h| h.control.as_ref()).is_some_and(|c| c.binary.is_file() && c.config_file.is_file()),
+            "inbound_domains": c.inbound.as_ref().map(|h| h.domains.clone()).unwrap_or_default(),
             "credentials_ready": Secrets::load(&c).is_ok()
         })))
     })

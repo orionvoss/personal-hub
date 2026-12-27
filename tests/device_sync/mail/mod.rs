@@ -2,8 +2,7 @@ use super::*;
 use crate::support::mail_provider::{GRAPH_ATTACHMENT, GRAPH_MIME, MailProvider};
 
 mod gmail;
-mod hosted;
-mod hosted_resources;
+mod inbound;
 mod providers;
 
 pub(super) fn graph_connect(
@@ -469,6 +468,14 @@ fn mail_workspace_browser_fixture() {
     peer.configure(&mut command);
     command
         .env("PERSONAL_HUB_BIND", format!("127.0.0.1:{port}"))
+        .env(
+            "PERSONAL_HUB_MAIL_INBOUND_DOMAINS",
+            "example.test,other.test",
+        )
+        .env(
+            "PERSONAL_HUB_MAIL_INBOUND_TOKEN",
+            crate::support::random_hex(),
+        )
         .env(
             "PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI",
             format!("http://127.0.0.1:{port}/mail/oauth/callback"),

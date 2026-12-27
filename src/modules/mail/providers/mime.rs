@@ -1,4 +1,4 @@
-//! Shared RFC 5322/MIME handling for Gmail and the local mailbox service.
+//! Shared RFC 5322/MIME handling for Gmail and Worker delivery.
 use super::*;
 use crate::modules::mail::AttachmentAvailability::{Missing, Stored, TooLarge};
 use mail_parser::{AddressList, MessageParser};
@@ -18,7 +18,8 @@ fn addresses(values: Option<AddressList<'_>>) -> Vec<Address> {
         })
         .unwrap_or_default()
 }
-pub(crate) fn hydrate(bytes: &[u8], output: &mut RemoteMessage) -> Result<()> {
+/// Return whether the MIME parser reported a partial or malformed part.
+pub(crate) fn hydrate(bytes: &[u8], output: &mut RemoteMessage) -> Result<bool> {
     if bytes.len() > MAX_MIME_BYTES {
         return Err(ProviderError::new("mail_remote_content_too_large"));
     }
@@ -97,5 +98,5 @@ pub(crate) fn hydrate(bytes: &[u8], output: &mut RemoteMessage) -> Result<()> {
     }
     output.attachments = attachments;
     output.mime = Some(bytes.to_vec());
-    Ok(())
+    Ok(message.parts().any(|part| part.has_problems()))
 }

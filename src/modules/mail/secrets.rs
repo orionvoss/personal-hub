@@ -33,9 +33,7 @@ impl Secrets {
     }
 
     fn aad(account: &str, provider: &str) -> Result<Vec<u8>> {
-        if !crate::core::identity::valid_id(account)
-            || !matches!(provider, "graph" | "gmail" | "hosted")
-        {
+        if !crate::core::identity::valid_id(account) || !matches!(provider, "graph" | "gmail") {
             return Err(ProviderError::new("mail_invalid_credential_binding"));
         }
         serde_json::to_vec(&serde_json::json!([

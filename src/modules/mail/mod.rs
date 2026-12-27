@@ -3,8 +3,8 @@ pub(crate) mod commands;
 pub(crate) mod config;
 mod driver;
 pub(crate) mod effects;
-pub(crate) mod hosted_auth;
 pub(crate) mod http;
+mod inbound;
 mod oauth;
 mod preview;
 pub(crate) mod providers;
@@ -93,6 +93,7 @@ pub(crate) enum Provider {
     Graph,
     Gmail,
     Hosted,
+    Cloudflare,
 }
 
 impl Provider {
@@ -101,6 +102,7 @@ impl Provider {
             Self::Graph => "graph",
             Self::Gmail => "gmail",
             Self::Hosted => "hosted",
+            Self::Cloudflare => "cloudflare",
         }
     }
 }
@@ -243,6 +245,10 @@ pub(crate) enum Operation {
     CreateAccount {
         provider: Provider,
         config_id: String,
+        label: String,
+    },
+    CreateMailbox {
+        address: String,
         label: String,
     },
     UpdateAccount {

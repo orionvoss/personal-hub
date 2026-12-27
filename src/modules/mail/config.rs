@@ -20,25 +20,17 @@ pub(crate) struct GmailConfig {
     pub(crate) redirect_uri: String,
 }
 #[derive(Clone)]
-pub(crate) struct HostedConfig {
-    pub(crate) imap_host: String,
-    pub(crate) imap_port: u16,
-    pub(crate) imap_tls: bool,
-    pub(crate) control: Option<HostedControl>,
+pub(crate) struct InboundConfig {
+    pub(crate) token: String,
     pub(crate) domains: Vec<String>,
 }
 
-#[derive(Clone)]
-pub(crate) struct HostedControl {
-    pub(crate) binary: PathBuf,
-    pub(crate) config_file: PathBuf,
-}
 #[derive(Clone)]
 pub(crate) struct Config {
     pub(crate) key_file: Option<PathBuf>,
     pub(crate) graph: Option<GraphConfig>,
     pub(crate) gmail: Option<GmailConfig>,
-    pub(crate) hosted: Option<HostedConfig>,
+    pub(crate) inbound: Option<InboundConfig>,
     pub(crate) allow_loopback_http: bool,
 }
 fn setting(key: &str) -> Option<String> {
@@ -120,72 +112,37 @@ impl Config {
         } else {
             None
         };
-        let hosted = if let Some(domains) = setting("PERSONAL_HUB_MAIL_HOSTED_DOMAINS") {
-            let imap_host =
-                setting("PERSONAL_HUB_MAIL_HOSTED_IMAP_HOST").unwrap_or_else(|| "127.0.0.1".into());
-            let imap_port = setting("PERSONAL_HUB_MAIL_HOSTED_IMAP_PORT")
-                .unwrap_or_else(|| "1143".into())
-                .parse::<u16>()
-                .map_err(|_| ProviderError::new("mail_invalid_configuration"))?;
-            let imap_tls = match setting("PERSONAL_HUB_MAIL_HOSTED_IMAP_TLS").as_deref() {
-                None | Some("0") => false,
-                Some("1") => true,
-                _ => return Err(ProviderError::new("mail_invalid_configuration")),
-            };
-            let control = match (
-                setting("PERSONAL_HUB_MAIL_HOSTED_BINARY").map(PathBuf::from),
-                setting("PERSONAL_HUB_MAIL_HOSTED_CONFIG_FILE").map(PathBuf::from),
-            ) {
-                (Some(binary), Some(config_file))
-                    if binary.is_absolute() && config_file.is_absolute() =>
-                {
-                    Some(HostedControl {
-                        binary,
-                        config_file,
+        let inbound = match (
+            setting("PERSONAL_HUB_MAIL_INBOUND_DOMAINS"),
+            setting("PERSONAL_HUB_MAIL_INBOUND_TOKEN"),
+        ) {
+            (None, None) => None,
+            (Some(domains), Some(token)) if super::rules::hash(&token) => {
+                let domains: Vec<String> = domains
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_ascii_lowercase)
+                    .collect();
+                if domains.is_empty()
+                    || domains.len() > 20
+                    || domains.iter().any(|d| {
+                        d.len() > 253
+                            || !d.contains('.')
+                            || d.split('.').any(|l| {
+                                l.is_empty()
+                                    || l.len() > 63
+                                    || l.starts_with('-')
+                                    || l.ends_with('-')
+                                    || !l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                            })
                     })
+                {
+                    return Err(ProviderError::new("mail_invalid_configuration"));
                 }
-                (None, None) => None,
-                _ => return Err(ProviderError::new("mail_hosted_configuration_incomplete")),
-            };
-            let domains: Vec<String> = domains
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_ascii_lowercase)
-                .collect();
-            if imap_host.is_empty()
-                || imap_host.len() > 253
-                || imap_host.chars().any(char::is_control)
-                || imap_port == 0
-                || (!imap_tls
-                    && !imap_host
-                        .parse::<std::net::IpAddr>()
-                        .is_ok_and(|a| a.is_loopback()))
-                || domains.is_empty()
-                || domains.len() > 20
-                || domains.iter().any(|d| {
-                    d.len() > 253
-                        || !d.contains('.')
-                        || d.split('.').any(|l| {
-                            l.is_empty()
-                                || l.len() > 63
-                                || l.starts_with('-')
-                                || l.ends_with('-')
-                                || !l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                        })
-                })
-            {
-                return Err(ProviderError::new("mail_invalid_configuration"));
+                Some(InboundConfig { token, domains })
             }
-            Some(HostedConfig {
-                imap_host,
-                imap_port,
-                imap_tls,
-                control,
-                domains,
-            })
-        } else {
-            None
+            _ => return Err(ProviderError::new("mail_invalid_inbound_configuration")),
         };
         let key_file = setting("PERSONAL_HUB_MAIL_KEY_FILE").map(PathBuf::from);
         let gmail = if let Some(client_id) = setting("PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID") {
@@ -247,7 +204,7 @@ impl Config {
             key_file,
             graph,
             gmail,
-            hosted,
+            inbound,
             allow_loopback_http,
         })
     }
@@ -263,5 +220,13 @@ impl Config {
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|_| ProviderError::new("mail_http_unavailable"))
+    }
+}
+
+impl InboundConfig {
+    pub(super) fn allows(&self, address: &str) -> bool {
+        address
+            .split_once('@')
+            .is_some_and(|(_, domain)| self.domains.iter().any(|d| d == domain))
     }
 }

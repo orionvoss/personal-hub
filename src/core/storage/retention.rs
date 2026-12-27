@@ -119,10 +119,9 @@ pub(crate) fn prune(tx: &Transaction<'_>, floor: i64) -> rusqlite::Result<usize>
         "DELETE FROM mail_effect_receipts WHERE reference_sequence<?1",
         [floor],
     )?;
-    // Preserve permanent finance endpoint identities and hosted provisioning proofs.
+    // Preserve permanent finance endpoint identities.
     let n=tx.execute("DELETE FROM object_changes WHERE sequence<=?1
        AND NOT (entity_type='finance' AND finance_id IN (SELECT id FROM finance_entries WHERE kind='account'))
-       AND NOT (entity_type='mail' AND mail_id IN (SELECT account_id FROM mail_hosted_provisions))
        AND sequence NOT IN (SELECT max(sequence) FROM object_changes WHERE sequence<=?1
          GROUP BY entity_type,coalesce(todo_id,event_id,series_id,finance_id,project_id,todo_series_id,mail_id,material_id))",[floor])?;
     tx.execute("DELETE FROM collected_files WHERE hash NOT IN (SELECT json_extract(material_data,'$.data.file.hash') FROM object_changes WHERE entity_type='material' AND json_extract(material_data,'$.data.file.hash') IS NOT NULL)",[])?;

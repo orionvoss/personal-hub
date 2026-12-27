@@ -1,6 +1,6 @@
 # Linux 安装、升级与恢复
 
-本页维护 Hub 云服务器＋网页的安装入口。Hub 是 Rust 主程序和内置原生网页；自行托管域名邮箱时另运行 Mox，安装、DNS/TLS、成对备份及回滚见[自建邮箱部署](selfhost-mail.md)。Gmail/Outlook 的官方应用配置见[OAuth说明](mail.md#gmail-与-outlook-oauth-只读授权)，它们不依赖本机 SMTP 25。有限安装脚本使用 Bash、GNU coreutils、util-linux 的 `flock` 和 `curl`，生产无 Python／Node 依赖。Hub 二进制须与目标 Linux 架构、glibc/OpenSSL 运行库匹配，并安装 CA 证书。systemd、Caddy、Mox 提供模板，早期阶段台账归档在 Git 标签 `archive/milestone-reports-2026-11`；不代表已部署真实公网或切换真实邮箱。
+本页维护 Hub 云服务器＋网页的安装入口。Hub 是 Rust 主程序和内置原生网页；自建邮箱使用 Cloudflare Email Routing 和独立 Worker，配置、灰度及回滚见[自建邮箱部署](selfhost-mail.md)。Gmail/Outlook 的官方应用配置见[OAuth说明](mail.md#gmail-与-outlook-oauth-只读授权)，它们不依赖本机 SMTP 25。有限安装脚本使用 Bash、GNU coreutils、util-linux 的 `flock` 和 `curl`，生产无 Python／Node 依赖。Hub 二进制须与目标 Linux 架构、glibc/OpenSSL 运行库匹配，并安装 CA 证书。systemd、Caddy 提供模板，早期阶段台账归档在 Git 标签 `archive/milestone-reports-2026-11`；不代表已部署真实公网或切换真实邮箱。
 
 ## 生成或取得发布包
 
@@ -57,7 +57,7 @@ prefix/
 /absolute/private/personal-hub/bin/personal-hubctl start
 ```
 
-新版本的访问密钥以 `phubk2_` 开头。已有实例保留原密钥，新实例按需[初始化](operations.md#本机密钥与会话管理)。访问密钥只显示一次，由所有者单独保管，不能重定向到普通日志。`mail-key` 使用系统随机源生成 32 个原始字节，以 0600 安全发布；已有文件时拒绝覆盖，也不显示字节。邮件密钥独立于访问密钥；不启用邮件可暂不生成它，其他模块仍可运行。Graph/Gmail 应用注册、只读权限与合法回调见[邮件配置](mail.md)和[OAuth说明](mail.md#gmail-与-outlook-oauth-只读授权)。该 key 还保护自建开户恢复凭据，须单独安全备份。网页入口为同一服务的 `/`，从首页进入各模块。
+新版本的访问密钥以 `phubk2_` 开头。已有实例保留原密钥，新实例按需[初始化](operations.md#本机密钥与会话管理)。访问密钥只显示一次，由所有者单独保管，不能重定向到普通日志。`mail-key` 使用系统随机源生成 32 个原始字节，以 0600 安全发布；已有文件时拒绝覆盖，也不显示字节。邮件密钥独立于访问密钥；不启用邮件可暂不生成它，其他模块仍可运行。Graph/Gmail 应用注册、只读权限与合法回调见[邮件配置](mail.md)和[OAuth说明](mail.md#gmail-与-outlook-oauth-只读授权)。该 key 须单独安全备份。自建邮箱使用独立投递令牌。网页入口为同一服务的 `/`，从首页进入各模块。
 
 ## 启停、诊断与身份管理
 
@@ -99,7 +99,7 @@ PERSONAL_HUB_AGENT_ORIGIN=http://192.168.90.1:3001
 以下双域名步骤适用于 Agent 也走 HTTPS 的部署。使用 WireGuard 内网 Agent 时仅为主站配置 HTTPS，沿用上节的 Agent 地址。
 
 1. 先保存编辑、关闭旧网页。hub.example.com 和 agent.example.com 的 A／AAAA 暂时都指向 B，根域和 www 不设站点，mail 保留给邮件。核对旧站已设置正确的主站 HTTPS 源。若更换主站域名，同步调整邮件提供方和本机回调 URL 至主站 /mail/oauth/callback。浏览器本地数据按源隔离，换域前先处理旧源的未确认操作。
-2. 新安装请先按前文完成安装和 `owner init`。已有实例请先核对数据库版本。主库支持从 schema 30、31 顺序迁移到 32，备份格式 1 支持恢复 schema 30–32。确认 `bin/personal-hubctl` 指向 `current` 下的脚本。
+2. 新安装请先按前文完成安装和 `owner init`。已有实例请先核对数据库版本。主库支持从 schema 30、31、32 顺序迁移到 33，备份格式 1 支持恢复 schema 30–33。确认 `bin/personal-hubctl` 指向 `current` 下的脚本。
 3. 编辑私有安装前缀的 config/personal-hub.env，保留其他配置，核对以下三项。执行 `systemctl restart personal-hub.service`，用 `curl -fsS http://127.0.0.1:3000/health` 检查。
 
 ~~~ini
@@ -154,7 +154,7 @@ personal-hub-invite revoke-all
 
 ## 升级
 
-当前版本只支持全新数据库，旧实例与备份保留原版本单独管理。
+主库支持从 schema 30、31、32 原地升级到 33。备份格式仍是 1，旧备份在私有恢复副本上迁移。低于 30 的实例和备份仍须用对应旧版单独处理。启用自建邮箱前，先完成升级并核对[投递与恢复边界](selfhost-mail.md)。
 
 ### 从 GitHub Releases 升级
 
@@ -203,7 +203,7 @@ update-personal-hub
 
 ## 可选定时备份
 
-主库当前为 schema 32，支持从版本 30 前向迁移。安装和升级不会启用计划任务。使用服务账号执行 `bin/personal-hubctl auto-backup 7` 可单次验证。命令与其他管理操作共用排他锁，冲突时失败退出。自动备份存放在私有 `backups/automatic/auto-…`，保留次数可指定 1–999，默认 7。创建命令在发布前校验清单、快照和业务历史。创建或校验失败时不会先删除旧副本。
+主库当前为 schema 33，支持从版本 30 前向迁移。安装和升级不会启用计划任务。使用服务账号执行 `bin/personal-hubctl auto-backup 7` 可单次验证。命令与其他管理操作共用排他锁，冲突时失败退出。自动备份存放在私有 `backups/automatic/auto-…`，保留次数可指定 1–999，默认 7。创建命令在发布前校验清单、快照和业务历史。创建或校验失败时不会先删除旧副本。
 
 按以下步骤选择启用系统级 timer。
 
@@ -214,7 +214,7 @@ update-personal-hub
 
 已初始化探针时，定时任务依次创建同名旁置 `.probe.sqlite3` 和主库目录，两库分别取一致快照，时点可能略有差异。双方验证成功后写入 `.ok`，作为一组轮换。首次未启用探针时只创建主库备份。已有探针副本后源库缺失或损坏则拒绝轮换。
 
-恢复时按下节恢复主库，再执行 `bin/personal-hubctl probe-restore /绝对路径/auto-时间戳-进程号.probe.sqlite3 /新恢复目录/probe.sqlite3`。核对两库路径后再切换，显式配置探针路径时需一同更新。探针副本包含账单和 Agent 凭据哈希，按敏感数据保管。独立探针库用 `bin/personal-hubctl probe-backup` 和 `probe-restore 备份文件 新文件`。邮件密钥、Hub 访问密钥、运行配置、OAuth 凭据、Agent 本地凭据分别安全保管。启用 Mox 时另按[自建邮箱指南](selfhost-mail.md)备份原件、配置和证书。仅使用 Gmail 或 Microsoft Graph 时无需安装 Mox。受管配置遇到未知键直接报错，按当前模板核对。
+恢复时按下节恢复主库，再执行 `bin/personal-hubctl probe-restore /绝对路径/auto-时间戳-进程号.probe.sqlite3 /新恢复目录/probe.sqlite3`。核对两库路径后再切换，显式配置探针路径时需一同更新。探针副本包含账单和 Agent 凭据哈希，按敏感数据保管。独立探针库用 `bin/personal-hubctl probe-backup` 和 `probe-restore 备份文件 新文件`。邮件密钥、Hub 访问密钥、运行配置、OAuth 凭据、Agent 本地凭据分别安全保管。自建邮箱的已投递原件随主库备份，未投递对象与投递密钥另见[自建邮箱指南](selfhost-mail.md)。受管配置遇到未知键直接报错，按当前模板核对。
 
 ## 一致备份与新路径恢复
 
@@ -251,9 +251,9 @@ cargo test --locked --test device_sync \
 
 上线时由所有者指定 VPS、域名、真实测试邮箱和操作窗口。在独立路径初始化新库，保留旧前缀和回退版本。
 
-1. 核对发布包的源码提交、架构和摘要。验证私有目录权限、反向代理配置及 HTTPS 后访问首页。确认主站只监听回环，内网 Agent 端口仅在指定私有地址可达，邮件 TCP 25 与 STARTTLS 从 VPS 外部可达，IMAP 1143 只在回环可达。使用实际 Hub 服务用户核对 Mox 控制 socket、开户重试和已有账号连接。[自建邮箱配置](selfhost-mail.md)
+1. 核对发布包的源码提交、架构和摘要。验证私有目录权限、反向代理配置及 HTTPS 后访问首页。确认主站只监听回环，内网 Agent 端口仅在指定私有地址可达。从独立测试地址核对 Worker、HTTPS、附件与重复投递，保持其他路由不变。[自建邮箱配置](selfhost-mail.md)
 2. 分别用授权的 Gmail 和 Outlook 账号检查只读授权、令牌刷新和人工触发的拉取。查看邮件计数、附件与已存 MIME，核对来源已读未随 Hub 阅读变动。Gmail RAW 和 Outlook Graph 的 MIME 表示按各自合同核对。[授权与权限](mail.md#gmail-与-outlook-oauth-只读授权)
-3. 在独立恢复目录分别恢复 Hub 和 Mox，配对原邮件密钥、Mox 配置与证书文件。核对账户、邮件、附件、资料文件和当前快照，确认恢复后的 Hub 使用新世代并拒绝旧会话。旧客户端冻结请求保留供核对。[恢复流程](#一致备份与新路径恢复)
-4. 在一核、2 GB 内存、1 GB Swap 目标环境运行实际会使用的日常操作。记录 Hub、Mox、Caddy 的实际内存与总量，记录重开、切页、翻月、勾选、普通保存和各来源同步的结果。把邮件存量、可感知操作时间、实际存储占用和恢复耗时放在同一记录中，供后续决定分页索引、历史检查点及 BLOB 外置。
+3. 在独立恢复目录恢复 Hub，配对原邮件密钥并核对待投对象与邮件备份时点。核对账户、邮件、附件、资料文件和当前快照，确认恢复后的 Hub 使用新世代并拒绝旧会话。旧客户端冻结请求保留供核对。[恢复流程](#一致备份与新路径恢复)
+4. 在一核、2 GB 内存、1 GB Swap 目标环境运行实际会使用的日常操作。记录 Hub 和反向代理 的实际内存与总量，记录重开、切页、翻月、勾选、普通保存和各来源同步的结果。把邮件存量、可感知操作时间、实际存储占用和恢复耗时放在同一记录中，供后续决定分页索引、历史检查点及 BLOB 外置。
 
-将隔离验收和真实目标环境的结果按日期记录。公网 MX、外部 SMTP 加密、真实授权、真实迁移和目标 VPS 资源数据需要单独取得。
+将隔离验收和真实目标环境的结果按日期记录。公网收件与 HTTPS 投递、真实授权、真实迁移和目标 VPS 资源数据需要单独取得。

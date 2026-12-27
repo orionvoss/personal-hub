@@ -46,7 +46,13 @@ pub(super) fn validate_cursors(
             continue;
         }
         if provider == Provider::Hosted {
-            let cursor: mail::providers::hosted_imap::Cursor =
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct LegacyCursor {
+                uid_validity: u32,
+                next_uid: u32,
+            }
+            let cursor: LegacyCursor =
                 serde_json::from_str(&encoded).context("invalid hosted cursor")?;
             if cursor.uid_validity==0||cursor.next_uid==0||!objects.values().any(|s|matches!(&s.data,Some(Data::Folder(f)) if f.account_id==id&&scope==format!("folder:{}",f.remote_id))){return Err("invalid hosted cursor binding".into());}
             continue;
@@ -141,7 +147,14 @@ pub(super) fn validate_private(
         }
         encrypted_envelope(&encoded)?;
     }
-    validate_provisions(c, objects)?;
+    if c.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))
+        .context("cannot read mail schema")?
+        < 33
+    {
+        validate_provisions(c, objects)?;
+    } else {
+        validate_routes(c, objects)?;
+    }
     validate_sync_runs(c, objects)?;
     Ok(())
 }
@@ -205,7 +218,7 @@ fn validate_provisions(c: &Connection, objects: &BTreeMap<String, Snapshot>) -> 
             || !hash(&generation)
             || base < 1
             || !objects.get(&id).is_some_and(|s| s.version >= base)
-            || !mail::providers::hosted::valid_address(&address)
+            || !mail::rules::valid_address(&address)
         {
             return Err("invalid hosted provisioning binding".into());
         }
@@ -257,6 +270,42 @@ fn validate_provisions(c: &Connection, objects: &BTreeMap<String, Snapshot>) -> 
             }
             _ => return Err("invalid hosted provisioning state".into()),
         }
+    }
+    Ok(())
+}
+
+fn validate_routes(c: &Connection, objects: &BTreeMap<String, Snapshot>) -> Result<(), String> {
+    let mut expected = BTreeMap::new();
+    for (id, s) in objects {
+        if let Some(Data::Account(a)) = &s.data
+            && a.provider == Provider::Cloudflare
+            && a.status == "ready"
+        {
+            expected.insert(
+                id.clone(),
+                (
+                    a.address.clone().ok_or("missing inbound address")?,
+                    a.enabled,
+                ),
+            );
+        }
+    }
+    let mut query = c
+        .prepare("SELECT account_id,address,enabled_since_ms FROM mail_inbound_routes")
+        .context("cannot inspect inbound routes")?;
+    let mut rows = query.query([]).context("cannot read inbound routes")?;
+    while let Some(row) = rows.next().context("cannot read inbound route")? {
+        let id: String = row.get(0).context("invalid inbound account")?;
+        let address: String = row.get(1).context("invalid inbound address")?;
+        let since: Option<i64> = row.get(2).context("invalid activation time")?;
+        if since.is_some_and(|ms| ms <= 0)
+            || expected.remove(&id) != Some((address, since.is_some()))
+        {
+            return Err("inconsistent inbound route".into());
+        }
+    }
+    if !expected.is_empty() {
+        return Err("missing inbound route".into());
     }
     Ok(())
 }

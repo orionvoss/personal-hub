@@ -349,9 +349,9 @@ export async function checkOfflineState() {
   // The exact same request can be acknowledged only by a complete snapshot.
   const mailPending = await localRuntime(), mio = mailPending.io;
   let mailConfirmed = 0, mailSynced = 0;
-  const mailBody = { request_id: "mail-provision", base_version: 1, address: "owner@example.test" };
-  const account = { id: "mail-account", kind: "account", version: 2, deleted: false, data: {
-    provider: "hosted", config_id: "hosted", label: "isolated", enabled: true, status: "ready", last_sync_at: null,
+  const mailBody = { request_id: "mail-create", mail_object_id: "mail-account", base_version: 0, operation: { type: "create_mailbox", label: "isolated", address: "owner@example.test" } };
+  const account = { id: "mail-account", kind: "account", version: 1, deleted: false, data: {
+    provider: "cloudflare", config_id: "cloudflare", label: "isolated", enabled: true, status: "ready", last_sync_at: null,
     remote_id: "owner@example.test", address: "owner@example.test", error: null,
   } };
   mio.api = async () => ({ sequence: 7, mail: { ...account, data: {} } });
@@ -360,7 +360,7 @@ export async function checkOfflineState() {
     failure, validReceipt: validMailReceipt, canCommit: () => true, confirmed: async () => { mailConfirmed++; },
     rejected() { throw new Error("An invalid success is not a definitive rejection"); }, show() {}, disconnect() {},
   }));
-  await mio.commit("/mail/accounts/mail-account/hosted/provision", "POST", mailBody);
+  await mio.commit("/mail/commands", "POST", mailBody);
   assert.deepEqual(plain((await mailPending.access.load()).pending.body), mailBody);
   assert.equal(mailConfirmed, 0); assert.equal(mailSynced, 0);
   // A later recovery gate cannot retroactively reject this earlier unknown write.
@@ -386,14 +386,14 @@ export async function checkOfflineState() {
   // A structured definitive address conflict still releases its new request slot.
   const rejectedMail = await localRuntime(), rio = rejectedMail.io;
   let rejectedCount = 0;
-  rio.api = async () => { throw Object.assign(failure("mail_hosted_address_in_use", 409),
-    { data: { error: "mail_hosted_address_in_use" } }); };
+  rio.api = async () => { throw Object.assign(failure("mail_address_in_use", 409),
+    { data: { error: "mail_address_in_use" } }); };
   Object.assign(rio, rejectedMail.requests.createPendingWrites(rio, rejectedMail.access, {
     failure, validReceipt: validMailReceipt, canCommit: () => true,
     confirmed() { throw new Error("Rejected write cannot confirm"); },
     rejected() { rejectedCount++; }, show() { assert.fail("duplicate rejection"); }, disconnect() {},
   }));
-  await rio.commit("/mail/accounts/mail-account/hosted/provision", "POST", mailBody);
+  await rio.commit("/mail/commands", "POST", mailBody);
   assert.equal(rejectedCount, 1); assert.equal((await rejectedMail.access.load()).pending, null);
 
   const syncing = await localRuntime();

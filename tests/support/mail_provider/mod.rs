@@ -365,10 +365,8 @@ impl MailProvider {
                 "PERSONAL_HUB_MAIL_GMAIL_REDIRECT_URI",
                 "http://127.0.0.1:5555/mail/oauth/callback",
             )
-            .env_remove("PERSONAL_HUB_MAIL_HOSTED_IMAP_HOST")
-            .env_remove("PERSONAL_HUB_MAIL_HOSTED_DOMAINS")
-            .env_remove("PERSONAL_HUB_MAIL_HOSTED_BINARY")
-            .env_remove("PERSONAL_HUB_MAIL_HOSTED_CONFIG_FILE");
+            .env_remove("PERSONAL_HUB_MAIL_INBOUND_TOKEN")
+            .env_remove("PERSONAL_HUB_MAIL_INBOUND_DOMAINS");
     }
 
     pub(crate) fn gmail_history_response(&self, response: Value) {

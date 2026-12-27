@@ -96,7 +96,6 @@ mod tests {
         let c = fixture();
         c.execute_batch("INSERT INTO mail_objects(id,kind,version,deleted,data) VALUES('account','account',1,0,'{}')").unwrap();
         for sql in [
-            "INSERT INTO mail_hosted_provisions VALUES('account','provision','actor',lower(hex(zeroblob(32))),1,'owner@example.test','{}','pending',NULL)",
             "INSERT INTO mail_effect_receipts(id,account_id,actor_receipt_namespace,reference_sequence,observation_json,response_json) VALUES('effect','account','actor',0,'{}','{}')",
             "INSERT INTO mail_authorizations(state_hash,account_id,account_version,provider,owner_session_hash,receipt_namespace,generation,private_json,expires_at) VALUES(lower(hex(zeroblob(32))),'account',1,'graph',zeroblob(32),'actor',lower(hex(zeroblob(32))),'{}',1)",
         ] {

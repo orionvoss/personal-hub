@@ -587,16 +587,29 @@ fn inconsistent_records_changes_receipts_are_rejected_even_with_recomputed_check
 }
 
 #[test]
-fn schema_30_backup_upgrades_only_the_private_restore() {
+fn historical_backup_upgrades_only_the_private_restore() {
+    for version in [30, 32] {
+        check_historical_restore(version);
+    }
+}
+fn check_historical_restore(source_version: i32) {
     use crate::modules::{BACKUP_DOMAINS, SYNC_ENTITIES};
     let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("v30");
+    let source = dir.path().join(format!("v{source_version}"));
     let db = Connection::open(&source).unwrap();
     db.execute_batch(include_str!("../../../migrations/initial.sql"))
         .unwrap();
     db.pragma_update(None, "application_id", crate::core::storage::APPLICATION_ID)
         .unwrap();
-    db.execute_batch("PRAGMA user_version=30; UPDATE owner_login_limit SET attempts=3")
+    if source_version == 32 {
+        db.execute_batch(include_str!("../../../migrations/031.sql"))
+            .unwrap();
+        db.execute_batch(include_str!("../../../migrations/032.sql"))
+            .unwrap();
+    }
+    db.pragma_update(None, "user_version", source_version)
+        .unwrap();
+    db.execute_batch("UPDATE owner_login_limit SET attempts=3")
         .unwrap();
     drop(db);
     let artifact = dir.path().join("backup");
@@ -605,7 +618,7 @@ fn schema_30_backup_upgrades_only_the_private_restore() {
     check(&artifact, SYNC_ENTITIES, BACKUP_DOMAINS).unwrap();
     restore(&artifact, &target, SYNC_ENTITIES, BACKUP_DOMAINS).unwrap();
     for (path, version) in [
-        (artifact, 30),
+        (artifact, source_version),
         (target, crate::core::storage::SCHEMA_VERSION),
     ] {
         let db = immutable(&path.join(SNAPSHOT)).unwrap();

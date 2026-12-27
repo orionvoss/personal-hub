@@ -1,8 +1,6 @@
 //! Real remote adapters; credentials and raw remote errors never implement Debug.
 pub(crate) mod gmail;
 pub(crate) mod graph;
-pub(crate) mod hosted;
-pub(crate) mod hosted_imap;
 pub(crate) mod mime;
 
 use reqwest::{
@@ -107,7 +105,7 @@ pub(crate) struct RemoteAttachment {
     pub(crate) raw: Value,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct RemoteMessage {
     pub(crate) id: String,
     pub(crate) folder_id: String,

@@ -1,6 +1,6 @@
 # 运行、页面与备份
 
-当前合同为 schema 32，协议 16、备份格式 1。支持从版本 30 起顺序升级。
+当前合同为 schema 33，协议 16、备份格式 1。支持从版本 30 起顺序升级。
 
 本文件维护当前操作与 API 入口。产品取舍见[产品范围](01-product-scope.md)，数据权威和持久合同见[架构](02-architecture.md)，开发与隔离验证见[开发指南](development.md)。历史报告中的命令与版本代表当时状态。
 
@@ -76,7 +76,7 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 
 ## 配置与健康
 
-邮件的 `/mail` 网页、正式 API 与适配器已实现，已通过必要隔离验收，尚未连接真实邮箱。配置为可选项；未设置邮件密钥不妨碍其他模块启动，`GET /mail/config` 返回 `graph`、`gmail`、`hosted`、`hosted_domains`、`hosted_provisioning`、`credentials_ready`，未就绪时拒绝新授权和需要凭据的远端调用。
+邮件的 `/mail` 网页、正式 API 与适配器已实现，已通过必要隔离验收，尚未连接真实邮箱。配置为可选项；未设置邮件密钥不妨碍其他模块启动，`GET /mail/config` 返回 `graph`、`gmail`、`inbound_domains`、`credentials_ready`，未就绪时拒绝新授权和需要凭据的远端调用。
 
 | 配置/行为 | 当前语义 |
 |---|---|
@@ -96,13 +96,15 @@ wsl.exe -d Project --cd /root/Project -- /root/Project/scripts/dev-env.sh env -u
 
 | 变量 | 用途 |
 |---|---|
+| `PERSONAL_HUB_MAIL_INBOUND_DOMAINS` | 自建邮箱允许的域名，逗号分隔，最多 20 个 |
+| `PERSONAL_HUB_MAIL_INBOUND_TOKEN` | 独立投递令牌，32 字节随机数的小写十六进制。与域名同时配置或同时留空 |
 | `PERSONAL_HUB_MAIL_KEY_FILE` | 独立 AES-256-GCM 密钥文件的绝对路径；32 个原始字节、普通文件、服务用户所有、0600，拒绝符号链接和组／其他用户权限。单独安全备份，不能提交 Git |
 | `PERSONAL_HUB_MAIL_GRAPH_CLIENT_ID`、`PERSONAL_HUB_MAIL_GRAPH_CLIENT_SECRET` | 已注册 Microsoft 应用的服务端配置；不要放入前端或命令日志 |
 | `PERSONAL_HUB_MAIL_GRAPH_TENANT` | 默认为 `common` |
 | `PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI` | 注册的 HTTPS 回调，路径必须为 `/mail/oauth/callback`，无查询或片段 |
 | `PERSONAL_HUB_MAIL_ALLOW_LOOPBACK_HTTP=1` | 仅开发显式允许带端口的数字回环 HTTP。Graph 的 `PERSONAL_HUB_MAIL_GRAPH_BASE`、`PERSONAL_HUB_MAIL_GRAPH_AUTH_ORIGIN` 覆盖也只能在此模式指向回环；生产固定官方来源 |
 
-先配置邮件密钥与提供方，再从 `/mail` 增加邮箱。Gmail 与 Outlook 使用独立只读 OAuth，自建 Mox 使用 CLI 开户或连接既有账号。显式同步读取来源并更新 Hub 邮件及游标。网页可整理本地标签、归档和关联，阅读纯文本或沙箱 HTML，下载已接收附件。详见[邮件合同](mail.md)。
+Gmail 与 Outlook 先配置邮件密钥和只读 OAuth，然后手动同步。自建邮箱配置独立域名列表与投递凭据，在网页创建地址即启用收件。网页可整理本地标签、归档和关联，阅读纯文本或沙箱 HTML，下载已接收附件。详见[邮件合同](mail.md)。
 
 自定义实例：
 
@@ -124,7 +126,7 @@ Linux 服务器的部署模板使用 PERSONAL_HUB_BIND=127.0.0.1:3000，并设�
 
 Gmail 使用 `PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID`、`_CLIENT_SECRET`、`_REDIRECT_URI`，服务器完成 Google Web OAuth；Outlook/Gmail 的 scope、Testing 限制和最少配置步骤见[OAuth 配置](mail.md#gmail-与-outlook-oauth-只读授权)。断开仅删除 Hub 连接凭据和授权状态，不撤销提供方账户里整个应用的授权。
 
-自建 Mox 连接使用管理员配置的回环 IMAP 与 CLI。入站、开户、重连、DNS、TLS 和独立备份见[自建邮箱运行](selfhost-mail.md)。
+自建邮箱配置、灰度切换、补投和恢复边界见[自建邮箱运行](selfhost-mail.md)。
 
 ## 正式业务与同步
 
@@ -191,7 +193,7 @@ bin/personal-hubctl collect-uploads
 ~~~
 
 - `diagnose` 不打开 SQLite。查看受管进程、必要配置、文件是否存在、升级门禁、数据分区可用字节和备份目录。`latest_snapshot_mtime` 是找到非空主库快照和清单时最新清单的 Unix 修改时间，0 表示未找到。它无法证明可恢复性。
-- `inspect` 只读打开已有主库，核对应用标识、完整结构、版本和世代格式，检查邮件配置、密钥文件类型、归属、长度及权限，并只读核对独立探针库。主库缺失、结构不符、已配置邮箱缺少密钥或已有探针库异常均返回失败。未初始化探针单独标注。仅配置 Gmail 或 Graph 时无需 Mox。此命令不连接邮件服务，不重放历史，不初始化或修复数据库。
+- `inspect` 只读打开已有主库，核对应用标识、完整结构、版本和世代格式，检查邮件配置、密钥文件类型、归属、长度及权限，并只读核对独立探针库。主库缺失、结构不符、已配置 OAuth 邮箱缺少密钥或已有探针库异常均返回失败。未初始化探针单独标注。仅使用自建收件时无需 mail.key。此命令不连接邮件服务，不重放历史，不初始化或修复数据库。
 - `storage` 在一次主库读事务中输出 JSON。文件长度 `main_bytes`、`wal_bytes`、`probe_bytes` 为采样值，缺少 WAL 或探针文件记 0。页大小乘总页数和空闲页数分别为 `allocated_bytes` 和 `reusable_bytes`。这些值有重叠，不能相加估算实际磁盘占用。
 - `modules` 按模块统计当前有效对象、删除标记、变化和普通请求回执。日程包含五类权威对象，邮件含账户、文件夹和邮件。邮件效果回执另计 `mail_effect_receipts`。`material_bytes` 和 `mail_bytes` 分别按各自 BLOB 表中去重后的长度求和。`unused_uploads` 给出无引用数量及字节，其中 `eligible_count`、`eligible_bytes` 为已满 24 小时的子集。以上是逻辑内容量，不读取文件正文。
 - `collect-uploads` 是写操作，按[资料规则](material.md)回收无引用上传，报告删除数量。有实际删除时，提交后执行 VACUUM 并截断 WAL。请在低峰安排，压缩期间会占用写锁，建议预留至少两倍库大小的临时空间。若压缩失败，删除已提交，可在停服后对主库执行 VACUUM 和 PRAGMA wal_checkpoint(TRUNCATE)。按需执行或使用[可选定时备份](deployment.md#可选定时备份)附带的成功后回收。
@@ -200,7 +202,7 @@ bin/personal-hubctl collect-uploads
 
 默认保留全部历史。先创建可恢复备份并核对未确认请求，再按需运行 `personal-hubctl prune-history 10000`。参数表示至少保留最近多少条全局变化，0 表示裁到当前高水位。遇到多对象记账或邮件操作时，边界向前退到完整事务之前。命令持有写锁执行校验和裁剪，释放的页可供后续写入复用。
 
-边界内每个对象保留最后快照或墓碑，保留记账账户历史和自建邮箱开户凭证所依赖的版本。裁剪旧回执正文后保留命名空间、对象类型和请求键，同键返回 409 `receipt_expired`，须核对实际状态。日历冲突按其引用的对象版本判断。邮件移除旧效果回执和已无保留版本引用的内容。备份验证基线摘要、当前投影、边界后无缺口的流水与回执。变化页按实际序号推进，旧客户端须先升级以识别 `compacted_through`。
+边界内每个对象保留最后快照或墓碑，保留记账账户历史。自建投递依据持久的来源身份去重。裁剪旧回执正文后保留命名空间、对象类型和请求键，同键返回 409 `receipt_expired`，须核对实际状态。日历冲突按其引用的对象版本判断。邮件移除旧效果回执和已无保留版本引用的内容。备份验证基线摘要、当前投影、边界后无缺口的流水与回执。变化页按实际序号推进，旧客户端须先升级以识别 `compacted_through`。
 
 ## 本机备份、校验和恢复
 
@@ -212,8 +214,10 @@ personal-hub backup restore <backup-directory> <new-restore-directory>
 
 | 格式 1 来源 | create / check | restore |
 |---|---|---|
-| schema 30–32 | 业务数据、BLOB 与引用、变化记录、请求及效果回执、收信状态和开户记录 | 恢复到新目录，分配新世代并撤销旧会话 |
+| schema 30–33 | 业务数据、BLOB 与引用、变化记录、请求及效果回执、收信状态、邮件原件与地址路由（按版本） | 恢复到新目录，分配新世代并撤销旧会话 |
 
+
+恢复期间暂停自建投递，核对快照以后已确认的邮件和 R2 暂存。已确认后清理的原件不能从队列找回。详见[自建邮箱恢复](selfhost-mail.md#备份和恢复)。
 
 SQLite Backup API 包含已提交 WAL 状态；快照时点是首笔成功读取。固定快照之后的写入不在备份内。拷贝不设总时限，连续锁等待限 5 秒。长时间快照会延迟 WAL 回收。旧版备份仅在私有恢复副本上迁移。目录 0700、快照/清单 0600；私有准备、拒绝覆盖的安全发布。check 不修改原件，restore 使用实际校验的同一份私有内容。
 

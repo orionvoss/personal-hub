@@ -199,49 +199,156 @@ pub(crate) async fn message(
     db: Arc<Database>,
     actor: String,
     account_id: String,
+    remote: providers::RemoteMessage,
+) -> Result<Snapshot, ApiError> {
+    storage::internal(db, move |tx| store_message(tx, actor, account_id, remote)).await
+}
+
+pub(super) fn store_message(
+    tx: &Transaction<'_>,
+    actor: String,
+    account_id: String,
     mut remote: providers::RemoteMessage,
 ) -> Result<Snapshot, ApiError> {
     remote.clean_headers();
     if remote.byte_length() > providers::MAX_MESSAGE_BYTES {
         return Err(ApiError::bad_request("mail_message_limit"));
     }
-    storage::internal(db,move|tx|{
-        let id=storage::source_id("message",&account_id,&remote.id);let old=storage::load(tx,&id)?;
-        let old_local=match old.as_ref().and_then(|s|s.data.as_ref()){Some(Data::Message(d))=>d.local.clone(),_=>initial_local(remote.is_read)};
-        let text=if remote.body_text.is_empty(){plain_html(&remote.body_html)}else{remote.body_text.clone()};
-        let body=storage::put_blob(tx,&serde_json::to_vec(&json!({"text":text,"html":remote.body_html})).map_err(|_|ApiError::internal())?)?;
-        let raw=storage::put_blob(tx,&serde_json::to_vec(&json!({"format":1,"message":remote.raw,"attachments":remote.attachments.iter().map(|a|&a.raw).collect::<Vec<_>>()})).map_err(|_|ApiError::internal())?)?;
-        let mime=remote.mime.as_ref().map(|bytes|storage::put_blob(tx,bytes)).transpose()?;
-        let mut attachments = Vec::with_capacity(remote.attachments.len());
-        for a in remote.attachments {
-            let blob = a.bytes.as_ref().map(|b| match (&mime,a.mime_index) {
-                (Some(source),Some(index)) => storage::put_part(tx,source,index,b),
-                _=>storage::put_blob(tx,b)
-            }).transpose()?;
-            attachments.push(Attachment {
-                remote_id: a.remote_id,
-                name: a.name,
-                content_type: a.content_type,
-                byte_length: blob.as_ref().map_or(a.byte_length, |b| b.bytes),
-                blob: blob.map(|b| b.hash),
-                reference_url: a.reference_url,
-                availability: a.availability,
+    let id = storage::source_id("message", &account_id, &remote.id);
+    let old = storage::load(tx, &id)?;
+    let old_local = match old.as_ref().and_then(|s| s.data.as_ref()) {
+        Some(Data::Message(d)) => d.local.clone(),
+        _ => initial_local(remote.is_read),
+    };
+    let text = if remote.body_text.is_empty() {
+        plain_html(&remote.body_html)
+    } else {
+        remote.body_text.clone()
+    };
+    let body = storage::put_blob(
+        tx,
+        &serde_json::to_vec(&json!({"text":text,"html":remote.body_html}))
+            .map_err(|_| ApiError::internal())?,
+    )?;
+    let raw=storage::put_blob(tx,&serde_json::to_vec(&json!({"format":1,"message":remote.raw,"attachments":remote.attachments.iter().map(|a|&a.raw).collect::<Vec<_>>()})).map_err(|_|ApiError::internal())?)?;
+    let mime = remote
+        .mime
+        .as_ref()
+        .map(|bytes| storage::put_blob(tx, bytes))
+        .transpose()?;
+    let mut attachments = Vec::with_capacity(remote.attachments.len());
+    for a in remote.attachments {
+        let blob = a
+            .bytes
+            .as_ref()
+            .map(|b| match (&mime, a.mime_index) {
+                (Some(source), Some(index)) => storage::put_part(tx, source, index, b),
+                _ => storage::put_blob(tx, b),
+            })
+            .transpose()?;
+        attachments.push(Attachment {
+            remote_id: a.remote_id,
+            name: a.name,
+            content_type: a.content_type,
+            byte_length: blob.as_ref().map_or(a.byte_length, |b| b.bytes),
+            blob: blob.map(|b| b.hash),
+            reference_url: a.reference_url,
+            availability: a.availability,
+        });
+    }
+    let content_complete = remote.content_error.is_none()
+        && mime.is_some()
+        && attachments
+            .iter()
+            .all(|a| a.availability == AttachmentAvailability::Stored);
+    let remote_folders = if remote.folder_ids.is_empty() {
+        if remote.folder_id.is_empty() {
+            vec![]
+        } else {
+            vec![remote.folder_id]
+        }
+    } else {
+        remote.folder_ids
+    };
+    let mut folder_ids = vec![];
+    let mut updates = vec![];
+    for remote_id in remote_folders
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        let folder_id = storage::source_id("folder", &account_id, &remote_id);
+        if storage::load(tx, &folder_id)?.is_none() {
+            updates.push(Snapshot {
+                id: folder_id.clone(),
+                kind: Kind::Folder,
+                version: 1,
+                deleted: false,
+                data: Some(Data::Folder(FolderData {
+                    account_id: account_id.clone(),
+                    remote_id: remote_id.clone(),
+                    parent_remote_id: None,
+                    display_name: remote_id,
+                    remote_missing: false,
+                })),
             });
         }
-        let content_complete = remote.content_error.is_none() && mime.is_some()
-            && attachments.iter().all(|a| a.availability == AttachmentAvailability::Stored);
-        let remote_folders = if remote.folder_ids.is_empty() { if remote.folder_id.is_empty() { vec![] } else { vec![remote.folder_id] } } else { remote.folder_ids };
-        let mut folder_ids=vec![]; let mut updates=vec![];
-        for remote_id in remote_folders.into_iter().collect::<std::collections::BTreeSet<_>>() {
-            let folder_id=storage::source_id("folder",&account_id,&remote_id);
-            if storage::load(tx,&folder_id)?.is_none(){updates.push(Snapshot{id:folder_id.clone(),kind:Kind::Folder,version:1,deleted:false,data:Some(Data::Folder(FolderData{account_id:account_id.clone(),remote_id:remote_id.clone(),parent_remote_id:None,display_name:remote_id,remote_missing:false}))});}
-            folder_ids.push(folder_id);
-        }
-        let data=Data::Message(Box::new(MessageData{account_id:account_id.clone(),remote_id:remote.id,thread_id:remote.thread_id,folder_ids,remote_revision:remote.remote_revision,subject:remote.subject,from:remote.from.map(address),to:remote.to.into_iter().map(address).collect(),cc:remote.cc.into_iter().map(address).collect(),bcc:remote.bcc.into_iter().map(address).collect(),reply_to:remote.reply_to.into_iter().map(address).collect(),received_at:remote.received_at,sent_at:remote.sent_at,is_read:remote.is_read,is_draft:remote.is_draft,remote_missing:false,body:Some(body),raw:Some(raw),mime,attachments,content_complete,content_error:remote.content_error.map(str::to_owned).or_else(|| (!content_complete).then(|| "mail_content_incomplete".into())),local:old_local}));
-        if let Some(s)=&old && s.data.as_ref()==Some(&data)&&updates.is_empty(){return Ok(s.clone());}
-        let next=Snapshot{id,kind:Kind::Message,version:old.map_or(Ok(1),|s|s.version.checked_add(1).ok_or_else(ApiError::internal))?,deleted:false,data:Some(data)};
-        updates.push(next.clone());apply_effect(tx,&actor,Effect{id:random_id()?,account_id,kind:"source".into(),updates})?;Ok(next)
-    }).await
+        folder_ids.push(folder_id);
+    }
+    let data = Data::Message(Box::new(MessageData {
+        account_id: account_id.clone(),
+        remote_id: remote.id,
+        thread_id: remote.thread_id,
+        folder_ids,
+        remote_revision: remote.remote_revision,
+        subject: remote.subject,
+        from: remote.from.map(address),
+        to: remote.to.into_iter().map(address).collect(),
+        cc: remote.cc.into_iter().map(address).collect(),
+        bcc: remote.bcc.into_iter().map(address).collect(),
+        reply_to: remote.reply_to.into_iter().map(address).collect(),
+        received_at: remote.received_at,
+        sent_at: remote.sent_at,
+        is_read: remote.is_read,
+        is_draft: remote.is_draft,
+        remote_missing: false,
+        body: Some(body),
+        raw: Some(raw),
+        mime,
+        attachments,
+        content_complete,
+        content_error: remote
+            .content_error
+            .map(str::to_owned)
+            .or_else(|| (!content_complete).then(|| "mail_content_incomplete".into())),
+        local: old_local,
+    }));
+    if let Some(s) = &old
+        && s.data.as_ref() == Some(&data)
+        && updates.is_empty()
+    {
+        return Ok(s.clone());
+    }
+    let next = Snapshot {
+        id,
+        kind: Kind::Message,
+        version: old.map_or(Ok(1), |s| {
+            s.version.checked_add(1).ok_or_else(ApiError::internal)
+        })?,
+        deleted: false,
+        data: Some(data),
+    };
+    updates.push(next.clone());
+    apply_effect(
+        tx,
+        &actor,
+        Effect {
+            id: random_id()?,
+            account_id,
+            kind: "source".into(),
+            updates,
+        },
+    )?;
+    Ok(next)
 }
 
 // This is a searchable plain-text projection, never an HTML sanitizer or renderer.

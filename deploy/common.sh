@@ -37,7 +37,7 @@ phub_config() {
         case $key in
             PERSONAL_HUB_DB_PATH|PERSONAL_HUB_BIND|PERSONAL_HUB_PUBLIC_ORIGIN|PERSONAL_HUB_AGENT_ORIGIN|PERSONAL_HUB_PROBE_DB_PATH|PERSONAL_HUB_MAIL_KEY_FILE|PERSONAL_HUB_MAIL_ALLOW_LOOPBACK_HTTP|PERSONAL_HUB_MAIL_GRAPH_CLIENT_ID|PERSONAL_HUB_MAIL_GRAPH_CLIENT_SECRET|PERSONAL_HUB_MAIL_GRAPH_TENANT|PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI|PERSONAL_HUB_MAIL_GRAPH_BASE|PERSONAL_HUB_MAIL_GRAPH_AUTH_ORIGIN) ;;
             PERSONAL_HUB_MAIL_GMAIL_CLIENT_ID|PERSONAL_HUB_MAIL_GMAIL_CLIENT_SECRET|PERSONAL_HUB_MAIL_GMAIL_REDIRECT_URI|PERSONAL_HUB_MAIL_GMAIL_BASE|PERSONAL_HUB_MAIL_GMAIL_AUTH_ORIGIN|PERSONAL_HUB_MAIL_GMAIL_TOKEN_ORIGIN) ;;
-            PERSONAL_HUB_MAIL_HOSTED_IMAP_HOST|PERSONAL_HUB_MAIL_HOSTED_IMAP_PORT|PERSONAL_HUB_MAIL_HOSTED_IMAP_TLS|PERSONAL_HUB_MAIL_HOSTED_BINARY|PERSONAL_HUB_MAIL_HOSTED_CONFIG_FILE|PERSONAL_HUB_MAIL_HOSTED_DOMAINS) ;;
+            PERSONAL_HUB_MAIL_INBOUND_DOMAINS|PERSONAL_HUB_MAIL_INBOUND_TOKEN) ;;
             *) phub_die 'unknown configuration key' ;;
         esac
         if [[ -n $value ]]; then export "$key=$value"; fi
@@ -115,9 +115,9 @@ phub_release_checksums() (
 )
 phub_payload() {
     local source=$1 dest=$2 executable=$3 doc
-    install -d -m 700 "$dest/bin" "$dest/scripts" "$dest/deploy" "$dest/deploy/mail" "$dest/deploy/agent" "$dest/deploy/dual-vps" "$dest/docs" "$dest/licenses"
+    install -d -m 700 "$dest/bin" "$dest/scripts" "$dest/deploy" "$dest/deploy/agent" "$dest/deploy/dual-vps" "$dest/docs" "$dest/licenses"
     install -m 700 "$executable" "$dest/bin/personal-hub"
-    for doc in auto-backup.sh install.sh personal-hubctl github-release.sh update-personal-hub package-release.sh check-install.sh mail-download-mox.sh package-agent-release.sh install-agent.sh upgrade-agent.sh uninstall-agent.sh; do
+    for doc in auto-backup.sh install.sh personal-hubctl github-release.sh update-personal-hub package-release.sh check-install.sh package-agent-release.sh install-agent.sh upgrade-agent.sh uninstall-agent.sh; do
         [[ ! -f $source/scripts/$doc ]] || install -m 700 "$source/scripts/$doc" "$dest/scripts/$doc"
     done
     for doc in common.sh personal-hub.env.example personal-hub.service personal-hub-backup.service personal-hub-backup.timer Caddyfile; do
@@ -128,9 +128,6 @@ phub_payload() {
     done
     for doc in Caddyfile.b.example wg0-a.conf.example wg0-b.conf.example nftables-a.conf.example caddy-wg.conf.example; do
         [[ ! -f $source/deploy/dual-vps/$doc ]] || install -m 600 "$source/deploy/dual-vps/$doc" "$dest/deploy/dual-vps/$doc"
-    done
-    for doc in dns.zone.example mox.conf.example personal-hub-mail.env.example personal-hub-mail.service personal-hub.slice personal-hub-slice.conf caddy-slice.conf; do
-        install -m 600 "$source/deploy/mail/$doc" "$dest/deploy/mail/$doc"
     done
     # Current-document allowlist: never package ignored environment reports/data.
     for doc in 01-product-scope.md 02-architecture.md 26-owner-access-sync-design.md selfhost-mail.md operations.md development.md deployment.md performance.md mcp.md mail.md material.md web.md time.md finance.md probe.md; do

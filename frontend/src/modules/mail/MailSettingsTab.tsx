@@ -52,8 +52,13 @@ export function MailSettingsTab({
             来源邮箱
           </h2>
           <p className="mt-0.5 text-xs text-ink-muted">
-            {configStatusText || "管理 Gmail、Outlook 与自建域名邮箱连接。"}
+            {configStatusText || "管理 Gmail、Outlook 与自建邮箱。"}
           </p>
+          {config && <p className="mt-1 break-all text-xs text-ink-secondary">
+            {config.inbound_domains.length
+              ? "自建邮箱接收域名：" + config.inbound_domains.join("、")
+              : "服务器尚未配置自建邮箱接收服务。"}
+          </p>}
         </div>
         <Button
           variant="primary"
@@ -77,10 +82,15 @@ export function MailSettingsTab({
           {accounts.map((snapshot) => {
             const d = snapshot.data;
             if (!d) return null;
-            const statusText = d.enabled
+            const inbound = d.provider === "cloudflare";
+            const legacy = d.provider === "hosted";
+            const removed = inbound && d.status === "disconnected";
+            const unavailable = inbound && !config?.inbound_domains.includes(d.address?.split("@")[1] ?? "");
+            const statusText = legacy ? "历史记录" : removed ? "地址已删除"
+              : inbound && d.enabled ? unavailable ? "域名未就绪" : "已启用收信" : d.enabled
               ? MAIL_ACCOUNT_STATES[d.status]
               : "已停用";
-            const statusVariant = !d.enabled
+            const statusVariant = !d.enabled || unavailable || legacy
               ? "secondary"
               : d.status === "ready"
                 ? "success"
@@ -91,7 +101,7 @@ export function MailSettingsTab({
             return (
               <article
                 key={snapshot.id}
-                className="flex flex-col gap-3 rounded-xl border border-line-subtle bg-input/40 p-4"
+                className="flex min-w-0 flex-col gap-3 rounded-xl border border-line-subtle bg-input/40 p-4"
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -105,24 +115,25 @@ export function MailSettingsTab({
                     </button>
                     <Badge variant={statusVariant}>{statusText}</Badge>
                   </div>
-                  <p className="break-words text-xs text-ink-secondary">
+                  <p className="break-all text-xs text-ink-secondary">
                     {d.address || "尚未选择来源邮箱"} ·{" "}
                     {MAIL_PROVIDER_NAMES[d.provider]}
                   </p>
                   <p className="text-[11px] text-ink-muted tabular-nums">
-                    {d.last_sync_at
+                    {legacy || removed ? "仅保留已存邮件" : inbound ? "邮件由服务器接收，刷新即可查看。" : d.last_sync_at
                       ? `最后完整同步 ${formatMailTimestamp(d.last_sync_at, displayZone)}`
                       : "尚无完整同步"}
                   </p>
                 </div>
 
-                {d.error ? (
+                {!legacy && d.error ? (
                   <p className="rounded-lg border border-danger/35 bg-danger-soft/50 px-2.5 py-1.5 text-xs text-danger">
                     连接提示：{mailErrorMessage(d.error)}
                   </p>
                 ) : null}
 
-                <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-line-subtle/70 pt-3">
+                {!removed && !legacy && <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-line-subtle/70 pt-3">
+                  {!inbound && <>
                   <Button
                     variant="outline"
                     size="sm"
@@ -141,6 +152,7 @@ export function MailSettingsTab({
                     <RefreshCw />
                     <span>同步原邮箱</span>
                   </Button>
+                  </>}
                   <Button
                     variant="ghost"
                     size="sm"
@@ -158,10 +170,10 @@ export function MailSettingsTab({
                       onClick={() => onRequestDisconnect(snapshot)}
                     >
                       <Unplug />
-                      <span>断开连接</span>
+                      <span>{inbound ? "删除邮箱" : "断开连接"}</span>
                     </Button>
                   ) : null}
-                </div>
+                </div>}
               </article>
             );
           })}

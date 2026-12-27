@@ -1,34 +1,34 @@
 # 邮件合同与只读接入
 
-只读接入来源，整理操作仅修改 Hub 数据。存储约束见[运行指南](operations.md)。
+外部邮箱只读接入，自建邮箱由 Hub 收件，整理操作仅修改 Hub 数据。存储约束见[运行指南](operations.md)。
 
 ## 邮件收信合同
 
 ### 来源与保存内容
 
-- 每个 Hub 连接绑定一个原邮箱。邮件身份是 Hub 连接 ID 与来源邮件 ID 的组合。Internet Message-ID 供关联使用。重新授权时核对原邮箱身份。
+- 每个外部邮箱连接绑定一个原邮箱。邮件身份是 Hub 连接 ID 与来源邮件 ID 的组合。Internet Message-ID 供关联使用。重新授权时核对原邮箱身份。
 - Gmail 保存 `format=raw` 的 MIME 字节及实际取得的附件。多标签映射到多个文件夹，单独保存线程 ID。
 - Outlook 保存邮件 JSON、正文、Graph `$value` 返回的 MIME 表示，以及 file/item 附件可取得的字节。Graph MIME 表示的 SMTP 原件字节无从保证。
-- Mox 保存 IMAP 取得的 MIME 和附件，按文件夹、UIDVALIDITY 和 UID 标识来源。自管部署与开户见[自建邮箱](selfhost-mail.md)。
+- 自建邮箱由 Email Worker 主动投递，按 SMTP 信封收件人接收。保存原始 MIME、真实信封、接收时间和投递标识。见[自建邮箱](selfhost-mail.md)。
 - 附件可用性由 `availability` 表示，分别为已保存、外部引用、缺失或超限。源提供链接时保留该链接。邮件内容或附件读取失败时记录 `content_complete=false` 和脱敏错误。来源已删除标记 `remote_missing`，已存正文及附件继续可查。
 - Hub 已读、标签、归档和跨模块关联写入 `local`。初次导入继承来源已读，后续同步保留 Hub 整理。用户点击标记按钮时，网页单独提交 Hub 的已读修改。打开正文和筛选邮件均不改变已读状态。选择条件即时应用，关键词和精确标签通过查找或回车应用。正文 GET、HTML 预览、原件和附件下载仅用于读取。页内可切换纯文本与 HTML，并可下载 MIME、原 HTML 和已取得附件。
 
 ### HTTP 与 MCP
 
-一次性 OAuth 回调校验绑定的授权状态。其余邮件数据 API 校验会话、世代及协议。浏览器写请求还校验 CSRF。请求键在同一世代的回执命名空间内幂等，按对象版本执行更新。
+一次性 OAuth 回调校验绑定的授权状态。Worker 经独立 Bearer 验证。其余邮件数据 API 校验会话、世代及协议。浏览器写请求还校验 CSRF。请求键在同一世代的回执命名空间内幂等，按对象版本执行更新。
 
 | 功能 | 路由 |
 |---|---|
 | 配置与邮箱 | `GET /mail/config`，`GET/POST /mail/accounts`，`GET/PUT /mail/accounts/{id}` |
 | 授权 | `POST /mail/accounts/{id}/oauth/start`，`GET /mail/oauth/callback` |
-| 自建 Mox | `POST /mail/accounts/{id}/hosted/provision` 与 `/hosted/authorize` |
+| 自建邮箱 | `POST /mail/commands` 使用 create_mailbox（address、label）、update_account、disconnect_account。Worker 专用 `POST /mail/inbound/cloudflare` |
 | 阅读 | `GET /mail/folders`、`/mail/messages`、`/mail/messages/{id}/content`、`/mail/blobs/{hash}` |
 | 网页 HTML | `POST /mail/messages/{id}/preview-ticket` 申请单次票据，iframe 通过 `GET /mail/preview` 读取沙箱文档 |
 | Hub 整理 | `PUT /mail/messages/{id}/local`，通用 `POST /mail/commands` 也支持 annotate |
-| 收信 | `POST /mail/accounts/{id}/sync` 需要 `request_id` 和 `confirm:true`。原键重试返回原受理结果。`GET /mail/accounts/{id}/sync` 或 `GET /mail/syncs` 读取各账户最近一次状态 |
+| 外部邮箱拉取 | `POST /mail/accounts/{id}/sync` 需要 `request_id` 和 `confirm:true`。原键重试返回原受理结果。`GET /mail/accounts/{id}/sync` 或 `GET /mail/syncs` 读取各账户最近一次状态 |
 | 快照 | `GET /mail/objects/{id}`，读取当前账户、文件夹或邮件快照 |
 
-邮件查询和本地整理工具见 [MCP](mcp.md#邮件工具)。MCP 收信会写入 Hub 邮件和游标，须取得用户明确授权。任务中断保留原游标，下一次明确触发可继续读取。网页离线可读取同步摘要、查找已缓存字段和打开缓存且与当前正文散列相符的内容。标签、归档和关联需要联网提交，未提交的编辑只保留在当前页面。附件下载需要联网。
+邮件查询和本地整理工具见 [MCP](mcp.md#邮件工具)。MCP 拉取 Gmail 和 Outlook会写入 Hub 邮件和游标，须取得用户明确授权。任务中断保留原游标，下一次明确触发可继续读取。网页离线可读取同步摘要、查找已缓存字段和打开缓存且与当前正文散列相符的内容。标签、归档和关联需要联网提交，未提交的编辑只保留在当前页面。附件下载需要联网。
 
 #### 网页 HTML 和纯文本
 
@@ -52,7 +52,7 @@ HTML 标签、属性、内联样式和链接协议均按允许列表过滤。默
 
 ### 限额与配置
 
-普通邮件写请求上限 128 KiB。列表目标大小为 1 MiB，调用方根据 `has_more` 和 `next_after` 续读。不可变 BLOB 与入站 MIME 的单个上限为 32 MiB，单附件上限为 10 MiB，每封最多 100 个附件。单封源内容与附件合计上限为 50 MiB。在无法完成一页或一个来源游标的读取时，保留该位置用于复核和重拉。
+普通邮件写请求上限 128 KiB。列表目标大小为 1 MiB，调用方根据 `has_more` 和 `next_after` 续读。Worker 入口单独限制为 25 MiB，不可变 BLOB 和外部邮箱 MIME 单个上限为 32 MiB，单附件上限为 10 MiB，每封最多 100 个附件。单封源内容与附件合计上限为 50 MiB。在无法完成一页或一个来源游标的读取时，保留该位置用于复核和重拉。
 
 OAuth 设置见[Gmail 与 Outlook OAuth 只读授权](#gmail-与-outlook-oauth-只读授权)。Gmail 使用 `gmail.readonly`。Outlook 使用委派权限 `offline_access User.Read Mail.Read`。此前已授予更广权限的连接应由所有者在提供方撤销原授权，然后重新连接。新授权会生成适用于当前权限的凭据。真实账号与生产授权由所有者在部署阶段核对。
 
@@ -116,7 +116,7 @@ PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI=https://hub.example.com/mail/oauth/callback
 
 Gmail 邮件 ID 是账户内消息身份，`thread_id` 单独保存；同线程多封邮件不合并成一个对象。源 `labelIds` 映射多项 `folder_ids`，不覆盖 Hub 自己的 `local.tags`。无 TRASH/SPAM 的邮件额外属于 Hub 虚拟 `ALL_MAIL` 视图。
 
-三种来源共用邮件头清洗。每组地址最多保留 100 个有效地址，移除显示名、附件名中的控制字符，按 UTF-8 字节边界截断。单封过大或损坏时降级或跳过，允许推进游标。临时网络错误保留原游标和账号授权状态。Mox 每轮复用连接，按文件夹保存 UIDVALIDITY 和 UIDNEXT，核对旧 UID 和旗标，仅取新增和变化的邮件正文。
+三种来源共用邮件头清洗。每组地址最多保留 100 个有效地址，移除显示名、附件名中的控制字符，按 UTF-8 字节边界截断。外部邮箱对单封过大或损坏的邮件按来源规则处理。自建邮箱解析不完整时保留 MIME 并标记不完整，无法提交时由 R2 保留原件。
 
 Gmail 首次列出所有消息（含垃圾邮件与垃圾箱），完整跟随 page token；记录全量遍历前的 history baseline 并补齐期间变化。后续跟随 history 分页并按最新消息读取应用标签和正文；history 404 触发完整重新对账。单封可重试拉取失败时记录首错并继续拉取其余邮件，只有整轮全部成功才推进 `history_id` 游标（本轮存在失败时保留原游标，已落盘邮件保留并于下次幂等去重）；遇到授权失效等致命错误立即中止。缺失 ID 再次读取确认 404 才标记来源缺失，不删除已保存正文和本地整理记录。[Gmail 同步合同](https://developers.google.com/workspace/gmail/api/guides/sync)
 
@@ -130,13 +130,13 @@ Graph 递归读取文件夹并使用逐文件夹 delta。失效 delta 会重新�
 
 ## 数据与恢复
 
-主库保存邮箱账户、文件夹、消息和附件。主库支持从 schema 30 顺序迁移至 32，并可恢复这三个版本的备份。私人凭据、外部邮箱收信游标与业务效果回执需要随备份校验。外部邮件文件夹（含 Drafts）属于邮箱数据。
+主库保存邮箱账户、文件夹、消息和附件。主库支持从 schema 30 顺序迁移至 33，支持恢复 30–33 备份。私人凭据、外部邮箱收信游标与业务效果回执需要随备份校验。外部邮件文件夹（含 Drafts）属于邮箱数据。
 
 ### 收信与本地状态
 
-每次显式收信由账户和请求键绑定，账号至多有一个运行中的拉取。同键重试核对原受理请求。进程中断后，持久状态标记为中断，仍可查看历史结果。获得明确授权后可沿最后完成的游标重新拉取。Graph 按已完成文件夹即时持久化 `delta_link` 游标，Gmail 与自建 Mox 在整轮无失败时才推进游标／完成清理；单封非致命错误不会丢失已成功落盘的邮件或已完成文件夹的游标，已经写入的内容按来源身份幂等去重。普通基线读取和 ACK 无需触发收信。
+每次显式收信由账户和请求键绑定，账号至多有一个运行中的拉取。同键重试核对原受理请求。进程中断后，持久状态标记为中断，仍可查看历史结果。获得明确授权后可沿最后完成的游标重新拉取。Graph 按已完成文件夹即时持久化 `delta_link` 游标，Gmail 在整轮无失败时才推进游标／完成清理；单封非致命错误不会丢失已成功落盘的邮件或已完成文件夹的游标，已经写入的内容按来源身份幂等去重。普通基线读取和 ACK 无需触发收信。
 
-新邮件首次入库继承源已读值到 `local.read`；后续拉取只更新来源字段，保留 Hub 已读、标签、归档和关联。网页只在手动切换时单独写入已读状态。正文 GET、下载和 HTML 预览均为读取。Mox 保持 `EXAMINE` 和 `BODY.PEEK[]`。
+新邮件首次入库继承源已读值到 `local.read`；后续拉取只更新来源字段，保留 Hub 已读、标签、归档和关联。网页只在手动切换时单独写入已读状态。正文 GET、下载和 HTML 预览均为读取。自建邮箱新邮件默认未读。
 
 ## 存储和搜索
 

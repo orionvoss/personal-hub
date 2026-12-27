@@ -138,6 +138,16 @@ impl BlobRef {
 
 impl AccountData {
     pub(crate) fn valid(&self) -> bool {
+        if self.provider == super::Provider::Cloudflare
+            && !(self
+                .address
+                .as_ref()
+                .is_some_and(|a| valid_address(a) && *a == a.to_ascii_lowercase())
+                && self.address == self.remote_id
+                && (self.status == "ready" || self.status == "disconnected" && !self.enabled))
+        {
+            return false;
+        }
         !self.label.is_empty()
             && line(&self.label, 256)
             && line(&self.config_id, 2048)
@@ -201,4 +211,22 @@ impl MessageData {
                         .iter()
                         .all(|a| a.availability == AttachmentAvailability::Stored)))
     }
+}
+pub(crate) fn valid_address(address: &str) -> bool {
+    address.len() <= 254
+        && address.split('@').count() == 2
+        && address.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && local.len() <= 64
+                && !domain.is_empty()
+                && !local.starts_with('.')
+                && !local.ends_with('.')
+                && !local.contains("..")
+                && local
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+                && domain
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+        })
 }

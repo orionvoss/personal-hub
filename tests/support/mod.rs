@@ -17,7 +17,7 @@ pub(crate) use sha2::{Digest, Sha256};
 pub(crate) use tempfile::{NamedTempFile, TempDir};
 
 pub(crate) const BINARY: &str = env!("CARGO_BIN_EXE_personal-hub");
-pub(crate) const SCHEMA_VERSION: i64 = 32;
+pub(crate) const SCHEMA_VERSION: i64 = 33;
 pub(crate) const SYNC_PROTOCOL: &str = "16";
 
 #[path = "../../src/core/identity/key.rs"]
@@ -35,5 +35,5 @@ pub(crate) mod ui_browser_seed;
 pub(crate) use backup::*;
 pub(crate) use http::*;
 pub(crate) use mcp::*;
-pub(crate) use process::{Fixture, Server};
+pub(crate) use process::{Fixture, Server, random_hex};
 pub(crate) use replica::*;

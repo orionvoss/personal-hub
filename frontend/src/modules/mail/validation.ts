@@ -45,7 +45,8 @@ export const EMPTY_MAIL_FILTER: MailFilter = {
 export const MAIL_PROVIDER_NAMES: Record<MailProvider, string> = {
   graph: "Outlook",
   gmail: "Gmail",
-  hosted: "自建域名邮箱",
+  cloudflare: "自建邮箱",
+  hosted: "历史邮箱",
 };
 
 export const MAIL_ACCOUNT_STATES: Record<MailAccountStatus, string> = {
@@ -132,19 +133,8 @@ const MAIL_ERROR_MESSAGES: Record<string, string> = {
   mail_graph_configuration_incomplete: "Outlook 服务端配置不完整。",
   mail_gmail_not_configured: "Gmail 应用尚未在服务端配置。",
   mail_gmail_configuration_incomplete: "Gmail 服务端配置不完整。",
-  mail_hosted_not_configured: "自建域名邮箱服务尚未在服务端配置。",
-  mail_hosted_configuration_incomplete: "自建域名邮箱服务端配置不完整。",
-  mail_hosted_address_not_allowed: "该邮箱地址域名不在服务端允许列表中。",
-  mail_hosted_address_in_use: "该邮箱地址已被占用。",
-  mail_hosted_password_required: "连接此自建邮箱需要填写邮箱凭据。",
-  mail_hosted_provision_mismatch: "创建邮箱请求与已有记录不一致。",
-  mail_hosted_provision_failed: "在自建服务器创建邮箱失败，请检查服务日志。",
-  mail_hosted_provisioning_unavailable: "服务端未启用自建邮箱开户能力。",
-  mail_hosted_control_failed: "自建邮箱管理接口调用失败。",
-  mail_hosted_control_limit: "自建邮箱管理接口请求受限。",
-  mail_hosted_control_unavailable: "自建邮箱管理接口暂不可用。",
-  mail_hosted_imap_unavailable: "无法连接自建邮箱 IMAP 服务。",
-  mail_hosted_worker_failed: "自建邮箱同步任务执行失败。",
+  mail_domain_unavailable: "该域名尚未开启收信。",
+  mail_address_in_use: "地址已存在，请检查已停用的邮箱。",
   mail_key_not_configured: "服务端连接密钥尚未配置。",
   mail_key_unavailable: "服务端连接密钥暂不可读取。",
   mail_invalid_key_file: "服务端连接密钥文件无效。",
@@ -427,7 +417,7 @@ function validAccountData(value: unknown): value is MailAccountData {
       "last_sync_at",
     ]) &&
     typeof value.provider === "string" &&
-    ["graph", "gmail", "hosted"].includes(value.provider) &&
+    ["graph", "gmail", "cloudflare", "hosted"].includes(value.provider) &&
     isLine(value.config_id, 2048) &&
     value.config_id === value.provider &&
     typeof value.label === "string" &&

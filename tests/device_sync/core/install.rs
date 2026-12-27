@@ -434,7 +434,7 @@ fn scheduled_backups_rotate_only_verified_owned_snapshots() {
     let before = f.count("SELECT count(*) FROM owner_sessions");
     let inspect = install.control(&["inspect"]);
     successful(&inspect, "inspect without providers");
-    assert!(String::from_utf8_lossy(&inspect.stdout).contains("mox_configured=false"));
+    assert!(String::from_utf8_lossy(&inspect.stdout).contains("inbound_configured=false"));
     assert_eq!(f.count("SELECT count(*) FROM owner_sessions"), before);
     successful(&install.control(&["storage"]), "storage");
     let manual = install.prefix.join("backups/manual-test");

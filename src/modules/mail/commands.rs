@@ -40,11 +40,22 @@ pub(crate) fn mutate(
                 super::providers::gmail::Gmail::new(&config)
                     .map_err(super::oauth::provider_error)?;
             }
-            Provider::Hosted => {
-                if config.hosted.is_none() {
-                    return Err(ApiError::bad_request("mail_hosted_not_configured"));
-                }
+            Provider::Hosted | Provider::Cloudflare => {
+                return Err(ApiError::bad_request("mail_provider_mismatch"));
             }
+        }
+    }
+    if let Operation::CreateMailbox { address, .. } = &request.operation {
+        let config = super::config::Config::load().map_err(super::oauth::provider_error)?;
+        if !config.inbound.is_some_and(|c| c.allows(address)) {
+            return Err(ApiError::bad_request("mail_domain_unavailable"));
+        }
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM mail_inbound_routes WHERE address=?1)",
+            [address],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(ApiError::conflict("mail_address_in_use"));
         }
     }
     let current = storage::load(tx, &request.mail_object_id)?;
@@ -70,6 +81,23 @@ pub(crate) fn mutate(
                 )?;
             }
             let sequence = storage::store_metadata(tx, &device.receipt_namespace, &next)?;
+            if let Some(Data::Account(a)) = &next.data
+                && a.provider == Provider::Cloudflare
+            {
+                if a.status == "disconnected" {
+                    tx.execute(
+                        "DELETE FROM mail_inbound_routes WHERE account_id=?1",
+                        [&next.id],
+                    )?;
+                } else {
+                    // Changing a label must not move the acceptance boundary.
+                    tx.execute("INSERT INTO mail_inbound_routes(account_id,address,enabled_since_ms)
+                        VALUES(?1,?2,CASE WHEN ?3 THEN CAST(unixepoch('subsec')*1000 AS INTEGER) END)
+                        ON CONFLICT(account_id) DO UPDATE SET enabled_since_ms=CASE WHEN ?3
+                        THEN coalesce(enabled_since_ms,excluded.enabled_since_ms) END",
+                        (&next.id,&a.address,a.enabled))?;
+                }
+            }
             Reply::ok(json!({"mail":next,"sequence":sequence}))
         }
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
@@ -94,7 +122,14 @@ impl Mutation {
         if !valid_id(&self.request_id) || !valid_id(&self.mail_object_id) || self.base_version < 0 {
             return Err("invalid_mail_mutation");
         }
-        let good = match &self.operation {
+        let good = match &mut self.operation {
+            Operation::CreateMailbox { address, label } => {
+                address.make_ascii_lowercase();
+                self.base_version == 0
+                    && super::rules::valid_address(address)
+                    && !label.trim().is_empty()
+                    && line(label, 256)
+            }
             Operation::CreateAccount {
                 provider,
                 config_id,
@@ -151,11 +186,28 @@ impl Mutation {
                     last_sync_at: None,
                 })),
             ),
+            Operation::CreateMailbox { address, label } if current.is_none() => (
+                Kind::Account,
+                Some(Data::Account(AccountData {
+                    provider: Provider::Cloudflare,
+                    config_id: "cloudflare".into(),
+                    label: label.clone(),
+                    enabled: true,
+                    remote_id: Some(address.clone()),
+                    address: Some(address.clone()),
+                    status: "ready".into(),
+                    error: None,
+                    last_sync_at: None,
+                })),
+            ),
             Operation::UpdateAccount { label, enabled } => {
                 let Some(Data::Account(d)) = current.and_then(|s| s.data.as_ref()) else {
                     return Err("mail_kind_mismatch");
                 };
                 let mut d = d.clone();
+                if d.provider == Provider::Cloudflare && d.status == "disconnected" {
+                    return Err("mail_object_deleted");
+                }
                 d.label = label.clone();
                 d.enabled = *enabled;
                 (Kind::Account, Some(Data::Account(d)))
@@ -165,6 +217,9 @@ impl Mutation {
                     return Err("mail_kind_mismatch");
                 };
                 let mut d = d.clone();
+                if d.provider == Provider::Cloudflare {
+                    d.enabled = false;
+                }
                 d.status = "disconnected".into();
                 d.error = None;
                 (Kind::Account, Some(Data::Account(d)))
@@ -185,7 +240,9 @@ impl Mutation {
                 d.local.read = *read;
                 (Kind::Message, Some(Data::Message(d)))
             }
-            Operation::CreateAccount { .. } => return Err("version_conflict"),
+            Operation::CreateMailbox { .. } | Operation::CreateAccount { .. } => {
+                return Err("version_conflict");
+            }
         };
         let next = Snapshot {
             id: self.mail_object_id.clone(),

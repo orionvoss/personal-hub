@@ -1,6 +1,5 @@
 //! Explicit, idempotent per-account pulling against durable cursors.
 mod gmail;
-mod hosted;
 mod sync;
 
 use crate::core::{
@@ -145,7 +144,7 @@ async fn trigger_owned(
         let Some(Data::Account(account)) = storage::load(tx, &account_id)?.and_then(|s| s.data) else {
             return Err(ApiError::not_found("mail_account_not_found"));
         };
-        if !account.enabled || account.status != "ready" {
+        if !matches!(account.provider,Provider::Graph|Provider::Gmail) || !account.enabled || account.status != "ready" {
             return Err(ApiError::conflict("mail_account_not_ready"));
         }
         let busy: bool = tx.query_row(
@@ -352,10 +351,6 @@ async fn perform(
     let secret = oauth::credentials(db.clone(), job.account_id.clone(), account)
         .await
         .map_err(|e| ProviderError::new(e.code))?;
-    if account.provider == Provider::Hosted {
-        hosted::perform(db, job, &config, &secret).await?;
-        return Ok(vec![]);
-    }
     let token = secret["access_token"]
         .as_str()
         .ok_or_else(|| ProviderError::new("mail_authorization_required"))?;

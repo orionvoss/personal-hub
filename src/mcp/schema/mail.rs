@@ -36,7 +36,7 @@ fn local() -> Value {
 }
 fn account() -> Value {
     object(
-        json!({"provider":choices(&["graph","gmail","hosted"]),"config_id":string(),"label":string(),"enabled":boolean(),"remote_id":nullable(string()),"address":nullable(string()),"status":choices(&["authorization_required","ready","expired","error","disconnected"]),"error":nullable(string()),"last_sync_at":nullable(string())}),
+        json!({"provider":choices(&["graph","gmail","cloudflare","hosted"]),"config_id":string(),"label":string(),"enabled":boolean(),"remote_id":nullable(string()),"address":nullable(string()),"status":choices(&["authorization_required","ready","expired","error","disconnected"]),"error":nullable(string()),"last_sync_at":nullable(string())}),
         &[
             "provider",
             "config_id",
@@ -164,14 +164,14 @@ pub(super) fn add_tools(c: &mut Catalog) {
     add(
         c,
         "mail_sync_status",
-        "读取指定邮箱最近一次收信的状态。",
+        "读取 Gmail 或 Outlook 最近一次拉取的状态。",
         false,
         object(json!({"id":id()}), &["id"]),
     );
     add(
         c,
         "mail_sync",
-        "仅在用户明确授权当前邮箱收信后触发，并用相同 request_id 核对同一次请求。",
+        "仅在用户明确授权拉取 Gmail 或 Outlook 后触发，并用相同 request_id 核对同一次请求。",
         true,
         object(
             json!({"id":id(),"request_id":id(),"confirm":{"const":true}}),
