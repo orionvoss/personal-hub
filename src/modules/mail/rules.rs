@@ -168,6 +168,10 @@ impl FolderData {
         valid_id(&self.account_id)
             && remote(&self.remote_id)
             && self.parent_remote_id.as_ref().is_none_or(|s| remote(s))
+            && self
+                .well_known_name
+                .as_deref()
+                .is_none_or(|name| super::providers::graph::SYSTEM_FOLDERS.contains(&name))
             && line(&self.display_name, 1024)
     }
 }

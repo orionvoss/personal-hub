@@ -183,6 +183,8 @@ pub(crate) struct FolderData {
     pub(crate) account_id: String,
     pub(crate) remote_id: String,
     pub(crate) parent_remote_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) well_known_name: Option<String>,
     pub(crate) display_name: String,
     pub(crate) remote_missing: bool,
 }

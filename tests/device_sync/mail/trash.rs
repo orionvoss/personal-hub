@@ -25,11 +25,54 @@ fn local_trash_survives_incremental_and_full_provider_pulls() {
     let todo = json!({"request_id":"linked","id":"linked","base_version":0,"title":"keep me","completed":false});
     assert_eq!(call(&f, &s, &h, "POST", "/todos", Some(&todo)).status, 200);
     let mail = object(&f, &s, &h, "messages", &a);
-    let local = json!({"read":true,"archived":true,"tags":["only-in-trash"],"links":[{"kind":"todo","id":"linked"}]});
-    let saved = annotate(&f, &s, &h, &mail, local);
+    let local = json!({"read":true,"archived":false,"tags":["only-in-trash"],"links":[{"kind":"todo","id":"linked"}]});
+    let mut saved = annotate(&f, &s, &h, &mail, local);
     let second = object(&f, &s, &h, "messages", &b);
+    // Five multi-label Gmail messages and two Graph inbox messages. The
+    // Graph child folder is a separate source, even under the inbox.
+    let inbox = || {
+        get("/mail/messages?inbox=true").body["items"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(inbox(), 7);
+    let archive = json!({"type":"archive","items":[[a,saved["version"]],[b,second["version"]]]});
+    let mut conflict = archive.clone();
+    conflict["items"][1][1] = json!(999);
+    assert_eq!(post("stale-archive", conflict).status, 409);
+    assert_eq!(object(&f, &s, &h, "messages", &a), saved);
+    let receipt = post("archive", archive.clone());
+    assert_eq!(receipt.status, 200);
+    assert_eq!(post("archive", archive).body, receipt.body);
+    assert_eq!(inbox(), 5);
+    assert_eq!(
+        get("/mail/messages?archived=true").body["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    saved["data"]["local"]["archived"] = json!(true);
+    saved = {
+        let archived = object(&f, &s, &h, "messages", &a);
+        assert_eq!(archived["data"], saved["data"]);
+        archived
+    };
+    let archived = object(&f, &s, &h, "messages", &b);
+    assert_eq!(
+        post(
+            "unarchive",
+            json!({"type":"unarchive","items":[[b,archived["version"]]]})
+        )
+        .status,
+        200
+    );
+    assert_eq!(inbox(), 6);
+    let restored = object(&f, &s, &h, "messages", &b);
+    assert_eq!(restored["data"], second["data"]);
     let av = saved["version"].as_i64().unwrap();
-    let bv = second["version"].as_i64().unwrap();
+    let bv = restored["version"].as_i64().unwrap();
     let both = |n: i64| json!([[a, av + n], [b, bv + n]]);
     let stale = json!({"type":"trash","items":[[a,av],[b,999]]});
     assert_eq!(post("conflict", stale).status, 409);
@@ -38,6 +81,14 @@ fn local_trash_survives_incremental_and_full_provider_pulls() {
     let result = post("move", action.clone());
     assert_eq!(result.status, 200, "{}", result.body);
     assert_eq!(post("move", action).body, result.body);
+    assert_eq!(
+        post(
+            "trashed-archive",
+            json!({"type":"unarchive","items":both(1)})
+        )
+        .status,
+        409
+    );
     assert_eq!(
         post("move", json!({"type":"restore","items":both(1)})).status,
         409

@@ -161,6 +161,7 @@ pub(crate) async fn folder(
             account_id: account_id.clone(),
             remote_id: remote.id,
             parent_remote_id: remote.parent_id,
+            well_known_name: remote.well_known_name,
             display_name: remote.name,
             remote_missing: false,
         });
@@ -297,6 +298,7 @@ pub(super) fn store_message(
                     account_id: account_id.clone(),
                     remote_id: remote_id.clone(),
                     parent_remote_id: None,
+                    well_known_name: None,
                     display_name: remote_id,
                     remote_missing: false,
                 })),

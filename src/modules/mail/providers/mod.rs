@@ -89,6 +89,7 @@ pub(crate) struct RemoteAccount {
 pub(crate) struct RemoteFolder {
     pub(crate) id: String,
     pub(crate) parent_id: Option<String>,
+    pub(crate) well_known_name: Option<String>,
     pub(crate) name: String,
 }
 

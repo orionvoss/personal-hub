@@ -80,13 +80,16 @@ impl Replay {
                 return Err("mail selection differs from receipt".into());
             }
             match &req.batch {
-                Action::Trash { .. } | Action::Restore { .. } => {
+                Action::Archive { .. }
+                | Action::Unarchive { .. }
+                | Action::Trash { .. }
+                | Action::Restore { .. } => {
                     if old.deleted {
                         if !next.deleted {
                             return Err("revived mail tombstone".into());
                         }
                     } else if req.batch.transition(old.clone(), at).as_ref() != Some(&next) {
-                        return Err("invalid trash transition".into());
+                        return Err("invalid local mail transition".into());
                     }
                 }
                 action => {

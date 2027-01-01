@@ -25,6 +25,8 @@ const MESSAGE_LIST_SQL: &str = "SELECT o.id,json_extract(o.data,'$.received_at')
 pub(crate) struct List {
     pub(crate) account_id: Option<String>,
     pub(crate) folder_id: Option<String>,
+    #[serde(default)]
+    pub(crate) inbox: bool,
     pub(crate) q: Option<String>,
     pub(crate) tag: Option<String>,
     pub(crate) archived: Option<bool>,
@@ -64,6 +66,11 @@ pub(crate) fn content(c: &Connection, id: &str, trash: bool) -> Result<Reply, Ap
 }
 
 pub(crate) fn list(c: &Connection, kind: Kind, q: List) -> Result<Reply, ApiError> {
+    if q.inbox
+        && (kind != Kind::Message || q.trash || q.folder_id.is_some() || q.archived == Some(true))
+    {
+        return Err(ApiError::bad_request("invalid_mail_query"));
+    }
     if kind == Kind::Message {
         return list_messages(c, q);
     }
@@ -163,7 +170,8 @@ fn scope(c: &Connection, q: &List, query: &str) -> Result<String, ApiError> {
             q.tag,
             q.archived,
             q.is_read,
-            q.trash
+            q.trash,
+            q.inbox
         ])
         .to_string()
         .as_bytes(),
@@ -192,7 +200,10 @@ fn decode(value: &str) -> Result<Cursor, ApiError> {
     Ok(cursor)
 }
 
-fn list_messages(c: &Connection, q: List) -> Result<Reply, ApiError> {
+fn list_messages(c: &Connection, mut q: List) -> Result<Reply, ApiError> {
+    if q.inbox {
+        q.archived = Some(false);
+    }
     let limit = q.limit.unwrap_or(25);
     if !(1..=100).contains(&limit)
         || [&q.account_id, &q.folder_id]
@@ -222,11 +233,22 @@ fn list_messages(c: &Connection, q: List) -> Result<Reply, ApiError> {
     } else {
         high
     };
-    let sql = if q.account_id.is_some() {
+    let mut sql = if q.account_id.is_some() {
         MESSAGE_LIST_SQL.replace("?1 IS NULL OR ", "")
     } else {
         MESSAGE_LIST_SQL.to_owned()
     };
+    if q.inbox {
+        sql.push_str(
+            " AND (json_extract(a.data,'$.provider') IN ('cloudflare','hosted') OR EXISTS (
+                SELECT 1 FROM json_each(o.data,'$.folder_ids') ids JOIN mail_objects f ON f.id=ids.value
+                WHERE f.kind='folder' AND f.deleted=0 AND json_extract(f.data,'$.remote_missing')=0
+                AND CASE json_extract(a.data,'$.provider')
+                    WHEN 'gmail' THEN json_extract(f.data,'$.remote_id')='INBOX'
+                    WHEN 'graph' THEN json_extract(f.data,'$.well_known_name')='inbox'
+                END))",
+        );
+    }
     let mut statement = c.prepare(&sql)?;
     let mut rows = statement.query(rusqlite::params![
         q.account_id,

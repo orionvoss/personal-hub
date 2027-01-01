@@ -6,7 +6,10 @@ use crate::modules::mail::{
 };
 use rusqlite::OptionalExtension;
 use serde_json::json;
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 pub(super) async fn graph_sync(
     db: Arc<Database>,
@@ -26,11 +29,27 @@ pub(super) async fn graph_sync(
         .iter()
         .map(|f| f.id.clone())
         .collect::<BTreeSet<_>>();
-    mark_missing_folders(db.clone(), op, observed)
+    let mut known = mark_missing_folders(db.clone(), op, observed)
         .await
         .map_err(local)?;
+    for name in providers::graph::SYSTEM_FOLDERS {
+        if known.values().any(|v| v == name) {
+            continue;
+        }
+        let id = match graph.system_folder_id(&access, name).await {
+            Err(e) if e.code == "mail_authorization_required" => {
+                access = access_token(db.clone(), op, true).await?;
+                graph.system_folder_id(&access, name).await?
+            }
+            result => result?,
+        };
+        if let Some(id) = id {
+            known.insert(id, name.to_owned());
+        }
+    }
     let mut first_error: Option<ProviderError> = None;
-    for folder in folders {
+    for mut folder in folders {
+        folder.well_known_name = known.remove(&folder.id);
         let folder_id = folder.id.clone();
         effects::folder(
             db.clone(),
@@ -204,16 +223,21 @@ pub(super) async fn mark_missing_folders(
     db: Arc<Database>,
     op: &SyncJob,
     observed: BTreeSet<String>,
-) -> Result<(), ApiError> {
+) -> Result<BTreeMap<String, String>, ApiError> {
     let account = op.account_id.clone();
     let actor = op.actor_id.clone();
     storage::internal(db, move |tx| {
         let mut stmt = tx.prepare("SELECT id,kind,version,deleted,data FROM mail_objects WHERE kind='folder' AND json_extract(data,'$.account_id')=?1")?;
         let folders = stmt.query_map([&account], Snapshot::from_row)?.collect::<Result<Vec<_>, _>>()?;
         drop(stmt);
+        let mut known = BTreeMap::new();
         for mut s in folders {
             let Some(Data::Folder(d)) = &mut s.data else { continue; };
-            if !observed.contains(&d.remote_id) && !d.remote_missing {
+            if observed.contains(&d.remote_id) {
+                if let Some(name) = &d.well_known_name {
+                    known.insert(d.remote_id.clone(), name.clone());
+                }
+            } else if !d.remote_missing {
                 d.remote_missing = true;
                 s.version = s.version.checked_add(1).ok_or_else(ApiError::internal)?;
                 effects::apply_effect(tx, &actor, Effect {
@@ -224,6 +248,6 @@ pub(super) async fn mark_missing_folders(
                 })?;
             }
         }
-        Ok(())
+        Ok(known)
     }).await
 }

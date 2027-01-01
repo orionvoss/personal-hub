@@ -12,6 +12,14 @@ use std::{
 };
 
 const SCOPES: &str = "offline_access User.Read Mail.Read";
+pub(crate) const SYSTEM_FOLDERS: [&str; 6] = [
+    "inbox",
+    "sentitems",
+    "drafts",
+    "deleteditems",
+    "junkemail",
+    "archive",
+];
 
 pub(crate) struct Graph {
     client: Client,
@@ -322,6 +330,18 @@ impl Graph {
         })
     }
 
+    // Graph v1.0 lists opaque IDs and localized names. Resolve the stable
+    // aliases explicitly, never classify a user folder by its display name.
+    pub(crate) async fn system_folder_id(&self, token: &str, name: &str) -> Result<Option<String>> {
+        let mut url = self.url(&["me", "mailFolders", name])?;
+        url.query_pairs_mut().append_pair("$select", "id");
+        match self.json(Method::GET, url, token, None).await {
+            Ok(raw) => remote_id(&raw, "id").map(Some),
+            Err(e) if e.code == "mail_remote_not_found" => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     pub(crate) async fn folders(&self, token: &str) -> Result<Vec<RemoteFolder>> {
         let mut queue = VecDeque::from([(None, self.url(&["me", "mailFolders"])?)]);
         let mut output = Vec::new();
@@ -356,6 +376,7 @@ impl Graph {
                     output.push(RemoteFolder {
                         id,
                         parent_id: parent.clone(),
+                        well_known_name: None,
                         name: text(item, "displayName"),
                     });
                 }

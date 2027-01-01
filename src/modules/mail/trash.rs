@@ -25,6 +25,12 @@ pub(super) struct Request {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Action {
+    Archive {
+        items: Selection,
+    },
+    Unarchive {
+        items: Selection,
+    },
     Trash {
         items: Selection,
     },
@@ -54,9 +60,11 @@ pub(super) enum Action {
 impl Action {
     pub fn selection(&self) -> Option<&Selection> {
         match self {
-            Self::Trash { items } | Self::Restore { items } | Self::Purge { items, .. } => {
-                Some(items)
-            }
+            Self::Archive { items }
+            | Self::Unarchive { items }
+            | Self::Trash { items }
+            | Self::Restore { items }
+            | Self::Purge { items, .. } => Some(items),
             _ => None,
         }
     }
@@ -104,7 +112,7 @@ impl Action {
                 if s.version != *version
                     || s.deleted
                     || s.kind != Kind::Message
-                    || s.trashed() == matches!(self, Self::Trash { .. })
+                    || s.trashed() != matches!(self, Self::Restore { .. } | Self::Purge { .. })
                 {
                     return Ok(None);
                 }
@@ -178,6 +186,15 @@ impl Action {
     pub fn transition(&self, mut s: Snapshot, at: i64) -> Option<Snapshot> {
         s.version = s.version.checked_add(1)?;
         match self {
+            Self::Archive { .. } | Self::Unarchive { .. } => {
+                let Some(Data::Message(d)) = &mut s.data else {
+                    return None;
+                };
+                if d.trashed_at.is_some() {
+                    return None;
+                }
+                d.local.archived = matches!(self, Self::Archive { .. });
+            }
             Self::Trash { .. } | Self::Restore { .. } => {
                 let Some(Data::Message(d)) = &mut s.data else {
                     return None;
@@ -219,7 +236,10 @@ pub(super) fn execute(tx: &Transaction<'_>, actor: &str, req: Request) -> Result
     };
     let at = oauth::now();
     let mut sequence = reference;
-    let permanent = !matches!(req.batch, Action::Trash { .. } | Action::Restore { .. });
+    let permanent = matches!(
+        req.batch,
+        Action::Purge { .. } | Action::Empty { .. } | Action::DeleteMailbox { .. }
+    );
     if permanent {
         purge::prepare(tx, &targets)?;
     }

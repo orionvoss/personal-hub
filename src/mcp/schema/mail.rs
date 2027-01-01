@@ -52,7 +52,7 @@ fn account() -> Value {
 }
 fn folder() -> Value {
     object(
-        json!({"account_id":id(),"remote_id":string(),"parent_remote_id":nullable(string()),"display_name":string(),"remote_missing":boolean()}),
+        json!({"account_id":id(),"remote_id":string(),"parent_remote_id":nullable(string()),"well_known_name":string(),"display_name":string(),"remote_missing":boolean()}),
         &[
             "account_id",
             "remote_id",

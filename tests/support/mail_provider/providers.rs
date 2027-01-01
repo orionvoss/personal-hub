@@ -134,7 +134,14 @@ pub(super) fn gmail_dispatch(
     if endpoint == "labels" {
         return Some(json_response(
             200,
-            json!({"labels":(["INBOX","SENT","DRAFT","TRASH","SPAM","UNREAD","Label_work","Label_personal"].iter().map(|id|json!({"id":id,"name":id,"type":if id.starts_with("Label_"){"user"}else{"system"}})).collect::<Vec<_>>())}),
+            json!({"labels":(["INBOX","SENT","DRAFT","TRASH","SPAM","UNREAD","Label_work","Label_personal"].iter().map(|id| {
+                let name = match *id {
+                    "Label_work" => "项目",
+                    "Label_personal" => "项目/Sent",
+                    _ => id,
+                };
+                json!({"id":id,"name":name,"type":if id.starts_with("Label_"){"user"}else{"system"}})
+            }).collect::<Vec<_>>())}),
         ));
     }
     if endpoint == "messages" && request.method == "GET" {
@@ -281,6 +288,19 @@ pub(super) fn graph_dispatch(
                 200,
                 json!({"value":[{"id":"child","displayName":"Nested folder","childFolderCount":0}]}),
             ));
+        }
+        if let Some(name) = path.strip_prefix("/v1.0/me/mailFolders/")
+            && query.get("$select").map(String::as_str) == Some("id")
+        {
+            let id = match name {
+                "inbox" | "drafts" => name,
+                "sentitems" => "sent",
+                "deleteditems" | "junkemail" | "archive" => {
+                    return Some(json_response(404, json!({})));
+                }
+                _ => return fail(state, "unknown Graph well-known folder"),
+            };
+            return Some(json_response(200, json!({"id":id})));
         }
         if path.ends_with("/messages/delta") {
             if query.contains_key("$deltatoken") && state.graph_expire_delta {

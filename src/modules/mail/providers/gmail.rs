@@ -232,6 +232,7 @@ impl Gmail {
         let mut result = vec![RemoteFolder {
             id: ALL_MAIL.into(),
             parent_id: None,
+            well_known_name: None,
             name: "所有邮件（归档）".into(),
         }];
         for label in labels {
@@ -242,6 +243,7 @@ impl Gmail {
             result.push(RemoteFolder {
                 id,
                 parent_id: None,
+                well_known_name: None,
                 name: remote_id(label, "name")?,
             });
         }
