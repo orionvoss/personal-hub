@@ -10,6 +10,8 @@ import {
   Paperclip,
   RefreshCw,
   Tag,
+  Trash2,
+  Undo2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ReferenceList } from "@/components/references/ReferenceList";
@@ -79,6 +81,7 @@ export function MailReadingPane({
   onBackToList,
   onRetryBody,
   onToggleRead,
+  onAction,
   onOpenLocalEditor,
   onOpenMessage,
   onNotify,
@@ -100,6 +103,7 @@ export function MailReadingPane({
   onBackToList: () => void;
   onRetryBody: () => void;
   onToggleRead: (read: boolean) => void;
+  onAction: (action: "trash" | "restore" | "purge", rows: MailMessageSnapshot[]) => void;
   onOpenLocalEditor: () => void;
   onOpenMessage: (snapshot: MailMessageSnapshot) => void;
   onNotify: (tone: "success" | "error", message: string) => void;
@@ -126,6 +130,7 @@ export function MailReadingPane({
     const matching = allMessages.filter(
       (item) =>
         item.data?.account_id === data.account_id &&
+        Boolean(item.data?.trashed_at) === Boolean(data.trashed_at) &&
         item.data?.thread_id === data.thread_id,
     );
     return orderMessages(matching, accountFor);
@@ -381,6 +386,12 @@ export function MailReadingPane({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {data.trashed_at ? (
+                <Button variant="secondary" size="sm" disabled={!online}
+                  onClick={() => onAction("restore", [detail.mail])}>
+                  <Undo2 />恢复
+                </Button>
+              ) : <>
               <Button
                 variant="outline"
                 size="sm"
@@ -399,6 +410,16 @@ export function MailReadingPane({
                 <Tag />
                 <span>整理</span>
               </Button>
+              </>}
+              <Button variant={data.trashed_at ? "destructive" : "ghost"} size="sm" disabled={!online}
+                onClick={() => onAction(data.trashed_at ? "purge" : "trash", [detail.mail])}>
+                <Trash2 />{data.trashed_at ? "彻底删除" : "删除"}
+              </Button>
+              {data.trashed_at && (
+                <span className="text-xs text-ink-secondary">
+                  将于 {formatMailTimestamp(new Date((data.trashed_at + 30 * 86400) * 1000).toISOString(), displayZone)} 到期
+                </span>
+              )}
               {data.local.archived ? (
                 <Badge variant="warning">Hub 已归档</Badge>
               ) : null}

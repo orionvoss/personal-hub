@@ -35,7 +35,10 @@ import { MailReferenceDialog } from "@/modules/mail/MailReferenceDialog";
 import { MailSettingsTab } from "@/modules/mail/MailSettingsTab";
 import { MailSyncJobsTab } from "@/modules/mail/MailSyncJobsTab";
 import { orderMessages } from "@/modules/mail/order";
+import { HUB_TRASH } from "@/modules/mail/types";
 import type {
+  MailBatch,
+  MailSelectionAction,
   MailAccountSnapshot,
   MailConfigResponse,
   MailFilter,
@@ -97,6 +100,12 @@ export function MailPage() {
   const [activeFilters, setActiveFilters] =
     useState<MailFilter>(EMPTY_MAIL_FILTER);
   const [messages, setMessages] = useState<MailMessageSnapshot[]>([]);
+  const [selection, setSelection] = useState<Set<string> | null>(null);
+  const [removal, setRemoval] = useState<{
+    title: string;
+    description: string;
+    batch: MailBatch;
+  } | null>(null);
   const [listLoading, setListLoading] = useState(false);
   const [listStatus, setListStatus] = useState("");
   const [nextCursor, setNextCursor] = useState<string | number | null>(null);
@@ -228,11 +237,20 @@ export function MailPage() {
       setAccounts(mailObjectsFromState(session, "account"));
       setFolders(mailObjectsFromState(session, "folder"));
       setAllMessages(mailObjectsFromState(session, "message"));
+      if (session && currentMailObject(session, selectedAccountRef.current)?.deleted) {
+        selectedAccountRef.current = "";
+        selectedFolderRef.current = "";
+        setSelectedAccount("");
+        setSelectedFolder("");
+        setMobilePane("list");
+      }
       const opened = detailRef.current;
       if (opened && session) {
         const latest = currentMailObject(session, opened.mail.id);
         if (latest?.kind === "message" && latest.version > opened.mail.version) {
-          const next = latest.deleted ? null : { ...opened, mail: latest };
+          const next = latest.deleted || Boolean(latest.data?.trashed_at) !== Boolean(opened.mail.data?.trashed_at)
+            ? null : { ...opened, mail: latest };
+          if (!next) setMobilePane("list");
           detailRef.current = next;
           setDetail(next);
         }
@@ -262,6 +280,24 @@ export function MailPage() {
         const opType = (item.body.operation as { type?: string } | undefined)
           ?.type;
 
+        if (item.path === "/mail/trash") {
+          const batch = item.body.batch as MailBatch;
+          const titles = {
+            trash: "已移入 Hub 回收站",
+            restore: "已恢复邮件",
+            purge: "已彻底删除邮件",
+            empty: "已清空回收站",
+            delete_mailbox: "已删除自建邮箱",
+          };
+          setSelection(null);
+          setRemoval(null);
+          setMessages([]);
+          notify("success", titles[batch.type],
+            batch.type === "delete_mailbox" ? undefined : `共 ${result.affected} 封，仅影响 Hub 本地副本。`);
+          await reload();
+          return;
+        }
+
         if (isSync) {
           notify("success", "收信请求已受理", "正在等待后台同步进度更新。");
           setNotice({ text: "收信请求已受理。", error: false });
@@ -290,7 +326,7 @@ export function MailPage() {
           notify("success", "邮箱设置已保存");
         } else if (opType === "disconnect_account") {
           setDisconnectTarget(null);
-          notify("success", savedMail?.kind === "account" && savedMail.data?.provider === "cloudflare" ? "已删除邮箱地址" : "已断开邮箱连接", "已存邮件与本地整理已保留。");
+          notify("success", "已断开邮箱连接", "已存邮件与本地整理已保留。");
         } else if (opType === "annotate" && savedMail?.kind === "message") {
           setLocalEditorOpen(false);
           setLocalEditorSnapshot(null);
@@ -313,6 +349,10 @@ export function MailPage() {
         syncMirrors(runtime.io.session);
       },
       rejected(error, _item, setStatus) {
+        if (_item.path === "/mail/trash") {
+          setRemoval(null);
+          setSelection(null);
+        }
         const current = error.data?.current as MailSnapshot | undefined;
         if (
           error.code === "version_conflict" &&
@@ -331,6 +371,14 @@ export function MailPage() {
     },
     onSnapshotsChanged(own) {
       syncMirrors(own);
+    },
+    onChangesApplied(changes, own) {
+      if (!changes.some((change) => (change.mail as MailSnapshot).deleted)) return;
+      void runtime.access.updateCache("mailDetails", own, () => own === runtime.io.session,
+        (entries) => entries.filter((entry) => !currentMailObject(own, entry.id)?.deleted)
+      ).catch(() => {
+        if (own === runtime.io.session) notify("warning", "本机正文缓存清理失败");
+      });
     },
     async onActivated(own) {
       syncMirrors(own);
@@ -394,6 +442,8 @@ export function MailPage() {
       setAccounts([]);
       setFolders([]);
       setAllMessages([]);
+      setSelection(null);
+      setRemoval(null);
       setMessages([]);
       setNextCursor(null);
       setListStatus("");
@@ -536,6 +586,7 @@ export function MailPage() {
       const own = runtime.io.session;
       if (!own || runtime.io.pending) return;
       const ticket = ++listSerialRef.current;
+      if (!more) setSelection(null);
       setListLoading(true);
       setListStatus("正在读取邮件…");
       inboxDirtyRef.current = false;
@@ -584,8 +635,9 @@ export function MailPage() {
           )
           .filter(
             (s) =>
-              !baseFilter.folder_id ||
-              s.data!.folder_ids.includes(baseFilter.folder_id),
+              baseFilter.folder_id === HUB_TRASH
+                ? Boolean(s.data!.trashed_at)
+                : !s.data!.trashed_at && (!baseFilter.folder_id || s.data!.folder_ids.includes(baseFilter.folder_id)),
           )
           .filter(
             (s) =>
@@ -656,7 +708,8 @@ export function MailPage() {
         } else {
           const params = new URLSearchParams({ limit: "25" });
           if (baseFilter.account_id) params.set("account_id", baseFilter.account_id);
-          if (baseFilter.folder_id) params.set("folder_id", baseFilter.folder_id);
+          if (baseFilter.folder_id === HUB_TRASH) params.set("trash", "true");
+          else if (baseFilter.folder_id) params.set("folder_id", baseFilter.folder_id);
           if (baseFilter.q) params.set("q", baseFilter.q);
           if (baseFilter.tag) params.set("tag", baseFilter.tag);
           if (baseFilter.archived) params.set("archived", baseFilter.archived);
@@ -706,7 +759,7 @@ export function MailPage() {
         activeFiltersRef.current = baseFilter;
         setActiveFilters(baseFilter);
         setMessages((prev) => {
-          const next = append ? [...prev, ...validated] : validated;
+          const next = append ? [...new Map([...prev, ...validated].map((m) => [m.id, m])).values()] : validated;
           setListStatus(
             own.offline
               ? `${noticePrefix}离线副本 · 最新优先；未缓存正文不参与本机搜索。`
@@ -802,7 +855,7 @@ export function MailPage() {
         if (own !== runtime.io.session || ticket !== refSerialRef.current) {
           return;
         }
-        if (!snapshot || snapshot.deleted || snapshot.id !== id) {
+        if (!snapshot || snapshot.deleted || snapshot.id !== id || (snapshot.kind === "message" && snapshot.data?.trashed_at)) {
           const message = "这项邮件对象已删除，或未在本机缓存。";
           setNotice({ text: message, error: true });
           notify("warning", "无法打开邮件对象", message);
@@ -914,10 +967,10 @@ export function MailPage() {
 
   const appliedChips = useMemo(() => {
     const chips: string[] = [];
-    if (activeFilters.account_id) {
+    if (activeFilters.account_id && activeFilters.folder_id !== HUB_TRASH) {
       chips.push(`邮箱：${accountLabel(activeFilters.account_id)}`);
     }
-    if (activeFilters.folder_id) {
+    if (activeFilters.folder_id && activeFilters.folder_id !== HUB_TRASH) {
       chips.push(`文件夹：${folderLabel(activeFilters.folder_id) ?? "已选文件夹"}`);
     }
     if (activeFilters.is_read) {
@@ -958,18 +1011,28 @@ export function MailPage() {
     setLoadingNotCached(false);
   };
 
-  const handleSelectAccount = (accountId: string) => {
-    if (selectedAccountRef.current !== accountId) cancelReadingRequest();
+  const resetReading = () => {
+    cancelReadingRequest();
+    detailRef.current = null;
+    setDetail(null);
+  };
+
+  const handleSelectAccount = (accountId: string, inbox = false) => {
+    resetReading();
+    setMessages([]);
     setSelectedAccount(accountId);
     selectedAccountRef.current = accountId;
-    setSelectedFolder("");
-    selectedFolderRef.current = "";
+    const folder = !inbox && selectedFolderRef.current === HUB_TRASH ? HUB_TRASH : "";
+    setSelectedFolder(folder);
+    selectedFolderRef.current = folder;
     void loadMessages({
-      override: { account_id: accountId, folder_id: "" },
+      override: { account_id: accountId, folder_id: folder },
     });
   };
 
   const handleSelectFolder = (folderId: string) => {
+    resetReading();
+    setMessages([]);
     setSelectedFolder(folderId);
     selectedFolderRef.current = folderId;
     void loadMessages({ override: { folder_id: folderId } });
@@ -979,11 +1042,14 @@ export function MailPage() {
   };
 
   const handleClearFilters = () => {
-    cancelReadingRequest();
-    setSelectedAccount("");
-    selectedAccountRef.current = "";
-    setSelectedFolder("");
-    selectedFolderRef.current = "";
+    resetReading();
+    setMessages([]);
+    const folder = selectedFolderRef.current === HUB_TRASH ? HUB_TRASH : "";
+    const account = folder === HUB_TRASH ? selectedAccountRef.current : "";
+    setSelectedAccount(account);
+    selectedAccountRef.current = account;
+    setSelectedFolder(folder);
+    selectedFolderRef.current = folder;
     setQueryDraft("");
     queryDraftRef.current = "";
     setTagDraft("");
@@ -993,7 +1059,7 @@ export function MailPage() {
     setArchiveDraft("");
     archiveDraftRef.current = "";
     void loadMessages({
-      override: EMPTY_MAIL_FILTER,
+      override: { ...EMPTY_MAIL_FILTER, account_id: account, folder_id: folder },
       includeText: true,
     });
   };
@@ -1112,7 +1178,45 @@ export function MailPage() {
     }
   };
 
-  const deletingAddress = disconnectTarget?.data?.provider === "cloudflare";
+  const commitBatch = (batch: MailBatch) => {
+    if (!moduleState.online) return;
+    void runtime.commit("/mail/trash", "POST", { request_id: crypto.randomUUID(), batch });
+  };
+
+  const handleAction = (type: MailSelectionAction, rows: MailMessageSnapshot[]) => {
+    const items: [string, number][] = rows.map((row) => [row.id, row.version]);
+    if (type !== "purge") {
+      commitBatch({ type, items });
+      return;
+    }
+    const subject = rows[0]?.data?.subject || "无主题";
+    const target = rows.length === 1
+      ? `「${subject.length > 100 ? subject.slice(0, 100) + "…" : subject}」`
+      : `选中的 ${items.length} 封邮件`;
+    setRemoval({
+      title: "彻底删除邮件？",
+      description: `即将从 Hub 彻底删除${target}及相关附件和原件。此操作不可撤销。原邮箱不受影响。`,
+      batch: { type, items, confirm: true },
+    });
+  };
+
+  const handleRemoveAccount = (account: MailAccountSnapshot) => {
+    const d = account.data;
+    if (!d || !moduleState.session) return;
+    if (d.provider !== "cloudflare" && d.provider !== "hosted") {
+      setDisconnectTarget(structuredClone(account));
+      return;
+    }
+    const rows = allMessages.filter((s) => s.data?.account_id === account.id);
+    const attachments = rows.reduce((n, s) => n + (s.data?.attachments.length ?? 0), 0);
+    setRemoval({
+      title: "确认删除邮箱？",
+      description: `即将删除 ${d.address || d.label} 及其包含的 ${rows.length} 封邮件、${attachments} 个附件和相关记录，包括归档和回收站中的邮件。此操作不可撤销。`,
+      batch: { type: "delete_mailbox", account_id: account.id, base_version: account.version,
+        through: moduleState.session.cursor, messages: rows.length, attachments, confirm: true },
+    });
+  };
+
   const handleConfirmDisconnect = () => {
     const target = disconnectTarget;
     if (!target || !moduleState.online) return;
@@ -1125,11 +1229,30 @@ export function MailPage() {
   };
 
   const offline = Boolean(moduleState.session?.offline);
-  const unreadCount = useMemo(
-    () =>
-      allMessages.filter((item) => item.data && !item.data.local.read).length,
-    [allMessages],
-  );
+  const inTrash = selectedFolder === HUB_TRASH;
+  const { normalCount, unreadCount, trashCount } = useMemo(() => {
+    let normalCount = 0, unreadCount = 0, trashCount = 0;
+    for (const { data } of allMessages) {
+      if (!data) continue;
+      if (data.trashed_at) {
+        if (!selectedAccount || data.account_id === selectedAccount) trashCount++;
+      } else {
+        normalCount++;
+        if (!data.local.read) unreadCount++;
+      }
+    }
+    return { normalCount, unreadCount, trashCount };
+  }, [allMessages, selectedAccount]);
+
+  const handleEmpty = () => {
+    if (!moduleState.session) return;
+    const scope = selectedAccount ? accountFor(selectedAccount)?.address || accountLabel(selectedAccount) : "全部邮箱";
+    setRemoval({
+      title: "清空回收站？",
+      description: `即将彻底删除「${scope}」在 Hub 回收站中的全部 ${trashCount} 封邮件和附件，包括当前筛选未显示的邮件。此操作不可撤销。`,
+      batch: { type: "empty", account_id: selectedAccount || null, through: moduleState.session.cursor, messages: trashCount, confirm: true },
+    });
+  };
 
   return (
     <div className="space-y-4">
@@ -1209,7 +1332,7 @@ export function MailPage() {
             </div>
             <p className="mt-1 text-xs text-ink-secondary tabular-nums">
               {moduleState.session
-                ? `${accounts.length} 个来源邮箱 · ${allMessages.length} 封已同步邮件 · ${unreadCount} 封未读`
+                ? `${accounts.length} 个来源邮箱 · ${normalCount} 封邮件 · ${unreadCount} 封未读`
                 : "只读收信、安全预览与本地整理"}
             </p>
           </div>
@@ -1245,6 +1368,7 @@ export function MailPage() {
               folders={folders}
               selectedAccount={selectedAccount}
               selectedFolder={selectedFolder}
+              trashCount={trashCount}
               disabled={!moduleState.available || listLoading}
               accountLabel={accountLabel}
               onSelectAccount={handleSelectAccount}
@@ -1260,6 +1384,16 @@ export function MailPage() {
 
             <MailListPane
               messages={messages}
+              trash={inTrash}
+              trashScope={selectedAccount ? accountLabel(selectedAccount) : "全部邮箱"}
+              trashCount={trashCount}
+              selection={selection}
+              onSelection={(next) => {
+                if (next && !selection) resetReading();
+                setSelection(next);
+              }}
+              onAction={handleAction}
+              onEmpty={handleEmpty}
               selectedMessageId={loadingSnapshot?.id ?? detail?.mail.id ?? null}
               hasMore={nextCursor !== null}
               loading={listLoading}
@@ -1329,6 +1463,7 @@ export function MailPage() {
                 void handleRetryBody();
               }}
               onToggleRead={handleToggleRead}
+              onAction={handleAction}
               onOpenLocalEditor={() => {
                 if (!detail || !moduleState.available) return;
                 setLocalConflict(null);
@@ -1379,7 +1514,7 @@ export function MailPage() {
             onSelectAccountInbox={(accountId) => {
               handleTabChange("mail-inbox");
               setMobilePane("list");
-              handleSelectAccount(accountId);
+              handleSelectAccount(accountId, true);
             }}
             onAddAccount={() => {
               setAccountDialogTarget(null);
@@ -1395,9 +1530,7 @@ export function MailPage() {
               void handleAuthorizeAccount(account);
             }}
             onSyncAccount={handleSyncAccount}
-            onRequestDisconnect={(account) => {
-              setDisconnectTarget(structuredClone(account));
-            }}
+            onRequestDisconnect={handleRemoveAccount}
           />
         </TabsContent>
       </Tabs>
@@ -1436,10 +1569,8 @@ export function MailPage() {
         onOpenChange={(next) => {
           if (!next) setDisconnectTarget(null);
         }}
-        title={deletingAddress ? "删除自建邮箱" : "断开邮箱连接"}
-        description={deletingAddress ? (
-          <>确定删除 {disconnectTarget?.data?.address}？此地址将停止收信，已存邮件和整理记录会保留。</>
-        ) :
+        title="断开邮箱连接"
+        description={
           <>
             确定断开{" "}
             <span className="font-medium text-ink">
@@ -1448,11 +1579,23 @@ export function MailPage() {
             的连接？已存邮件与本地整理记录会保留，不会撤销提供方上的外部授权。
           </>
         }
-        confirmLabel={deletingAddress ? "删除邮箱" : "断开连接"}
+        confirmLabel="断开连接"
         cancelLabel="取消"
         destructive
         busy={moduleState.busy}
         onConfirm={handleConfirmDisconnect}
+      />
+
+      <AlertDialog
+        open={Boolean(removal)}
+        onOpenChange={(next) => { if (!next) setRemoval(null); }}
+        title={removal?.title ?? ""}
+        description={<span className="wrap-anywhere">{removal?.description}</span>}
+        confirmLabel={removal?.batch.type === "empty" ? "确认清空" : "确认删除"}
+        cancelLabel="取消"
+        destructive
+        busy={moduleState.busy}
+        onConfirm={() => { if (removal) commitBatch(removal.batch); }}
       />
 
       <MailReferenceDialog

@@ -1,4 +1,4 @@
-import { FolderOpen, Mail, Search, SlidersHorizontal } from "lucide-react";
+import { FolderOpen, Mail, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useRef, type FormEvent } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import type {
   MailAccountData,
   MailFilter,
   MailMessageSnapshot,
+  MailSelectionAction,
 } from "./types";
 
 const READ_OPTIONS: SelectOption[] = [
@@ -28,6 +29,13 @@ const ARCHIVE_OPTIONS: SelectOption[] = [
 
 export function MailListPane({
   messages,
+  trash,
+  trashScope,
+  trashCount,
+  selection,
+  onSelection,
+  onAction,
+  onEmpty,
   selectedMessageId,
   hasMore,
   loading,
@@ -53,6 +61,13 @@ export function MailListPane({
   onShowFolders,
 }: {
   messages: MailMessageSnapshot[];
+  trash: boolean;
+  trashScope: string;
+  trashCount: number;
+  selection: Set<string> | null;
+  onSelection: (value: Set<string> | null) => void;
+  onAction: (action: MailSelectionAction, rows: MailMessageSnapshot[]) => void;
+  onEmpty: () => void;
   selectedMessageId: string | null;
   hasMore: boolean;
   loading: boolean;
@@ -79,6 +94,14 @@ export function MailListPane({
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const queryInputRef = useRef<HTMLInputElement>(null);
+  const locked = disabled || loading || offline;
+  const chosen = messages.filter((m) => selection?.has(m.id));
+  const toggle = (id: string) => {
+    const next = new Set(selection);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    onSelection(next);
+  };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -96,7 +119,7 @@ export function MailListPane({
           tabIndex={-1}
           className="text-[13px] font-semibold text-ink outline-none"
         >
-          邮件列表
+          {trash ? "Hub 回收站" : "邮件列表"}
         </h2>
         <Button
           variant="outline"
@@ -225,10 +248,52 @@ export function MailListPane({
         ) : null}
       </form>
 
-      <div className="flex items-center justify-between border-b border-line-subtle/60 px-3.5 py-2 text-[11px] text-ink-muted">
-        <span role="status" aria-live="polite">
-          {statusText || (offline ? "离线副本 · 最新优先" : "准备就绪")}
-        </span>
+      {trash && (
+        <div className="flex flex-wrap items-center justify-between gap-1 bg-input/40 px-3.5 py-2 text-xs text-ink-secondary">
+          <div className="min-w-0 leading-relaxed">
+            <div className="truncate font-medium text-ink">{trashScope}</div>
+            <span>移入 30 天后自动彻底删除</span>
+          </div>
+          {!selection && trashCount > 0 && (
+            <Button size="sm" variant="ghost" className="h-7 px-1.5 text-danger" disabled={locked} onClick={onEmpty}>
+              清空回收站
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-1 border-b border-line-subtle/60 px-3.5 py-1.5 text-[11px] text-ink-secondary">
+        {selection ? (
+          <label className="flex cursor-pointer items-center gap-2 py-1">
+            <input type="checkbox" className="size-4 accent-accent" disabled={locked}
+              checked={chosen.length === messages.length}
+              onChange={(e) => onSelection(new Set(e.target.checked ? messages.map((m) => m.id) : []))} />
+            全选已加载的 {messages.length} 封
+          </label>
+        ) : (
+          <span role="status" aria-live="polite">
+            {statusText || (offline ? "离线副本 · 最新优先" : "准备就绪")}
+          </span>
+        )}
+        {messages.length > 0 && (
+          <Button variant={selection ? "ghost" : "outline"} size="sm" className="h-7 px-2"
+            disabled={locked && !selection} onClick={() => onSelection(selection ? null : new Set())}>
+            {selection ? "取消多选" : "多选"}
+          </Button>
+        )}
+        {selection && (
+          <div className="flex w-full flex-wrap items-center gap-1 py-1">
+            <span className="mr-auto tabular-nums text-ink" role="status">已选 {chosen.length} 封</span>
+            {trash && (
+              <Button size="sm" variant="secondary" disabled={locked || !chosen.length} onClick={() => onAction("restore", chosen)}>
+                恢复
+              </Button>
+            )}
+            <Button size="sm" variant="destructive" disabled={locked || !chosen.length}
+              onClick={() => onAction(trash ? "purge" : "trash", chosen)}>
+              <Trash2 />{trash ? "彻底删除" : "删除"}
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="min-h-[220px] flex-1 overflow-y-auto lg:max-h-[calc(74dvh-165px)]">
@@ -246,7 +311,7 @@ export function MailListPane({
               description={
                 appliedChips.length > 0
                   ? "可清除筛选条件后重新查看已同步邮件。"
-                  : "前往「邮箱设置」添加并同步来源邮箱。"
+                  : trash ? "回收站为空。" : "前往「邮箱设置」添加并同步来源邮箱。"
               }
               action={
                 appliedChips.length > 0 ? (
@@ -288,13 +353,19 @@ export function MailListPane({
                   data-unread={String(isUnread)}
                   data-selected={String(isSelected)}
                   className={cn(
-                    "relative transition-colors",
-                    isSelected
+                    "relative flex transition-colors",
+                    (selection ? selection.has(snapshot.id) : isSelected)
                       ? "bg-accent-soft/55"
                       : "hover:bg-surface-hover/80",
                   )}
                 >
-                  {isSelected ? (
+                  {selection ? (
+                    <label className="flex shrink-0 cursor-pointer items-start pt-3 pl-3.5">
+                      <input type="checkbox" className="size-4 accent-accent"
+                        aria-label={`选择：${data.subject || "无主题"}`}
+                        disabled={locked} checked={selection.has(snapshot.id)} onChange={() => toggle(snapshot.id)} />
+                    </label>
+                  ) : isSelected ? (
                     <span
                       aria-hidden="true"
                       className="absolute inset-y-0 left-0 w-[3px] bg-accent"
@@ -303,8 +374,9 @@ export function MailListPane({
                   <button
                     type="button"
                     aria-current={isSelected ? "true" : undefined}
-                    onClick={() => onSelectMessage(snapshot)}
-                    className="block w-full cursor-pointer px-3.5 py-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                    disabled={Boolean(selection && locked)}
+                    onClick={() => selection ? toggle(snapshot.id) : onSelectMessage(snapshot)}
+                    className="block min-w-0 flex-1 cursor-pointer px-3.5 py-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                   >
                     <div className="flex items-start gap-1.5">
                       {isUnread ? (

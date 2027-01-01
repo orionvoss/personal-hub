@@ -72,6 +72,7 @@ const ERR_CODE_RE = /^[a-z_]{1,80}$/;
 const CTRL_RE = /[\u0000-\u001f\u007f-\u009f]/;
 
 const MAIL_ERROR_MESSAGES: Record<string, string> = {
+  mail_selection_changed: "邮件或邮箱已变化，请刷新后重新选择并确认。",
   invalid_response: "服务器响应异常，请稍后重试。",
   invalid_snapshot: "邮件快照格式无效，请刷新重试。",
   invalid_mail_content: "邮件正文格式无效，请刷新重试。",
@@ -483,6 +484,10 @@ function validMessageData(value: unknown): value is MailMessageData {
   ];
   if (Object.hasOwn(value, "thread_id")) requiredKeys.push("thread_id");
   if (Object.hasOwn(value, "bcc")) requiredKeys.push("bcc");
+  if (Object.hasOwn(value, "trashed_at")) {
+    if (!isSafeSize(value.trashed_at) || !value.trashed_at) return false;
+    requiredKeys.push("trashed_at");
+  }
   if (!hasExactKeys(value, requiredKeys)) return false;
   return (
     validMailId(value.account_id) &&
@@ -593,6 +598,12 @@ export function validMailReceipt(
   item: PendingWriteItem,
   data: Record<string, unknown>,
 ): boolean {
+  if (item.path === "/mail/trash") {
+    const batch = item.body.batch as { items?: unknown[] };
+    return data.request_id === item.body.request_id && isSafeSize(data.sequence) &&
+      isSafeSize(data.affected) && data.affected > 0 &&
+      (!batch.items || batch.items.length === data.affected);
+  }
   const syncMatch = /^\/mail\/accounts\/([\w-]+)\/sync$/.exec(item.path);
   if (syncMatch) {
     const saved = data.sync;

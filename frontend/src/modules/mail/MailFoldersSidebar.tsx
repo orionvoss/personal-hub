@@ -1,4 +1,5 @@
-import { ArrowLeft, Folder, Inbox, Settings2 } from "lucide-react";
+import { ArrowLeft, Folder, Inbox, Settings2, Trash2 } from "lucide-react";
+import { HUB_TRASH } from "./types";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -27,6 +28,7 @@ export function MailFoldersSidebar({
   folders,
   selectedAccount,
   selectedFolder,
+  trashCount,
   disabled,
   accountLabel,
   onSelectAccount,
@@ -38,6 +40,7 @@ export function MailFoldersSidebar({
   folders: MailFolderSnapshot[];
   selectedAccount: string;
   selectedFolder: string;
+  trashCount: number;
   disabled: boolean;
   accountLabel: (id: string) => string;
   onSelectAccount: (accountId: string) => void;
@@ -105,6 +108,25 @@ export function MailFoldersSidebar({
           <span className="truncate">全部文件夹</span>
         </button>
 
+        <button
+          type="button"
+          aria-current={selectedFolder === HUB_TRASH ? "true" : undefined}
+          disabled={disabled}
+          onClick={() => onSelectFolder(HUB_TRASH)}
+          className={cn(
+            "flex w-full cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-xs focus-visible:outline-ring disabled:opacity-45",
+            selectedFolder === HUB_TRASH
+              ? "border-accent/35 bg-accent-soft/80 font-semibold text-[#d4daff]"
+              : "border-transparent text-ink-secondary hover:bg-surface-hover hover:text-ink",
+          )}
+        >
+          <Trash2 className="size-3.5 shrink-0" />
+          <span>Hub 回收站</span>
+          <span className="ml-auto tabular-nums">{trashCount}</span>
+        </button>
+        {folderTree.length > 0 && (
+          <div className="mx-2.5 mt-2 border-t border-line-subtle pt-2 pb-1 text-[11px] text-ink-muted">来源文件夹</div>
+        )}
         {folderTree.map((node) => {
           const isCurrent = selectedFolder === node.snapshot.id;
           const depthClass = DEPTH_CLASSES[node.depth] ?? "hub-mail-depth-12";

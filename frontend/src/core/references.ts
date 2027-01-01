@@ -247,7 +247,7 @@ async function searchCached(
       continue;
     }
     const data = (snapshot.data || snapshot) as Record<string, unknown>;
-    if (entity === "mail" && snapshot.kind === "folder" && data.remote_missing) {
+    if (entity === "mail" && (data.trashed_at || (snapshot.kind === "folder" && data.remote_missing))) {
       continue;
     }
     const fields = extractTerms(entity, data);

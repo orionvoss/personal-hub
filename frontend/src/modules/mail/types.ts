@@ -67,6 +67,7 @@ export interface MailFolderData {
 }
 
 export interface MailMessageData {
+  trashed_at?: number;
   account_id: string;
   remote_id: string;
   thread_id?: string;
@@ -199,6 +200,14 @@ export interface MailFilter {
   archived: "" | "true" | "false";
   is_read: "" | "true" | "false";
 }
+
+// Source folder IDs cannot include a colon.
+export const HUB_TRASH = "hub:trash";
+export type MailSelectionAction = "trash" | "restore" | "purge";
+export type MailBatch =
+  | { type: MailSelectionAction; items: [string, number][]; confirm?: true }
+  | { type: "empty"; account_id: string | null; through: number; messages: number; confirm: true }
+  | { type: "delete_mailbox"; account_id: string; base_version: number; through: number; messages: number; attachments: number; confirm: true };
 
 export type MailTabKey = "mail-inbox" | "mail-operations" | "mail-settings";
 export type MailPane = "folders" | "list" | "reading";

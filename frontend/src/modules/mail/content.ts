@@ -288,7 +288,7 @@ export async function fetchMailContent(
   let result: MailContentResponse;
   try {
     result = await io.api<MailContentResponse>(
-      `/mail/messages/${encodeURIComponent(snapshot.id)}/content`,
+      `/mail/messages/${encodeURIComponent(snapshot.id)}/content${snapshot.data?.trashed_at ? "?trash=true" : ""}`,
     );
   } catch (error) {
     const hubError = error as Partial<HubError> | null;
@@ -322,7 +322,7 @@ export async function fetchMailContent(
       await access.updateCache(
         "mailDetails",
         own,
-        () => own === io.session,
+        () => own === io.session && !own.state.get(`mail:${snapshot.id}`)?.deleted,
         (entries) => {
           const previous = entries.at(-1);
           if (

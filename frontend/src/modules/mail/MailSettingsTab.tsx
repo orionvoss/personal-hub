@@ -1,4 +1,4 @@
-import { KeyRound, Plus, RefreshCw, Settings2, Unplug } from "lucide-react";
+import { KeyRound, Plus, RefreshCw, Settings2, Trash2, Unplug } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -130,8 +130,8 @@ export function MailSettingsTab({
                   </p>
                 ) : null}
 
-                {!removed && !legacy && <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-line-subtle/70 pt-2">
-                  {!inbound && <>
+                <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-line-subtle/70 pt-2">
+                  {!inbound && !legacy && <>
                   <Button
                     variant="outline"
                     size="sm"
@@ -151,6 +151,7 @@ export function MailSettingsTab({
                     <span>同步原邮箱</span>
                   </Button>
                   </>}
+                  {!removed && !legacy && (
                   <Button
                     variant="ghost"
                     size="sm"
@@ -160,18 +161,19 @@ export function MailSettingsTab({
                     <Settings2 />
                     <span>设置</span>
                   </Button>
-                  {d.status !== "disconnected" && d.remote_id ? (
+                  )}
+                  {inbound || legacy || (d.status !== "disconnected" && d.remote_id) ? (
                     <Button
                       variant="destructive"
                       size="sm"
                       disabled={!online}
                       onClick={() => onRequestDisconnect(snapshot)}
                     >
-                      <Unplug />
-                      <span>{inbound ? "删除邮箱" : "断开连接"}</span>
+                      {inbound || legacy ? <Trash2 /> : <Unplug />}
+                      <span>{legacy || removed ? "彻底清理历史邮箱" : inbound ? "删除邮箱" : "断开连接"}</span>
                     </Button>
                   ) : null}
-                </div>}
+                </div>
               </article>
             );
           }}
