@@ -1,8 +1,8 @@
 import { ArrowLeft, Folder, Inbox, Settings2 } from "lucide-react";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
-import { Select, type SelectOption } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { MailAccountPicker } from "./MailAccountPicker";
 import type { MailAccountSnapshot, MailFolderSnapshot } from "./types";
 import { buildFolderTree } from "./validation";
 
@@ -45,19 +45,6 @@ export function MailFoldersSidebar({
   onBackToList: () => void;
   onManageAccounts: () => void;
 }) {
-  const accountOptions = useMemo<SelectOption[]>(() => {
-    const opts: SelectOption[] = [{ value: "", label: "所有邮箱" }];
-    for (const acc of accounts) {
-      if (!acc.data) continue;
-      opts.push({
-        value: acc.id,
-        label: acc.data.label,
-        hint: acc.data.address ?? undefined,
-      });
-    }
-    return opts;
-  }, [accounts]);
-
   const folderTree = useMemo(
     () => buildFolderTree(folders, selectedAccount, accountLabel),
     [folders, selectedAccount, accountLabel],
@@ -88,15 +75,11 @@ export function MailFoldersSidebar({
         >
           来源邮箱
         </label>
-        <Select
-          id="mail-filter-account"
-          aria-label="来源邮箱"
-          value={selectedAccount}
-          options={accountOptions}
+        <MailAccountPicker
+          accounts={accounts}
+          selectedAccount={selectedAccount}
           disabled={disabled}
-          searchable={accountOptions.length > 6}
-          searchPlaceholder="筛选邮箱…"
-          onValueChange={onSelectAccount}
+          onSelectAccount={onSelectAccount}
         />
       </div>
 

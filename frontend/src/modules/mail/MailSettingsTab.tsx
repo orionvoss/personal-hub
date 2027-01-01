@@ -2,13 +2,10 @@ import { KeyRound, Plus, RefreshCw, Settings2, Unplug } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { MailAccountGroups } from "./MailAccountGroups";
 import { formatMailTimestamp } from "./order";
 import type { MailAccountSnapshot, MailConfigResponse } from "./types";
-import {
-  MAIL_ACCOUNT_STATES,
-  MAIL_PROVIDER_NAMES,
-  mailErrorMessage,
-} from "./validation";
+import { MAIL_ACCOUNT_STATES, mailErrorMessage } from "./validation";
 
 export function MailSettingsTab({
   accounts,
@@ -40,9 +37,9 @@ export function MailSettingsTab({
   return (
     <section
       aria-labelledby="mail-settings-heading"
-      className="space-y-4 rounded-xl border border-line-subtle bg-surface p-4 sm:p-5"
+      className="rounded-xl border border-line-subtle bg-surface p-3 sm:p-4"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2
             id="mail-settings-heading"
@@ -78,8 +75,8 @@ export function MailSettingsTab({
           description="添加 Gmail、Outlook 或自建域名邮箱开始使用。"
         />
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {accounts.map((snapshot) => {
+        <MailAccountGroups accounts={accounts}>
+          {(snapshot) => {
             const d = snapshot.data;
             if (!d) return null;
             const inbound = d.provider === "cloudflare";
@@ -101,29 +98,30 @@ export function MailSettingsTab({
             return (
               <article
                 key={snapshot.id}
-                className="flex min-w-0 flex-col gap-3 rounded-xl border border-line-subtle bg-input/40 p-4"
+                className="flex min-w-0 flex-col gap-2 rounded-xl border border-line-subtle bg-input/40 p-3"
               >
                 <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <button
                       type="button"
                       disabled={!canRead}
                       onClick={() => onSelectAccountInbox(snapshot.id)}
-                      className="cursor-pointer truncate text-left text-sm font-semibold text-ink transition-colors hover:text-accent disabled:pointer-events-none disabled:opacity-45"
+                      className="min-w-0 cursor-pointer text-left text-sm font-semibold wrap-anywhere text-ink transition-colors hover:text-accent disabled:pointer-events-none disabled:opacity-45"
                     >
                       {d.label}
                     </button>
                     <Badge variant={statusVariant}>{statusText}</Badge>
                   </div>
                   <p className="break-all text-xs text-ink-secondary">
-                    {d.address || "尚未选择来源邮箱"} ·{" "}
-                    {MAIL_PROVIDER_NAMES[d.provider]}
+                    {d.address || "尚未选择来源邮箱"}
                   </p>
-                  <p className="text-[11px] text-ink-muted tabular-nums">
-                    {legacy || removed ? "仅保留已存邮件" : inbound ? "邮件由服务器接收，刷新即可查看。" : d.last_sync_at
-                      ? `最后完整同步 ${formatMailTimestamp(d.last_sync_at, displayZone)}`
-                      : "尚无完整同步"}
-                  </p>
+                  {(!inbound || removed) && (
+                    <p className="text-[11px] text-ink-muted tabular-nums">
+                      {legacy || removed ? "仅保留已存邮件" : d.last_sync_at
+                        ? `最后完整同步 ${formatMailTimestamp(d.last_sync_at, displayZone)}`
+                        : "尚无完整同步"}
+                    </p>
+                  )}
                 </div>
 
                 {!legacy && d.error ? (
@@ -132,7 +130,7 @@ export function MailSettingsTab({
                   </p>
                 ) : null}
 
-                {!removed && !legacy && <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-line-subtle/70 pt-3">
+                {!removed && !legacy && <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-line-subtle/70 pt-2">
                   {!inbound && <>
                   <Button
                     variant="outline"
@@ -176,8 +174,8 @@ export function MailSettingsTab({
                 </div>}
               </article>
             );
-          })}
-        </div>
+          }}
+        </MailAccountGroups>
       )}
     </section>
   );

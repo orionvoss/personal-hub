@@ -353,6 +353,24 @@ progress.hub-budget-over::-moz-progress-bar {
   display: none;
 }
 
+@supports (anchor-name: --mail-account) {
+  #mail-filter-account {
+    anchor-name: --mail-account;
+  }
+  .hub-mail-picker {
+    position-anchor: --mail-account;
+    inset: auto;
+    top: anchor(bottom);
+    left: anchor(left);
+    margin: 6px 0;
+    position-try-fallbacks: flip-block, --mail-picker-center;
+  }
+  @position-try --mail-picker-center {
+    inset: 0;
+    margin: auto;
+  }
+}
+
 .hub-mail-preview-frame {
   display: block;
   width: 100%;

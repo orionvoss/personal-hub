@@ -7,6 +7,7 @@
 ### 来源与保存内容
 
 - 每个外部邮箱连接绑定一个原邮箱。邮件身份是 Hub 连接 ID 与来源邮件 ID 的组合。Internet Message-ID 供关联使用。重新授权时核对原邮箱身份。
+- 网页的邮箱选择器和邮箱设置按 Gmail、Outlook、自建邮箱分组，旧 `hosted` 记录归入自建邮箱并保持只读。分组标题仅控制展开和收起。选择器默认展开当前邮箱所在组，可按名称或地址跨组搜索，清空搜索后恢复原展开状态。
 - Gmail 保存 `format=raw` 的 MIME 字节及实际取得的附件。多标签映射到多个文件夹，单独保存线程 ID。
 - Outlook 保存邮件 JSON、正文、Graph `$value` 返回的 MIME 表示，以及 file/item 附件可取得的字节。Graph MIME 表示的 SMTP 原件字节无从保证。
 - 自建邮箱由 Email Worker 主动投递，按 SMTP 信封收件人接收。保存原始 MIME、真实信封、接收时间和投递标识。见[自建邮箱](selfhost-mail.md)。

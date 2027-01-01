@@ -167,7 +167,7 @@ export function MailAccountDialog({
               setError("");
             }}
           />
-          <p className="text-[11px] leading-relaxed text-ink-muted">
+          <p className="text-[11px] leading-relaxed wrap-anywhere text-ink-muted">
             {inbound
               ? isEditing ? snapshot?.data?.address : domain ? "地址统一为小写，创建后不可更改。" : "服务器尚未配置自建邮箱接收服务。"
               : "从来源邮箱只读获取邮件、正文与附件。"}
