@@ -10,6 +10,7 @@
 - Gmail 保存 `format=raw` 的 MIME 字节及实际取得的附件。多标签映射到多个文件夹，单独保存线程 ID。
 - Outlook 保存邮件 JSON、正文、Graph `$value` 返回的 MIME 表示，以及 file/item 附件可取得的字节。Graph MIME 表示的 SMTP 原件字节无从保证。
 - 自建邮箱由 Email Worker 主动投递，按 SMTP 信封收件人接收。保存原始 MIME、真实信封、接收时间和投递标识。见[自建邮箱](selfhost-mail.md)。
+- Gmail 和自建邮箱共用 `mail-parser` 的 `full_encoding` 功能，按 MIME 声明解码 UTF-8、GB2312、GBK、GB18030、Big5 等字符集。升级不会重新解析已入库的邮件。旧邮件可从「附件与原件」下载 MIME 后在本地查看，同一标识的自建邮箱投递重试只做去重。
 - 附件可用性由 `availability` 表示，分别为已保存、外部引用、缺失或超限。源提供链接时保留该链接。邮件内容或附件读取失败时记录 `content_complete=false` 和脱敏错误。来源已删除标记 `remote_missing`，已存正文及附件继续可查。
 - Hub 已读、标签、归档和跨模块关联写入 `local`。初次导入继承来源已读，后续同步保留 Hub 整理。用户点击标记按钮时，网页单独提交 Hub 的已读修改。打开正文和筛选邮件均不改变已读状态。选择条件即时应用，关键词和精确标签通过查找或回车应用。正文 GET、HTML 预览、原件和附件下载仅用于读取。页内可切换纯文本与 HTML，并可下载 MIME、原 HTML 和已取得附件。
 

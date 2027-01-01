@@ -62,6 +62,58 @@ async fn post(s: &Server, token: &str, to: &str, id: u32, time: i64, mime: &str)
 }
 
 #[tokio::test]
+async fn mail_inbound_chinese_charsets() {
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let token = random_hex();
+    let s = configured(&f, &token);
+    let h = browser(&f, &s, &key);
+    let to = "inbox@example.test";
+    let create = json!({"type":"create_mailbox","address":to,"label":"收件"});
+    assert_eq!(change(&f, &s, &h, "a", 0, create).status, 200);
+    let time = f.count("SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)");
+
+    // RFC 2047 headers and quoted-printable bodies, including GBK extensions
+    // and a four-byte GB18030 character.
+    for (n, charset, encoded, expected) in [
+        (1, "UTF-8", "=E4=B8=AD=E6=96=87", "中文"),
+        (2, "GB2312", "=D6=D0=CE=C4", "中文"),
+        (3, "GBK", "=D6=D0=CE=C4=FD=93", "中文龘"),
+        (4, "GB18030", "=D6=D0=CE=C4=95=32=82=36", "中文𠀀"),
+        (5, "Big5", "=A4=A4=A4=E5", "中文"),
+    ] {
+        let mime = format!(
+            "From: =?{charset}?Q?{encoded}?= <sender@example.test>\r\n\
+             To: {to}\r\nSubject: =?{charset}?Q?{encoded}?=\r\n\
+             MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=mix\r\n\r\n\
+             --mix\r\nContent-Type: multipart/alternative; boundary=alt\r\n\r\n\
+             --alt\r\nContent-Type: text/plain; charset={charset}\r\n\
+             Content-Transfer-Encoding: quoted-printable\r\n\r\n{encoded}\r\n\
+             --alt\r\nContent-Type: text/html; charset={charset}\r\n\
+             Content-Transfer-Encoding: quoted-printable\r\n\r\n<p>{encoded}</p>\r\n\
+             --alt--\r\n--mix\r\nContent-Type: application/octet-stream\r\n\
+             Content-Disposition: attachment; filename=\"=?{charset}?Q?{encoded}.bin?=\"\r\n\
+             Content-Transfer-Encoding: base64\r\n\r\nAP8B\r\n--mix--\r\n"
+        );
+        let (_, ack) = post(&s, &token, to, n, time, &mime).await;
+        assert_eq!(ack["status"], "stored", "{charset}: {ack}");
+        let id = source_object(&f, "a", &format!("cf:{n:032x}:{to}"));
+        let data = &object(&f, &s, &h, "messages", &id)["data"];
+        assert_eq!(data["subject"], expected, "{charset}");
+        assert_eq!(data["from"]["name"], expected, "{charset}");
+        assert_eq!(
+            data["attachments"][0]["name"],
+            format!("{expected}.bin"),
+            "{charset}"
+        );
+        let url = format!("/mail/messages/{id}/content");
+        let body = &call(&f, &s, &h, "GET", &url, None).body["content"];
+        assert_eq!(body["text"], expected, "{charset}");
+        assert_eq!(body["html"], format!("<p>{expected}</p>"), "{charset}");
+    }
+}
+
+#[tokio::test]
 async fn mail_inbound_delivery_replay_routes_and_restore() {
     let f = Fixture::new();
     let key = owner_key(&f, "init");
