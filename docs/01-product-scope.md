@@ -50,6 +50,7 @@ Personal Hub 是单人自托管系统。一个 Rust 主服务提供 SQLite 业�
 ### 4. 邮件
 
 - 服务端与网页聚合 Gmail API v1、Microsoft Graph v1.0 和由 Hub 管理地址的自建邮箱（Cloudflare 主动投递）。网页支持配置、连接、收信同步、查找、阅读、附件下载及 Hub 本地已读、标签、归档和跨模块关联。
+- 支持单封及批量移入 Hub 回收站、恢复、彻底删除和按邮箱范围清空，满 30 天自动清理。自建邮箱可以停用保留历史，也可以确认后彻底删除。外部邮箱继续只读。
 - 保存来源可取得的 MIME、正文和附件。Gmail 保存 RAW，自建邮箱保存 Worker 收到的 MIME 原件，Outlook 保存 Graph 返回的 MIME 表示。
 - 真实账号授权、VPS 入站验证以及切换路由留待部署验收。原 cloud-mail 的历史邮件以后单独导入 Hub。
 

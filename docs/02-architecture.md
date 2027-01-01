@@ -48,12 +48,12 @@ src/
     finance/               # mod、money、rules、storage、queries、validation、http
       bills/               # 月计划与账期处理事实；mod、http、tests
     material/              # 笔记/文件/书签、不可变 BLOB、历史核对；mod、validation、http
-    mail/                  # mod、config、secrets、storage、effects、rules、commands、queries、oauth、inbound、http、preview
+    mail/                  # mod、config、secrets、storage、effects、rules、commands、queries、oauth、inbound、http、preview、trash（本地回收站与永久清理）
       driver/              # 同步、动作分派与来源驱动：mod、sync、gmail
       providers/           # 来源协议与 MIME：mod、gmail、graph、mime
       validation/          # mod、private、tests 邮件历史与 BLOB/搜索核对
     probe/                 # 独立监控模块：storage、ingest、ip_quality/、runtime/、http/、queries/
-migrations/initial.sql     # 版本 30 基线，随后顺序执行 031.sql、032.sql、033.sql
+migrations/initial.sql     # 版本 30 基线，随后顺序执行 031.sql、032.sql、033.sql、034.sql
 worker/                    # TypeScript、Wrangler、R2、Queues 与 Cron
 frontend/src/
   app/、pages/             # 工作台路由与按需加载的入口
@@ -68,7 +68,7 @@ tests/device_sync/
   time/                    # mod、calendar、events、projects、recurrence、recurrence_recovery、todo_series 及 todos/{mod,deadlines,execution,planning,recovery}
   finance/                 # mod、entries、recovery、bills、bills_recovery
   material.rs              # 笔记/文件/书签、分页及实际字节恢复
-  mail/                    # mod、providers、gmail、inbound
+  mail/                    # mod、providers、gmail、inbound、trash
 tests/support/             # mod、backup、http、mcp、process、replica、ui_browser_seed 及 mail_provider/{mod,providers}
 examples/resource-baseline/ # 可选 Rust 资源测量；参数、私有夹具、HTTP、样本与统计分离
 probe-core/                # 共享采集、协议、TCPing 与服务检测（services/{mod,rules}.rs）
@@ -136,7 +136,9 @@ MCP 通过 stdio 提供工具。读取和命令调用同一 HTTP 服务，更新
 
 ## 邮件架构边界
 
-`mail_objects` 保存账户、文件夹和邮件。`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。Graph 按无失败文件夹即时落盘游标并隔离单封非致命错误，任务结束时在同一事务提交账户状态与任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，自建邮箱按 `mail_inbound_routes` 的信封地址与启用时间匹配，使用独立 HTTPS Bearer 凭据。投递身份与 MIME、变化和效果回执在同一事务提交。Hub 使用独立本地已读、标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件。网页正文缓存使用绑定回执命名空间和世代的独立 IndexedDB 记录。[邮件合同](mail.md) · [OAuth 说明](mail.md#gmail-与-outlook-oauth-只读授权) · [自建邮箱](selfhost-mail.md)
+`mail_objects` 保存账户、文件夹和邮件。回收站通过消息的 `trashed_at` 表示，使用服务内定时器。永久删除保留无内容对象墓碑和连续版本，清除历史快照、普通请求和效果回执中的目标内容。已裁剪的基线若受影响，先验证原摘要，再在同一事务内更新摘要，其他模块的历史和回执不变。`mail_deleted_deliveries` 只保留投递身份、MIME 和信封的摘要。
+
+`mail_sync_runs` 记录每个账户的显式收信请求，一次只允许一个运行中请求。Graph 按无失败文件夹即时落盘游标并隔离单封非致命错误，任务结束时在同一事务提交账户状态与任务结果。Gmail 和 Graph 用受控 OAuth 只读 API，自建邮箱按 `mail_inbound_routes` 的信封地址与启用时间匹配，使用独立 HTTPS Bearer 凭据。投递身份与 MIME、变化和效果回执在同一事务提交。Hub 使用独立本地已读、标签、归档和关联。网络等待期间释放数据库事务，内容以 SHA-256 不可变 BLOB 保存，邮箱凭据加密保存在服务端。分页绑定世代及筛选条件。网页正文缓存使用绑定回执命名空间和世代的独立 IndexedDB 记录。[邮件合同](mail.md) · [OAuth 说明](mail.md#gmail-与-outlook-oauth-只读授权) · [自建邮箱](selfhost-mail.md)
 
 - `personal-hub`（主服务）与 `personal-hub-agent`（轻量远程采集）在同一 Cargo workspace 内共享 `probe-core/`（`/proc`/`/sys`/`statvfs`、协议、三网 TCPing、16 项服务检测与手动测速）。探针模块在 `src/modules/probe/`、`frontend/src/modules/probe/` 与 `deploy/agent/`，数据独立保存于 `probe.sqlite3`，不进入现有业务变化流与主库备份合同（详见[探针](probe.md)）。
 

@@ -7,13 +7,23 @@
 ### 来源与保存内容
 
 - 每个外部邮箱连接绑定一个原邮箱。邮件身份是 Hub 连接 ID 与来源邮件 ID 的组合。Internet Message-ID 供关联使用。重新授权时核对原邮箱身份。
-- 网页的邮箱选择器和邮箱设置按 Gmail、Outlook、自建邮箱分组，旧 `hosted` 记录归入自建邮箱并保持只读。分组标题仅控制展开和收起。选择器默认展开当前邮箱所在组，可按名称或地址跨组搜索，清空搜索后恢复原展开状态。
+- 网页的邮箱选择器和邮箱设置按 Gmail、Outlook、自建邮箱分组。旧 `hosted` 记录归入自建邮箱，可查看或主动彻底清理。分组标题仅控制展开和收起。选择器默认展开当前邮箱所在组，可按名称或地址跨组搜索，清空搜索后恢复原展开状态。
 - Gmail 保存 `format=raw` 的 MIME 字节及实际取得的附件。多标签映射到多个文件夹，单独保存线程 ID。
 - Outlook 保存邮件 JSON、正文、Graph `$value` 返回的 MIME 表示，以及 file/item 附件可取得的字节。Graph MIME 表示的 SMTP 原件字节无从保证。
 - 自建邮箱由 Email Worker 主动投递，按 SMTP 信封收件人接收。保存原始 MIME、真实信封、接收时间和投递标识。见[自建邮箱](selfhost-mail.md)。
 - Gmail 和自建邮箱共用 `mail-parser` 的 `full_encoding` 功能，按 MIME 声明解码 UTF-8、GB2312、GBK、GB18030、Big5 等字符集。升级不会重新解析已入库的邮件。旧邮件可从「附件与原件」下载 MIME 后在本地查看，同一标识的自建邮箱投递重试只做去重。
 - 附件可用性由 `availability` 表示，分别为已保存、外部引用、缺失或超限。源提供链接时保留该链接。邮件内容或附件读取失败时记录 `content_complete=false` 和脱敏错误。来源已删除标记 `remote_missing`，已存正文及附件继续可查。
 - Hub 已读、标签、归档和跨模块关联写入 `local`。初次导入继承来源已读，后续同步保留 Hub 整理。用户点击标记按钮时，网页单独提交 Hub 的已读修改。打开正文和筛选邮件均不改变已读状态。选择条件即时应用，关键词和精确标签通过查找或回车应用。正文 GET、HTML 预览、原件和附件下载仅用于读取。页内可切换纯文本与 HTML，并可下载 MIME、原 HTML 和已取得附件。
+
+### 本地删除和回收站
+
+阅读页可以删除单封邮件。列表点「多选」可逐封勾选或全选已加载的邮件，继续加载不会自动选中新行。切换范围或重新查询会清除选择。普通删除只设置服务端时间 `trashed_at`（Unix 秒）。Hub 回收站独立于 Gmail 的 TRASH 和 Outlook 的已删除邮件文件夹，普通列表、搜索、引用选择和未读数均排除回收站邮件。
+
+在「Hub 回收站」可查看正文、预览、下载附件或原件。恢复会移除删除时间，保留账户、来源文件夹和全部本地整理。彻底删除、清空回收站、删除邮箱均须确认。清空覆盖当前邮箱的整个回收站，选「全部邮箱」时跨邮箱清空，不受分页或关键词筛选限制。服务启动时和运行期间每小时清理已满 30 天的邮件，停机期间到期的在下次启动补清。
+
+外部邮箱操作只影响本地副本。来源邮件以连接 ID 和来源 ID 派生稳定对象 ID，写入正文前检查其回收站状态或永久删除标记。增量、全量和在途读取都不能覆盖回收站副本或重建已删邮件。恢复后才继续接收来源更新。断开连接和重新授权语义不变。
+
+自建邮箱的「设置」可关闭或重新启用收信。删除邮箱直接清除该账户、路由、文件夹及包括归档和回收站在内的全部邮件。旧版已移除地址的历史账户和旧 hosted 账户在「邮箱设置 → 自建邮箱」下可逐个确认清理。同地址新账户使用独立 ID。详见[自建邮箱](selfhost-mail.md)。
 
 ### HTTP 与 MCP
 
@@ -23,12 +33,15 @@
 |---|---|
 | 配置与邮箱 | `GET /mail/config`，`GET/POST /mail/accounts`，`GET/PUT /mail/accounts/{id}` |
 | 授权 | `POST /mail/accounts/{id}/oauth/start`，`GET /mail/oauth/callback` |
-| 自建邮箱 | `POST /mail/commands` 使用 create_mailbox（address、label）、update_account、disconnect_account。Worker 专用 `POST /mail/inbound/cloudflare` |
+| 自建邮箱 | `POST /mail/commands` 使用 create_mailbox（address、label）、update_account。disconnect_account 仅用于外部连接。Worker 专用 `POST /mail/inbound/cloudflare` |
+| 本地回收站 | `GET /mail/messages?trash=true`，读取回收站单项与正文也须显式传 `trash=true`。写入使用 `POST /mail/trash` |
 | 阅读 | `GET /mail/folders`、`/mail/messages`、`/mail/messages/{id}/content`、`/mail/blobs/{hash}` |
 | 网页 HTML | `POST /mail/messages/{id}/preview-ticket` 申请单次票据，iframe 通过 `GET /mail/preview` 读取沙箱文档 |
 | Hub 整理 | `PUT /mail/messages/{id}/local`，通用 `POST /mail/commands` 也支持 annotate |
 | 外部邮箱拉取 | `POST /mail/accounts/{id}/sync` 需要 `request_id` 和 `confirm:true`。原键重试返回原受理结果。`GET /mail/accounts/{id}/sync` 或 `GET /mail/syncs` 读取各账户最近一次状态 |
 | 快照 | `GET /mail/objects/{id}`，读取当前账户、文件夹或邮件快照 |
+
+`POST /mail/trash` 传 `request_id` 和 `batch`。单封及批量的 `batch.type` 为 `trash`、`restore`、`purge`，`items` 为按顺序列出的 `[id, base_version]` 数组。范围操作 `empty` 和 `delete_mailbox` 传 `account_id`（仅清空全部时为 null）、已同步的邮件游标 `through` 和邮件数 `messages`，删除邮箱还传账户 `base_version` 与附件数 `attachments`。三个永久操作均要求 `confirm:true`。事务内核对选择、版本和范围，已变化时返回 409 `mail_selection_changed`，刷新核对后使用新请求键。成功回执含请求键、末序号、受影响对象数和时间。MCP 沿用原有工具，不提供删除入口。
 
 邮件查询和本地整理工具见 [MCP](mcp.md#邮件工具)。MCP 拉取 Gmail 和 Outlook会写入 Hub 邮件和游标，须取得用户明确授权。任务中断保留原游标，下一次明确触发可继续读取。网页离线可读取同步摘要、查找已缓存字段和打开缓存且与当前正文散列相符的内容。标签、归档和关联需要联网提交，未提交的编辑只保留在当前页面。附件下载需要联网。
 
@@ -132,7 +145,7 @@ Graph 递归读取文件夹并使用逐文件夹 delta。失效 delta 会重新�
 
 ## 数据与恢复
 
-主库保存邮箱账户、文件夹、消息和附件。主库支持从 schema 30 顺序迁移至 33，支持恢复 30–33 备份。私人凭据、外部邮箱收信游标与业务效果回执需要随备份校验。外部邮件文件夹（含 Drafts）属于邮箱数据。
+主库保存邮箱账户、文件夹、消息和附件。主库支持从 schema 30 顺序迁移至 34，支持恢复 30–34 备份。私人凭据、外部邮箱收信游标与业务效果回执需要随备份校验。外部邮件文件夹（含 Drafts）属于邮箱数据。
 
 ### 收信与本地状态
 
@@ -141,5 +154,7 @@ Graph 递归读取文件夹并使用逐文件夹 delta。失效 delta 会重新�
 新邮件首次入库继承源已读值到 `local.read`；后续拉取只更新来源字段，保留 Hub 已读、标签、归档和关联。网页只在手动切换时单独写入已读状态。正文 GET、下载和 HTML 预览均为读取。自建邮箱新邮件默认未读。
 
 ## 存储和搜索
+
+永久删除在同一事务内写入新版本的空墓碑，清除目标所有旧版本及回执中的业务内容，保留序号、版本和幂等键。原单对象回执已清除时重试返回 `receipt_expired`。被删对象的历史变化只返回相应版本的墓碑。搜索视图随对象更新，弱引用不级联删除其他对象。按保留版本的引用回收正文、来源 JSON、MIME 和附件。其他邮件仍以被删原件为来源的附件会先转为独立字节保存。网页同步到墓碑后清理对应正文缓存，离线客户端须重新同步。已有备份和用户下载的文件不变。空间回收见[运行指南](operations.md#历史裁剪)。
 
 版本 31 保留 MIME 原件、规范化正文与来源元数据。新收取的 Graph 元数据移除已保存的 body.content。能从 MIME 精确还原的附件按原件哈希及位置读取，下载时校验内容哈希，无法匹配的附件独立存储。旧版已存原件不改写。搜索通过视图按需读取正文和当前标签，减少持久副本，全文查询会增加读取和 JSON 解析开销。已读和标签更新只写元数据、变化和回执。

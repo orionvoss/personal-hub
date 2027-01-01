@@ -99,7 +99,7 @@ PERSONAL_HUB_AGENT_ORIGIN=http://192.168.90.1:3001
 以下双域名步骤适用于 Agent 也走 HTTPS 的部署。使用 WireGuard 内网 Agent 时仅为主站配置 HTTPS，沿用上节的 Agent 地址。
 
 1. 先保存编辑、关闭旧网页。hub.example.com 和 agent.example.com 的 A／AAAA 暂时都指向 B，根域和 www 不设站点，mail 保留给邮件。核对旧站已设置正确的主站 HTTPS 源。若更换主站域名，同步调整邮件提供方和本机回调 URL 至主站 /mail/oauth/callback。浏览器本地数据按源隔离，换域前先处理旧源的未确认操作。
-2. 新安装请先按前文完成安装和 `owner init`。已有实例请先核对数据库版本。主库支持从 schema 30、31、32 顺序迁移到 33，备份格式 1 支持恢复 schema 30–33。确认 `bin/personal-hubctl` 指向 `current` 下的脚本。
+2. 新安装请先按前文完成安装和 `owner init`。已有实例请先核对数据库版本。主库支持从 schema 30–33 顺序迁移到 34，备份格式 1 支持恢复 schema 30–34。确认 `bin/personal-hubctl` 指向 `current` 下的脚本。
 3. 编辑私有安装前缀的 config/personal-hub.env，保留其他配置，核对以下三项。执行 `systemctl restart personal-hub.service`，用 `curl -fsS http://127.0.0.1:3000/health` 检查。
 
 ~~~ini
@@ -203,7 +203,7 @@ update-personal-hub
 
 ## 可选定时备份
 
-主库当前为 schema 33，支持从版本 30 前向迁移。安装和升级不会启用计划任务。使用服务账号执行 `bin/personal-hubctl auto-backup 7` 可单次验证。命令与其他管理操作共用排他锁，冲突时失败退出。自动备份存放在私有 `backups/automatic/auto-…`，保留次数可指定 1–999，默认 7。创建命令在发布前校验清单、快照和业务历史。创建或校验失败时不会先删除旧副本。
+主库当前为 schema 34，支持从版本 30 前向迁移。安装和升级不会启用计划任务。使用服务账号执行 `bin/personal-hubctl auto-backup 7` 可单次验证。命令与其他管理操作共用排他锁，冲突时失败退出。自动备份存放在私有 `backups/automatic/auto-…`，保留次数可指定 1–999，默认 7。创建命令在发布前校验清单、快照和业务历史。创建或校验失败时不会先删除旧副本。
 
 按以下步骤选择启用系统级 timer。
 

@@ -1,6 +1,6 @@
 # MCP 使用与工具合同
 
-MCP 以 stdio 运行，以独立的所有者会话按需调用业务接口。所有者会话同权，工具仍限制危险操作，禁止读取敏感凭据。schema 33，变化协议 16。裁剪后按 compacted_through 识别压缩过的历史，序号和对象版本必须递增，边界后的增量必须连续。共 76 个工具，只读配置发现 33 个。
+MCP 以 stdio 运行，以独立的所有者会话按需调用业务接口。所有者会话同权，工具仍限制危险操作，禁止读取敏感凭据。schema 34，变化协议 16。裁剪后按 compacted_through 识别压缩过的历史，序号和对象版本必须递增，边界后的增量必须连续。共 76 个工具，只读配置发现 33 个。
 
 ## 已支持与已验证的组合
 
@@ -13,7 +13,7 @@ MCP 以 stdio 运行，以独立的所有者会话按需调用业务接口。所
 | Windows 启动 | AI 客户端直接启动 personal-hub.exe mcp |
 | 领域 HTTP 客户端 | reqwest 0.13.5，固定 HTTPS origin，使用系统信任证书与 TLS 1.2 或更高版本。开发回环 HTTP 仍可用。禁代理、重定向和自动重试 |
 | Schema | JSON Schema 2020-12，jsonschema 0.60.2 执行验证，关闭 HTTP/文件 schema 获取；不只是说明文字 |
-| Personal Hub 同步 | 变化协议 **16**，与 MCP 日期版本独立。主库当前为 schema **33**，支持从 30 顺序迁移。备份格式 **1** 支持恢复 schema **30–33** |
+| Personal Hub 同步 | 变化协议 **16**，与 MCP 日期版本独立。主库当前为 schema **34**，支持从 30 顺序迁移。备份格式 **1** 支持恢复 schema **30–34** |
 
 SDK 当前也支持更新的规范，但本适配器仅声明上述实际验收的两种日期版本，不据此宣称支持 2026 规范的无会话发现等新行为。未声明 prompts/resources/sampling/tasks，未开放通用调用器。来源：[MCP 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[工具与结构化结果](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)、[取消](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation)、[官方 Rust SDK](https://github.com/modelcontextprotocol/rust-sdk)。
 
@@ -212,6 +212,8 @@ wsl.exe -d Project -- /root/Project/scripts/check-server.sh
 | `mail_sync_status` | GET /mail/accounts/{id}/sync，读取该账户最近一次收信状态 |
 | `mail_sync` | 需要账户 ID、request_id 和 confirm=true，触发一次 Gmail 或 Outlook 拉取 |
 
+
+邮件工具不开放删除。普通列表、对象和正文查询排除 Hub 回收站和永久删除的邮件。同步基线仍须处理回收站状态和墓碑。升级服务器时一并更新本地适配器。
 
 `mail_messages` 使用所属邮箱发件地址识别本人发件，优先已发时间；其余优先收件时间，缺主时间回退另一值、同时间按 ID、无时间置尾。完整规则和别名限制见[邮件时间顺序](mail.md#邮件时间顺序与续页)。`has_more:true` 时须原样传回 `next_after`（最长 1024 字符的不透明游标，已经不是邮件 ID），不足请求条数也不能当作末页。筛选变化要从首屏读取。收到 `mail_list_changed` 时丢弃旧分页并从首屏重读，不能把旧页与新页合并成完整结果。其余邮件对象列表仍使用 ID seek。消息页仍按 1 MiB 目标字节预算，完整正文使用独立工具；没有新增工具、自动写入或自动重发边界。
 
