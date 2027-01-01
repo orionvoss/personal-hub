@@ -9,14 +9,12 @@ import {
   type SyncSession,
 } from "@/core/types";
 import type {
-  FolderTreeNode,
   MailAccountData,
   MailAccountStatus,
   MailAttachment,
   MailBlobRef,
   MailFilter,
   MailFolderData,
-  MailFolderSnapshot,
   MailLink,
   MailLocal,
   MailMessageData,
@@ -31,7 +29,6 @@ export const MAX_MAIL_TAG_BYTES = 64;
 export const MAX_MAIL_LINKS = 32;
 export const MAX_MAIL_LABEL_BYTES = 256;
 export const MAX_MAIL_BLOB_BYTES = 33_554_432;
-export const MAX_MAIL_FOLDER_DEPTH = 12;
 
 export const EMPTY_MAIL_FILTER: MailFilter = {
   account_id: "",
@@ -441,17 +438,20 @@ function validAccountData(value: unknown): value is MailAccountData {
 }
 
 function validFolderData(value: unknown): value is MailFolderData {
+  if (!isObject(value)) return false;
   return (
     hasExactKeys(value, [
       "account_id",
       "remote_id",
       "parent_remote_id",
+      ...(Object.hasOwn(value, "well_known_name") ? ["well_known_name"] : []),
       "display_name",
       "remote_missing",
     ]) &&
     validMailId(value.account_id) &&
     isRemoteId(value.remote_id) &&
     isOptional(value.parent_remote_id, isRemoteId) &&
+    (value.well_known_name === undefined || isRemoteId(value.well_known_name)) &&
     isLine(value.display_name, 1024) &&
     typeof value.remote_missing === "boolean"
   );
@@ -687,72 +687,6 @@ export function diagnoseMailLocal(local: MailLocal): string | null {
     return "关联格式无效或存在重复项。";
   }
   return null;
-}
-
-export function buildFolderTree(
-  folders: MailFolderSnapshot[],
-  accountFilter: string,
-  accountLabel: (id: string) => string,
-): FolderTreeNode[] {
-  const visible = folders.filter(
-    (item) =>
-      item.data &&
-      !item.data.remote_missing &&
-      (!accountFilter || item.data.account_id === accountFilter),
-  );
-  const byKey = new Map<string, MailFolderSnapshot>();
-  const children = new Map<string, MailFolderSnapshot[]>();
-  const roots: MailFolderSnapshot[] = [];
-
-  for (const item of visible) {
-    const data = item.data!;
-    byKey.set(`${data.account_id}:${data.remote_id}`, item);
-  }
-
-  for (const item of visible) {
-    const data = item.data!;
-    const parentKey = data.parent_remote_id
-      ? `${data.account_id}:${data.parent_remote_id}`
-      : "";
-    if (parentKey && byKey.has(parentKey) && parentKey !== `${data.account_id}:${data.remote_id}`) {
-      const list = children.get(parentKey) ?? [];
-      list.push(item);
-      children.set(parentKey, list);
-    } else {
-      roots.push(item);
-    }
-  }
-
-  const ordered: FolderTreeNode[] = [];
-  const visited = new Set<string>();
-
-  const walk = (item: MailFolderSnapshot, depth: number) => {
-    if (visited.has(item.id)) return;
-    visited.add(item.id);
-    const data = item.data!;
-    const clampedDepth = Math.min(depth, MAX_MAIL_FOLDER_DEPTH);
-    ordered.push({
-      snapshot: item,
-      depth: clampedDepth,
-      label: data.display_name,
-      accountPrefix: accountFilter ? "" : `${accountLabel(data.account_id)} / `,
-    });
-    const list = children.get(`${data.account_id}:${data.remote_id}`) ?? [];
-    for (const child of list) {
-      walk(child, depth + 1);
-    }
-  };
-
-  for (const root of roots) {
-    walk(root, 0);
-  }
-  for (const item of visible) {
-    if (!visited.has(item.id)) {
-      walk(item, 0);
-    }
-  }
-
-  return ordered;
 }
 
 export function formatBytesCompact(bytes: number): string {

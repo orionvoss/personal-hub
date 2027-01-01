@@ -15,6 +15,24 @@
 - 附件可用性由 `availability` 表示，分别为已保存、外部引用、缺失或超限。源提供链接时保留该链接。邮件内容或附件读取失败时记录 `content_complete=false` 和脱敏错误。来源已删除标记 `remote_missing`，已存正文及附件继续可查。
 - Hub 已读、标签、归档和跨模块关联写入 `local`。初次导入继承来源已读，后续同步保留 Hub 整理。用户点击标记按钮时，网页单独提交 Hub 的已读修改。打开正文和筛选邮件均不改变已读状态。选择条件即时应用，关键词和精确标签通过查找或回车应用。正文 GET、HTML 预览、原件和附件下载仅用于读取。页内可切换纯文本与 HTML，并可下载 MIME、原 HTML 和已取得附件。
 
+### 邮箱导航、未读与归档
+
+顶部选择器和侧边栏共用一个邮箱范围。选择器按地址或名称查找邮箱，切换时保留当前常用视图。从来源文件夹切换邮箱时回到收件箱。点击列表中的邮箱名称直接查看该邮箱收件箱。箭头单独展开或收起分组、外部邮箱和子目录，状态在当前邮件页保留。自建邮箱只显示名称，投递仍使用 `INBOX`。
+
+| 常用视图 | 当前邮箱或全部邮箱中的范围 | 右侧数字 |
+|---|---|---|
+| 收件箱 | 自建收件和外部来源收件箱，排除 Hub 已归档邮件 | 其中未读数 |
+| 未读邮件 | 所有未读邮件，含 Hub 已归档邮件和非收件箱邮件 | 未读总数 |
+| 已归档 | Hub 本地已归档邮件 | 其中未读数 |
+| 全部邮件 | 所有未移入 Hub 回收站的邮件 | 不单列 |
+| 回收站 | 仅 Hub 本地回收站 | 邮件总数 |
+
+前四项均排除 Hub 回收站。邮箱、来源分组和选择器显示完整同步快照中未移入 Hub 回收站的未读总数，包含已归档未读邮件。每封邮件在所属邮箱只计一次，在每个实际来源文件夹各计一次。翻页、关键词和临时筛选不改变这些数字。来源文件夹显示真实归属，包含仍在该来源中的 Hub 已归档邮件。Gmail 系统标签按 ID 显示，嵌套标签只在同步到父标签时分层。来源垃圾箱和来源归档独立于 Hub 的回收站与归档。
+
+阅读区和多选工具栏可以直接归档或取消归档，无须确认。混合选择时只更改需要切换的邮件。操作只改变 `local.archived`，取消归档不会把来源中的已发送邮件或其他文件夹邮件移进收件箱。「整理」保留标签和关联编辑。视图已经限定的归档或已读条件在筛选器中锁定，清除筛选保留当前视图和邮箱范围。
+
+升级后刷新网页，并为每个已有 Outlook 账户主动执行一次「同步原邮箱」。旧快照没有系统目录标识，补齐前可通过全部邮件或实际来源文件夹查看。Graph 同步使用[系统文件夹别名](https://learn.microsoft.com/en-us/graph/api/resources/mailfolder?view=graph-rest-1.0)只读查询尚未识别的 ID，将匹配的 `well_known_name` 作为可选字段随文件夹快照保存。以后复用仍存在的映射，不按显示名称猜测。网页统计不触发外部请求。
+
 ### 本地删除和回收站
 
 阅读页可以删除单封邮件。列表点「多选」可逐封勾选或全选已加载的邮件，继续加载不会自动选中新行。切换范围或重新查询会清除选择。普通删除只设置服务端时间 `trashed_at`（Unix 秒）。Hub 回收站独立于 Gmail 的 TRASH 和 Outlook 的已删除邮件文件夹，普通列表、搜索、引用选择和未读数均排除回收站邮件。
@@ -35,13 +53,13 @@
 | 授权 | `POST /mail/accounts/{id}/oauth/start`，`GET /mail/oauth/callback` |
 | 自建邮箱 | `POST /mail/commands` 使用 create_mailbox（address、label）、update_account。disconnect_account 仅用于外部连接。Worker 专用 `POST /mail/inbound/cloudflare` |
 | 本地回收站 | `GET /mail/messages?trash=true`，读取回收站单项与正文也须显式传 `trash=true`。写入使用 `POST /mail/trash` |
-| 阅读 | `GET /mail/folders`、`/mail/messages`、`/mail/messages/{id}/content`、`/mail/blobs/{hash}` |
+| 阅读 | `GET /mail/folders`、`/mail/messages`、`/mail/messages/{id}/content`、`/mail/blobs/{hash}`。消息列表可传 `inbox=true`，在分页前限定普通收件箱，不能与 `folder_id`、`trash=true` 或 `archived=true` 同用 |
 | 网页 HTML | `POST /mail/messages/{id}/preview-ticket` 申请单次票据，iframe 通过 `GET /mail/preview` 读取沙箱文档 |
 | Hub 整理 | `PUT /mail/messages/{id}/local`，通用 `POST /mail/commands` 也支持 annotate |
 | 外部邮箱拉取 | `POST /mail/accounts/{id}/sync` 需要 `request_id` 和 `confirm:true`。原键重试返回原受理结果。`GET /mail/accounts/{id}/sync` 或 `GET /mail/syncs` 读取各账户最近一次状态 |
 | 快照 | `GET /mail/objects/{id}`，读取当前账户、文件夹或邮件快照 |
 
-`POST /mail/trash` 传 `request_id` 和 `batch`。单封及批量的 `batch.type` 为 `trash`、`restore`、`purge`，`items` 为按顺序列出的 `[id, base_version]` 数组。范围操作 `empty` 和 `delete_mailbox` 传 `account_id`（仅清空全部时为 null）、已同步的邮件游标 `through` 和邮件数 `messages`，删除邮箱还传账户 `base_version` 与附件数 `attachments`。三个永久操作均要求 `confirm:true`。事务内核对选择、版本和范围，已变化时返回 409 `mail_selection_changed`，刷新核对后使用新请求键。成功回执含请求键、末序号、受影响对象数和时间。MCP 沿用原有工具，不提供删除入口。
+`POST /mail/trash` 传 `request_id` 和 `batch`。单封及批量的 `batch.type` 为 `archive`、`unarchive`、`trash`、`restore`、`purge`，`items` 为按顺序列出的 `[id, base_version]` 数组。范围操作 `empty` 和 `delete_mailbox` 传 `account_id`（仅清空全部时为 null）、已同步的邮件游标 `through` 和邮件数 `messages`，删除邮箱还传账户 `base_version` 与附件数 `attachments`。三个永久操作均要求 `confirm:true`。事务内核对选择、版本和范围，已变化时返回 409 `mail_selection_changed`，刷新核对后使用新请求键。成功回执含请求键、末序号、受影响对象数和时间。MCP 沿用原有工具，不提供删除入口。
 
 邮件查询和本地整理工具见 [MCP](mcp.md#邮件工具)。MCP 拉取 Gmail 和 Outlook会写入 Hub 邮件和游标，须取得用户明确授权。任务中断保留原游标，下一次明确触发可继续读取。网页离线可读取同步摘要、查找已缓存字段和打开缓存且与当前正文散列相符的内容。标签、归档和关联需要联网提交，未提交的编辑只保留在当前页面。附件下载需要联网。
 

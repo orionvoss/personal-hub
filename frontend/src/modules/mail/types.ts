@@ -62,6 +62,7 @@ export interface MailFolderData {
   account_id: string;
   remote_id: string;
   parent_remote_id: string | null;
+  well_known_name?: string;
   display_name: string;
   remote_missing: boolean;
 }
@@ -202,8 +203,11 @@ export interface MailFilter {
 }
 
 // Source folder IDs cannot include a colon.
+export const HUB_INBOX = "hub:inbox";
+export const HUB_UNREAD = "hub:unread";
+export const HUB_ARCHIVE = "hub:archive";
 export const HUB_TRASH = "hub:trash";
-export type MailSelectionAction = "trash" | "restore" | "purge";
+export type MailSelectionAction = "archive" | "unarchive" | "trash" | "restore" | "purge";
 export type MailBatch =
   | { type: MailSelectionAction; items: [string, number][]; confirm?: true }
   | { type: "empty"; account_id: string | null; through: number; messages: number; confirm: true }
@@ -211,10 +215,3 @@ export type MailBatch =
 
 export type MailTabKey = "mail-inbox" | "mail-operations" | "mail-settings";
 export type MailPane = "folders" | "list" | "reading";
-
-export interface FolderTreeNode {
-  snapshot: MailFolderSnapshot;
-  depth: number;
-  label: string;
-  accountPrefix: string;
-}

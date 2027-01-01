@@ -478,16 +478,14 @@ fn mail_workspace_browser_fixture() {
     }
     let mut command = f.command();
     peer.configure(&mut command);
+    let inbound_token = crate::support::random_hex();
     command
         .env("PERSONAL_HUB_BIND", format!("127.0.0.1:{port}"))
         .env(
             "PERSONAL_HUB_MAIL_INBOUND_DOMAINS",
             "example.test,other.test",
         )
-        .env(
-            "PERSONAL_HUB_MAIL_INBOUND_TOKEN",
-            crate::support::random_hex(),
-        )
+        .env("PERSONAL_HUB_MAIL_INBOUND_TOKEN", &inbound_token)
         .env(
             "PERSONAL_HUB_MAIL_GRAPH_REDIRECT_URI",
             format!("http://127.0.0.1:{port}/mail/oauth/callback"),
@@ -516,8 +514,12 @@ fn mail_workspace_browser_fixture() {
     assert_eq!(synced["state"], "complete", "{synced}");
     create_account(&f, &s, &h, "preview-gmail", "gmail", "gmail");
     gmail::connect(&f, &s, &h, &peer, "preview-gmail");
+    peer.gmail_labels("gm4", vec!["TRASH", "UNREAD"]);
+    peer.gmail_labels("gm5", vec!["SENT", "Label_personal"]);
     let gmail_synced = operation(&f, &s, &h, "preview-gmail-sync", "preview-gmail");
     assert_eq!(gmail_synced["state"], "complete", "{gmail_synced}");
+    peer.add_graph_message("preview-new", "本周计划已更新（模拟）");
+    inbound::seed_mailboxes(&f, &s, &h, &inbound_token);
     crate::support::ui_browser_seed::seed(&f, &s, &h);
     println!("UI_BROWSER_URL=http://127.0.0.1:{port}");
     println!("UI_BROWSER_DIRECTORY={}", f.directory.path().display());

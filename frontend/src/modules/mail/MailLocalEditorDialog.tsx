@@ -3,7 +3,6 @@ import { ReferencePicker } from "@/components/references/ReferencePicker";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import type { WorkspaceIO } from "@/core/types";
 import type { MailLink, MailLocal, MailMessageSnapshot } from "./types";
 import { diagnoseMailLocal, parseMailTagsInput } from "./validation";
@@ -31,9 +30,6 @@ export function MailLocalEditorDialog({
   const [tagsText, setTagsText] = useState(
     () => snapshot?.data?.local.tags.join(", ") ?? "",
   );
-  const [archived, setArchived] = useState(
-    () => snapshot?.data?.local.archived ?? false,
-  );
   const [links, setLinks] = useState<MailLink[]>(
     () => snapshot?.data?.local.links.map((item) => ({ ...item })) ?? [],
   );
@@ -47,9 +43,8 @@ export function MailLocalEditorDialog({
       return;
     }
     const local: MailLocal = {
-      read: snapshot.data.local.read,
+      ...snapshot.data.local,
       tags: parseMailTagsInput(tagsText),
-      archived,
       links,
     };
     const problem = diagnoseMailLocal(local);
@@ -122,21 +117,6 @@ export function MailLocalEditorDialog({
               setTagsText(e.target.value);
               setError("");
             }}
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-line-subtle bg-input/50 px-3.5 py-2.5">
-          <div>
-            <p className="text-xs font-medium text-ink">在 Hub 归档</p>
-            <p className="text-[11px] text-ink-muted">
-              仅影响 Hub 筛选展示，不移动原邮箱邮件。
-            </p>
-          </div>
-          <Switch
-            aria-label="在 Hub 归档"
-            checked={archived}
-            disabled={!available}
-            onCheckedChange={setArchived}
           />
         </div>
 

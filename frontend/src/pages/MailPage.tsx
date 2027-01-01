@@ -35,7 +35,8 @@ import { MailReferenceDialog } from "@/modules/mail/MailReferenceDialog";
 import { MailSettingsTab } from "@/modules/mail/MailSettingsTab";
 import { MailSyncJobsTab } from "@/modules/mail/MailSyncJobsTab";
 import { orderMessages } from "@/modules/mail/order";
-import { HUB_TRASH } from "@/modules/mail/types";
+import { folderName, inInbox, mailCounts, VIEW_NAMES } from "@/modules/mail/navigation";
+import { HUB_ARCHIVE, HUB_INBOX, HUB_TRASH, HUB_UNREAD } from "@/modules/mail/types";
 import type {
   MailBatch,
   MailSelectionAction,
@@ -92,7 +93,8 @@ export function MailPage() {
 
   // List & filter states
   const [selectedAccount, setSelectedAccount] = useState("");
-  const [selectedFolder, setSelectedFolder] = useState("");
+  const [selectedFolder, setSelectedFolder] = useState(HUB_INBOX);
+  const [expanded, setExpanded] = useState(() => new Set(["group:cloudflare"]));
   const [queryDraft, setQueryDraft] = useState("");
   const [tagDraft, setTagDraft] = useState("");
   const [readDraft, setReadDraft] = useState<MailFilter["is_read"]>("");
@@ -228,9 +230,18 @@ export function MailPage() {
   );
 
   const folderLabel = useCallback(
-    (id: string) => folderById.get(id)?.data?.display_name,
-    [folderById],
+    (id: string) => {
+      const data = folderById.get(id)?.data;
+      return data ? folderName(data, accountFor(data.account_id)?.provider) : undefined;
+    },
+    [folderById, accountFor],
   );
+
+  function revealAccount(id: string, provider?: MailProvider) {
+    if (!provider) return;
+    const group = provider === "hosted" ? "cloudflare" : provider;
+    setExpanded((prev) => new Set([...prev, `group:${group}`, id]));
+  }
 
   const syncMirrors = useCallback(
     (session: SyncSession | null) => {
@@ -239,17 +250,21 @@ export function MailPage() {
       setAllMessages(mailObjectsFromState(session, "message"));
       if (session && currentMailObject(session, selectedAccountRef.current)?.deleted) {
         selectedAccountRef.current = "";
-        selectedFolderRef.current = "";
+        selectedFolderRef.current = HUB_INBOX;
         setSelectedAccount("");
-        setSelectedFolder("");
+        setSelectedFolder(HUB_INBOX);
         setMobilePane("list");
       }
       const opened = detailRef.current;
       if (opened && session) {
         const latest = currentMailObject(session, opened.mail.id);
         if (latest?.kind === "message" && latest.version > opened.mail.version) {
-          const next = latest.deleted || Boolean(latest.data?.trashed_at) !== Boolean(opened.mail.data?.trashed_at)
-            ? null : { ...opened, mail: latest };
+          const filter = activeFiltersRef.current;
+          const local = latest.data?.local;
+          const leftView = latest.deleted || Boolean(latest.data?.trashed_at) !== Boolean(opened.mail.data?.trashed_at)
+            || (filter.archived && local?.archived !== opened.mail.data?.local.archived && local?.archived !== (filter.archived === "true"))
+            || (filter.is_read && local?.read !== opened.mail.data?.local.read && local?.read !== (filter.is_read === "true"));
+          const next = leftView ? null : { ...opened, mail: latest };
           if (!next) setMobilePane("list");
           detailRef.current = next;
           setDetail(next);
@@ -283,6 +298,8 @@ export function MailPage() {
         if (item.path === "/mail/trash") {
           const batch = item.body.batch as MailBatch;
           const titles = {
+            archive: "已归档",
+            unarchive: "已取消归档",
             trash: "已移入 Hub 回收站",
             restore: "已恢复邮件",
             purge: "已彻底删除邮件",
@@ -314,8 +331,9 @@ export function MailPage() {
           setAccountDialogTarget(null);
           setSelectedAccount(savedMail.id);
           selectedAccountRef.current = savedMail.id;
-          setSelectedFolder("");
-          selectedFolderRef.current = "";
+          revealAccount(savedMail.id, savedMail.data?.provider);
+          setSelectedFolder(HUB_INBOX);
+          selectedFolderRef.current = HUB_INBOX;
           setActiveTab("mail-inbox");
           activeTabRef.current = "mail-inbox";
           setMobilePane("list");
@@ -331,18 +349,7 @@ export function MailPage() {
           setLocalEditorOpen(false);
           setLocalEditorSnapshot(null);
           setLocalConflict(null);
-          if (detailRef.current?.mail.id === savedMail.id) {
-            setDetail((prev) =>
-              prev ? { ...prev, mail: savedMail } : prev,
-            );
-          }
           notify("success", "本地整理已保存", "未改动原邮箱。");
-        } else if (opType === "set_local_read" && savedMail?.kind === "message") {
-          if (detailRef.current?.mail.id === savedMail.id) {
-            setDetail((prev) =>
-              prev ? { ...prev, mail: savedMail } : prev,
-            );
-          }
         }
 
         await reload();
@@ -591,12 +598,13 @@ export function MailPage() {
       setListStatus("正在读取邮件…");
       inboxDirtyRef.current = false;
 
+      const view = more ? activeFiltersRef.current.folder_id : override?.folder_id ?? selectedFolderRef.current;
       const baseFilter: MailFilter =
-        more && activeFiltersRef.current
+        more
           ? activeFiltersRef.current
           : {
               account_id: override?.account_id ?? selectedAccountRef.current,
-              folder_id: override?.folder_id ?? selectedFolderRef.current,
+              folder_id: view,
               q:
                 override?.q ??
                 (includeText
@@ -607,8 +615,9 @@ export function MailPage() {
                 (includeText
                   ? tagDraftRef.current.trim()
                   : activeFiltersRef.current.tag),
-              archived: override?.archived ?? archiveDraftRef.current,
-              is_read: override?.is_read ?? readDraftRef.current,
+              archived: view === HUB_ARCHIVE ? "true" : view === HUB_INBOX ? "false" :
+                override?.archived ?? archiveDraftRef.current,
+              is_read: view === HUB_UNREAD ? "false" : override?.is_read ?? readDraftRef.current,
             };
 
       const computeOffline = async (offset: number) => {
@@ -633,12 +642,16 @@ export function MailPage() {
               (!baseFilter.account_id ||
                 s.data.account_id === baseFilter.account_id),
           )
-          .filter(
-            (s) =>
-              baseFilter.folder_id === HUB_TRASH
-                ? Boolean(s.data!.trashed_at)
-                : !s.data!.trashed_at && (!baseFilter.folder_id || s.data!.folder_ids.includes(baseFilter.folder_id)),
-          )
+          .filter(({ data }) => {
+            if (!data || view === HUB_TRASH) return Boolean(data?.trashed_at);
+            if (data.trashed_at) return false;
+            if (view !== HUB_INBOX) return VIEW_NAMES.has(view) || data.folder_ids.includes(view);
+            const account = currentMailObject(own, data.account_id);
+            return inInbox(data, account?.kind === "account" ? account.data?.provider : undefined, (id) => {
+              const folder = currentMailObject(own, id);
+              return folder?.kind === "folder" ? folder.data : null;
+            });
+          })
           .filter(
             (s) =>
               !baseFilter.tag || s.data!.local.tags.includes(baseFilter.tag),
@@ -708,8 +721,9 @@ export function MailPage() {
         } else {
           const params = new URLSearchParams({ limit: "25" });
           if (baseFilter.account_id) params.set("account_id", baseFilter.account_id);
-          if (baseFilter.folder_id === HUB_TRASH) params.set("trash", "true");
-          else if (baseFilter.folder_id) params.set("folder_id", baseFilter.folder_id);
+          if (view === HUB_TRASH) params.set("trash", "true");
+          else if (view === HUB_INBOX) params.set("inbox", "true");
+          else if (!VIEW_NAMES.has(view)) params.set("folder_id", view);
           if (baseFilter.q) params.set("q", baseFilter.q);
           if (baseFilter.tag) params.set("tag", baseFilter.tag);
           if (baseFilter.archived) params.set("archived", baseFilter.archived);
@@ -967,22 +981,16 @@ export function MailPage() {
 
   const appliedChips = useMemo(() => {
     const chips: string[] = [];
-    if (activeFilters.account_id && activeFilters.folder_id !== HUB_TRASH) {
-      chips.push(`邮箱：${accountLabel(activeFilters.account_id)}`);
-    }
-    if (activeFilters.folder_id && activeFilters.folder_id !== HUB_TRASH) {
-      chips.push(`文件夹：${folderLabel(activeFilters.folder_id) ?? "已选文件夹"}`);
-    }
-    if (activeFilters.is_read) {
+    if (activeFilters.is_read && activeFilters.folder_id !== HUB_UNREAD) {
       chips.push(activeFilters.is_read === "true" ? "已读" : "未读");
     }
-    if (activeFilters.archived) {
+    if (activeFilters.archived && activeFilters.folder_id !== HUB_ARCHIVE && activeFilters.folder_id !== HUB_INBOX) {
       chips.push(activeFilters.archived === "true" ? "Hub 已归档" : "未归档");
     }
     if (activeFilters.q) chips.push(`关键词：${activeFilters.q}`);
     if (activeFilters.tag) chips.push(`标签：${activeFilters.tag}`);
     return chips;
-  }, [activeFilters, accountLabel, folderLabel]);
+  }, [activeFilters]);
 
   const attentionRunsCount = useMemo(
     () =>
@@ -1017,39 +1025,32 @@ export function MailPage() {
     setDetail(null);
   };
 
-  const handleSelectAccount = (accountId: string, inbox = false) => {
+  const selectScope = (folder: string, account: string, showList = true) => {
     resetReading();
     setMessages([]);
-    setSelectedAccount(accountId);
-    selectedAccountRef.current = accountId;
-    const folder = !inbox && selectedFolderRef.current === HUB_TRASH ? HUB_TRASH : "";
+    setSelectedAccount(account);
+    selectedAccountRef.current = account;
     setSelectedFolder(folder);
     selectedFolderRef.current = folder;
-    void loadMessages({
-      override: { account_id: accountId, folder_id: folder },
-    });
+    if (showList) setMobilePane("list");
+    if (folder !== activeFiltersRef.current.folder_id) {
+      setReadDraft("");
+      readDraftRef.current = "";
+      setArchiveDraft("");
+      archiveDraftRef.current = "";
+    }
+    void loadMessages({ override: { account_id: account, folder_id: folder } });
   };
 
-  const handleSelectFolder = (folderId: string) => {
-    resetReading();
-    setMessages([]);
-    setSelectedFolder(folderId);
-    selectedFolderRef.current = folderId;
-    void loadMessages({ override: { folder_id: folderId } });
-    if (window.matchMedia("(max-width: 980px)").matches) {
-      setMobilePane("list");
-    }
+  const selectAccount = (id: string, fromList = false) => {
+    revealAccount(id, accountFor(id)?.provider);
+    const view = fromList || !VIEW_NAMES.has(selectedFolder) ? HUB_INBOX : selectedFolder;
+    selectScope(view, id, fromList);
   };
 
   const handleClearFilters = () => {
     resetReading();
     setMessages([]);
-    const folder = selectedFolderRef.current === HUB_TRASH ? HUB_TRASH : "";
-    const account = folder === HUB_TRASH ? selectedAccountRef.current : "";
-    setSelectedAccount(account);
-    selectedAccountRef.current = account;
-    setSelectedFolder(folder);
-    selectedFolderRef.current = folder;
     setQueryDraft("");
     queryDraftRef.current = "";
     setTagDraft("");
@@ -1058,10 +1059,7 @@ export function MailPage() {
     readDraftRef.current = "";
     setArchiveDraft("");
     archiveDraftRef.current = "";
-    void loadMessages({
-      override: { ...EMPTY_MAIL_FILTER, account_id: account, folder_id: folder },
-      includeText: true,
-    });
+    void loadMessages({ includeText: true });
   };
 
   const handleRetryBody = async () => {
@@ -1184,7 +1182,9 @@ export function MailPage() {
   };
 
   const handleAction = (type: MailSelectionAction, rows: MailMessageSnapshot[]) => {
-    const items: [string, number][] = rows.map((row) => [row.id, row.version]);
+    const items: [string, number][] = rows
+      .filter(({ data }) => type === "archive" ? !data?.local.archived : type !== "unarchive" || data?.local.archived)
+      .map((row) => [row.id, row.version]);
     if (type !== "purge") {
       commitBatch({ type, items });
       return;
@@ -1229,20 +1229,11 @@ export function MailPage() {
   };
 
   const offline = Boolean(moduleState.session?.offline);
-  const inTrash = selectedFolder === HUB_TRASH;
-  const { normalCount, unreadCount, trashCount } = useMemo(() => {
-    let normalCount = 0, unreadCount = 0, trashCount = 0;
-    for (const { data } of allMessages) {
-      if (!data) continue;
-      if (data.trashed_at) {
-        if (!selectedAccount || data.account_id === selectedAccount) trashCount++;
-      } else {
-        normalCount++;
-        if (!data.local.read) unreadCount++;
-      }
-    }
-    return { normalCount, unreadCount, trashCount };
-  }, [allMessages, selectedAccount]);
+  const counts = useMemo(
+    () => mailCounts(allMessages, accountById, folderById, selectedAccount),
+    [allMessages, accountById, folderById, selectedAccount],
+  );
+  const trashCount = counts.views.get(HUB_TRASH) ?? 0;
 
   const handleEmpty = () => {
     if (!moduleState.session) return;
@@ -1332,7 +1323,7 @@ export function MailPage() {
             </div>
             <p className="mt-1 text-xs text-ink-secondary tabular-nums">
               {moduleState.session
-                ? `${accounts.length} 个来源邮箱 · ${normalCount} 封邮件 · ${unreadCount} 封未读`
+                ? `${accounts.length} 个来源邮箱 · ${counts.total} 封邮件 · ${counts.unread.get("") ?? 0} 封未读`
                 : "只读收信、安全预览与本地整理"}
             </p>
           </div>
@@ -1368,11 +1359,12 @@ export function MailPage() {
               folders={folders}
               selectedAccount={selectedAccount}
               selectedFolder={selectedFolder}
-              trashCount={trashCount}
+              counts={counts}
               disabled={!moduleState.available || listLoading}
-              accountLabel={accountLabel}
-              onSelectAccount={handleSelectAccount}
-              onSelectFolder={handleSelectFolder}
+              expanded={expanded}
+              onExpand={setExpanded}
+              onSelectAccount={selectAccount}
+              onSelectFolder={selectScope}
               onBackToList={() => setMobilePane("list")}
               onManageAccounts={() => {
                 handleTabChange("mail-settings");
@@ -1384,8 +1376,9 @@ export function MailPage() {
 
             <MailListPane
               messages={messages}
-              trash={inTrash}
-              trashScope={selectedAccount ? accountLabel(selectedAccount) : "全部邮箱"}
+              view={selectedFolder}
+              heading={VIEW_NAMES.get(selectedFolder) ?? `来源 · ${folderLabel(selectedFolder) ?? "文件夹"}`}
+              scope={selectedAccount ? accountLabel(selectedAccount) : undefined}
               trashCount={trashCount}
               selection={selection}
               onSelection={(next) => {
@@ -1512,9 +1505,9 @@ export function MailPage() {
             canRead={Boolean(moduleState.session)}
             online={moduleState.online}
             onSelectAccountInbox={(accountId) => {
-              handleTabChange("mail-inbox");
-              setMobilePane("list");
-              handleSelectAccount(accountId, true);
+              setActiveTab("mail-inbox");
+              activeTabRef.current = "mail-inbox";
+              selectAccount(accountId, true);
             }}
             onAddAccount={() => {
               setAccountDialogTarget(null);

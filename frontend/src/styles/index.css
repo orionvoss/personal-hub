@@ -344,7 +344,7 @@ progress.hub-budget-over::-moz-progress-bar {
 /* Mail three-pane responsive workspace — zero inline styles under strict CSP */
 .hub-mail-workspace {
   display: grid;
-  grid-template-columns: 204px minmax(260px, 0.85fr) minmax(0, 1.35fr);
+  grid-template-columns: 232px minmax(260px, 0.85fr) minmax(0, 1.35fr);
   min-height: min(74dvh, 760px);
   overflow: hidden;
 }
@@ -381,24 +381,15 @@ progress.hub-budget-over::-moz-progress-bar {
   background-color: var(--bg-surface);
 }
 
-/* Static mailbox folder hierarchy indentation — zero inline style attributes */
-.hub-mail-depth-0 { padding-inline-start: 10px; }
-.hub-mail-depth-1 { padding-inline-start: 22px; }
-.hub-mail-depth-2 { padding-inline-start: 34px; }
-.hub-mail-depth-3 { padding-inline-start: 46px; }
-.hub-mail-depth-4 { padding-inline-start: 58px; }
-.hub-mail-depth-5 { padding-inline-start: 70px; }
-.hub-mail-depth-6 { padding-inline-start: 82px; }
-.hub-mail-depth-7 { padding-inline-start: 94px; }
-.hub-mail-depth-8 { padding-inline-start: 106px; }
-.hub-mail-depth-9 { padding-inline-start: 118px; }
-.hub-mail-depth-10 { padding-inline-start: 130px; }
-.hub-mail-depth-11 { padding-inline-start: 142px; }
-.hub-mail-depth-12 { padding-inline-start: 154px; }
+@media (min-width: 981px) {
+  .hub-mail-pane-folders {
+    max-height: max(560px, 74dvh);
+  }
+}
 
 @media (max-width: 1240px) {
   .hub-mail-workspace {
-    grid-template-columns: 180px minmax(240px, 0.85fr) minmax(0, 1.25fr);
+    grid-template-columns: 204px minmax(240px, 0.85fr) minmax(0, 1.25fr);
   }
 }
 
@@ -418,17 +409,4 @@ progress.hub-budget-over::-moz-progress-bar {
   .hub-mail-workspace[data-mail-pane="reading"] .hub-mail-pane-list {
     display: none;
   }
-  .hub-mail-depth-0 { padding-inline-start: 10px; }
-  .hub-mail-depth-1 { padding-inline-start: 18px; }
-  .hub-mail-depth-2 { padding-inline-start: 26px; }
-  .hub-mail-depth-3 { padding-inline-start: 34px; }
-  .hub-mail-depth-4 { padding-inline-start: 42px; }
-  .hub-mail-depth-5 { padding-inline-start: 50px; }
-  .hub-mail-depth-6 { padding-inline-start: 58px; }
-  .hub-mail-depth-7 { padding-inline-start: 66px; }
-  .hub-mail-depth-8 { padding-inline-start: 74px; }
-  .hub-mail-depth-9 { padding-inline-start: 82px; }
-  .hub-mail-depth-10 { padding-inline-start: 90px; }
-  .hub-mail-depth-11 { padding-inline-start: 98px; }
-  .hub-mail-depth-12 { padding-inline-start: 106px; }
 }

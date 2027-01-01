@@ -1,4 +1,4 @@
-import { FolderOpen, Mail, Search, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, FolderOpen, Mail, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useRef, type FormEvent } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { Select, type SelectOption } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { formatMailTimestamp, messageTime } from "./order";
+import { HUB_ARCHIVE, HUB_INBOX, HUB_TRASH, HUB_UNREAD } from "./types";
 import type {
   MailAccountData,
   MailFilter,
@@ -29,8 +30,9 @@ const ARCHIVE_OPTIONS: SelectOption[] = [
 
 export function MailListPane({
   messages,
-  trash,
-  trashScope,
+  view,
+  heading,
+  scope,
   trashCount,
   selection,
   onSelection,
@@ -61,8 +63,9 @@ export function MailListPane({
   onShowFolders,
 }: {
   messages: MailMessageSnapshot[];
-  trash: boolean;
-  trashScope: string;
+  view: string;
+  heading: string;
+  scope?: string;
   trashCount: number;
   selection: Set<string> | null;
   onSelection: (value: Set<string> | null) => void;
@@ -95,6 +98,8 @@ export function MailListPane({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const queryInputRef = useRef<HTMLInputElement>(null);
   const locked = disabled || loading || offline;
+  const trash = view === HUB_TRASH;
+  const fixedArchive = view === HUB_INBOX || view === HUB_ARCHIVE;
   const chosen = messages.filter((m) => selection?.has(m.id));
   const toggle = (id: string) => {
     const next = new Set(selection);
@@ -117,9 +122,11 @@ export function MailListPane({
         <h2
           ref={headingRef}
           tabIndex={-1}
-          className="text-[13px] font-semibold text-ink outline-none"
+          title={scope ? `${heading} · ${scope}` : heading}
+          className="min-w-0 truncate text-[13px] font-semibold text-ink outline-none"
         >
-          {trash ? "Hub 回收站" : "邮件列表"}
+          {trash ? "Hub 回收站" : heading}
+          {!trash && scope && <span className="ml-2 text-xs font-normal text-ink-secondary">{scope}</span>}
         </h2>
         <Button
           variant="outline"
@@ -175,9 +182,9 @@ export function MailListPane({
               <Select
                 id="mail-filter-read"
                 aria-label="已读状态"
-                value={readDraft}
+                value={view === HUB_UNREAD ? "false" : readDraft}
                 options={READ_OPTIONS}
-                disabled={disabled || loading}
+                disabled={disabled || loading || view === HUB_UNREAD}
                 onValueChange={(next) =>
                   onReadChange(next as MailFilter["is_read"])
                 }
@@ -193,9 +200,9 @@ export function MailListPane({
               <Select
                 id="mail-filter-archive"
                 aria-label="Hub 归档"
-                value={archiveDraft}
+                value={fixedArchive ? (view === HUB_ARCHIVE ? "true" : "false") : archiveDraft}
                 options={ARCHIVE_OPTIONS}
-                disabled={disabled || loading}
+                disabled={disabled || loading || fixedArchive}
                 onValueChange={(next) =>
                   onArchiveChange(next as MailFilter["archived"])
                 }
@@ -225,10 +232,10 @@ export function MailListPane({
 
         {appliedChips.length > 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               {appliedChips.map((chip) => (
-                <Badge key={chip} variant="accent">
-                  {chip}
+                <Badge key={chip} variant="accent" className="max-w-full">
+                  <span className="truncate" title={chip}>{chip}</span>
                 </Badge>
               ))}
             </div>
@@ -251,7 +258,7 @@ export function MailListPane({
       {trash && (
         <div className="flex flex-wrap items-center justify-between gap-1 bg-input/40 px-3.5 py-2 text-xs text-ink-secondary">
           <div className="min-w-0 leading-relaxed">
-            <div className="truncate font-medium text-ink">{trashScope}</div>
+            <div className="truncate font-medium text-ink" title={scope}>{scope ?? "全部邮箱"}</div>
             <span>移入 30 天后自动彻底删除</span>
           </div>
           {!selection && trashCount > 0 && (
@@ -281,8 +288,18 @@ export function MailListPane({
           </Button>
         )}
         {selection && (
-          <div className="flex w-full flex-wrap items-center gap-1 py-1">
+          <div className="flex w-full flex-wrap items-center gap-1 py-1 [&_button]:gap-1 [&_button]:px-1.5">
             <span className="mr-auto tabular-nums text-ink" role="status">已选 {chosen.length} 封</span>
+            {!trash && chosen.some((row) => !row.data?.local.archived) && (
+              <Button size="sm" variant="secondary" disabled={locked} onClick={() => onAction("archive", chosen)}>
+                <Archive />归档
+              </Button>
+            )}
+            {!trash && chosen.some((row) => row.data?.local.archived) && (
+              <Button size="sm" variant="secondary" disabled={locked} onClick={() => onAction("unarchive", chosen)}>
+                <ArchiveRestore />取消归档
+              </Button>
+            )}
             {trash && (
               <Button size="sm" variant="secondary" disabled={locked || !chosen.length} onClick={() => onAction("restore", chosen)}>
                 恢复
@@ -311,7 +328,7 @@ export function MailListPane({
               description={
                 appliedChips.length > 0
                   ? "可清除筛选条件后重新查看已同步邮件。"
-                  : trash ? "回收站为空。" : "前往「邮箱设置」添加并同步来源邮箱。"
+                  : trash ? "回收站为空。" : "当前范围内没有邮件。"
               }
               action={
                 appliedChips.length > 0 ? (
@@ -420,7 +437,7 @@ export function MailListPane({
                     </div>
 
                     {metaItems.length > 0 ? (
-                      <p className="mt-1 break-words text-[11px] text-ink-muted/90">
+                      <p className="mt-1 truncate text-[11px] text-ink-muted/90" title={metaItems.join(" · ")}>
                         {metaItems.join(" · ")}
                       </p>
                     ) : null}

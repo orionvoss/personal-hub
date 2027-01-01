@@ -61,6 +61,29 @@ async fn post(s: &Server, token: &str, to: &str, id: u32, time: i64, mime: &str)
     )
 }
 
+pub(super) fn seed_mailboxes(f: &Fixture, s: &Server, h: &Path, token: &str) {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for (id, label, subject) in [
+        ("main", "自建主邮箱", "本周例会安排与会议资料"),
+        (
+            "studio",
+            "设计工作室与国际合作项目通知邮箱",
+            "设计评审意见已更新",
+        ),
+        ("ops", "运维通知", "本月服务用量汇总"),
+    ] {
+        let to = format!("{id}@example.test");
+        let create = json!({"type":"create_mailbox","address":to,"label":label});
+        assert_eq!(change(f, s, h, id, 0, create).status, 200);
+        let mime = format!(
+            "From: 项目组 <team@example.test>\r\nTo: {to}\r\nSubject: {subject}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n你好，\r\n\r\n资料已整理完成，请在周五前确认。\r\n\r\n项目组（模拟邮件）"
+        );
+        let now = f.count("SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)");
+        let (_, ack) = runtime.block_on(post(s, token, &to, 1, now, &mime));
+        assert_eq!(ack["status"], "stored", "{ack}");
+    }
+}
+
 #[tokio::test]
 async fn mail_inbound_chinese_charsets() {
     let f = Fixture::new();

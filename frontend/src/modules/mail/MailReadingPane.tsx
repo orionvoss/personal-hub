@@ -1,4 +1,6 @@
 import {
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   ChevronDown,
   Download,
@@ -28,6 +30,7 @@ import type {
   MailAttachmentAvailability,
   MailContentPayload,
   MailMessageSnapshot,
+  MailSelectionAction,
 } from "./types";
 import { formatBytesCompact, mailFailure } from "./validation";
 
@@ -103,7 +106,7 @@ export function MailReadingPane({
   onBackToList: () => void;
   onRetryBody: () => void;
   onToggleRead: (read: boolean) => void;
-  onAction: (action: "trash" | "restore" | "purge", rows: MailMessageSnapshot[]) => void;
+  onAction: (action: MailSelectionAction, rows: MailMessageSnapshot[]) => void;
   onOpenLocalEditor: () => void;
   onOpenMessage: (snapshot: MailMessageSnapshot) => void;
   onNotify: (tone: "success" | "error", message: string) => void;
@@ -385,7 +388,7 @@ export function MailReadingPane({
               </dl>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 max-sm:[&_button]:gap-1 max-sm:[&_button]:px-1.5">
               {data.trashed_at ? (
                 <Button variant="secondary" size="sm" disabled={!online}
                   onClick={() => onAction("restore", [detail.mail])}>
@@ -400,6 +403,15 @@ export function MailReadingPane({
               >
                 {data.local.read ? <MailOpen /> : <MailCheck />}
                 <span>{data.local.read ? "标为未读" : "标为已读"}</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                title="仅更改 Hub 归档状态"
+                disabled={!online}
+                onClick={() => onAction(data.local.archived ? "unarchive" : "archive", [detail.mail])}
+              >
+                {data.local.archived ? <><ArchiveRestore />取消归档</> : <><Archive />归档</>}
               </Button>
               <Button
                 variant="secondary"
@@ -420,18 +432,18 @@ export function MailReadingPane({
                   将于 {formatMailTimestamp(new Date((data.trashed_at + 30 * 86400) * 1000).toISOString(), displayZone)} 到期
                 </span>
               )}
-              {data.local.archived ? (
-                <Badge variant="warning">Hub 已归档</Badge>
-              ) : null}
-              {data.remote_missing ? (
-                <Badge variant="destructive">原邮箱已不存在</Badge>
-              ) : null}
-              {data.local.tags.map((tag) => (
-                <Badge key={tag} variant="secondary">
-                  #{tag}
-                </Badge>
-              ))}
             </div>
+            {(data.local.archived || data.remote_missing || data.local.tags.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {data.local.archived && <Badge variant="warning">Hub 已归档</Badge>}
+                {data.remote_missing && <Badge variant="destructive">原邮箱已不存在</Badge>}
+                {data.local.tags.map((tag) => (
+                  <Badge key={tag} variant="secondary" className="max-w-full wrap-anywhere whitespace-normal">
+                    #{tag}
+                  </Badge>
+                ))}
+              </div>
+            )}
           </header>
 
           <details className="rounded-xl border border-line-subtle bg-input/30 px-3.5 py-2.5 text-xs">
