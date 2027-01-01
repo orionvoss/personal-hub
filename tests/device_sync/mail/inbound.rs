@@ -267,14 +267,83 @@ async fn mail_inbound_delivery_replay_routes_and_restore() {
     assert_eq!(post(&s, &token, to, 5, time, MIME).await.0, 422);
     assert_eq!(
         change(&f, &s, &h, "a", 2, json!({"type":"disconnect_account"})).status,
+        400
+    );
+    assert_eq!(
+        change(
+            &f,
+            &s,
+            &h,
+            "a",
+            2,
+            json!({"type":"update_account","label":"启用","enabled":true})
+        )
+        .status,
         200
     );
     assert_eq!(post(&s, &token, to, 6, time, MIME).await.0, 422);
-    assert_eq!(change(&f, &s, &h, "a-new", 0, create(to)).status, 200);
-    assert_eq!(post(&s, &token, to, 7, time, MIME).await.0, 422);
+    let recent = f.count("SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)");
+    assert_eq!(post(&s, &token, to, 6, recent, MIME).await.0, 200);
     assert_eq!(
         object(&f, &s, &h, "messages", &id)["data"]["local"]["archived"],
         true
+    );
+    let other = source_object(&f, "a", &format!("cf:{:032x}:{to}", 2));
+    let moved = batch(
+        &f,
+        &s,
+        &h,
+        "move",
+        json!({"type":"trash","items":[[other,1]]}),
+    );
+    assert_eq!(moved.status, 200, "{}", moved.body);
+    let delete = json!({"type":"delete_mailbox","account_id":"a","base_version":3,
+        "messages":5,"attachments":3,"through":moved.body["sequence"],"confirm":true});
+    let mut stale = delete.clone();
+    stale["messages"] = json!(4);
+    assert_eq!(batch(&f, &s, &h, "stale", stale).status, 409);
+    f.connection().execute_batch("CREATE TRIGGER fail_purge BEFORE INSERT ON mail_requests BEGIN SELECT RAISE(ABORT,'temporary'); END;").unwrap();
+    let before = mail_rows(&f);
+    assert_eq!(batch(&f, &s, &h, "delete", delete.clone()).status, 500);
+    f.connection()
+        .execute_batch("DROP TRIGGER fail_purge")
+        .unwrap();
+    assert_eq!(mail_rows(&f), before);
+    assert_eq!(f.count("SELECT count(*) FROM mail_inbound_routes"), 2);
+    let deleted = batch(&f, &s, &h, "delete", delete.clone());
+    assert_eq!(deleted.status, 200, "{}", deleted.body);
+    assert_eq!(batch(&f, &s, &h, "delete", delete).body, deleted.body);
+    assert_eq!(
+        f.count("SELECT count(*) FROM mail_objects WHERE deleted=0"),
+        3
+    );
+    assert_eq!(
+        f.count("SELECT count(*) FROM mail_remote_ids WHERE account_id='a'"),
+        0
+    );
+    assert_eq!(f.count("SELECT count(*) FROM mail_inbound_routes"), 1);
+    assert_eq!(f.count("SELECT count(*) FROM mail_deleted_deliveries"), 5);
+    assert!(!format!("{:?}", mail_rows(&f)).contains("已核对"));
+    assert_eq!(call(&f, &s, &h, "GET", &url, None).bytes, [0, 255, 1]);
+    assert_eq!(
+        post(&s, &token, to, 2, time, MIME).await.1["status"],
+        "duplicate"
+    );
+    assert_eq!(post(&s, &token, to, 2, time, "changed").await.0, 409);
+    assert_eq!(change(&f, &s, &h, "a-new", 0, create(to)).status, 200);
+    assert_eq!(post(&s, &token, to, 7, recent, MIME).await.0, 422);
+    assert_eq!(
+        post(&s, &token, to, 1, time, MIME).await.1["status"],
+        "duplicate"
+    );
+    assert_eq!(
+        f.count("SELECT count(*) FROM mail_remote_ids WHERE account_id='a-new'"),
+        0
+    );
+    let now = f.count("SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)");
+    assert_eq!(
+        post(&s, &token, to, 8, now, MIME).await.1["status"],
+        "stored"
     );
     s.stop();
     let log = fs::read_to_string(&s.log).unwrap();
@@ -294,4 +363,114 @@ async fn mail_inbound_delivery_replay_routes_and_restore() {
     );
     assert_eq!(mail_rows(&restored), before);
     retry.stop();
+}
+
+#[tokio::test]
+async fn legacy_mailbox_survives_upgrade_until_explicit_cleanup() {
+    let f = Fixture::new();
+    let key = owner_key(&f, "init");
+    let token = random_hex();
+    let mut s = configured(&f, &token);
+    let h = browser(&f, &s, &key);
+    let address = "old@example.test";
+    let create = json!({"type":"create_mailbox","label":"历史","address":address});
+    assert_eq!(change(&f, &s, &h, "old", 0, create.clone()).status, 200);
+    let time = f.count("SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)");
+    assert_eq!(post(&s, &token, address, 1, time, MIME).await.0, 200);
+    let id = source_object(&f, "old", &format!("cf:{:032x}:{address}", 1));
+    let data = object(&f, &s, &h, "messages", &id);
+    let original = format!(
+        "/mail/blobs/{}",
+        data["data"]["mime"]["hash"].as_str().unwrap()
+    );
+    let part = format!(
+        "/mail/blobs/{}",
+        data["data"]["attachments"][0]["blob"].as_str().unwrap()
+    );
+    assert_eq!(
+        change(
+            &f,
+            &s,
+            &h,
+            "old",
+            1,
+            json!({"type":"update_account","label":"历史","enabled":false})
+        )
+        .status,
+        200
+    );
+    s.stop();
+    // Reproduce the exact Schema 33 disconnect command, snapshot and receipt.
+    f.connection().execute_batch("DROP INDEX mail_trash_expiry; DROP TABLE mail_deleted_deliveries; PRAGMA user_version=33;
+        DELETE FROM mail_inbound_routes;
+        UPDATE mail_objects SET data=json_set(data,'$.status','disconnected') WHERE id='old';
+        UPDATE object_changes SET mail_data=json_set(mail_data,'$.data.status','disconnected') WHERE mail_id='old' AND version=2;
+        UPDATE mail_requests SET request_json=json_set(request_json,'$.operation',json_object('type','disconnect_account')),
+            response_json=json_set(response_json,'$.mail.data.status','disconnected') WHERE json_extract(request_json,'$.base_version')=1;").unwrap();
+    let before = mail_rows(&f);
+    let old = f.directory.path().join("legacy33");
+    backup_ok(&f, "create", &f.db, Some(&old));
+    let mut s = configured(&f, &token);
+    assert_eq!(f.count("PRAGMA user_version"), 34);
+    assert_eq!(before, mail_rows(&f));
+    assert_eq!(
+        call(&f, &s, &h, "GET", &original, None).bytes,
+        MIME.as_bytes()
+    );
+    assert_eq!(change(&f, &s, &h, "new", 0, create).status, 200);
+    let now = f.count("SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)");
+    let different = MIME.replace("中文通知", "Still active");
+    assert_eq!(post(&s, &token, address, 2, now, &different).await.0, 200);
+    let current = source_object(&f, "new", &format!("cf:{:032x}:{address}", 2));
+    assert!(f.admin(&["prune-history", "0"]).status.success());
+    let through = f.count("SELECT max(sequence) FROM object_changes");
+    let result = batch(
+        &f,
+        &s,
+        &h,
+        "legacy-delete",
+        json!({"type":"delete_mailbox","account_id":"old","base_version":2,
+        "messages":1,"attachments":1,"through":through,"confirm":true}),
+    );
+    assert_eq!(result.status, 200, "{}", result.body);
+    assert_eq!(call(&f, &s, &h, "GET", &original, None).status, 404);
+    assert_eq!(call(&f, &s, &h, "GET", &part, None).bytes, [0, 255, 1]);
+    assert_eq!(
+        f.count("SELECT count(*) FROM mail_inbound_routes WHERE account_id='new'"),
+        1
+    );
+    assert_eq!(
+        object(&f, &s, &h, "messages", &current)["data"]["subject"],
+        "Still active"
+    );
+    let action = json!({"type":"trash","items":[[current,1]]});
+    assert_eq!(batch(&f, &s, &h, "trash-new", action).status, 200);
+    assert_eq!(
+        post(&s, &token, address, 2, now, &different).await.1["status"],
+        "duplicate"
+    );
+    assert_eq!(
+        batch(
+            &f,
+            &s,
+            &h,
+            "purge-new",
+            json!({"type":"purge","items":[[current,2]],"confirm":true})
+        )
+        .status,
+        200
+    );
+    assert_eq!(
+        post(&s, &token, address, 2, now, &different).await.1["status"],
+        "duplicate"
+    );
+    assert_eq!(f.count("SELECT count(*) FROM mail_parts"), 0);
+    assert_eq!(f.count("SELECT count(*) FROM mail_blobs"), 0);
+    s.stop();
+    backup_ok(
+        &f,
+        "create",
+        &f.db,
+        Some(&f.directory.path().join("cleaned")),
+    );
 }

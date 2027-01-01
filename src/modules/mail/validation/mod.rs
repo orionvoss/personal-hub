@@ -4,6 +4,7 @@
 mod private;
 #[cfg(test)]
 mod tests;
+mod trash;
 
 use super::{self as mail, Data, Effect, Kind, MessageData, Mutation, Snapshot};
 use crate::core::{identity::valid_id, storage::ErrorContext};
@@ -36,6 +37,7 @@ struct Replay {
     blobs: BTreeMap<String, u64>,
     covered: BTreeSet<i64>,
     history_count: usize,
+    purged: BTreeSet<String>,
 }
 
 fn account<'a>(
@@ -62,6 +64,7 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
         blobs,
         covered: BTreeSet::new(),
         history_count: 0,
+        purged: BTreeSet::new(),
     };
     let mut history=c.prepare("SELECT sequence,receipt_namespace,mail_id,version,deleted,mail_data FROM object_changes WHERE entity_type='mail' ORDER BY sequence").context("cannot inspect mail history")?;
     let mut history = history.query([]).context("cannot read mail history")?;
@@ -70,6 +73,16 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
     while next.as_ref().is_some_and(|n| n.sequence <= floor) {
         let change = next.take().unwrap();
         let s = change.snapshot;
+        if s.deleted
+            && c.query_row(
+                "SELECT version=?2 FROM mail_objects WHERE id=?1",
+                (&s.id, s.version),
+                |r| r.get::<_, bool>(0),
+            )
+            .context("missing purged mail baseline")?
+        {
+            replay.purged.insert(s.id.clone());
+        }
         if !valid_id(&change.device) {
             return Err("invalid mail baseline actor".into());
         }
@@ -112,37 +125,81 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
             {
                 return Err("noncanonical or inconsistent mail observation".into());
             }
-            mail::validate_effect(&observation, &replay.objects, &replay.blobs)
-                .map_err(|_| "invalid mail observation transition")?;
+            // The same source observation can contain a still-live folder
+            // and a since-purged message. Replay every surviving transition.
+            if observation.updates.iter().any(|s| s.deleted) {
+                let mut live = observation.clone();
+                live.updates.retain(|s| !s.deleted);
+                if !live.updates.is_empty() {
+                    mail::validate_effect(&live, &replay.objects, &replay.blobs)
+                        .map_err(|_| "invalid mail observation transition")?;
+                }
+            } else {
+                mail::validate_effect(&observation, &replay.objects, &replay.blobs)
+                    .map_err(|_| "invalid mail observation transition")?;
+            }
             let changes = replay.check_changes(c, reference, &device, &observation.updates)?;
             json!({"effect_id":key,"changes":changes})
         } else {
-            let mut request: Mutation =
+            let request: trash::Stored =
                 serde_json::from_str(&encoded).context("invalid mail request")?;
-            request.normalize().map_err(|_| "invalid mail command")?;
-            if request.request_id != key
-                || !crate::core::storage::same_json(
-                    &encoded,
-                    &serde_json::to_string(&request).context("cannot encode mail request")?,
-                )
-            {
-                return Err("noncanonical mail request".into());
-            }
-            let current = replay.objects.get(&request.mail_object_id);
-            match request.apply(current) {
-                Ok(candidate) => {
-                    if status != 200 {
-                        return Err("invalid successful mail receipt status".into());
+            match request {
+                trash::Stored::Batch(request) => {
+                    if request.request_id != key
+                        || !request.batch.valid()
+                        || !crate::core::storage::same_json(&encoded, &json!(request).to_string())
+                    {
+                        return Err("invalid mail batch".into());
                     }
-                    replay
-                        .check_changes(c, reference, &device, &[candidate])?
-                        .remove(0)
+                    if status == 409 {
+                        json!({"error":"mail_selection_changed"})
+                    } else {
+                        replay.batch(c, reference, &device, &request, &response)?
+                    }
                 }
-                Err(code) => {
-                    if status != 409 || code == "version_exhausted" {
-                        return Err("invalid failed mail receipt status".into());
+                trash::Stored::Redacted { redacted } => {
+                    if !valid_id(&redacted)
+                        || !crate::core::storage::same_json(
+                            &encoded,
+                            &json!({"redacted":redacted}).to_string(),
+                        )
+                    {
+                        return Err("invalid redacted mail key".into());
                     }
-                    json!({"error":code,"current":current})
+                    if status == 409 {
+                        json!({})
+                    } else {
+                        replay.redacted(c, reference, &device, &redacted)?
+                    }
+                }
+                trash::Stored::Single(mut request) => {
+                    request.normalize().map_err(|_| "invalid mail command")?;
+                    if request.request_id != key
+                        || !crate::core::storage::same_json(
+                            &encoded,
+                            &serde_json::to_string(&request)
+                                .context("cannot encode mail request")?,
+                        )
+                    {
+                        return Err("noncanonical mail request".into());
+                    }
+                    let current = replay.objects.get(&request.mail_object_id);
+                    match request.apply(current) {
+                        Ok(candidate) => {
+                            if status != 200 {
+                                return Err("invalid successful mail receipt status".into());
+                            }
+                            replay
+                                .check_changes(c, reference, &device, &[candidate])?
+                                .remove(0)
+                        }
+                        Err(code) => {
+                            if status != 409 || code == "version_exhausted" {
+                                return Err("invalid failed mail receipt status".into());
+                            }
+                            json!({"error":code,"current":current})
+                        }
+                    }
                 }
             }
         };
@@ -173,6 +230,13 @@ pub(crate) fn validate(c: &Connection) -> Result<(), String> {
     }
     if actual != replay.objects {
         return Err("mail objects differ from final history".into());
+    }
+    if replay
+        .objects
+        .values()
+        .any(|s| s.deleted && !replay.purged.contains(&s.id))
+    {
+        return Err("mail tombstone lacks a permanent deletion receipt".into());
     }
     validate_relations(c, &replay)?;
     validate_private(c, &replay.objects)?;
@@ -216,9 +280,8 @@ impl Replay {
         let s = change.snapshot;
         let old = self.objects.get(&s.id);
         if !valid_id(&change.device)
-            || old.is_some_and(|o| o.deleted || o.kind != s.kind)
+            || old.is_some_and(|o| o.deleted != s.deleted || o.kind != s.kind)
             || old.map_or(Some(1), |o| o.version.checked_add(1)) != Some(s.version)
-            || (old.is_none() && s.deleted)
         {
             return Err("invalid mail version history".into());
         }

@@ -12,6 +12,7 @@ pub(crate) mod queries;
 mod rules;
 pub(crate) mod secrets;
 pub(crate) mod storage;
+pub(crate) mod trash;
 pub(crate) mod validation;
 
 #[cfg(target_os = "linux")]
@@ -49,7 +50,11 @@ pub(crate) const SYNC_ENTITY: crate::core::sync::EntityAdapter = crate::core::sy
     request_table: "mail_requests",
     sync_columns: &["mail_id", "mail_data"],
     decode_sync_row,
-    receipt_sequence_sql: None,
+    receipt_sequence_sql: Some(&[
+        "SELECT c.sequence FROM mail_requests r JOIN object_changes c
+         ON c.sequence>r.reference_sequence AND c.sequence<=json_extract(r.response_json,'$.sequence')
+         WHERE r.response_status=200",
+    ]),
 };
 
 fn search_project(
@@ -74,8 +79,8 @@ fn search_project(
 pub(crate) const SEARCH_SOURCE: crate::core::search::SearchSource =
     crate::core::search::SearchSource {
         kind: "mail",
-        exact_sql: "SELECT o.id,o.kind,o.data FROM mail_objects o LEFT JOIN mail_message_search s ON s.object_id=o.id WHERE o.deleted=0 AND NOT(o.kind='folder' AND json_extract(o.data,'$.remote_missing')=1) AND o.id=?1 AND (?2='' OR instr(lower(coalesce(s.text,'')||' '||coalesce(json_extract(o.data,'$.subject'),'')||' '||coalesce(json_extract(o.data,'$.label'),'')||' '||coalesce(json_extract(o.data,'$.address'),'')||' '||coalesce(json_extract(o.data,'$.display_name'),'')),?2)>0) ORDER BY o.id COLLATE BINARY LIMIT ?3",
-        list_sql: "SELECT o.id,o.kind,o.data FROM mail_objects o LEFT JOIN mail_message_search s ON s.object_id=o.id WHERE o.deleted=0 AND NOT(o.kind='folder' AND json_extract(o.data,'$.remote_missing')=1) AND ?1 IS NULL AND (?2='' OR instr(lower(coalesce(s.text,'')||' '||coalesce(json_extract(o.data,'$.subject'),'')||' '||coalesce(json_extract(o.data,'$.label'),'')||' '||coalesce(json_extract(o.data,'$.address'),'')||' '||coalesce(json_extract(o.data,'$.display_name'),'')),?2)>0) ORDER BY o.id COLLATE BINARY LIMIT ?3",
+        exact_sql: "SELECT o.id,o.kind,o.data FROM mail_objects o LEFT JOIN mail_message_search s ON s.object_id=o.id WHERE o.deleted=0 AND json_extract(o.data,'$.trashed_at') IS NULL AND NOT(o.kind='folder' AND json_extract(o.data,'$.remote_missing')=1) AND o.id=?1 AND (?2='' OR instr(lower(coalesce(s.text,'')||' '||coalesce(json_extract(o.data,'$.subject'),'')||' '||coalesce(json_extract(o.data,'$.label'),'')||' '||coalesce(json_extract(o.data,'$.address'),'')||' '||coalesce(json_extract(o.data,'$.display_name'),'')),?2)>0) ORDER BY o.id COLLATE BINARY LIMIT ?3",
+        list_sql: "SELECT o.id,o.kind,o.data FROM mail_objects o LEFT JOIN mail_message_search s ON s.object_id=o.id WHERE o.deleted=0 AND json_extract(o.data,'$.trashed_at') IS NULL AND NOT(o.kind='folder' AND json_extract(o.data,'$.remote_missing')=1) AND ?1 IS NULL AND (?2='' OR instr(lower(coalesce(s.text,'')||' '||coalesce(json_extract(o.data,'$.subject'),'')||' '||coalesce(json_extract(o.data,'$.label'),'')||' '||coalesce(json_extract(o.data,'$.address'),'')||' '||coalesce(json_extract(o.data,'$.display_name'),'')),?2)>0) ORDER BY o.id COLLATE BINARY LIMIT ?3",
         project: search_project,
     };
 
@@ -185,6 +190,8 @@ pub(crate) struct FolderData {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct MessageData {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) trashed_at: Option<i64>,
     pub(crate) account_id: String,
     pub(crate) remote_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,6 +235,12 @@ pub(crate) struct Snapshot {
     pub(crate) version: i64,
     pub(crate) deleted: bool,
     pub(crate) data: Option<Data>,
+}
+
+impl Snapshot {
+    pub(super) fn trashed(&self) -> bool {
+        matches!(&self.data, Some(Data::Message(m)) if m.trashed_at.is_some())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

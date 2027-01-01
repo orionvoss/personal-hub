@@ -7,6 +7,7 @@ pub(super) const STEPS: &[&str] = &[
     include_str!("../../../migrations/031.sql"),
     include_str!("../../../migrations/032.sql"),
     include_str!("../../../migrations/033.sql"),
+    include_str!("../../../migrations/034.sql"),
 ];
 
 pub(crate) fn upgrade(connection: &mut Connection) -> Result<(), String> {
@@ -51,7 +52,7 @@ pub(super) fn initialize(connection: &mut Connection, sql: &str) -> Result<(), S
 
 #[test]
 fn old_databases_pass_startup_and_use_live_indexes() {
-    for version in [30, 31, 32] {
+    for version in [30, 31, 32, 33] {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(INITIAL).unwrap();
         for sql in &STEPS[..(version - 30) as usize] {

@@ -56,6 +56,20 @@ impl Envelope {
     // Source identities survive pruning, disabling, and address reuse. A changed
     // payload under the same key must never be acknowledged as a retry.
     fn duplicate(&self, tx: &Transaction<'_>, digest: &str) -> Result<bool, ApiError> {
+        let deleted = tx
+            .query_row(
+                "SELECT mime_hash,envelope_hash FROM mail_deleted_deliveries WHERE source_hash=?1",
+                [storage::hash_bytes(self.remote_id().as_bytes())],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        if let Some((mime, envelope)) = deleted {
+            if mime != digest || envelope != storage::hash_bytes(json!(self).to_string().as_bytes())
+            {
+                return Err(ApiError::conflict("mail_delivery_mismatch"));
+            }
+            return Ok(true);
+        }
         let saved=tx.query_row("SELECT json_extract(m.data,'$.mime.hash'),json_extract(m.data,'$.raw.hash')
             FROM mail_remote_ids r JOIN mail_objects m ON m.id=r.object_id JOIN mail_objects a ON a.id=r.account_id
             WHERE r.kind='message' AND r.remote_id=?1 AND json_extract(a.data,'$.provider')='cloudflare'",
@@ -129,18 +143,19 @@ pub(super) async fn deliver(
     if bytes.len() != env.size {
         return Err(invalid());
     }
-    let (env, known, eligible) = storage::internal(db.clone(), move |tx| {
+    let (env, known, route) = storage::internal(db.clone(), move |tx| {
         let known = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM mail_remote_ids r JOIN mail_objects a ON a.id=r.account_id
-             WHERE r.kind='message' AND r.remote_id=?1 AND json_extract(a.data,'$.provider')='cloudflare')",
-            [env.remote_id()],
+             WHERE r.kind='message' AND r.remote_id=?1 AND json_extract(a.data,'$.provider')='cloudflare')
+             OR EXISTS(SELECT 1 FROM mail_deleted_deliveries WHERE source_hash=?2)",
+            (env.remote_id(),storage::hash_bytes(env.remote_id().as_bytes())),
             |r| r.get::<_, bool>(0),
         )?;
-        let eligible = config.allows(&env.to) && env.route(tx)?.is_some();
-        Ok((env, known, eligible))
+        let route = if config.allows(&env.to) {env.route(tx)?} else {None};
+        Ok((env, known, route))
     })
     .await?;
-    if !known && !eligible {
+    if !known && route.is_none() {
         return Ok(env.response("rejected"));
     }
     let (remote, digest) = tokio::task::spawn_blocking(move || {
@@ -168,8 +183,8 @@ pub(super) async fn deliver(
         let Some(account) = env.route(tx)? else {
             return Ok(env.response("rejected"));
         };
-        if !eligible || known {
-            return Err(ApiError::conflict("mail_delivery_mismatch"));
+        if route.as_ref() != Some(&account) || known {
+            return Ok(env.response("rejected"));
         }
         let mut remote = remote;
         remote.raw = json!(env);

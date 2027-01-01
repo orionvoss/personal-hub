@@ -161,14 +161,17 @@ async fn run(selected: super::Command) -> Result<(), Box<dyn Error>> {
 
         let probe_shutdown_state = Arc::clone(&probe_state);
         crate::modules::mail::recover_inflight(Arc::clone(&database)).await?;
-        let result = serve(
+        let server = serve(
             config.bind,
             interrupt,
             terminate,
             Arc::clone(&database),
             probe_state,
-        )
-        .await;
+        );
+        let result = tokio::select! {
+            result = server => result,
+            _ = crate::modules::mail::trash::maintain(Arc::clone(&database)) => unreachable!(),
+        };
         if let Some(rt) = probe_runtime {
             rt.shutdown().await;
         }

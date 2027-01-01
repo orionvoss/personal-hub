@@ -175,6 +175,7 @@ impl FolderData {
 impl MessageData {
     pub(crate) fn valid(&self) -> bool {
         valid_id(&self.account_id)
+            && self.trashed_at.is_none_or(|t| t > 0)
             && remote(&self.remote_id)
             && self.folder_ids.len() <= 200
             && self.thread_id.as_ref().is_none_or(|s| remote(s))

@@ -82,13 +82,18 @@ pub(crate) fn validate_effect(
             }
             (Some(Data::Folder(_)), None) if effect.kind == "source" => {}
             (Some(Data::Message(n)), Some(Data::Message(o))) if effect.kind == "source" => {
-                if n.account_id != o.account_id || n.remote_id != o.remote_id || n.local != o.local
+                if n.account_id != o.account_id
+                    || n.remote_id != o.remote_id
+                    || n.local != o.local
+                    || n.trashed_at != o.trashed_at
                 {
                     return Err("mail_effect_local_overwrite");
                 }
             }
             (Some(Data::Message(n)), None)
-                if effect.kind == "source" && n.local == initial_local(n.is_read) => {}
+                if effect.kind == "source"
+                    && n.local == initial_local(n.is_read)
+                    && n.trashed_at.is_none() => {}
             _ => return Err("invalid_mail_effect"),
         }
     }
@@ -216,6 +221,11 @@ pub(super) fn store_message(
     }
     let id = storage::source_id("message", &account_id, &remote.id);
     let old = storage::load(tx, &id)?;
+    // The stable account + source ID is itself our suppression key. Check in
+    // the same transaction as the blob writes, even for an in-flight pull.
+    if let Some(s) = old.as_ref().filter(|s| s.deleted || s.trashed()) {
+        return Ok(s.clone());
+    }
     let old_local = match old.as_ref().and_then(|s| s.data.as_ref()) {
         Some(Data::Message(d)) => d.local.clone(),
         _ => initial_local(remote.is_read),
@@ -295,6 +305,7 @@ pub(super) fn store_message(
         folder_ids.push(folder_id);
     }
     let data = Data::Message(Box::new(MessageData {
+        trashed_at: None,
         account_id: account_id.clone(),
         remote_id: remote.id,
         thread_id: remote.thread_id,
@@ -454,6 +465,9 @@ pub(crate) async fn missing(
         let Some(mut next) = storage::load(tx, &id)? else {
             return Ok(());
         };
+        if next.deleted || next.trashed() {
+            return Ok(());
+        }
         let Some(Data::Message(d)) = &mut next.data else {
             return Err(ApiError::internal());
         };
@@ -502,6 +516,9 @@ pub(crate) async fn incomplete(
         let Some(mut next) = storage::load(tx, &id)? else {
             return Ok(());
         };
+        if next.deleted || next.trashed() {
+            return Ok(());
+        }
         let Some(Data::Message(d)) = &mut next.data else {
             return Err(ApiError::internal());
         };

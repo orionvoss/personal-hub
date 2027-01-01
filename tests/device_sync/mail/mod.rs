@@ -4,6 +4,18 @@ use crate::support::mail_provider::{GRAPH_ATTACHMENT, GRAPH_MIME, MailProvider};
 mod gmail;
 mod inbound;
 mod providers;
+mod trash;
+
+fn batch(f: &Fixture, s: &Server, h: &Path, key: &str, action: Value) -> Response {
+    call(
+        f,
+        s,
+        h,
+        "POST",
+        "/mail/trash",
+        Some(&json!({"request_id":key,"batch":action})),
+    )
+}
 
 pub(super) fn graph_connect(
     f: &Fixture,

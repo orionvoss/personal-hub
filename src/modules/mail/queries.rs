@@ -18,7 +18,7 @@ pub(crate) const LIST_SQL: &str = "SELECT o.id,o.kind,o.version,o.deleted,o.data
 
 // Read only IDs and ordering fields while selecting a page; complete summaries
 // and attachment metadata are loaded for at most limit + 1 candidates afterward.
-const MESSAGE_LIST_SQL: &str = "SELECT o.id,json_extract(o.data,'$.received_at'),json_extract(o.data,'$.sent_at'),coalesce(lower(json_extract(o.data,'$.from.address'))=lower(json_extract(a.data,'$.address')),0) FROM mail_objects o LEFT JOIN mail_objects a ON a.id=json_extract(o.data,'$.account_id') AND a.kind='account' AND a.deleted=0 LEFT JOIN mail_message_search s ON s.object_id=o.id WHERE o.kind='message' AND o.deleted=0 AND (?1 IS NULL OR json_extract(o.data,'$.account_id')=?1) AND (?2 IS NULL OR EXISTS(SELECT 1 FROM json_each(o.data,'$.folder_ids') WHERE value=?2)) AND (?3='' OR instr(coalesce(s.text,lower(coalesce(json_extract(o.data,'$.subject'),''))),?3)>0) AND (?4 IS NULL OR EXISTS(SELECT 1 FROM json_each(o.data,'$.local.tags') WHERE value=?4)) AND (?5 IS NULL OR json_extract(o.data,'$.local.archived')=?5) AND (?6 IS NULL OR json_extract(o.data,'$.local.read')=?6)";
+const MESSAGE_LIST_SQL: &str = "SELECT o.id,json_extract(o.data,'$.received_at'),json_extract(o.data,'$.sent_at'),coalesce(lower(json_extract(o.data,'$.from.address'))=lower(json_extract(a.data,'$.address')),0) FROM mail_objects o LEFT JOIN mail_objects a ON a.id=json_extract(o.data,'$.account_id') AND a.kind='account' AND a.deleted=0 LEFT JOIN mail_message_search s ON s.object_id=o.id WHERE o.kind='message' AND o.deleted=0 AND (json_extract(o.data,'$.trashed_at') IS NOT NULL)=?7 AND (?1 IS NULL OR json_extract(o.data,'$.account_id')=?1) AND (?2 IS NULL OR EXISTS(SELECT 1 FROM json_each(o.data,'$.folder_ids') WHERE value=?2)) AND (?3='' OR instr(coalesce(s.text,lower(coalesce(json_extract(o.data,'$.subject'),''))),?3)>0) AND (?4 IS NULL OR EXISTS(SELECT 1 FROM json_each(o.data,'$.local.tags') WHERE value=?4)) AND (?5 IS NULL OR json_extract(o.data,'$.local.archived')=?5) AND (?6 IS NULL OR json_extract(o.data,'$.local.read')=?6)";
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -29,20 +29,26 @@ pub(crate) struct List {
     pub(crate) tag: Option<String>,
     pub(crate) archived: Option<bool>,
     pub(crate) is_read: Option<bool>,
+    #[serde(default)]
+    pub(crate) trash: bool,
     pub(crate) after: Option<String>,
     pub(crate) limit: Option<u16>,
 }
 
-pub(crate) fn read(c: &Connection, id: &str) -> Result<Reply, ApiError> {
+pub(crate) fn read(c: &Connection, id: &str, trash: bool) -> Result<Reply, ApiError> {
     if !valid_id(id) {
         return Err(ApiError::bad_request("invalid_mail_id"));
     }
-    let s = storage::load(c, id)?.ok_or_else(|| ApiError::not_found("mail_object_not_found"))?;
+    let s = storage::load(c, id)?
+        .filter(|s| !s.deleted && s.trashed() == trash)
+        .ok_or_else(|| ApiError::not_found("mail_object_not_found"))?;
     Ok(Reply::ok(json!({"mail":s,"sequence":storage::high(c)?})))
 }
 
-pub(crate) fn content(c: &Connection, id: &str) -> Result<Reply, ApiError> {
-    let s = storage::load(c, id)?.ok_or_else(|| ApiError::not_found("mail_object_not_found"))?;
+pub(crate) fn content(c: &Connection, id: &str, trash: bool) -> Result<Reply, ApiError> {
+    let s = storage::load(c, id)?
+        .filter(|s| !s.deleted && s.trashed() == trash)
+        .ok_or_else(|| ApiError::not_found("mail_object_not_found"))?;
     let Some(Data::Message(d)) = &s.data else {
         return Err(ApiError::bad_request("mail_kind_mismatch"));
     };
@@ -156,7 +162,8 @@ fn scope(c: &Connection, q: &List, query: &str) -> Result<String, ApiError> {
             query,
             q.tag,
             q.archived,
-            q.is_read
+            q.is_read,
+            q.trash
         ])
         .to_string()
         .as_bytes(),
@@ -227,7 +234,8 @@ fn list_messages(c: &Connection, q: List) -> Result<Reply, ApiError> {
         query,
         q.tag,
         q.archived,
-        q.is_read
+        q.is_read,
+        q.trash
     ])?;
     let mut selected = BinaryHeap::with_capacity(usize::from(limit) + 2);
     while let Some(row) = rows.next()? {

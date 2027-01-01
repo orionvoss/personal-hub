@@ -253,6 +253,48 @@ async fn mcp_mail_receive_only_catalog_and_explicit_sync_intent() {
         .await["mail"]["data"]["local"]["archived"],
         true
     );
+    let id = &mail["id"];
+    let version = mail["version"].as_i64().unwrap() + 1;
+    let trash = |key: &str, batch: Value| {
+        call(
+            &f,
+            &s,
+            &web,
+            "POST",
+            "/mail/trash",
+            Some(&json!({"request_id":key,"batch":batch})),
+        )
+    };
+    assert_eq!(
+        trash("move", json!({"type":"trash","items":[[id,version]]})).status,
+        200
+    );
+    m.baseline().await;
+    assert_eq!(
+        m.ok("mail_messages", json!({"tag":"隔离"})).await["items"],
+        json!([])
+    );
+    for name in ["mail_get", "mail_message_content"] {
+        assert_eq!(
+            m.call(name, json!({"id":id})).await["error"],
+            "mail_object_not_found"
+        );
+    }
+    backup_ok(
+        &f,
+        "create",
+        &f.db,
+        Some(&f.directory.path().join("trash-live")),
+    );
+    assert_eq!(
+        trash(
+            "purge",
+            json!({"type":"purge","items":[[id,version+1]],"confirm":true})
+        )
+        .status,
+        200
+    );
+    m.baseline().await;
     peer.assert_clean();
     m.close().await;
     s.stop();

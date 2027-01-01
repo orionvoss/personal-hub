@@ -13,7 +13,7 @@ pub(crate) fn checkpoint(db: &Connection) -> rusqlite::Result<i64> {
 }
 
 // Seal retained rows, including tombstones, in their original sequence order.
-fn digest(db: &Connection, floor: i64) -> rusqlite::Result<String> {
+pub(crate) fn digest(db: &Connection, floor: i64) -> rusqlite::Result<String> {
     let mut hash = Sha256::new();
     hash.update(floor.to_be_bytes());
     for sql in [
@@ -92,7 +92,9 @@ pub(crate) fn boundary(tx: &Transaction<'_>, requested: i64) -> rusqlite::Result
         SELECT reference_sequence FROM finance_requests WHERE response_status=200 AND reference_sequence<?1
          AND reference_sequence+json_array_length(response_json,'$.changes')>?1
         UNION ALL SELECT reference_sequence FROM mail_effect_receipts WHERE reference_sequence<?1
-         AND reference_sequence+json_array_length(response_json,'$.changes')>?1)",[requested],|r|r.get(0))
+         AND reference_sequence+json_array_length(response_json,'$.changes')>?1
+        UNION ALL SELECT reference_sequence FROM mail_requests WHERE response_status=200
+         AND reference_sequence<?1 AND json_extract(response_json,'$.sequence')>?1)",[requested],|r|r.get(0))
 }
 
 pub(crate) fn prune(tx: &Transaction<'_>, floor: i64) -> rusqlite::Result<usize> {

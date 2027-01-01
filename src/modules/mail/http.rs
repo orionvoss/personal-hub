@@ -41,6 +41,7 @@ pub(crate) fn routes() -> Router<Arc<Database>> {
         )
         .route("/mail/syncs", get(sync_statuses))
         .route("/mail/commands", post(command))
+        .route("/mail/trash", post(trash))
         .route("/mail/accounts/{id}/oauth/start", post(oauth_start))
         .route("/mail/oauth/callback", get(oauth_callback))
         .route("/mail/blobs/{hash}", get(download))
@@ -53,6 +54,19 @@ type Body<T> = Result<Json<T>, JsonRejection>;
 fn body<T>(b: Body<T>) -> Result<T, ApiError> {
     b.map(|Json(v)| v)
         .map_err(|_| ApiError::bad_request("invalid_json"))
+}
+
+async fn trash(
+    State(db): State<Arc<Database>>,
+    headers: HeaderMap,
+    b: Body<super::trash::Request>,
+) -> Result<Reply, ApiError> {
+    let credential = Credential::from_headers(&headers)?;
+    identity::authorized(db, credential, move |tx, device| {
+        sync::check_generation(&headers, &device)?;
+        super::trash::execute(tx, &device.receipt_namespace, body(b)?)
+    })
+    .await
 }
 
 async fn change(
@@ -68,15 +82,22 @@ async fn change(
     .await
 }
 
+#[derive(Deserialize, Default)]
+struct View {
+    #[serde(default)]
+    trash: bool,
+}
+
 async fn read(
     State(db): State<Arc<Database>>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(view): Query<View>,
 ) -> Result<Reply, ApiError> {
     let cred = Credential::from_headers(&headers)?;
     identity::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        queries::read(tx, &id)
+        queries::read(tx, &id, view.trash)
     })
     .await
 }
@@ -85,11 +106,12 @@ async fn content(
     State(db): State<Arc<Database>>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(view): Query<View>,
 ) -> Result<Reply, ApiError> {
     let cred = Credential::from_headers(&headers)?;
     identity::authorized_read(db, cred, move |tx, device| {
         sync::check_generation(&headers, &device)?;
-        queries::content(tx, &id)
+        queries::content(tx, &id, view.trash)
     })
     .await
 }

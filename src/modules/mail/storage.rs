@@ -168,7 +168,7 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> String {
         .collect()
 }
 
-// Run only after history validation and compaction, in the same write transaction.
+// Run after compaction or permanent removal in the same write transaction.
 pub(crate) fn collect_unreferenced(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch(
         "CREATE TEMP TABLE retained_mail_hashes(hash TEXT PRIMARY KEY) WITHOUT ROWID",
@@ -184,6 +184,19 @@ pub(crate) fn collect_unreferenced(tx: &Transaction<'_>) -> rusqlite::Result<()>
                 keep.execute([blob.hash])?;
             }
         }
+    }
+    // A surviving message may reuse an attachment decoded from another
+    // message's MIME. Save just those bytes before releasing its old source.
+    let shared = tx
+        .prepare(
+            "SELECT hash FROM mail_parts WHERE hash IN retained_mail_hashes
+        AND mime_hash NOT IN retained_mail_hashes",
+        )?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for hash in shared {
+        let bytes = blob(tx, &hash).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        put_blob(tx, &bytes).map_err(|_| rusqlite::Error::InvalidQuery)?;
     }
     tx.execute_batch("DELETE FROM mail_parts WHERE hash NOT IN retained_mail_hashes;
         DELETE FROM mail_blobs WHERE hash NOT IN retained_mail_hashes AND hash NOT IN (SELECT mime_hash FROM mail_parts);

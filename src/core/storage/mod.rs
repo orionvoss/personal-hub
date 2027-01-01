@@ -1,7 +1,9 @@
 //! SQLite workers, atomic initialization and schema inspection.
 mod migrations;
 mod retention;
-pub(crate) use retention::{boundary, checkpoint, prune, verify_checkpoint};
+pub(crate) use retention::{
+    boundary, checkpoint, digest as checkpoint_digest, prune, verify_checkpoint,
+};
 mod schema;
 mod worker;
 

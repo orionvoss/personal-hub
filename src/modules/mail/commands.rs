@@ -15,20 +15,49 @@ pub(crate) fn mutate(
 ) -> Result<Reply, ApiError> {
     request.normalize().map_err(ApiError::bad_request)?;
     let canonical = serde_json::to_string(&request).map_err(|_| ApiError::internal())?;
-    crate::core::sync::check_receipt(tx, "mail", &device.receipt_namespace, &request.request_id)?;
+    if let Some(reply) = previous(
+        tx,
+        &device.receipt_namespace,
+        &request.request_id,
+        &canonical,
+    )? {
+        return Ok(reply);
+    }
+    dispatch(tx, device, request, canonical)
+}
+
+pub(super) fn previous(
+    tx: &Transaction<'_>,
+    actor: &str,
+    key: &str,
+    canonical: &str,
+) -> Result<Option<Reply>, ApiError> {
+    crate::core::sync::check_receipt(tx, "mail", actor, key)?;
     let prior = tx
         .query_row(
-            "SELECT request_json,response_status,response_json FROM mail_requests WHERE receipt_namespace=?1 AND request_id=?2",
-            (&device.receipt_namespace, &request.request_id),
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, u16>(1)?, r.get::<_, String>(2)?)),
+            "SELECT request_json,response_status,response_json,json_type(request_json,'$.redacted') IS NOT NULL FROM mail_requests WHERE receipt_namespace=?1 AND request_id=?2",
+            (actor,key),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, u16>(1)?, r.get::<_, String>(2)?, r.get::<_,bool>(3)?)),
         )
         .optional()?;
-    if let Some((old, status, body)) = prior {
-        if !crate::core::storage::same_json(&old, &canonical) {
+    if let Some((old, status, body, redacted)) = prior {
+        if redacted {
+            return Err(ApiError::conflict("receipt_expired"));
+        }
+        if !crate::core::storage::same_json(&old, canonical) {
             return Err(ApiError::conflict("idempotency_key_reused"));
         }
-        return Reply::from_cached(status, &body);
+        return Reply::from_cached(status, &body).map(Some);
     }
+    Ok(None)
+}
+
+fn dispatch(
+    tx: &Transaction<'_>,
+    device: OwnerContext,
+    request: Mutation,
+    canonical: String,
+) -> Result<Reply, ApiError> {
     if let Operation::CreateAccount { provider, .. } = &request.operation {
         let config = super::config::Config::load().map_err(super::oauth::provider_error)?;
         match provider {
@@ -59,6 +88,15 @@ pub(crate) fn mutate(
         }
     }
     let current = storage::load(tx, &request.mail_object_id)?;
+    // Keep the legacy disconnect transition replayable for old backups only.
+    if matches!(request.operation, Operation::DisconnectAccount {})
+        && matches!(current.as_ref().and_then(|s|s.data.as_ref()), Some(Data::Account(a)) if matches!(a.provider, Provider::Cloudflare | Provider::Hosted))
+    {
+        return Err(ApiError::bad_request("mail_provider_mismatch"));
+    }
+    if current.as_ref().is_some_and(|s| s.deleted || s.trashed()) {
+        return Err(ApiError::conflict("mail_object_deleted"));
+    }
     let reference = storage::high(tx)?;
     let reply = match request.apply(current.as_ref()) {
         Ok(next) => {
@@ -84,30 +122,41 @@ pub(crate) fn mutate(
             if let Some(Data::Account(a)) = &next.data
                 && a.provider == Provider::Cloudflare
             {
-                if a.status == "disconnected" {
-                    tx.execute(
-                        "DELETE FROM mail_inbound_routes WHERE account_id=?1",
-                        [&next.id],
-                    )?;
-                } else {
-                    // Changing a label must not move the acceptance boundary.
-                    tx.execute("INSERT INTO mail_inbound_routes(account_id,address,enabled_since_ms)
+                // Changing a label must not move the acceptance boundary.
+                tx.execute("INSERT INTO mail_inbound_routes(account_id,address,enabled_since_ms)
                         VALUES(?1,?2,CASE WHEN ?3 THEN CAST(unixepoch('subsec')*1000 AS INTEGER) END)
                         ON CONFLICT(account_id) DO UPDATE SET enabled_since_ms=CASE WHEN ?3
                         THEN coalesce(enabled_since_ms,excluded.enabled_since_ms) END",
                         (&next.id,&a.address,a.enabled))?;
-                }
             }
             Reply::ok(json!({"mail":next,"sequence":sequence}))
         }
         Err("version_exhausted") => return Err(ApiError::conflict("version_exhausted")),
         Err(code) => Reply::conflict(json!({"error":code,"current":current})),
     };
+    record(
+        tx,
+        &device.receipt_namespace,
+        &request.request_id,
+        canonical,
+        reference,
+        reply,
+    )
+}
+
+pub(super) fn record(
+    tx: &Transaction<'_>,
+    actor: &str,
+    key: &str,
+    canonical: String,
+    reference: i64,
+    reply: Reply,
+) -> Result<Reply, ApiError> {
     tx.execute(
         "INSERT INTO mail_requests(receipt_namespace,request_id,request_json,response_status,response_json,reference_sequence) VALUES(?1,?2,?3,?4,?5,?6)",
         (
-            &device.receipt_namespace,
-            &request.request_id,
+            actor,
+            key,
             canonical,
             reply.status.as_u16(),
             reply.body.to_string(),

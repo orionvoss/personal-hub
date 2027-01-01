@@ -156,6 +156,13 @@ pub(super) fn validate_private(
         validate_routes(c, objects)?;
     }
     validate_sync_runs(c, objects)?;
+    if c.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))
+        .context("cannot read mail schema")?
+        >= 34
+    {
+        crate::core::storage::no_violations(c,"SELECT count(*) FROM mail_deleted_deliveries WHERE
+            source_hash GLOB '*[^0-9a-f]*' OR mime_hash GLOB '*[^0-9a-f]*' OR envelope_hash GLOB '*[^0-9a-f]*'")?;
+    }
     Ok(())
 }
 
